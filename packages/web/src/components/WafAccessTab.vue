@@ -10,6 +10,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from './LucideIcon.vue';
 import PageHeader from './PageHeader.vue';
+import CountryPicker from './CountryPicker.vue';
 import {
   createWafAccessRule,
   deleteWafAccessRule,
@@ -21,7 +22,7 @@ import {
   updateWafAccessRule,
 } from '../api';
 import { t } from '../i18n';
-import { COUNTRY_OPTIONS, regionOptionsFor } from '../utils/geo-options';
+import { regionOptionsFor } from '../utils/geo-options';
 import type { WafAccessRule, WafAccessRuleInput } from '../types';
 
 type ListKind = 'whitelist' | 'blacklist';
@@ -60,8 +61,17 @@ const form = reactive({
 
 const KINDS: RuleKind[] = ['cidr', 'geo'];
 
-/** 地区候选随所选国家联动；未收录的国家返回空数组，用户可手填 */
-const regionOptions = computed(() => regionOptionsFor(form.country.trim()));
+/**
+ * 地区候选随所选国家联动。
+ * 新建时选的是 form.countries（多选），必须用第一个国家取候选——
+ * 之前只读 form.country 导致新建弹窗的地区下拉永远为空。
+ */
+const regionCountry = computed(() =>
+  editingId.value ? form.country.trim() : (form.countries.find((c) => !!c.trim()) ?? '').trim(),
+);
+const regionOptions = computed(() => regionOptionsFor(regionCountry.value));
+/** 多国批量时地区无意义（一条地区规则只能对应一个国家），禁用避免生成错规则 */
+const regionDisabled = computed(() => !editingId.value && form.countries.length > 1);
 const METHODS: RuleMethod[] = ['drop', 'status403'];
 
 const listTabs = computed(() => [
@@ -159,6 +169,8 @@ function openEdit(rule: WafAccessRule): void {
     pattern: rule.pattern ?? '',
     country: rule.country ?? '',
     region: rule.region ?? '',
+    // 编辑态读 form.country；清掉新建态残留，避免切换弹窗时带上上一次的多选
+    countries: [],
     method: rule.method === 'status403' ? 'status403' : 'drop',
     note: rule.note ?? '',
     enabled: rule.enabled !== false,
@@ -166,12 +178,22 @@ function openEdit(rule: WafAccessRule): void {
   dialogOpen.value = true;
 }
 
+/** 新建态国家值统一去空白、去空项，避免「看着填了实际存了个空格」 */
+function normalizedCountries(): string[] {
+  return form.countries.map((c) => c.trim()).filter((c) => c.length > 0);
+}
+
 function buildInput(): WafAccessRuleInput {
   return {
     list: form.list,
     kind: form.kind,
     pattern: form.kind === 'cidr' ? form.pattern.trim() : '',
-    country: form.kind === 'geo' ? (editingId.value ? form.country.trim() : (form.countries[0] ?? '')) : '',
+    country:
+      form.kind === 'geo'
+        ? editingId.value
+          ? form.country.trim()
+          : (normalizedCountries()[0] ?? '')
+        : '',
     region: form.kind === 'geo' ? form.region.trim() : '',
     method: form.method,
     note: form.note.trim(),
@@ -185,14 +207,23 @@ function validateInput(): boolean {
     return false;
   }
   if (form.kind === 'geo') {
-    const hasCountry = editingId ? !!form.country.trim() : form.countries.length > 0;
+    // 根因修复：editingId 是 ref，脚本里必须读 .value。
+    // 之前直接拿 ref 当布尔值恒为 true，新建时去读 form.country（恒空），
+    // 于是「选了国家」仍被判成没填，国家策略根本保存不了。
+    const hasCountry = editingId.value
+      ? !!form.country.trim()
+      : normalizedCountries().length > 0;
     if (!hasCountry) {
       ElMessage.warning(t('wafAccess.countryRequired'));
       return false;
     }
-    // v0.10.3：地区改为可选。后端 geoKey('中国','') 本就表示「该国任意地区」，
-    // 之前强制填写反而逼用户手填，是错字失效的主要来源。
-
+    // 后端 geoKey 以 | 分隔国家与地区，名称含 | 会伪造出可命中别人的键
+    const geoValues = editingId.value ? [form.country] : normalizedCountries();
+    if (geoValues.some((v) => v.includes('|')) || form.region.includes('|')) {
+      ElMessage.warning(t('wafAccess.geoSeparatorInvalid'));
+      return false;
+    }
+    // 地区可选：后端 geoKey(country,'') 表示「该国任意地区」，不强制填写。
   }
   return true;
 }
@@ -204,11 +235,12 @@ async function save(): Promise<void> {
     if (editingId.value) {
       await updateWafAccessRule(editingId.value, buildInput());
       ElMessage.success(t('common.saved'));
-    } else if (form.kind === 'geo' && form.countries.length > 1) {
-      // v0.10.3：多选国家 → 逐个落库，失败逐条汇报（不因一条重复就全丢）
+    } else if (form.kind === 'geo' && normalizedCountries().length > 1) {
+      // 多选国家 → 逐个落库，失败逐条汇报（不因一条重复就全丢）
+      const countries = normalizedCountries();
       const failed: string[] = [];
       let ok = 0;
-      for (const country of form.countries) {
+      for (const country of countries) {
         try {
           await createWafAccessRule({ ...buildInput(), country, region: form.region.trim() });
           ok += 1;
@@ -419,46 +451,20 @@ onMounted(() => {
           <div class="hint">{{ t('wafAccess.patternHint') }}</div>
         </div>
         <template v-else>
-          <!-- v0.10.3：手填 → 可搜索候选下拉（allow-create 保留兜底手填能力）。
-               根因：后端 geoKey 是 country|region 全等匹配，手填错一个字规则就静默失效。 -->
+          <!-- CF 风格国家选择：搜索 / 勾选 / chips / 全选清空；候选值与 IP 归属地同口径 -->
           <div class="field">
             <div class="label">{{ t('wafAccess.country') }}</div>
-            <!-- 新建：多选（一次落多条规则）；编辑：单选（一条规则对应一个国家） -->
-            <el-select
+            <CountryPicker
               v-if="editingId"
               v-model="form.country"
-              filterable
-              allow-create
-              default-first-option
               :placeholder="t('wafAccess.countryPh')"
-              class="geo-select"
-            >
-              <el-option
-                v-for="c in COUNTRY_OPTIONS"
-                :key="c.value"
-                :label="`${c.label} · ${c.value}`"
-                :value="c.value"
-              />
-            </el-select>
-            <el-select
+            />
+            <CountryPicker
               v-else
               v-model="form.countries"
               multiple
-              filterable
-              allow-create
-              default-first-option
-              collapse-tags
-              collapse-tags-tooltip
               :placeholder="t('wafAccess.countriesPh')"
-              class="geo-select"
-            >
-              <el-option
-                v-for="c in COUNTRY_OPTIONS"
-                :key="c.value"
-                :label="`${c.label} · ${c.value}`"
-                :value="c.value"
-              />
-            </el-select>
+            />
             <div class="hint">{{ editingId ? t('wafAccess.countryHint') : t('wafAccess.countriesHint') }}</div>
           </div>
           <div class="field">
@@ -469,6 +475,7 @@ onMounted(() => {
               allow-create
               clearable
               default-first-option
+              :disabled="regionDisabled"
               :placeholder="t('wafAccess.regionPh')"
               class="geo-select"
             >
@@ -479,7 +486,8 @@ onMounted(() => {
                 :value="r.value"
               />
             </el-select>
-            <div class="hint">{{ t('wafAccess.regionHint') }}</div>
+            <div v-if="regionDisabled" class="hint">{{ t('wafAccess.regionMultiHint') }}</div>
+            <div v-else class="hint">{{ t('wafAccess.regionHint') }}</div>
           </div>
         </template>
 

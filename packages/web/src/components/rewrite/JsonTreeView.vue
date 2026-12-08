@@ -29,7 +29,10 @@ const MAX_NODES = 3000;
 const COLLAPSE_OVER = 500;
 const MAX_DEPTH = 24;
 
-const props = withDefaults(defineProps<{ data: unknown; selectedPath?: string }>(), { selectedPath: '' });
+const props = withDefaults(
+  defineProps<{ data: unknown; selectedPath?: string; editable?: boolean; preserveExpanded?: boolean }>(),
+  { selectedPath: '', editable: false, preserveExpanded: false },
+);
 const emit = defineEmits<{ select: [path: string, value: unknown] }>();
 
 const rows = ref<TreeRow[]>([]);
@@ -97,7 +100,15 @@ function buildTree(root: unknown): void {
   truncated.value = cut;
 
   const next = new Set<string>();
-  if (collected.length <= COLLAPSE_OVER) {
+  if (props.preserveExpanded && expanded.value.size > 0) {
+    // 编辑场景：数据每次改动都重建树，沿用上一轮展开集合，避免输入时节点被收起
+    const stillValid = new Set(collected.filter((r) => r.hasChildren).map((r) => r.path));
+    for (const p of expanded.value) if (stillValid.has(p)) next.add(p);
+    // 新出现的容器节点默认展开（小 JSON），大 JSON 只保持已展开项
+    if (collected.length <= COLLAPSE_OVER) {
+      for (const row of collected) if (row.hasChildren) next.add(row.path);
+    }
+  } else if (collected.length <= COLLAPSE_OVER) {
     for (const row of collected) {
       if (row.hasChildren) next.add(row.path);
     }
@@ -139,11 +150,20 @@ function toggle(path: string): void {
 }
 
 function onRowClick(row: TreeRow): void {
+  // 可编辑模式：任意节点（含容器）都能选中，容器展开/折叠交给独立箭头按钮
+  if (props.editable) {
+    emit('select', row.path, row.value);
+    return;
+  }
   if (row.hasChildren) {
     toggle(row.path);
     return;
   }
   emit('select', row.path, row.value);
+}
+
+function onCaretClick(row: TreeRow): void {
+  if (row.hasChildren) toggle(row.path);
 }
 </script>
 
@@ -159,7 +179,13 @@ function onRowClick(row: TreeRow): void {
       :style="{ paddingLeft: `${row.depth * 14 + 8}px` }"
       @click="onRowClick(row)"
     >
-      <span class="caret" :class="{ hidden: !row.hasChildren }">{{ isExpanded(row.path) ? '▾' : '▸' }}</span>
+      <span
+        class="caret"
+        :class="{ hidden: !row.hasChildren, 'caret--btn': editable }"
+        :role="editable && row.hasChildren ? 'button' : undefined"
+        :title="editable && row.hasChildren ? (isExpanded(row.path) ? '折叠' : '展开') : undefined"
+        @click.stop="editable ? onCaretClick(row) : undefined"
+      >{{ isExpanded(row.path) ? '▾' : '▸' }}</span>
       <span class="key" :title="row.path">{{ row.name }}</span>
       <span class="badge" :class="`badge--${row.kind}`">{{ row.kind }}</span>
       <span v-if="!row.hasChildren" class="val">{{ row.preview }}</span>
@@ -215,6 +241,15 @@ function onRowClick(row: TreeRow): void {
 }
 .caret.hidden {
   visibility: hidden;
+}
+.caret.caret--btn:not(.hidden) {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+  user-select: none;
+}
+.caret.caret--btn:not(.hidden):hover {
+  color: var(--ink);
 }
 .key {
   color: var(--ink);

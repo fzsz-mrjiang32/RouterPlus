@@ -107,6 +107,8 @@ const ICONS: Record<string, string> = {
     '<circle cx="9" cy="12" r="1" /> <circle cx="9" cy="5" r="1" /> <circle cx="9" cy="19" r="1" /> <circle cx="15" cy="12" r="1" /> <circle cx="15" cy="5" r="1" /> <circle cx="15" cy="19" r="1" />',
   'x':
     '<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',
+  'check':
+    '<path d="M20 6 9 17l-5-5" />',
 };
 
 const inner = computed(() => ICONS[props.name] ?? ICONS.info);

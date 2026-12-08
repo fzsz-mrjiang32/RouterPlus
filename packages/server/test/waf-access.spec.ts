@@ -214,4 +214,19 @@ describe('WafAccessService CRUD 校验', () => {
     await expect(svc.create({ list: 'blacklist', kind: 'domain', pattern: 'x' })).rejects.toThrow();
     await expect(svc.create({ list: 'blacklist', kind: 'geo', country: '' })).rejects.toThrow();
   });
+
+  it('地域去重按 geoKey 口径：大小写不同也拒绝（避免快照 Map 覆盖）', async () => {
+    const svc = makeService([
+      { id: 'g1', list: 'blacklist', kind: 'geo', country: 'China', region: '', method: 'drop', enabled: true },
+    ]);
+    await expect(svc.create({ list: 'blacklist', kind: 'geo', country: 'china', region: '' })).rejects.toThrow(/已存在/);
+    // 不同地区仍可正常并存
+    await expect(svc.create({ list: 'blacklist', kind: 'geo', country: 'China', region: 'Beijing' })).resolves.toBeTruthy();
+  });
+
+  it('国家/地区名含 geoKey 分隔符 | 时拒绝', async () => {
+    const svc = makeService([]);
+    await expect(svc.create({ list: 'blacklist', kind: 'geo', country: 'A|B' })).rejects.toThrow(/\|/);
+    await expect(svc.create({ list: 'blacklist', kind: 'geo', country: 'China', region: 'A|B' })).rejects.toThrow(/\|/);
+  });
 });

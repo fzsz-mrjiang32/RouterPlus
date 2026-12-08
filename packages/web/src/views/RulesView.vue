@@ -8,12 +8,11 @@ import PageHeader from '../components/PageHeader.vue';
 import SectionTabs from '../components/SectionTabs.vue';
 import RuleGroupsView from './RuleGroupsView.vue';
 import WafAccessTab from '../components/WafAccessTab.vue';
-// Monaco 按需加载（打开规则弹窗时才拉取编辑器 chunk）
-const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'));
 // v0.10.0：策略编辑器并入规则页 Tab，按需加载避免拖慢规则列表首屏
 const StrategyView = defineAsyncComponent(() => import('./StrategyView.vue'));
 import ConditionEditor from '../components/rewrite/ConditionEditor.vue';
 import RewriteToolsPanel from '../components/rewrite/RewriteToolsPanel.vue';
+import JsonFieldEditor from '../components/JsonFieldEditor.vue';
 import { formatBytes, gql, listManagedFiles, uploadRuleAsset, ruleDryRun } from '../api';
 import { t } from '../i18n';
 import { useIsCoarsePointer, useIsMobile } from '../composables/useMedia';
@@ -125,13 +124,6 @@ const form = reactive({
 });
 
 const isMock = computed(() => form.action === 'mock');
-/** mock 响应体语言自适应：JSON 高亮+校验，HTML 走标签高亮，其余纯文本 */
-const mockBodyLang = computed(() => {
-  const text = (form.mockBody || '').trimStart();
-  if (/^[{[]/.test(text)) return 'json';
-  if (/^</.test(text)) return 'html';
-  return 'plaintext';
-});
 const isRewrite = computed(() => form.action === 'rewrite');
 const isDrop = computed(() => form.action === 'drop');
 const isRedirect = computed(() => form.action === 'redirect');
@@ -141,8 +133,8 @@ const isPassthrough = computed(() => form.action === 'passthrough');
 /** 响应文件只对 mock / rewrite 有意义 */
 const showFile = computed(() => isMock.value || isRewrite.value);
 
-/** 弹窗标签页：rewrite 页仅 rewrite 动作存在 */
-const dialogTab = ref<'basic' | 'condition' | 'rewrite'>('basic');
+/** 弹窗标签页：rewrite 页仅 rewrite 动作存在；json 页集中承载所有 JSON 字段 */
+const dialogTab = ref<'basic' | 'condition' | 'rewrite' | 'json'>('basic');
 
 watch(
   () => form.action,
@@ -1322,17 +1314,6 @@ onMounted(async () => {
               </div>
             </template>
 
-            <!-- 任意动作通用：覆盖响应码 -->
-            <div class="field">
-              <div class="label">{{ t('rules.overrideStatus') }}</div>
-              <el-input
-                v-model.number="form.overrideStatus"
-                type="number"
-                :placeholder="t('rules.overrideStatusPlaceholder')"
-              />
-              <div class="hint">{{ t('rules.overrideStatusHint') }}</div>
-            </div>
-
             <template v-if="isMock">
               <div class="field">
                 <div class="label">{{ t('rules.interceptAndReturnStatus') }}</div>
@@ -1340,8 +1321,7 @@ onMounted(async () => {
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.interceptAndReturnBody') }}</div>
-                <CodeEditor v-model="form.mockBody" :language="mockBodyLang" :min-height="150" :max-height="300" />
-                <div class="hint">{{ t('rules.interceptAndReturnHint') }}</div>
+                <div class="hint">{{ t('rules.mockBodyMovedHint') }}</div>
               </div>
             </template>
 
@@ -1428,9 +1408,19 @@ onMounted(async () => {
         <!-- ============ 触发条件 ============ -->
         <el-tab-pane :label="t('rules.tabCondition')" name="condition">
           <ConditionEditor v-model="form.condition" />
+          <!-- 覆写上游响应码：与触发条件同页，便于「命中条件 → 改写状态码」一次配好 -->
+          <div class="field condition-override">
+            <div class="label">{{ t('rules.overrideStatus') }}</div>
+            <el-input
+              v-model.number="form.overrideStatus"
+              type="number"
+              :placeholder="t('rules.overrideStatusPlaceholder')"
+            />
+            <div class="hint">{{ t('rules.overrideStatusHint') }}</div>
+          </div>
         </el-tab-pane>
 
-        <!-- ============ 响应改写（仅 rewrite） ============ -->
+        <!-- ============ 响应改写（仅 rewrite）：可视化步骤工具 + 非 JSON 的请求体 ============ -->
         <el-tab-pane v-if="isRewrite" :label="t('rules.tabRewrite')" name="rewrite">
           <div class="form">
             <RewriteToolsPanel
@@ -1441,39 +1431,54 @@ onMounted(async () => {
             />
 
             <div class="field">
-              <div class="label">{{ t('rules.rewritePatch') }}</div>
-              <CodeEditor v-model="form.rewritePatch" language="json" :min-height="120" :max-height="240" />
-              <div class="hint">{{ t('rules.rewritePatchHint') }}</div>
-            </div>
-            <div class="field">
-              <div class="label">{{ t('rules.rewriteJsonPatch') }}</div>
-              <CodeEditor v-model="form.rewriteJsonPatch" language="json" :min-height="110" :max-height="220" />
-            </div>
-            <div class="field">
               <div class="label">{{ t('rules.rewriteReqBody') }}</div>
               <el-input v-model="form.rewriteReqBody" type="textarea" :rows="2" />
             </div>
-            <div class="grid-2">
-              <div class="field">
-                <div class="label">{{ t('rules.reqHeaders') }}</div>
-                <CodeEditor v-model="form.rewriteReqHeaders" language="json" :min-height="100" :max-height="200" />
-              </div>
-              <div class="field">
-                <div class="label">{{ t('rules.resHeaders') }}</div>
-                <CodeEditor v-model="form.rewriteResHeaders" language="json" :min-height="100" :max-height="200" />
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="field">
-                <div class="label">{{ t('rules.variables') }}</div>
-                <CodeEditor v-model="form.rewriteVariables" language="json" :min-height="90" :max-height="180" />
-              </div>
-              <div class="field">
-                <div class="label">{{ t('rules.steps') }}</div>
-                <CodeEditor v-model="form.rewriteSteps" language="json" :min-height="90" :max-height="180" />
-              </div>
-            </div>
+            <p class="hint">{{ t('rules.jsonFieldsMovedHint') }}</p>
           </div>
+        </el-tab-pane>
+
+        <!-- ============ JSON 字段：所有 JSON 配置集中在此，双栏图形化编辑 ============ -->
+        <el-tab-pane :label="t('rules.tabJsonFields')" name="json">
+          <div v-if="isMock" class="json-field-block">
+            <div class="label">{{ t('rules.interceptAndReturnBody') }}</div>
+            <JsonFieldEditor v-model="form.mockBody" softParse :max-height="260" :compact="true" />
+            <div class="hint">{{ t('rules.interceptAndReturnHint') }}</div>
+          </div>
+
+          <template v-if="isRewrite">
+            <div class="json-field-block">
+              <div class="label">{{ t('rules.rewritePatch') }}</div>
+              <JsonFieldEditor v-model="form.rewritePatch" :max-height="220" :compact="true" />
+              <div class="hint">{{ t('rules.rewritePatchHint') }}</div>
+            </div>
+            <div class="json-field-block">
+              <div class="label">{{ t('rules.rewriteJsonPatch') }}</div>
+              <JsonFieldEditor v-model="form.rewriteJsonPatch" :max-height="200" :compact="true" />
+            </div>
+            <div class="json-field-block grid-2-json">
+              <div>
+                <div class="label">{{ t('rules.reqHeaders') }}</div>
+                <JsonFieldEditor v-model="form.rewriteReqHeaders" :max-height="180" :compact="true" />
+              </div>
+              <div>
+                <div class="label">{{ t('rules.resHeaders') }}</div>
+                <JsonFieldEditor v-model="form.rewriteResHeaders" :max-height="180" :compact="true" />
+              </div>
+            </div>
+            <div class="json-field-block grid-2-json">
+              <div>
+                <div class="label">{{ t('rules.variables') }}</div>
+                <JsonFieldEditor v-model="form.rewriteVariables" :max-height="180" :compact="true" />
+              </div>
+              <div>
+                <div class="label">{{ t('rules.steps') }}</div>
+                <JsonFieldEditor v-model="form.rewriteSteps" :max-height="180" :compact="true" />
+              </div>
+            </div>
+          </template>
+
+          <p v-if="!isMock && !isRewrite" class="hint">{{ t('rules.jsonFieldsEmptyHint') }}</p>
         </el-tab-pane>
       </el-tabs>
 
@@ -2126,6 +2131,38 @@ onMounted(async () => {
     margin-top: 4px;
   }
   .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 触发条件页：覆写上游响应码与条件同页，视觉上与条件区隔开 */
+.condition-override {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+}
+/* JSON 字段页：每个字段用卡片分隔，双栏编辑器紧凑排布 */
+.json-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+.json-field-block > .label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.grid-2-json {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid-2-json > div {
+  min-width: 0;
+}
+@media (max-width: 899px) {
+  .grid-2-json {
     grid-template-columns: 1fr;
   }
 }

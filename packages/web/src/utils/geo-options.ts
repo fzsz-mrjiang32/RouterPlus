@@ -17,48 +17,52 @@ export interface GeoOption {
   value: string;
   /** 展示名（中文） */
   label: string;
+  /** ISO 3166-1 alpha-2 码：仅国家候选有，用于 CF 风格搜索 */
+  code?: string;
+  /** 旗帜 emoji：仅国家候选有 */
+  flag?: string;
 }
 
 /** 常用国家/地区（按使用频率排，覆盖绝大多数部署场景） */
 export const COUNTRY_OPTIONS: readonly GeoOption[] = [
-  { value: 'China', label: '中国' },
-  { value: 'Hong Kong', label: '中国香港' },
-  { value: 'Taiwan', label: '中国台湾' },
-  { value: 'Macao', label: '中国澳门' },
-  { value: 'United States', label: '美国' },
-  { value: 'Japan', label: '日本' },
-  { value: 'South Korea', label: '韩国' },
-  { value: 'Singapore', label: '新加坡' },
-  { value: 'Russia', label: '俄罗斯' },
-  { value: 'India', label: '印度' },
-  { value: 'Vietnam', label: '越南' },
-  { value: 'Thailand', label: '泰国' },
-  { value: 'Malaysia', label: '马来西亚' },
-  { value: 'Indonesia', label: '印度尼西亚' },
-  { value: 'Philippines', label: '菲律宾' },
-  { value: 'Germany', label: '德国' },
-  { value: 'France', label: '法国' },
-  { value: 'United Kingdom', label: '英国' },
-  { value: 'Netherlands', label: '荷兰' },
-  { value: 'Ukraine', label: '乌克兰' },
-  { value: 'Brazil', label: '巴西' },
-  { value: 'Canada', label: '加拿大' },
-  { value: 'Australia', label: '澳大利亚' },
-  { value: 'Turkey', label: '土耳其' },
-  { value: 'Iran', label: '伊朗' },
-  { value: 'Pakistan', label: '巴基斯坦' },
-  { value: 'Bangladesh', label: '孟加拉国' },
-  { value: 'Nigeria', label: '尼日利亚' },
-  { value: 'South Africa', label: '南非' },
-  { value: 'Mexico', label: '墨西哥' },
-  { value: 'Argentina', label: '阿根廷' },
-  { value: 'Poland', label: '波兰' },
-  { value: 'Spain', label: '西班牙' },
-  { value: 'Italy', label: '意大利' },
-  { value: 'Sweden', label: '瑞典' },
-  { value: 'Switzerland', label: '瑞士' },
-  { value: 'Romania', label: '罗马尼亚' },
-  { value: 'Kazakhstan', label: '哈萨克斯坦' },
+  { value: 'China', label: '中国', code: 'CN', flag: '🇨🇳' },
+  { value: 'Hong Kong', label: '中国香港', code: 'HK', flag: '🇭🇰' },
+  { value: 'Taiwan', label: '中国台湾', code: 'TW', flag: '🇹🇼' },
+  { value: 'Macao', label: '中国澳门', code: 'MO', flag: '🇲🇴' },
+  { value: 'United States', label: '美国', code: 'US', flag: '🇺🇸' },
+  { value: 'Japan', label: '日本', code: 'JP', flag: '🇯🇵' },
+  { value: 'South Korea', label: '韩国', code: 'KR', flag: '🇰🇷' },
+  { value: 'Singapore', label: '新加坡', code: 'SG', flag: '🇸🇬' },
+  { value: 'Russia', label: '俄罗斯', code: 'RU', flag: '🇷🇺' },
+  { value: 'India', label: '印度', code: 'IN', flag: '🇮🇳' },
+  { value: 'Vietnam', label: '越南', code: 'VN', flag: '🇻🇳' },
+  { value: 'Thailand', label: '泰国', code: 'TH', flag: '🇹🇭' },
+  { value: 'Malaysia', label: '马来西亚', code: 'MY', flag: '🇲🇾' },
+  { value: 'Indonesia', label: '印度尼西亚', code: 'ID', flag: '🇮🇩' },
+  { value: 'Philippines', label: '菲律宾', code: 'PH', flag: '🇵🇭' },
+  { value: 'Germany', label: '德国', code: 'DE', flag: '🇩🇪' },
+  { value: 'France', label: '法国', code: 'FR', flag: '🇫🇷' },
+  { value: 'United Kingdom', label: '英国', code: 'GB', flag: '🇬🇧' },
+  { value: 'Netherlands', label: '荷兰', code: 'NL', flag: '🇳🇱' },
+  { value: 'Ukraine', label: '乌克兰', code: 'UA', flag: '🇺🇦' },
+  { value: 'Brazil', label: '巴西', code: 'BR', flag: '🇧🇷' },
+  { value: 'Canada', label: '加拿大', code: 'CA', flag: '🇨🇦' },
+  { value: 'Australia', label: '澳大利亚', code: 'AU', flag: '🇦🇺' },
+  { value: 'Turkey', label: '土耳其', code: 'TR', flag: '🇹🇷' },
+  { value: 'Iran', label: '伊朗', code: 'IR', flag: '🇮🇷' },
+  { value: 'Pakistan', label: '巴基斯坦', code: 'PK', flag: '🇵🇰' },
+  { value: 'Bangladesh', label: '孟加拉国', code: 'BD', flag: '🇧🇩' },
+  { value: 'Nigeria', label: '尼日利亚', code: 'NG', flag: '🇳🇬' },
+  { value: 'South Africa', label: '南非', code: 'ZA', flag: '🇿🇦' },
+  { value: 'Mexico', label: '墨西哥', code: 'MX', flag: '🇲🇽' },
+  { value: 'Argentina', label: '阿根廷', code: 'AR', flag: '🇦🇷' },
+  { value: 'Poland', label: '波兰', code: 'PL', flag: '🇵🇱' },
+  { value: 'Spain', label: '西班牙', code: 'ES', flag: '🇪🇸' },
+  { value: 'Italy', label: '意大利', code: 'IT', flag: '🇮🇹' },
+  { value: 'Sweden', label: '瑞典', code: 'SE', flag: '🇸🇪' },
+  { value: 'Switzerland', label: '瑞士', code: 'CH', flag: '🇨🇭' },
+  { value: 'Romania', label: '罗马尼亚', code: 'RO', flag: '🇷🇴' },
+  { value: 'Kazakhstan', label: '哈萨克斯坦', code: 'KZ', flag: '🇰🇿' },
 ];
 
 /**
@@ -131,4 +135,14 @@ export function regionOptionsFor(country: string): readonly GeoOption[] {
 export function geoDisplay(value: string): string {
   const hit = COUNTRY_OPTIONS.find((o) => o.value === value);
   return hit ? `${hit.label} (${hit.value})` : value;
+}
+
+/** 中文展示名（未收录的原样返回） */
+export function countryLabel(value: string): string {
+  return COUNTRY_OPTIONS.find((o) => o.value === value)?.label ?? value;
+}
+
+/** ISO 码（自定义国家返回空串） */
+export function countryCode(value: string): string {
+  return COUNTRY_OPTIONS.find((o) => o.value === value)?.code ?? '';
 }

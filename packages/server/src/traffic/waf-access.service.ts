@@ -266,8 +266,11 @@ export class WafAccessService {
       country = String(input.country ?? '').trim();
       if (!country) throw new BadRequestException('地域规则必须填写国家');
       if (country.length > 100) throw new BadRequestException('国家名过长（上限 100 字符）');
+      // geoKey 用 '|' 作分隔符，名称里带 '|' 会拼出能匹配别人的键（如 A|B 伪造 A 地区 B）
+      if (country.includes('|')) throw new BadRequestException('国家名不能包含分隔符 |');
       region = String(input.region ?? '').trim();
       if (region.length > 100) throw new BadRequestException('地区名过长（上限 100 字符）');
+      if (region.includes('|')) throw new BadRequestException('地区名不能包含分隔符 |');
     }
     const method = input.method === 'status403' ? 'status403' : 'drop';
     const note = input.note ? String(input.note).slice(0, 255) : null;
@@ -335,6 +338,7 @@ export class WafAccessService {
           const country = parts[0].trim();
           const region = parts.length === 2 ? parts[1].trim() : '';
           if (!country || country.length > 100 || region.length > 100) throw new Error('地域格式非法');
+          if (country.includes('|') || region.includes('|')) throw new Error('地域名不能包含分隔符 |');
           const key = `${list}|geo|${geoKey(country, region)}`;
           if (seen.has(key)) {
             skipped.push(line);
@@ -366,11 +370,23 @@ export class WafAccessService {
     },
     excludeId?: string,
   ): Promise<void> {
-    const where =
-      data.kind === 'cidr'
-        ? { list: data.list, kind: data.kind, pattern: data.pattern }
-        : { list: data.list, kind: data.kind, country: data.country, region: data.region };
-    const dup = await this.prisma.wafAccessRule.findFirst({ where: { ...where, ...(excludeId ? { id: { not: excludeId } } : {}) } });
+    if (data.kind === 'geo') {
+      // 判定用的是 geoKey（小写全等），去重必须同口径。
+      // 否则 'China' 与 'china' 会各存一条，快照 Map 后者覆盖前者，
+      // 界面显示两条却只有一条真正生效——排查时极易误判。
+      const rows = await this.prisma.wafAccessRule.findMany({
+        where: { list: data.list, kind: 'geo' },
+        select: { id: true, country: true, region: true },
+      });
+      const key = geoKey(data.country, data.region);
+      if (rows.some((row) => row.id !== excludeId && geoKey(row.country ?? '', row.region ?? '') === key)) {
+        throw new BadRequestException('相同名单下已存在完全相同的规则（去重拒绝）');
+      }
+      return;
+    }
+    const dup = await this.prisma.wafAccessRule.findFirst({
+      where: { list: data.list, kind: data.kind, pattern: data.pattern, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    });
     if (dup) {
       throw new BadRequestException('相同名单下已存在完全相同的规则（去重拒绝）');
     }

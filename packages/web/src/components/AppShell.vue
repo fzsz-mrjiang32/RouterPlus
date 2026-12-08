@@ -325,9 +325,17 @@ onUnmounted(() => observer?.disconnect());
           <LucideIcon :name="dark ? 'sun' : 'moon'" :size="15" />
           <span>{{ dark ? t('theme.light') : t('theme.dark') }}</span>
         </button>
-        <div class="seg seg--full">
-          <button v-for="l in locales" :key="l" :class="{ on: locale === l }" @click="setLocale(l)">
-            {{ l === 'zh' ? t('common.langZh') : t('common.langEn') }}
+        <div class="seg seg--full lang-switch">
+          <button
+            v-for="l in locales"
+            :key="l"
+            :class="{ on: locale === l }"
+            :title="l === 'zh' ? t('common.langZh') : t('common.langEn')"
+            :aria-label="l === 'zh' ? t('common.langZh') : t('common.langEn')"
+            @click="setLocale(l)"
+          >
+            <span class="lang-label">{{ l === 'zh' ? t('common.langZh') : t('common.langEn') }}</span>
+            <span class="lang-short">{{ l === 'zh' ? '中' : 'EN' }}</span>
           </button>
         </div>
         <button class="logout" @click="onLogout">{{ t('nav.logout') }}</button>
@@ -515,6 +523,10 @@ onUnmounted(() => observer?.disconnect());
 .seg--full > button {
   flex: 1;
 }
+/* 收起态用短标签「中 / EN」替代完整语言名，完整名保留在 title / aria-label */
+.lang-short {
+  display: none;
+}
 .logout {
   appearance: none;
   border: 1px solid var(--line);
@@ -583,6 +595,24 @@ onUnmounted(() => observer?.disconnect());
 .shell.sidebar-collapsed .sidebar-foot .logout {
   justify-content: center;
   width: 100%;
+}
+/* 收起态语言切换：40px 内容宽度容不下「中文 / English」，
+   去掉 .seg 的多余间距与完整文字标签，只留等宽紧凑的 中 / EN */
+.shell.sidebar-collapsed .sidebar-foot .lang-switch {
+  gap: 1px;
+  padding: 2px;
+}
+.shell.sidebar-collapsed .sidebar-foot .lang-switch > button {
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  font-size: 10px;
+}
+.shell.sidebar-collapsed .lang-label {
+  display: none;
+}
+.shell.sidebar-collapsed .lang-short {
+  display: inline;
 }
 .shell.sidebar-collapsed .main {
   margin-left: 60px;

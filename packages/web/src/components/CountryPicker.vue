@@ -1,0 +1,404 @@
+<script setup lang="ts">
+/**
+ * CF 风格国家选择器：搜索（中文 / 英文名 / ISO 码）+ 勾选列表 + 已选 chips + 全选/清空。
+ *
+ * 设计动机（WAF 国家策略保存失效的次生病根）：
+ * 原实现是 el-select + allow-create 多选框，用户手敲的国家名一旦与 ip-api 返回的
+ * IpGeo.country 差一个字，后端 geoKey 全等匹配就静默失效；且 blur 不会把未回车的
+ * 文本写进 v-model，表现为「填了国家却提示没填」。这里改成受控候选 + 显式自定义输入，
+ * 既保留兜底能力，又让值始终可见、可校验。
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import LucideIcon from './LucideIcon.vue';
+import { COUNTRY_OPTIONS, countryCode, countryLabel } from '../utils/geo-options';
+import { t } from '../i18n';
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: string | string[];
+    multiple?: boolean;
+    placeholder?: string;
+  }>(),
+  { multiple: false, placeholder: '' },
+);
+
+const emit = defineEmits<{
+  (event: 'update:modelValue', value: string | string[]): void;
+}>();
+
+const root = ref<HTMLElement | null>(null);
+const open = ref(false);
+const query = ref('');
+const custom = ref('');
+
+const selected = computed<string[]>(() => {
+  const value = props.modelValue;
+  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string' && v.trim() !== '');
+  return typeof value === 'string' && value.trim() !== '' ? [value] : [];
+});
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  if (!q) return COUNTRY_OPTIONS;
+  return COUNTRY_OPTIONS.filter((option) => {
+    const code = (option.code ?? '').toLowerCase();
+    return (
+      option.label.includes(q) ||
+      option.value.toLowerCase().includes(q) ||
+      code === q ||
+      code.includes(q)
+    );
+  });
+});
+
+function isSelected(value: string): boolean {
+  return selected.value.includes(value);
+}
+
+function choose(value: string): void {
+  if (!props.multiple) {
+    emit('update:modelValue', isSelected(value) ? '' : value);
+    open.value = false;
+    return;
+  }
+  const next = isSelected(value)
+    ? selected.value.filter((item) => item !== value)
+    : [...selected.value, value];
+  emit('update:modelValue', next);
+}
+
+function remove(value: string): void {
+  if (!props.multiple) {
+    emit('update:modelValue', '');
+    return;
+  }
+  emit('update:modelValue', selected.value.filter((item) => item !== value));
+}
+
+function selectAll(): void {
+  emit('update:modelValue', COUNTRY_OPTIONS.map((option) => option.value));
+}
+
+function clearAll(): void {
+  emit('update:modelValue', props.multiple ? [] : '');
+}
+
+/** 自定义国家显式入库： trimming 后写入，杜绝空格/错字静默失效 */
+function addCustom(): void {
+  const value = custom.value.trim();
+  if (!value) return;
+  if (!props.multiple) {
+    emit('update:modelValue', value);
+    open.value = false;
+  } else if (!selected.value.includes(value)) {
+    emit('update:modelValue', [...selected.value, value]);
+  }
+  custom.value = '';
+  query.value = '';
+}
+
+function onDocumentClick(event: MouseEvent): void {
+  if (root.value && !root.value.contains(event.target as Node)) open.value = false;
+}
+
+function onEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape') open.value = false;
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onEscape);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onEscape);
+});
+</script>
+
+<template>
+  <div ref="root" class="country-picker">
+    <div
+      class="cp-control"
+      :class="{ 'is-open': open }"
+      role="button"
+      tabindex="0"
+      :aria-expanded="open"
+      @click="open = !open"
+      @keydown.enter.prevent="open = !open"
+      @keydown.space.prevent="open = !open"
+    >
+      <template v-if="selected.length">
+        <span v-for="value in selected" :key="value" class="cp-chip">
+          <span class="cp-code-badge mono">{{ countryCode(value) || '--' }}</span>
+          <span class="cp-chip-label">{{ countryLabel(value) }}</span>
+          <button
+            type="button"
+            class="cp-chip-x"
+            :title="t('wafAccess.countryRemove')"
+            @click.stop="remove(value)"
+          >
+            <LucideIcon name="x" :size="10" />
+          </button>
+        </span>
+      </template>
+      <span v-else class="cp-placeholder">{{ placeholder || t('wafAccess.countriesPh') }}</span>
+      <LucideIcon name="chevron-down" :size="14" class="cp-caret" />
+    </div>
+
+    <div v-if="open" class="cp-panel" @click.stop>
+      <div class="cp-search">
+        <LucideIcon name="search" :size="13" />
+        <input v-model="query" type="text" :placeholder="t('wafAccess.countrySearchPh')" />
+      </div>
+      <div class="cp-tools">
+        <button type="button" @click="selectAll">{{ t('wafAccess.countrySelectAll') }}</button>
+        <span class="cp-tools-sep"></span>
+        <button type="button" @click="clearAll">{{ t('wafAccess.countryClear') }}</button>
+        <span class="cp-count mono">{{ selected.length }}/{{ COUNTRY_OPTIONS.length }}</span>
+      </div>
+      <div class="cp-list">
+        <button
+          v-for="option in filtered"
+          :key="option.value"
+          type="button"
+          class="cp-option"
+          :class="{ on: isSelected(option.value) }"
+          @click="choose(option.value)"
+        >
+          <span class="cp-check"><LucideIcon v-if="isSelected(option.value)" name="check" :size="11" /></span>
+          <span class="cp-code-badge mono">{{ option.code ?? '--' }}</span>
+          <span class="cp-name">{{ option.label }}</span>
+        </button>
+        <div v-if="filtered.length === 0" class="cp-empty muted">{{ t('common.none') }}</div>
+      </div>
+      <div class="cp-custom">
+        <input
+          v-model="custom"
+          type="text"
+          :placeholder="t('wafAccess.countryCustomPh')"
+          @keydown.enter.prevent="addCustom"
+        />
+        <button type="button" class="btn btn--sm" @click="addCustom">{{ t('wafAccess.countryAdd') }}</button>
+      </div>
+      <div class="cp-custom-hint">{{ t('wafAccess.countryCustomHint') }}</div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.country-picker {
+  position: relative;
+  width: 100%;
+}
+.cp-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 26px 5px 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field, var(--surface));
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.15s;
+}
+.cp-control:hover,
+.cp-control.is-open {
+  border-color: var(--accent);
+}
+.cp-caret {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.cp-placeholder {
+  color: var(--muted);
+}
+.cp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.cp-chip-x {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cp-chip-x:hover {
+  background: var(--line-soft);
+  color: var(--bad);
+}
+.cp-panel {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 14px 34px -14px rgba(16, 24, 40, 0.38);
+}
+.cp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--muted);
+}
+.cp-search input,
+.cp-custom input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--field, var(--surface));
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.cp-search input:focus,
+.cp-custom input:focus {
+  border-color: var(--accent);
+}
+.cp-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11.5px;
+}
+.cp-tools > button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cp-tools > button:hover {
+  text-decoration: underline;
+}
+.cp-tools-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--line);
+}
+.cp-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.cp-list {
+  max-height: 226px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.cp-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.cp-option:hover {
+  background: var(--field);
+}
+.cp-option.on {
+  color: var(--ink);
+  font-weight: 600;
+}
+.cp-check {
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--accent);
+}
+.cp-option.on .cp-check {
+  border-color: var(--accent);
+}
+/* ISO 码徽标替代旗帜 emoji：无 emoji 字体的 Linux 上 emoji 会显示成豆腐块 */
+.cp-code-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 16px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--field, var(--surface));
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1;
+}
+.cp-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-empty {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+}
+.cp-custom {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  border-top: 1px solid var(--line-soft);
+}
+.cp-custom-hint {
+  padding: 0 10px 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+</style>
