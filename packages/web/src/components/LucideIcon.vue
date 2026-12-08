@@ -50,6 +50,12 @@ const ICONS: Record<string, string> = {
     '<path d="M12 18h.01" /><path d="M17 18h5a2 2 0 0 0 1.94-2.5l-1.54-6a2 2 0 0 0-1.94-1.5h-8.92a2 2 0 0 0-1.94 1.5l-1.54 6A2 2 0 0 0 10 18h4" /><path d="M2 10V5a2 2 0 0 1 2-2h9" /><path d="M8 22h8" /><rect x="2" y="14" width="8" height="8" rx="2" />',
   server:
     '<rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" />',
+  // v0.10.4 源站图标换用 hard-drive：原 server 是「上下两层机架 + 两个指示灯」，
+  // 在 18px 下两层边框几乎糊成一团，辨识度低；hard-drive 单层 + 指示灯 + 右侧通风槽，
+  // 小尺寸下轮廓更干净，与左侧 monitor-smartphone / layout-dashboard 的体量也更协调。
+  // 路径逐字取自 lucide-static v0.468.0 官方 hard-drive.svg。
+  'hard-drive':
+    '<line x1="22" x2="2" y1="12" y2="12" /><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /><line x1="6" x2="6.01" y1="16" y2="16" /><line x1="10" x2="10.01" y1="16" y2="16" />',
   // v0.9.5 流量页图标统一：以下各项均逐字抄自 lucide-static v0.468.0 官方 SVG
   'chevron-down': '<path d="m6 9 6 6 6-6" />',
   // v0.10.1 流量筛选条（lucide-static v0.468.0 官方路径）

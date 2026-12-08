@@ -19,6 +19,7 @@ import { t } from '../i18n';
 import { useIsCoarsePointer, useIsMobile } from '../composables/useMedia';
 import { useQueryTab } from '../composables/useQueryTab';
 import { useLongPressDragSort } from '../composables/useDragSort';
+import { dragPressMs } from '../composables/useDragPress';
 import { formatTime } from '../utils/time';
 import type { BatchResult, ExportResult, ManagedFile, Rule, RuleGroup, UserGroup } from '../types';
 
@@ -617,6 +618,8 @@ const {
   enabled: () => touchUI.value && !batchMode.value && pageTab.value === 'rules',
   count: () => rules.value.length,
   onReorder: reorderRules,
+  // v0.10.4：门限改为用户可调（设置-外观 40–600ms），每次起手现取，改完立即生效
+  pressMs: () => dragPressMs.value,
 });
 
 /* ---------------------------- 批量操作 ---------------------------- */

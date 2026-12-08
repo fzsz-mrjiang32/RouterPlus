@@ -71,6 +71,8 @@ export interface AppConfigView {
   deviceLookupUserFields: string;
   /** 文件管理上传单文件上限（F11.3，字节；默认 2MB，设置-安全 可调 1MB–80MB） */
   maxUploadBytes: number;
+  /** 移动端长按拖拽门限（v0.10.4，毫秒；默认 120，设置-外观 可调 40–600） */
+  dragPressMs: number;
 }
 
 /** 上传大小上限的硬天花板：同时决定 managed-files 解析层天花板是否够用（base64 约膨胀 1.37 倍） */
@@ -79,6 +81,13 @@ export const MAX_UPLOAD_LIMIT_BYTES = 80 * 1024 * 1024;
 export const MIN_UPLOAD_LIMIT_BYTES = 1024 * 1024;
 /** 默认上传上限：与 v0.9.0 硬编码值（MAX_ASSET_BYTES=2MB）一致 */
 export const DEFAULT_UPLOAD_LIMIT_BYTES = 2 * 1024 * 1024;
+
+/** 长按拖拽门限的默认值：与 v0.10.3 的硬编码 120ms 一致，升级后手感不变 */
+export const DEFAULT_DRAG_PRESS_MS = 120;
+/** 下限 40ms：再低就与「点按」无法区分，点卡片会误入拖拽态 */
+export const MIN_DRAG_PRESS_MS = 40;
+/** 上限 600ms：再高就是「按下去没反应」（v0.10.3 之前的 300ms 抱怨正源于此） */
+export const MAX_DRAG_PRESS_MS = 600;
 
 /**
  * 规范化上传大小上限（F11.3）：非正数 / 非法值回退默认 2MB，夹紧到 [1MB, 80MB]。
@@ -90,6 +99,20 @@ export function normalizeMaxUploadBytes(raw: number | string | null | undefined)
   // ≤1000 视为 MB 口径（设置页按 MB 输入），否则按字节
   if (value <= 1000) value = value * 1024 * 1024;
   return Math.min(MAX_UPLOAD_LIMIT_BYTES, Math.max(MIN_UPLOAD_LIMIT_BYTES, value));
+}
+
+/**
+ * 规范化长按拖拽门限（v0.10.4）。
+ *
+ * 下限 40ms：低于这个值几乎无法与「点按」区分，手指一落下就武装，
+ * 用户想点开卡片反而进了拖拽态。
+ * 上限 600ms：再长就是「按下去没反应」，v0.10.3 之前的 300ms 抱怨正源于此。
+ * 非法值 / 空值回退默认 120ms（= v0.10.3 的硬编码值，升级后手感不变）。
+ */
+export function normalizeDragPressMs(raw: number | string | null | undefined): number {
+  const value = Math.round(Number(raw));
+  if (!Number.isFinite(value) || value <= 0) return DEFAULT_DRAG_PRESS_MS;
+  return Math.min(MAX_DRAG_PRESS_MS, Math.max(MIN_DRAG_PRESS_MS, value));
 }
 
 /** 规范化控制台路径：必须以 / 开头、不以 / 结尾，且不能是根 */
@@ -320,6 +343,8 @@ export class AppConfigService implements OnModuleInit {
       deviceLookupUserFields: '',
       // 上传大小上限（F11.3）：env 仅作首次建库初值，之后以库为准（设置页可改）
       maxUploadBytes: normalizeMaxUploadBytes(process.env.MAX_UPLOAD_BYTES ?? ''),
+      // 长按拖拽门限（v0.10.4）：同上，env 仅作首次建库初值
+      dragPressMs: normalizeDragPressMs(process.env.DRAG_PRESS_MS ?? ''),
     };
   }
 
@@ -392,6 +417,7 @@ export class AppConfigService implements OnModuleInit {
           deviceLookupProtocol: normalizeDeviceLookupProtocol(row.deviceLookupProtocol ?? env.deviceLookupProtocol),
           deviceLookupUserFields: row.deviceLookupUserFields ?? env.deviceLookupUserFields,
           maxUploadBytes: row.maxUploadBytes ?? env.maxUploadBytes,
+          dragPressMs: normalizeDragPressMs(row.dragPressMs ?? env.dragPressMs),
         }
       : env;
     this.cachedAt = now;
@@ -450,6 +476,8 @@ export class AppConfigService implements OnModuleInit {
           : normalizeDeviceLookupUserFields(patch.deviceLookupUserFields),
       maxUploadBytes:
         patch.maxUploadBytes === undefined ? current.maxUploadBytes : normalizeMaxUploadBytes(patch.maxUploadBytes),
+      dragPressMs:
+        patch.dragPressMs === undefined ? current.dragPressMs : normalizeDragPressMs(patch.dragPressMs),
     };
     await this.prisma.appConfig.update({
       where: { id: 'singleton' },
@@ -478,6 +506,7 @@ export class AppConfigService implements OnModuleInit {
         deviceLookupProtocol: next.deviceLookupProtocol,
         deviceLookupUserFields: next.deviceLookupUserFields,
         maxUploadBytes: next.maxUploadBytes,
+        dragPressMs: next.dragPressMs,
       },
     });
     this.cache = next;

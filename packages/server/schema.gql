@@ -131,6 +131,7 @@ type Config {
   deviceLookupProtocol: String!
   deviceLookupUrl: String!
   deviceLookupUserFields: String!
+  dragPressMs: Int!
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean!
@@ -1000,6 +1001,7 @@ input UpdateConfigInput {
   deviceLookupProtocol: String
   deviceLookupUrl: String
   deviceLookupUserFields: String
+  dragPressMs: Int
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean

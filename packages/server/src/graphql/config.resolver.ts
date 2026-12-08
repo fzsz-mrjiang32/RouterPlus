@@ -60,6 +60,7 @@ function toConfigModel(c: AppConfigView): ConfigModel {
     deviceLookupProtocol: c.deviceLookupProtocol,
     deviceLookupUserFields: c.deviceLookupUserFields,
     maxUploadBytes: c.maxUploadBytes,
+    dragPressMs: c.dragPressMs,
   };
 }
 
@@ -106,6 +107,7 @@ export class ConfigResolver {
         deviceLookupProtocol: input.deviceLookupProtocol,
         deviceLookupUserFields: input.deviceLookupUserFields,
         maxUploadBytes: input.maxUploadBytes,
+        dragPressMs: input.dragPressMs,
       });
     } catch (e) {
       // 规范化函数抛的是普通 Error（地址非法 / 字符不在白名单），转成 400 语义

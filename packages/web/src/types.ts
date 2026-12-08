@@ -796,6 +796,8 @@ export interface ConfigModel {
   deviceLookupUserFields: string;
   /** F11.3：文件管理上传单文件上限（字节；1MB–80MB，设置-安全 可调） */
   maxUploadBytes: number;
+  /** v0.10.4：移动端长按拖拽门限（毫秒；40–600，设置-外观 可调） */
+  dragPressMs: number;
 }
 
 /* ---------------------------- v0.9.0 T07 增量类型 ---------------------------- */

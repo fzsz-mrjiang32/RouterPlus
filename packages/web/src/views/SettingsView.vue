@@ -9,6 +9,11 @@ import ConfigImportDialog from '../components/ConfigImportDialog.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { ACCENTS, useThemeStore } from '../stores/theme';
 import { useQueryTab } from '../composables/useQueryTab';
+import {
+  DEFAULT_DRAG_PRESS_MS,
+  normalizeDragPressMs,
+  setDragPressMs,
+} from '../composables/useDragPress';
 import { readSilentRefresh, writeSilentRefresh } from '../utils/prefs';
 import type { AuditLog, WafPresetInfo } from '../types';
 import { formatTime } from '../utils/time';
@@ -174,6 +179,8 @@ const form = reactive({
   maskSensitiveBody: false,
   /** F11.3：上传大小上限（MB；后端按字节存储 1MB–80MB） */
   maxUploadMb: 2,
+  /** v0.10.4：移动端长按拖拽门限（毫秒；40–600，独立保存、即时生效） */
+  dragPressMs: DEFAULT_DRAG_PRESS_MS,
 });
 
 const processSaving = ref(false);
@@ -231,9 +238,10 @@ async function load(): Promise<void> {
         wafTrustedIps: string;
         maskSensitiveBody: boolean;
         maxUploadBytes: number;
+        dragPressMs: number;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes dragPressMs } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -253,6 +261,8 @@ async function load(): Promise<void> {
     form.maskSensitiveBody = Boolean(data.config.maskSensitiveBody);
     // F11.3：字节 → MB（设置页按 MB 输入）
     form.maxUploadMb = Math.max(1, Math.round((data.config.maxUploadBytes ?? 2097152) / 1048576));
+    // v0.10.4：长按门限（毫秒），越界值由全局夹紧函数兜底
+    form.dragPressMs = normalizeDragPressMs(data.config.dragPressMs);
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -459,6 +469,34 @@ async function onConfigImported(): Promise<void> {
   await load();
 }
 
+/**
+ * v0.10.4：长按拖拽门限，独立保存（滑杆松手即写库）。
+ *
+ * 与 saveSecurity 分开的原因：安全项一次提交一整套，误调一个滑杆不该连带
+ * 触发「仅 HTTPS」之类的校验；而门限是纯手感偏好，用户会反复试几档，
+ * 必须「松手即生效」而不是「改完再点保存」。
+ * 写入成功后同步全局镜像，规则页下一次长按就用新门限，无需刷新。
+ */
+async function saveDragPressMs(value: number | number[]): Promise<void> {
+  const raw = Array.isArray(value) ? Number(value[0]) : Number(value);
+  const next = normalizeDragPressMs(raw);
+  // 夹紧后可能与滑杆位置不一致（脏值），先回填避免界面与生效值不符
+  form.dragPressMs = next;
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { dragPressMs } }`,
+      { input: { dragPressMs: next } },
+    );
+    setDragPressMs(next);
+    ElMessage.success(t('settingsExtra.dragPressSaved', { ms: next }));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+    // 失败回读真实值，避免界面停留在「看起来已保存」的假象
+    await load();
+    setDragPressMs(form.dragPressMs);
+  }
+}
+
 /** 安全加固三项 + F10.18 响应体打码 + F11.3 上传大小上限，均为运行时热生效 */
 async function saveSecurity(): Promise<void> {
   // 用 HTTPS 打开页面才允许开 secure cookie：否则浏览器会拒绝写入，下一次登录直接失败
@@ -630,6 +668,27 @@ onUnmounted(() => window.clearInterval(healthTimer));
                 <div class="row-hint">{{ t('settingsExtra.silentRefreshHint') }}</div>
               </div>
               <el-switch :model-value="silentRefresh" @change="setSilentRefresh(Boolean($event))" />
+            </div>
+
+            <!-- v0.10.4：长按拖拽门限可调（移动端排序手感） -->
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.dragPressMs') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.dragPressMsHint') }}</div>
+              </div>
+              <div class="slider-row">
+                <el-slider
+                  v-model="form.dragPressMs"
+                  :min="40"
+                  :max="600"
+                  :step="10"
+                  :marks="{ 120: '120', 300: '300' }"
+                  class="slider-row__bar"
+                  @change="saveDragPressMs"
+                />
+                <span class="slider-row__val mono">{{ form.dragPressMs }} ms</span>
+              </div>
+              <p class="foot-hint">{{ t('settingsExtra.dragPressMsFeel') }}</p>
             </div>
           </div>
         </section>
@@ -1191,7 +1250,28 @@ onUnmounted(() => window.clearInterval(healthTimer));
 .security-group {
   margin-top: 16px;
 }
-.waf-group {
+
+/* v0.10.4 长按门限滑杆：滑轨 + 实时数值 */
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 4px;
+}
+.slider-row__bar {
+  flex: 1;
+  min-width: 0;
+}
+.slider-row__val {
+  flex: none;
+  min-width: 62px;
+  text-align: right;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}.waf-group {
   margin-top: 16px;
   padding-top: 4px;
 }

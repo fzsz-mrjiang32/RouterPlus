@@ -32,7 +32,8 @@ const items = computed<RailItem[]>(() => {
     { key: 'client', icon: 'monitor-smartphone', label: t('detail.client') },
   ];
   if (props.hasUpstream) {
-    base.push({ key: 'origin', icon: 'server', label: t('detail.upstream') });
+    // v0.10.4：源站图标由 server（两层机架，18px 下糊成一团）换成 hard-drive
+    base.push({ key: 'origin', icon: 'hard-drive', label: t('detail.upstream') });
   }
   return base;
 });

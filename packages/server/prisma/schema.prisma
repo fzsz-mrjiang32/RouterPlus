@@ -509,6 +509,8 @@ model AppConfig {
   deviceLookupUserFields    String @default("")
   /// 文件管理上传单文件上限（F11.3，字节；默认 2MB，可在设置-安全 调整，1MB–80MB）
   maxUploadBytes      Int      @default(2097152)
+  /// 移动端长按拖拽门限（v0.10.4，毫秒；默认 120，设置-外观 可调 40–600）
+  dragPressMs         Int      @default(120)
   updatedAt           DateTime @updatedAt
 }
 

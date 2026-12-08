@@ -721,7 +721,7 @@ const CONFIG_FIELDS = `upstreamBase loginExpiredStatus loginExpiredMessage conso
   consolePort defaultProxy theme minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode
   otaFullUrl cookieSecure corsOrigins trustedProxies maskSensitiveBody
   wafTrustedIps deviceLookupEnabled deviceLookupUrl deviceLookupParamTemplate deviceLookupProtocol deviceLookupUserFields
-  maxUploadBytes`;
+  maxUploadBytes dragPressMs`;
 const CONFIG_DIFF_FIELDS = 'version exportedAt changes { field current incoming changed }';
 const RULE_GROUP_FIELDS = 'id name description color defaultParams priority matchCountSum execCountSum createdAt';
 

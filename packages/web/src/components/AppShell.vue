@@ -5,6 +5,8 @@ import LucideIcon from './LucideIcon.vue';
 import RulePicker, { type RulePickRow } from './RulePicker.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { useAppVersion } from '../composables/useAppVersion';
+import { setDragPressMs } from '../composables/useDragPress';
+import { fetchConfig } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { resolveDockHidden, useThemeStore } from '../stores/theme';
 
@@ -70,6 +72,13 @@ onMounted(() => {
   } catch {
     /* localStorage 不可用时忽略 */
   }
+  // v0.10.4：长按拖拽门限存库（设置-外观 可调）。登录后拉一次灌进全局镜像，
+  // 让规则 / 规则组列表按用户设定的手感起手；失败保持默认 120ms，不影响任何功能。
+  void fetchConfig()
+    .then((c) => setDragPressMs(c.dragPressMs))
+    .catch(() => {
+      /* 未登录 / 网络异常：沿用默认门限 */
+    });
 });
 function toggleSidebar(): void {
   sidebarCollapsed.value = !sidebarCollapsed.value;

@@ -35,6 +35,7 @@ export const CONFIG_EXPORT_FIELDS = [
   'deviceLookupProtocol',
   'deviceLookupUserFields',
   'maxUploadBytes',
+  'dragPressMs',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_EXPORT_FIELDS)[number];

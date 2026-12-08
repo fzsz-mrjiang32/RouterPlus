@@ -1,11 +1,11 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue';
 
 /**
- * 移动端「长按 300ms 拖拽排序」组合式函数（F10.2）。
+ * 移动端「长按拖拽排序」组合式函数（F10.2）。
  *
  * 与桌面端 HTML5 drag（draggable + dragstart/dragover/drop）并存：
- * - 触屏：touchstart 起计时，按住 300ms 后「武装」为拖拽态（轻微震动反馈），
- *   touchmove 用 elementFromPoint 找目标卡片（卡片需带 data-drag-index），
+ * - 触屏：touchstart 起计时，按住 pressMs（默认 120ms，v0.10.4 起可配置）后「武装」为拖拽态
+ *   （轻微震动反馈），touchmove 用 elementFromPoint 找目标卡片（卡片需带 data-drag-index），
  *   touchend 落点结算并回调 onReorder。
  * - 武装后 touchmove preventDefault，避免拖动时页面跟着滚动。
  *
@@ -21,15 +21,25 @@ export interface LongPressDragOptions {
   /** 落点结算回调：from 拖到 to，调用方负责重排并持久化 */
   onReorder: (from: number, to: number) => void | Promise<void>;
   /**
-   * 长按判定时长，默认 120ms（v0.10.3 从 300ms 下调）。
+   * 长按判定时长（毫秒）。
    *
-   * 历史问题：300ms 门限让手机端「按下去没反应」，用户以为拖不动，
-   * 于是长按后手指已经开始滑动，反而被当成滚动 —— 手感像「时好时坏」。
-   * 120ms 已能区分「点按」与「拖动」，同时明显缩短「按住才动」的迟滞感。
-   * 保留参数是为了让调用方按需覆盖（例如超长列表调回 200ms）。
+   * v0.10.3 从 300ms 下调到 120ms —— 300ms 门限让手机端「按下去没反应」，
+   * 用户以为拖不动，于是长按后手指已经开始滑动，反而被当成滚动，
+   * 手感像「时好时坏」。120ms 已能区分「点按」与「拖动」。
+   *
+   * v0.10.4 起门限改为**可调**（设置-外观，40–600ms，存库 `AppConfig.dragPressMs`）：
+   * 小屏 / 高刷屏 / 戴手套想要更快，大屏平板怕误触想要更慢，猜一个全局最优值不现实。
+   * 这里用 getter 而不是固定数字，设置改完无需刷新页面，下一次长按即按新门限计时。
+   * 缺省 120ms（与 v0.10.3 行为一致）。
    */
-  pressMs?: number;
+  pressMs?: () => number;
 }
+
+/** 门限兜底值：与后端 DEFAULT_DRAG_PRESS_MS 一致 */
+export const DEFAULT_DRAG_PRESS_MS = 120;
+/** 与后端 MIN_DRAG_PRESS_MS / MAX_DRAG_PRESS_MS 对齐，前端也夹一遍防脏值 */
+export const MIN_DRAG_PRESS_MS = 40;
+export const MAX_DRAG_PRESS_MS = 600;
 
 export interface LongPressDragState {
   /** 已武装（长按命中），卡片高亮进入拖拽态 */
@@ -46,7 +56,13 @@ export interface LongPressDragState {
 }
 
 export function useLongPressDragSort(options: LongPressDragOptions): LongPressDragState {
-  const pressMs = options.pressMs ?? 120;
+  /** 每次起手现取门限：设置页改完立即生效，不必重建组件 */
+  function resolvePressMs(): number {
+    const raw = Math.round(Number(options.pressMs?.() ?? DEFAULT_DRAG_PRESS_MS));
+    if (!Number.isFinite(raw)) return DEFAULT_DRAG_PRESS_MS;
+    return Math.min(MAX_DRAG_PRESS_MS, Math.max(MIN_DRAG_PRESS_MS, raw));
+  }
+
   const armed = ref(false);
   const dragIndex = ref<number | null>(null);
   const overIndex = ref<number | null>(null);
@@ -113,7 +129,7 @@ export function useLongPressDragSort(options: LongPressDragOptions): LongPressDr
       } catch {
         /* ignore */
       }
-    }, pressMs);
+    }, resolvePressMs());
   }
 
   function onTouchMove(e: TouchEvent): void {
