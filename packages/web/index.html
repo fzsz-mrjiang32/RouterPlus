@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f6f9" />
+    <link rel="icon" href="__CONSOLE_BASE_TOKEN__/favicon.svg" />
+    <title>云管控控制台</title>
+    <script>
+      // 服务端渲染 index.html 时会把占位符替换成实际控制台前缀（默认 /_console）
+      window.__CONSOLE_BASE__ = '__CONSOLE_BASE_TOKEN__';
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

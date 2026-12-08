@@ -1,0 +1,542 @@
+/* ==========================================================================
+   设计令牌 —— 与参考站 https://ygk-out.mrjiang32.xyz/ 严格一致
+   ========================================================================== */
+:root {
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --muted: #7b8698;
+  --line: #e6e8ee;
+  --line-soft: #eef0f4;
+  --field: #fbfbfd;
+  --bg: #f5f6f9;
+  --surface: #ffffff;
+  --dock-bg: rgba(255, 255, 255, 0.88);
+  --accent: #2f5cf6;
+  --accent-8: rgba(47, 92, 246, 0.08);
+  --accent-16: rgba(47, 92, 246, 0.16);
+  --accent-24: rgba(47, 92, 246, 0.24);
+  --accent-40: rgba(47, 92, 246, 0.4);
+  --ok: #0f9d6b;
+  --bad: #e0483f;
+  --warn: #b45309;
+
+  /* 交互态令牌。所有 hover 的背景/边框必须走这三个变量，禁止再写字面量浅色：
+     字面量浅色在深色主题下会闪出一圈近白（rule-card / key-btn / 表格行都踩过）。 */
+  --hover-bg: #f4f6fb;
+  --hover-line: #dfe4ef;
+  --hover-line-strong: #d6dae4;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    sans-serif;
+
+  --radius-card: 22px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 28px 64px -28px rgba(16, 24, 40, 0.22);
+  --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.05);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+::selection {
+  background: rgba(47, 92, 246, 0.16);
+}
+
+/* 细滚动条，避免移动端出现粗黑条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d7dbe4 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: #d7dbe4;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ==========================================================================
+   背景光斑（页面四周两团模糊色块）
+   ========================================================================== */
+.blobs {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.blob {
+  position: absolute;
+  width: 560px;
+  height: 560px;
+  border-radius: 50%;
+  filter: blur(90px);
+}
+.blob--blue {
+  background: rgba(47, 92, 246, 0.16);
+  top: -220px;
+  left: -200px;
+}
+.blob--green {
+  background: rgba(16, 185, 129, 0.14);
+  bottom: -260px;
+  right: -200px;
+}
+
+/* ==========================================================================
+   通用工具类
+   ========================================================================== */
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--muted);
+}
+.ink2 {
+  color: var(--ink-2);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.row--wrap {
+  flex-wrap: wrap;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.empty {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.divider {
+  height: 1px;
+  background: var(--line-soft);
+  margin: 16px 0;
+}
+.only-mobile {
+  display: none !important;
+}
+@media (max-width: 899px) {
+  .only-desktop {
+    display: none !important;
+  }
+  .only-mobile {
+    display: block !important;
+  }
+}
+
+/* ==========================================================================
+   卡片
+   ========================================================================== */
+.card {
+  background: var(--surface);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.card--pad {
+  padding: 20px 22px;
+}
+.card--tight {
+  padding: 16px 18px;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* ==========================================================================
+   页面骨架
+   ========================================================================== */
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.page-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.page-sub {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  max-width: 720px;
+}
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ==========================================================================
+   按钮
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.btn:hover {
+  border-color: var(--hover-line-strong);
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.btn:active {
+  transform: translateY(1px);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+}
+.btn--primary {
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
+  border-color: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #ffffff), var(--accent));
+  color: #fff;
+  box-shadow: 0 8px 20px -10px var(--accent-40);
+}
+/* v0.10.1 图标统一：Element Plus 的 el-button 用 :icon 传组件，
+   换成 lucide 后改为默认插槽里的 span 包一层——svg 是 display:block，
+   不包一层会跟文字换行；这里统一给图标与文字之间留 4px。 */
+.btn-ico {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  vertical-align: -2px;
+}.btn--primary:hover {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 70%, #ffffff), var(--accent));
+  border-color: var(--accent);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.btn--sm {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.btn--danger {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 24%, transparent);
+  background: color-mix(in srgb, var(--bad) 6%, var(--surface));
+}
+.btn--danger:hover {
+  background: color-mix(in srgb, var(--bad) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  color: var(--bad);
+}
+
+/* ==========================================================================
+   分段控件
+   ========================================================================== */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: #f1f3f7;
+  border-radius: 12px;
+}
+.seg > button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 7px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.seg > button:hover {
+  color: var(--ink-2);
+}
+.seg > button.on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.1), 0 1px 1px rgba(16, 24, 40, 0.04);
+}
+
+/* ==========================================================================
+   小徽标
+   ========================================================================== */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--line-soft);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill--ok {
+  background: rgba(15, 157, 107, 0.1);
+  color: var(--ok);
+}
+.pill--bad {
+  background: rgba(224, 72, 63, 0.1);
+  color: var(--bad);
+}
+.pill--warn {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--warn);
+}
+.pill--accent {
+  background: #eef2ff;
+  color: var(--accent);
+}
+.pill--mono {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* ==========================================================================
+   统计卡
+   ========================================================================== */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 899px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+.stat-card {
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 20px 40px -32px rgba(16, 24, 40, 0.22);
+}
+.stat-value {
+  margin-top: 10px;
+  font-family: var(--mono);
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.stat-value small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-left: 4px;
+}
+.stat-foot {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* 比例条（Top 路径） */
+.bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+}
+.bar-track {
+  margin-top: 7px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2f5cf6, #7d97ff);
+}
+/* v0.10.1 统计子页：状态码分布用状态色填充，与概览的状态色段保持一致 */
+.bar-fill.seg--2xx {
+  background: var(--ok);
+}
+.bar-fill.seg--3xx {
+  background: var(--accent);
+}
+.bar-fill.seg--4xx {
+  background: var(--warn);
+}
+.bar-fill.seg--5xx {
+  background: var(--bad);
+}
+.bar-fill.seg--blocked {
+  background: var(--muted);
+}
+/* 纯展示行（方法/状态码分布）不可点，去掉手型与 hover 反馈 */
+.bar-row--static {
+  cursor: default;
+}
+
+/* ==========================================================================
+   登录页
+   ========================================================================== */
+.login-page {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 18px;
+}
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 34px 30px 30px;
+  background: var(--surface);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+}
+.login-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #1b2537, #0f172a);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 10px 22px -12px rgba(15, 23, 42, 0.85);
+}
+.login-error {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--bad);
+}
+
+/* 新流量横幅 */
+.new-banner {
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: #eef2ff;
+  border: 1px solid #dde5ff;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 16px 32px -24px rgba(47, 92, 246, 0.9);
+}
+
+/* ==========================================================================
+   v0.10.0 C2：手机端「页面按钮放到文案下方」，避免挤压成一团
+   ========================================================================== */
+@media (max-width: 767px) {
+  .page-head {
+    display: block;
+  }
+  .page-head .grow {
+    width: 100%;
+  }
+  .page-head .head-actions {
+    margin-top: 14px;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .page-head .head-actions > * {
+    flex: 1 1 auto;
+  }
+}

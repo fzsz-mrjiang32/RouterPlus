@@ -1,0 +1,1658 @@
+import type { NextFunction, Request, Response } from 'express';
+import { Logger, type INestApplication } from '@nestjs/common';
+import type { Rule, Site } from '@prisma/client';
+import { AppConfigService } from '../config/app-config.service';
+import { ProtocolService } from '../protocol/protocol.service';
+import { RulesService } from '../rules/rules.service';
+import { TrafficService } from '../traffic/traffic.service';
+import { SessionsService } from '../traffic/sessions.service';
+import { BannedService } from '../traffic/banned.service';
+import { IdentityService } from '../traffic/identity.service';
+import { buildUpstreamUrl } from '../common/ssrf';
+import { normalizePath, sleep } from '../common/path';
+import { fromJsonText, parseStringMap } from '../common/json-field';
+import { applyJsonPatch } from '../common/json-patch';
+import { pickClientIp } from '../common/client-ip';
+import { hasControlChar } from '../common/text-guard';
+import { lookupGeo } from '../common/ip-geo';
+import { detectEgressIp } from '../common/egress-ip';
+import { applyHeaderRewrite } from '../common/rewrite/header-rewrite';
+import { runRewriteSteps } from '../common/rewrite/steps';
+import { conditionStage, evalCondition, parseCondition, type CondSubject } from '../common/rewrite/conditions';
+import { resolveTemplate } from '../common/rewrite/variables';
+import {
+  capabilitiesOf,
+  canRewriteBody,
+  isJsonContentType,
+  isRequestStep,
+  isResponseStep,
+} from '../common/rewrite/phases';
+import type { ReqHeaderConfig, ResHeaderConfig, RewriteContext, RewriteStep, RewriteWorkspace } from '../common/rewrite/types';
+import * as liveCredentials from '../common/live-credentials';
+import { MASK } from '../common/redact';
+import { AssetService } from '../rules/asset.service';
+import { extOf, inferContentType } from '../rules/content-type';
+import { buildRuleTrace, type RuleTraceEntry } from '../rules/rule-trace';
+import { RuleStatsService } from '../rules/rule-stats.service';
+import { DeviceIdentityService } from '../traffic/device-identity.service';
+import { extractDeviceIds } from '../traffic/device-identity';
+import { sanitizeIdentityValue } from '../common/identity-sanitize';
+import { extractDeviceIdHints, isShortDeviceId, pickShortDeviceId } from '../gateway/device-id-hints';
+import { IdentityMergeService, type DeviceIdentityResolution } from '../traffic/identity-merge.service';
+import { readInboundTlsMs } from '../gateway/inbound-tls';
+import { requestUpstream } from './upstream-client';
+import { detectExploitProbe } from './exploit-guard';
+import { ResponseCache, buildCacheKey, isCacheable, isCacheableBody } from './response-cache';
+import { SiteService, siteUpstreamBase, upstreamPathFor } from '../gateway/site.service';
+import { IdentityRunnerService } from '../gateway/identity-runner.service';
+import { IdentityModuleService } from '../gateway/identity-module.service';
+import { BannedIpService } from '../traffic/banned-ip.service';
+import { WafAccessService } from '../traffic/waf-access.service';
+import { UserGroupService } from '../traffic/user-group.service';
+
+const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']);
+/** 控制台自己的路径前缀（不含 consolePath，后者运行时注入） */
+export const RESERVED_PREFIXES = [
+  '/graphql',
+  '/auth',
+  '/raw',
+  '/tools',
+  '/health',
+  '/ota',
+  '/replay',
+  '/rule-asset',
+];
+const SKIP_REQUEST_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
+const SKIP_RESPONSE_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection']);
+const UPSTREAM_TIMEOUT_MS = 15_000;
+/** redirect 动作只接受这四个状态码，其余一律落 302 */
+const REDIRECT_STATUSES = [301, 302, 307, 308];
+/** redirect 目标长度上限，防止塞超长 URL 进响应头 */
+const MAX_REDIRECT_TARGET_LEN = 2048;
+/** TrafficLog.hitRuleIds 上限：只存"匹配且条件通过"的规则 id（FIFO，F10.19） */
+const MAX_HIT_RULE_IDS = 20;
+
+/**
+ * 计算规则透传（passthroughMode='url'）的目标 URL（F10.17）。
+ * - prefix  ：passthroughUrl + 原请求 path+query
+ * - custom  ：passthroughUrl + passthroughPathPrefix + 原路径
+ * - fixed   ：passthroughUrl + passthroughPathPrefix + query
+ * 非法 URL / 计算异常返回 null（调用方降级 inherit 行为并 warn，不 throw 不 5xx）。
+ */
+export function computePassthroughTarget(
+  rule: { passthroughUrl?: string | null; passthroughPathMode?: string | null; passthroughPathPrefix?: string | null },
+  pathOnly: string,
+  queryString: string,
+): URL | null {
+  try {
+    const base = String(rule.passthroughUrl ?? '').trim();
+    if (!base) return null;
+    // 相对路径解析需以 / 结尾的基路径，否则最后一段会被替换（/v2 + user → /user）
+    const baseUrl = base.endsWith('/') ? base : `${base}/`;
+    const base_url = new URL(baseUrl);
+    if (base_url.protocol !== 'http:' && base_url.protocol !== 'https:') return null;
+    const mode = String(rule.passthroughPathMode ?? 'prefix');
+    const prefix = String(rule.passthroughPathPrefix ?? '').replace(/^\/+/, '');
+    let rel: string;
+    if (mode === 'fixed') {
+      rel = prefix + (queryString ? `?${queryString}` : '');
+    } else if (mode === 'custom') {
+      const original = pathOnly.replace(/^\/+/, '');
+      rel = prefix + original + (queryString ? `?${queryString}` : '');
+    } else {
+      // prefix：带原请求路径与查询串
+      rel = pathOnly.replace(/^\/+/, '') + (queryString ? `?${queryString}` : '');
+    }
+    return new URL(rel, base_url);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 校验 redirect 目标，非法返回 null（调用方降级 502）。
+ *
+ * 只允许两类目标：
+ * - 以 / 开头的站内相对路径（但拒绝 //host 协议相对写法）
+ * - http / https 绝对 URL
+ * 明确拒绝：控制字符、javascript: 等伪协议、protocol-relative、反斜杠变体。
+ */
+export function sanitizeRedirectTarget(raw: string): string | null {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text || text.length > MAX_REDIRECT_TARGET_LEN) return null;
+  // CR/LF 会造成响应头注入，NUL 与制表符一律不认
+  if (hasControlChar(text)) return null;
+  if (text.includes('\\')) return null;
+  if (/^javascript:/i.test(text) || /^data:/i.test(text) || /^vbscript:/i.test(text)) return null;
+  if (text.startsWith('//')) return null;
+  if (text.startsWith('/')) return text;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  return url.toString();
+}
+
+/**
+ * mockBody 的 Content-Type 嗅探（F10.25 修复）：
+ * 识别链 = HTML/XML 前缀正则 → JSON.parse 严格校验 → text/plain 兜底。
+ * 解析成功（对象/数组/标量字面量）才标 application/json；
+ * robots.txt / 截断 JSON / 空串等一律回退 text/plain（取代旧"无条件 JSON"兜底）。
+ * body > 1MB 跳过解析直接 plain（防热路径超大 mockBody 的解析开销）。
+ */
+const SNIFF_JSON_MAX_BYTES = 1024 * 1024;
+
+export function sniffMockContentType(body: string): { wire: string; base: string } {
+  const head = body.slice(0, 512).trimStart().toLowerCase();
+  if (/^<(!doctype\s+html|html[\s>]|head[\s>]|body[\s>]|div[\s>]|script[\s>]|style[\s>]|svg[\s>]|table[\s>])/.test(head)) {
+    return { wire: 'text/html; charset=utf-8', base: 'text/html' };
+  }
+  if (/^(<\?xml|<xml[\s>])/.test(head)) {
+    return { wire: 'application/xml; charset=utf-8', base: 'application/xml' };
+  }
+  // JSON 严格校验：解析成功才是 JSON；失败（含截断 JSON / robots.txt / 空串）一律 plain
+  if (Buffer.byteLength(body, 'utf8') <= SNIFF_JSON_MAX_BYTES) {
+    try {
+      JSON.parse(body);
+      return { wire: 'application/json; charset=utf-8', base: 'application/json' };
+    } catch {
+      /* 非 JSON：走 text/plain 兜底 */
+    }
+  }
+  return { wire: 'text/plain; charset=utf-8', base: 'text/plain' };
+}
+
+interface SessionEnvelope {
+  status?: number;
+  msg?: string;
+  data?: Record<string, unknown>;
+}
+
+/**
+ * 根据错误判定上游错误类别。
+ * node 原生错误一定带 code，比字符串匹配可靠得多，所以优先看 code。
+ */
+function classifyError(e: unknown): { type: string; message: string } {
+  const msg = e instanceof Error ? e.message : String(e);
+  const code = (e as NodeJS.ErrnoException)?.code ?? '';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || msg.includes('ENOTFOUND') || msg.includes('getaddrinfo'))
+    return { type: 'dns_failed', message: msg };
+  if (code === 'ECONNREFUSED') return { type: 'conn_refused', message: msg };
+  if (code === 'EUPSTREAM_TOO_LARGE') return { type: 'upstream_body_too_large', message: msg };
+  if (code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'ABORT_ERR' || msg.toLowerCase().includes('timeout'))
+    return { type: 'timeout', message: msg };
+  if (
+    code.startsWith('ERR_TLS') ||
+    code === 'CERT_HAS_EXPIRED' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    code === 'EPROTO' ||
+    msg.includes('certificate')
+  )
+    return { type: 'tls_error', message: msg };
+  if (msg.includes('blocked_by_scope') || msg.includes('SSRF')) return { type: 'ssrf_blocked', message: msg };
+  return { type: 'upstream_error', message: msg };
+}
+
+function classifyKind(pathOnly: string, authPatterns: RegExp[]): 'log' | 'auth' | 'api' {
+  if (/^boeyuLog(\/|$)/i.test(pathOnly)) return 'log';
+  if (authPatterns.some((re) => re.test(pathOnly))) return 'auth';
+  return 'api';
+}
+
+/**
+ * 反向代理处理函数。
+ *
+ * 与旧版的区别：上游不再来自全局 AppConfig，而是按 (监听端口, Host) 解析站点；
+ * 规则按站点作用域过滤；身份解析交给站点挂载的身份模块。
+ * 未匹配到站点时，按 defaultProxy 决定走默认上游还是直接 404。
+ */
+export function createProxyMiddleware(app: INestApplication) {
+  const logger = new Logger('Proxy');
+  /** 站点级响应缓存（进程内 LRU，上限 200 条）；生命周期与中间件一致 */
+  const responseCache = new ResponseCache();
+
+  return async function proxy(req: Request, res: Response, next: NextFunction): Promise<void> {
+    void next;
+    const method = (req.method || 'GET').toUpperCase();
+    if (!ALLOWED_METHODS.has(method)) {
+      res.statusCode = 405;
+      res.end();
+      return;
+    }
+
+    const started = Date.now();
+    const rawUrl = req.url ?? '/';
+    const qIndex = rawUrl.indexOf('?');
+    const urlPath = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+    const queryString = qIndex >= 0 ? rawUrl.slice(qIndex + 1) : '';
+    const queryOnly = urlPath;
+    const pathOnly = normalizePath(urlPath);
+    const queryParams = parseQuery(queryString);
+    // 代理 handler 不经过 express，请求体要自己读（超限 413，不无限缓冲）
+    let reqBodyBuf: Buffer;
+    try {
+      reqBodyBuf = await readBody(req, PROXY_REQ_LIMIT);
+    } catch (e) {
+      if (e instanceof BodyTooLargeError) {
+        discardRequest(req);
+        res.statusCode = 413;
+        try {
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.setHeader('content-length', '18');
+          res.end('payload too large');
+        } catch {
+          req.socket?.destroy();
+        }
+        return;
+      }
+      throw e;
+    }
+
+    const rulesService = app.get(RulesService);
+    const trafficService = app.get(TrafficService);
+    const configService = app.get(AppConfigService);
+    const protocol = app.get(ProtocolService);
+    const sessions = app.get(SessionsService);
+    const identity = app.get(IdentityService);
+    const bannedService = app.get(BannedService);
+    const siteService = app.get(SiteService);
+    const identityRunner = app.get(IdentityRunnerService);
+    const ruleStats = app.get(RuleStatsService);
+    const deviceIdentityService = app.get(DeviceIdentityService);
+    // 测试夹具只提供其关心的 provider；身份归集缺失时降级为「待识别落库」，不断流
+    let identityMerge: IdentityMergeService | null = null;
+    try {
+      identityMerge = app.get(IdentityMergeService);
+    } catch {
+      /* 无身份归集服务：跳过反查，原请求照常落库 */
+    }
+
+    const incomingHeaders = req.headers as Record<string, unknown>;
+    const reqContentType = (req.headers['content-type'] as string | undefined) ?? null;
+    const reqBodyText = reqBodyBuf.length > 0 ? reqBodyBuf.toString('utf8') : null;
+
+    // ---------- deviceId 提取（F10.5） ----------
+    // 放在 IP 封禁判定之前：被封请求同样要记 deviceIds，流量页才查得到。
+    // 纯函数内部 try/catch 不 throw，提取失败返回空数组，转发不受影响。
+    const deviceIds = extractDeviceIds({ query: queryParams, reqBodyText, reqContentType });
+    // 客户端入站 TLS 握手合计（代理视角；明文入站/取值失败为 null，不伪造）
+    const timingInboundTlsMs = readInboundTlsMs(req);
+
+    const clientIp = pickClientIp(req);
+    // 归属查询不阻塞转发：响应发出后再 await（私网立即返回，公网失败静默）
+    const geoPromise = clientIp ? lookupGeo(clientIp) : Promise.resolve(null);
+    const localPort = (req.socket as { localPort?: number } | undefined)?.localPort ?? 0;
+    // v0.9.5 链路卡：本机监听 IP + 实际出口 IP（探测进程级缓存，不阻塞转发主链路）
+    const listenIp = (req.socket as { localAddress?: string } | undefined)?.localAddress ?? null;
+    const egressIpPromise = detectEgressIp().catch(() => null);
+
+    // ---------- WAF 访问控制（F10.22，早于 IP 封禁） ----------
+    // 执行顺序铁律（G.13）：①管理员保护 → ②白名单 → ③黑名单 → ④IP 封禁(既有) → …
+    // 白名单命中必须豁免后续一切拦截（含 IP 封禁），所以放在最前。
+    // geo 等待上限：race 800ms，超时按属地未知处理（geo 类规则不命中，fail-open 不误伤）。
+    let wafHit: string | null = null;
+    try {
+      const wafAccess = app.get(WafAccessService);
+      if (await wafAccess.isProtectedIp(clientIp)) {
+        // ① 管理员豁免：任何黑名单/地域规则配置错误都拦不到控制台；同样记 wafHit 便于排查
+        wafHit = JSON.stringify({ list: 'whitelist', kind: 'admin', ruleId: '', method: 'drop', action: 'allow' });
+      } else {
+        const geoForWaf = await Promise.race([
+          geoPromise.then((g) => g ?? null).catch(() => null),
+          sleep(800).then(() => null),
+        ]);
+        const verdict = await wafAccess.evaluate(clientIp, geoForWaf);
+        if (verdict.action === 'allow') {
+          // ② 白名单命中：放行进入既有链路（跳过黑名单与 IP 封禁判定）
+          wafHit = JSON.stringify({ ...verdict.hit, action: 'allow' });
+        } else if (verdict.action === 'block') {
+          // ③ 黑名单命中：按 method 处置（drop 断连落 999 / status403 落 403）
+          const hitText = JSON.stringify({ ...verdict.hit, action: 'block' });
+          let status = 999;
+          if (verdict.hit.method === 'status403') {
+            status = 403;
+            res.statusCode = 403;
+            res.setHeader('content-type', 'text/plain; charset=utf-8');
+            res.end('Forbidden: blocked by WAF access control');
+          } else {
+            req.socket?.destroy();
+          }
+          const geoText =
+            geoForWaf && geoForWaf.country
+              ? `${geoForWaf.country}${geoForWaf.region ? ' ' + geoForWaf.region : ''}${geoForWaf.city ? ' ' + geoForWaf.city : ''}`.trim()
+              : '';
+          await trafficService
+            .record({
+              method,
+              path: pathOnly,
+              query: queryString || null,
+              reqHeaders: incomingHeaders,
+              reqBody: reqBodyBuf,
+              reqContentType,
+              status,
+              respHeaders: status === 403 ? { 'content-type': 'text/plain; charset=utf-8' } : {},
+              respBody: Buffer.alloc(0),
+              respContentType: status === 403 ? 'text/plain' : null,
+              durationMs: Date.now() - started,
+              matchedRuleId: null,
+              upstreamUrl: null,
+              clientIp,
+              clientIpGeo: geoText,
+              listenIp,
+              listenPort: localPort,
+              deviceIds,
+              timingInboundTlsMs,
+              wafHit: hitText,
+              kind: 'api',
+              siteId: null,
+              siteName: null,
+              note: 'waf_access',
+            })
+            .catch(() => undefined);
+          return;
+        }
+      }
+    } catch (e) {
+      // 判定异常按放行处理：配置写坏不能断流（与封禁判定同口径）
+      logger.warn(`WAF 访问控制判定失败，按放行处理: ${String(e)}`);
+    }
+
+    // ---------- IP 封禁（早于站点解析与设备封禁） ----------
+    // 封禁是管理员显式操作，不受插件开关控制（否则会出现"封了但不生效"）。
+    // 判定异常按放行处理，绝不因封禁表故障中断流量。
+    // 封禁访问必须落库（note=ip_banned，带 clientIp + geo），流量页默认隐藏、可筛选。
+    try {
+      const bannedIps = app.get(BannedIpService);
+      const ban = await bannedIps.banEntry(clientIp);
+      if (ban) {
+        let status = 999;
+        if (ban.method === 'status403') {
+          status = 403;
+          res.statusCode = 403;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.end('Forbidden: your IP has been banned');
+        } else {
+          req.socket?.destroy();
+        }
+        const geo = await geoPromise;
+        await trafficService
+          .record({
+            method,
+            path: pathOnly,
+            query: queryString || null,
+            reqHeaders: incomingHeaders,
+            reqBody: reqBodyBuf,
+            reqContentType,
+            status,
+            respHeaders: status === 403 ? { 'content-type': 'text/plain; charset=utf-8' } : {},
+            respBody: Buffer.alloc(0),
+            respContentType: status === 403 ? 'text/plain' : null,
+            durationMs: Date.now() - started,
+            matchedRuleId: null,
+            upstreamUrl: null,
+            clientIp,
+            clientIpGeo: geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '',
+            listenIp,
+            listenPort: localPort,
+            deviceIds,
+            timingInboundTlsMs,
+            kind: 'api',
+            siteId: null,
+            siteName: null,
+            note: 'ip_banned',
+          })
+          .catch(() => undefined);
+        return;
+      }
+    } catch (e) {
+      logger.warn(`IP 封禁判定失败，按放行处理: ${String(e)}`);
+    }
+
+    // ---------- 站点解析 ----------
+    let resolvedSite: Site | null = null;
+    try {
+      // 带上路径：同一域名下 /fzsz 与 /other 可以是两个站点
+      const hit = await siteService.resolve(localPort, req.headers.host, pathOnly);
+      resolvedSite = hit?.site ?? null;
+    } catch (e) {
+      logger.warn(`站点解析失败: ${String(e)}`);
+    }
+
+    const cfg = await configService.get();
+    if (!resolvedSite && !cfg.defaultProxy) {
+      res.statusCode = 404;
+      res.setHeader('content-type', 'text/plain; charset=utf-8');
+      res.end('no site configured for this host');
+      return;
+    }
+
+    // ---------- 站点级漏洞探测拦截（blockExploits） ----------
+    // 只对显式开启的站点生效；控制台自身前缀永远放行（避免拦掉 GraphQL / auth）。
+    if (resolvedSite?.blockExploits) {
+      try {
+        const probe = detectExploitProbe(rawUrl, cfg.consolePath);
+        if (probe) {
+          const body = Buffer.from('Blocked', 'utf8');
+          res.statusCode = 403;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.setHeader('content-length', String(body.length));
+          res.end(body);
+          logger.warn(`命中漏洞探测特征(${probe})，已拦截 ${method} ${urlPath}`);
+          await trafficService
+            .record({
+              method,
+              path: pathOnly,
+              query: queryString || null,
+              reqHeaders: incomingHeaders,
+              reqBody: reqBodyBuf,
+              reqContentType,
+              status: 403,
+              respHeaders: { 'content-type': 'text/plain; charset=utf-8' },
+              respBody: body,
+              respContentType: 'text/plain',
+              durationMs: Date.now() - started,
+              matchedRuleId: null,
+              upstreamUrl: null,
+              reqSize: reqBodyBuf?.length ?? 0,
+              respSize: body.length,
+              // TrafficLog 没有 note 列：把拦截原因落到 errorType，便于流量页筛出来
+              errorType: 'block_exploits',
+              clientIp,
+              listenIp,
+              listenPort: localPort,
+              deviceIds,
+              timingInboundTlsMs,
+              wafHit,
+              kind: classifyKind(pathOnly, []),
+              siteId: resolvedSite.id,
+              siteName: resolvedSite.name,
+              note: 'block_exploits',
+            })
+            .catch((e) => logger.warn(`block_exploits 记录失败: ${String(e)}`));
+          return;
+        }
+      } catch (e) {
+        // 判定异常按放行处理：站点策略不能成为单点故障
+        logger.warn(`漏洞探测判定失败，按放行处理: ${String(e)}`);
+      }
+    }
+
+    // 身份模块：站点绑定的模块 > 内置 boeyu 兼容模式
+    const identityModules = app.get(IdentityModuleService);
+    const effectiveMod = await identityModules.forSite(resolvedSite?.identityModuleId ?? null);
+
+    const ctx = {
+      headers: incomingHeaders,
+      query: queryParams,
+      body: reqBodyBuf.length > 0 ? reqBodyBuf : null,
+      rawBodyText: reqBodyText ?? undefined,
+      method,
+      path: pathOnly,
+    };
+    const hint = identityRunner.inspect(effectiveMod, ctx);
+    const kind = classifyKind(pathOnly, [/Login/i, /login/, /qrCode/]);
+
+    // v0.9.6：16 位 hex 设备号（boeyu_device_id）不是真人账号。
+    // 请求侧字段（boeyu_device_id / boeyu_share_device_id / device_id / DEVICE_KEY）
+    // 统一归一为设备线索；命中后加入 deviceIds，落库后反查真人并批量归集历史。
+    const pendingDeviceId = pickShortDeviceId([
+      ...extractDeviceIdHints({ headers: incomingHeaders, query: queryParams, body: ctx.body, rawBodyText: ctx.rawBodyText }),
+      hint.deviceIdHint,
+      hint.deviceKey,
+    ]);
+    if (pendingDeviceId && !deviceIds.some((d) => d.toUpperCase() === pendingDeviceId)) {
+      deviceIds.push(pendingDeviceId);
+    }
+
+    // ---------- 封禁 ----------
+    if (hint.deviceKey) {
+      const banned = await bannedService.isBanned(hint.deviceKey);
+      if (banned) {
+        logger.warn(`已封禁设备请求被丢弃: ${hint.deviceKey} ${method} /${pathOnly}`);
+        req.socket?.destroy();
+        await trafficService.record({
+          method,
+          path: pathOnly,
+          query: queryString || null,
+          reqHeaders: incomingHeaders,
+          reqBody: reqBodyBuf,
+          reqContentType,
+          status: 0,
+          respHeaders: {},
+          respBody: Buffer.alloc(0),
+          respContentType: null,
+          durationMs: Date.now() - started,
+          matchedRuleId: null,
+          upstreamUrl: null,
+          clientIp,
+          deviceKey: hint.deviceKey,
+          deviceIds,
+          timingInboundTlsMs,
+          wafHit,
+          userName: null,
+          // F12.1：deviceKey 不是身份记录，加密长串不允许落成 accountKey
+          accountKey: sanitizeIdentityValue(hint.deviceKey),
+          tokenHash: null,
+          kind,
+          siteId: resolvedSite?.id ?? null,
+          siteName: resolvedSite?.name ?? null,
+          note: 'device_banned',
+        });
+        return;
+      }
+    }
+
+    const tokenHash = hint.token ? identity.hashToken(hint.token) : null;
+    const known = hint.direct ?? identity.resolve({ deviceKey: hint.deviceKey, tokenHash });
+
+    // 用户 ID：请求里带 uid / userId 时用它做账号线索（用户名留空）。
+    // 以前这里 fallback 到 deviceKey，导致页面把 deviceKey 显示成「uid xxx」——两者不是一回事。
+    const userKey = identity.extractUserKey(ctx);
+
+    // 只泄露了 uid + deviceKey 的接口：把两者绑起来，后续同设备请求就能认出来
+    if (userKey && !known && (hint.deviceKey || hint.token)) {
+      identity.remember({
+        deviceKey: hint.deviceKey,
+        token: hint.token,
+        accountKey: userKey,
+        userName: null,
+      });
+    }
+
+    // v0.9.6：设备号绝不冒充 accountKey（包括旧身份映射里残留的 16 位 hex）
+    const knownAccountKey = known?.accountKey && !isShortDeviceId(known.accountKey) ? known.accountKey : null;
+    const accountKeyOut = knownAccountKey ?? (userKey && !isShortDeviceId(userKey) ? userKey : null);
+    const deviceKeyOut = known?.deviceKey ?? hint.deviceKey ?? null;
+
+    // F13：用户名是唯一主键——有用户名按用户名刷新，没有才退回设备号（加密 deviceKey 在服务内被丢弃）
+    void sessions.touchByIdentity({
+      userName: known?.userName ?? null,
+      accountKey: accountKeyOut,
+      deviceKey: deviceKeyOut,
+      deviceId: pendingDeviceId,
+    });
+
+    // ---------- 规则（按站点作用域过滤） ----------
+    let matchedRules: Rule[] = [];
+    try {
+      // 用户组归属来自 Session.userGroupId（短 TTL 缓存）；
+      // 求组失败按未识别处理，不阻断规则匹配。
+      const userGroups = app.get(UserGroupService);
+      const userGroupId = await userGroups.groupOfDevice(deviceKeyOut);
+      matchedRules = await rulesService.matchAll(method, pathOnly, resolvedSite?.id ?? null, userGroupId);
+    } catch (e) {
+      logger.warn(`规则匹配失败，按透传处理: ${String(e)}`);
+    }
+    const t1 = Date.now();
+    const assets = app.get(AssetService);
+
+    // ---------- 条件 DSL（请求期） ----------
+    // 请求阶段拿不到 status / 响应头 / 响应体，引用这些字段的规则留到响应阶段再判。
+    // 判定异常一律 fail-open（按命中处理）：配置写坏不能断流。
+    const reqSubject: CondSubject = {
+      status: 0,
+      method,
+      path: pathOnly,
+      query: queryParams,
+      reqHeaders: toHeaderMap(incomingHeaders as Record<string, unknown>),
+      resHeaders: {},
+      resBody: '',
+      reqBody: reqBodyText ?? '',
+      user: known
+        ? { accountKey: known.accountKey, userName: known.userName, deviceKey: known.deviceKey }
+        : null,
+      clientIp,
+      vars: {},
+    };
+    const requestRules = matchedRules.filter((rule) => {
+      try {
+        const node = parseCondition(rule.condition);
+        if (conditionStage(node) !== 'request') return false;
+        return evalCondition(node, reqSubject);
+      } catch (e) {
+        logger.warn(`规则 ${rule.id} 条件判定异常，按命中处理: ${String(e)}`);
+        return true;
+      }
+    });
+
+    // ---------- 规则匹配计数（F10.19） ----------
+    // 匹配口径 = 条件评估命中（requestPassedIds）；地址命中但条件未通过的不计。
+    // 只挂真实转发链路；dry-run / 规则页预览不计数（避免污染统计）。
+    // try/catch 不 throw：统计失败绝不影响转发。
+    const requestPassedIds = new Set(requestRules.map((r) => r.id));
+    const hitRuleIds: string[] = [...requestPassedIds].slice(0, MAX_HIT_RULE_IDS);
+    try {
+      for (const id of hitRuleIds) ruleStats.recordMatch(id, new Date());
+    } catch (e) {
+      logger.warn(`规则匹配计数失败: ${String(e)}`);
+    }
+
+    // 动作优先级：drop > redirect > block > mock > rewrite（每种动作各取第一条命中的规则）
+    const dropRule = requestRules.find((r) => r.action === 'drop') ?? null;
+    const redirectRule = requestRules.find((r) => r.action === 'redirect') ?? null;
+    const blockRule = requestRules.find((r) => r.action === 'block') ?? null;
+    const mockRule = requestRules.find((r) => r.action === 'mock') ?? null;
+    // 决定性 bug 修复（v0.10.0）：rewrite 候选集不能来自 requestRules。
+    // requestRules 只含「请求阶段条件已通过」的规则；条件里引用 status/body 的 rewrite
+    // 规则在请求期就被剔除，响应期再也捞不回来 → 100% 不执行。
+    // 现在候选集只看「地址+方法命中 + action=rewrite」，条件按阶段在各自阶段单独判定。
+    const rewriteCandidates = matchedRules.filter((r) => r.action === 'rewrite');
+    // 请求期仍需判定「请求阶段条件」：响应条件的规则此刻不跑请求步骤，但保留进候选集。
+    const rewriteRules = rewriteCandidates.filter((rule) => {
+      try {
+        const node = parseCondition(rule.condition);
+        if (conditionStage(node) === 'response') return false; // 响应条件：请求期跳过
+        return evalCondition(node, reqSubject);
+      } catch (e) {
+        logger.warn(`rewrite 规则 ${rule.id} 请求期条件判定异常，按命中处理: ${String(e)}`);
+        return true;
+      }
+    });
+
+    // ---------- 命中轨迹 ----------
+    // 老实现只落 matchedRuleId，且写的是 matchedRules[0]（地址匹配到的第一条），
+    // 与「实际执行了哪条」无关。于是 matchPath='*' 的 WAF 规则只要优先级靠前，
+    // 流量面板就恒显示「已匹配」，哪怕它一条条件都没满足。
+    // 现在分开记：matchedRuleId=真执行的那条，matchedRules=全部匹配 + 执行状态。
+    /** 真正执行了动作的规则 */
+    const traceApplied = new Set<string>();
+    /** 一旦早退（drop/redirect/block/mock），后面的规则不再执行 */
+    let traceShortCircuit: { id: string; action: string } | null = null;
+
+    const traceFor = (): RuleTraceEntry[] =>
+      buildRuleTrace({
+        matched: matchedRules.map((r) => ({ id: r.id, name: r.name, action: r.action, priority: r.priority })),
+        requestPassed: requestPassedIds,
+        appliedIds: traceApplied,
+        shortCircuitBy: traceShortCircuit,
+      });
+
+    /** 实际执行的规则 id（按 priority 顺序取第一条已执行的） */
+    const appliedRuleId = (): string | null => matchedRules.find((r) => traceApplied.has(r.id))?.id ?? null;
+
+    /** 登记「这条规则真的执行了」，并把它记为早退点 */
+    const markApplied = (rule: { id: string; action: string }, shortCircuit = false): void => {
+      traceApplied.add(rule.id);
+      if (shortCircuit) traceShortCircuit = { id: rule.id, action: rule.action };
+      // 执行计数（F10.19）：applied 才计；被接管/短路的规则计匹配不计执行。
+      try {
+        ruleStats.recordExec(rule.id, new Date());
+      } catch {
+        /* 统计失败不影响转发 */
+      }
+    };
+
+    /**
+     * 取最终生效的状态码覆盖值。
+     * 从低优先级往高优先级反向扫描，最后一条命中的规则（含条件）胜出；
+     * 请求期还拿不到响应字段时，响应期条件一律按命中处理（覆盖值照常生效）。
+     */
+    const pickOverrideStatus = (subject: CondSubject | null, stage: 'request' | 'response'): number | null => {
+      for (let i = matchedRules.length - 1; i >= 0; i -= 1) {
+        const rule = matchedRules[i];
+        if (rule.overrideStatus == null) continue;
+        try {
+          const node = parseCondition(rule.condition);
+          if (stage === 'request' && conditionStage(node) === 'response') return rule.overrideStatus;
+          if (!subject || evalCondition(node, subject)) return rule.overrideStatus;
+        } catch {
+          return rule.overrideStatus;
+        }
+      }
+      return null;
+    };
+
+    /**
+     * 早退动作的统一落库字段（与 mock 分支同口径）。
+     * 403 拦截 / mock / redirect 的记录同样必须带客户端 IP——
+     * 否则被封、被拦的请求在流量页查不到来源，没法追溯是谁在打。
+     */
+    const earlyRecordBase = async (): Promise<Parameters<TrafficService['record']>[0]> => {
+      const geo = await geoPromise.catch(() => null);
+      return {
+      method,
+      path: pathOnly,
+      query: queryString || null,
+      reqHeaders: incomingHeaders,
+      reqBody: reqBodyBuf,
+      reqContentType,
+      status: 0,
+      respHeaders: {},
+      respBody: Buffer.alloc(0),
+      respContentType: null,
+      durationMs: Date.now() - started,
+      // 注意：这里取的是「真正执行了」的规则，不是「地址匹配到的第一条」。
+      // 调用方会在 traceApplied 里先登记自己，再调本函数。
+      matchedRuleId: appliedRuleId(),
+      matchedRules: traceFor(),
+      upstreamUrl: null,
+      timingRuleMs: t1 - started,
+      timingUpstreamMs: 0,
+      timingBodyMs: 0,
+      reqSize: reqBodyBuf?.length ?? 0,
+      clientIp,
+      clientIpGeo: geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '',
+      userName: known?.userName ?? null,
+      accountKey: accountKeyOut,
+      deviceKey: deviceKeyOut,
+      tokenHash,
+      deviceIds,
+      hitRuleIds,
+      timingInboundTlsMs,
+      wafHit,
+      kind,
+      siteId: resolvedSite?.id ?? null,
+      siteName: resolvedSite?.name ?? null,
+      };
+    };
+
+    /** 读响应文件资产：任何异常都降级为"没有文件"，继续走普通 mock */
+    const readAssetSafe = (name: string): Buffer | null => {
+      try {
+        return assets.read(name);
+      } catch (e) {
+        logger.warn(`响应文件读取失败 ${name}: ${String(e)}`);
+        return null;
+      }
+    };
+
+    // ---------- drop：直接断连，不给客户端任何内容 ----------
+    if (dropRule) {
+      let dropped = false;
+      try {
+        if (dropRule.dropMode === 'reset') {
+          // RST 复位：客户端立刻感受到连接被重置，不留 TIME_WAIT
+          req.socket?.resetAndDestroy?.() ?? req.socket?.destroy();
+        } else {
+          req.socket?.destroy();
+        }
+        dropped = true;
+      } catch (e) {
+        // 断连失败不能把请求卡死，降级为继续走后续动作/透传
+        logger.warn(`drop 断连异常，降级透传: ${String(e)}`);
+      }
+      if (dropped) {
+        markApplied(dropRule, true);
+        await trafficService
+          .record({
+            ...(await earlyRecordBase()),
+            // 丢弃连接在 HTTP 层没有状态码，但流量页需要可见：约定用 999 展示
+            status: 999,
+            matchedRuleId: dropRule.id,
+            errorType: 'dropped',
+            note: `drop:${dropRule.id}`,
+          })
+          .catch((e) => logger.warn(`drop 记录失败: ${String(e)}`));
+        return;
+      }
+    }
+
+    // ---------- redirect：302 等跳转，非法目标降级 502 ----------
+    if (redirectRule) {
+      const redirectCtx: RewriteContext = {
+        clientIp,
+        method,
+        path: pathOnly,
+        query: queryParams,
+        reqHeaders: reqSubject.reqHeaders,
+        resHeaders: {},
+        resBody: '',
+        user: reqSubject.user,
+        vars: {},
+      };
+      let decision: { status: number; location: string | null; invalid: boolean } | null = null;
+      try {
+        const target = sanitizeRedirectTarget(resolveTemplate(redirectRule.redirectTo ?? '', redirectCtx));
+        const status = REDIRECT_STATUSES.includes(redirectRule.redirectStatus) ? redirectRule.redirectStatus : 302;
+        decision = { status: target ? status : 502, location: target, invalid: target === null };
+      } catch (e) {
+        logger.warn(`redirect 目标解析异常，降级透传: ${String(e)}`);
+      }
+
+      if (decision) {
+        const headers: Record<string, string> = {};
+        let body = Buffer.alloc(0);
+        let contentType: string | null = null;
+        if (decision.invalid) {
+          body = Buffer.from(JSON.stringify({ status: 502, msg: 'redirect_invalid', data: null }), 'utf8');
+          contentType = 'application/json; charset=utf-8';
+          headers['content-type'] = contentType;
+        } else if (decision.location) {
+          headers['location'] = decision.location;
+        }
+        res.statusCode = decision.status;
+        for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+        res.setHeader('content-length', String(body.length));
+        res.end(body.length > 0 ? body : undefined);
+
+        markApplied(redirectRule, true);
+        await trafficService
+          .record({
+            ...(await earlyRecordBase()),
+            status: decision.status,
+            respHeaders: headers,
+            respBody: body,
+            respContentType: contentType,
+            matchedRuleId: redirectRule.id,
+            errorType: decision.invalid ? 'redirect_invalid' : null,
+            note: `redirect:${redirectRule.id}`,
+          })
+          .catch((e) => logger.warn(`redirect 记录失败: ${String(e)}`));
+        return;
+      }
+    }
+
+    // ---------- block：403 + Blocked ----------
+    if (blockRule) {
+      try {
+        const body = Buffer.from('Blocked', 'utf8');
+        res.statusCode = 403;
+        res.setHeader('content-type', 'text/plain; charset=utf-8');
+        res.setHeader('content-length', String(body.length));
+        res.end(body);
+
+        markApplied(blockRule, true);
+        await trafficService
+          .record({
+            ...(await earlyRecordBase()),
+            status: 403,
+            respHeaders: { 'content-type': 'text/plain; charset=utf-8' },
+            respBody: body,
+            respContentType: 'text/plain',
+            matchedRuleId: blockRule.id,
+            note: `block:${blockRule.id}`,
+          })
+          .catch((e) => logger.warn(`block 记录失败: ${String(e)}`));
+        return;
+      } catch (e) {
+        logger.warn(`block 处理异常，降级透传: ${String(e)}`);
+      }
+    }
+
+    // ---------- mock ----------
+    if (mockRule) {
+      if (mockRule.delayMs && mockRule.delayMs > 0) await sleep(mockRule.delayMs);
+      const status = mockRule.mockStatus ?? pickOverrideStatus(reqSubject, 'request') ?? 200;
+
+      // 响应文件优先：命中资产就直接回文件（二进制响应不跑改写步骤）
+      const fileBuf = mockRule.responseFile ? readAssetSafe(mockRule.responseFile) : null;
+      if (fileBuf) {
+        const name = mockRule.responseFile as string;
+        const contentType = mockRule.smartContentType
+          ? inferContentType(extOf(name))
+          : (mockRule.responseFileType ?? 'application/octet-stream');
+        res.statusCode = status;
+        res.setHeader('content-type', contentType);
+        res.setHeader('content-length', String(fileBuf.length));
+        res.end(fileBuf);
+
+        markApplied(mockRule, true);
+        await trafficService
+          .record({
+            ...(await earlyRecordBase()),
+            status,
+            respHeaders: { 'content-type': contentType },
+            respBody: fileBuf,
+            respContentType: contentType,
+            matchedRuleId: mockRule.id,
+            respSize: fileBuf.length,
+            note: `mock-file:${name}`,
+          })
+          .catch((e) => logger.warn(`mock 记录失败: ${String(e)}`));
+        return;
+      }
+
+      const body = mockRule.mockBody ?? protocol.successJson();
+      // mockBody 是任意文本：HTML / XML 不能硬标 application/json，
+      // 否则浏览器会把网页当纯文本显示或触发下载（v0.7.0 修复）
+      const mockContentType = sniffMockContentType(body);
+      res.statusCode = status;
+      res.setHeader('content-type', mockContentType.wire);
+      res.setHeader('content-length', String(Buffer.byteLength(body, 'utf8')));
+      res.end(body);
+
+      // mock 真正执行了，登记后再落库（否则日志里记的是优先级最高的那条匹配规则）
+      markApplied(mockRule, true);
+      const mockLog = await trafficService.record({
+        method,
+        path: pathOnly,
+        query: queryString || null,
+        reqHeaders: incomingHeaders,
+        reqBody: reqBodyBuf,
+        reqContentType,
+        status,
+        respHeaders: { 'content-type': mockContentType.wire },
+        respBody: Buffer.from(body, 'utf8'),
+        respContentType: mockContentType.base,
+        durationMs: Date.now() - started,
+        matchedRuleId: mockRule.id,
+        matchedRules: traceFor(),
+        upstreamUrl: null,
+        timingRuleMs: t1 - started,
+        timingUpstreamMs: 0,
+        timingBodyMs: 0,
+        reqSize: reqBodyBuf?.length ?? 0,
+        respSize: Buffer.byteLength(body, 'utf8'),
+        clientIp,
+        deviceIds,
+        hitRuleIds,
+        timingInboundTlsMs,
+        wafHit,
+        timingDnsMs: 0,
+        timingTcpMs: 0,
+        timingTlsMs: 0,
+        timingTtfbMs: 0,
+        timingDownloadMs: 0,
+        userName: known?.userName ?? null,
+        accountKey: accountKeyOut,
+        deviceKey: deviceKeyOut,
+        tokenHash,
+        kind,
+        siteId: resolvedSite?.id ?? null,
+        siteName: resolvedSite?.name ?? null,
+        note: 'mock',
+      });
+      if (mockLog) liveCredentials.put(mockLog.id, { headers: toHeaderMap(incomingHeaders as Record<string, unknown>) });
+      return;
+    }
+
+    // ---------- 上游地址 ----------
+    // 走到这里说明没有任何早退动作生效：改写规则与透传规则从这一刻起真正执行。
+    // 先登记再落库，早退分支之外的记录才拿得到正确的 appliedRuleId()。
+    for (const r of rewriteRules) traceApplied.add(r.id);
+    {
+      const passthroughRule = requestRules.find((r) => r.action === 'passthrough');
+      if (passthroughRule) traceApplied.add(passthroughRule.id);
+    }
+
+    const upstreamBase = resolvedSite ? siteUpstreamBase(resolvedSite) : cfg.upstreamBase;
+    let target: URL;
+    try {
+      // 规则透传 URL 模式（F10.17）：取优先级最高且 passthroughMode='url' 的规则。
+      // 计算异常 / 非法 URL 降级 inherit 行为（warn，不 throw 不 5xx）。
+      let passthroughTarget: URL | null = null;
+      const ptRule = requestRules.find(
+        (r) => r.action === 'passthrough' && (r as { passthroughMode?: string | null }).passthroughMode === 'url',
+      );
+      if (ptRule) {
+        passthroughTarget = computePassthroughTarget(ptRule as { passthroughUrl?: string; passthroughPathMode?: string; passthroughPathPrefix?: string }, pathOnly, queryString);
+        if (!passthroughTarget) {
+          logger.warn(`规则 ${ptRule.id} 透传 URL 非法，降级继承上游源站`);
+        }
+      }
+      target = passthroughTarget
+        ? passthroughTarget
+        : resolvedSite
+          ? new URL(
+              upstreamPathFor(resolvedSite, pathOnly) + (queryString ? `?${queryString}` : ''),
+              ensureSlash(upstreamBase),
+            )
+          : buildUpstreamUrl(cfg.upstreamBase, pathOnly, queryString);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      logger.error(`目标地址非法: ${msg}`);
+      sendJson(res, 400, { status: 400, msg: 'blocked_by_scope', data: null });
+      await trafficService.record({
+        method,
+        path: pathOnly,
+        query: queryString || null,
+        reqHeaders: incomingHeaders,
+        reqBody: reqBodyBuf,
+        reqContentType,
+        status: 400,
+        respHeaders: {},
+        respBody: Buffer.from('{"status":400}'),
+        respContentType: 'application/json',
+        durationMs: Date.now() - started,
+        matchedRuleId: appliedRuleId(),
+        matchedRules: traceFor(),
+        upstreamUrl: null,
+        timingRuleMs: t1 - started,
+        errorType: 'bad_target',
+        errorMessage: msg,
+        clientIp,
+        deviceIds,
+        hitRuleIds,
+        timingInboundTlsMs,
+        wafHit,
+        userName: known?.userName ?? null,
+        accountKey: accountKeyOut,
+        deviceKey: deviceKeyOut,
+        tokenHash,
+        kind,
+        siteId: resolvedSite?.id ?? null,
+        siteName: resolvedSite?.name ?? null,
+        note: 'bad_target',
+      });
+      return;
+    }
+
+    // ---------- 请求头 ----------
+    let fwdHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      const key = k.toLowerCase();
+      if (SKIP_REQUEST_HEADERS.has(key)) continue;
+      if (Array.isArray(v)) fwdHeaders[key] = v.join(', ');
+      else if (typeof v === 'string') fwdHeaders[key] = v;
+    }
+    fwdHeaders['accept-encoding'] = 'identity';
+
+    // 网关标准转发头
+    if (clientIp) fwdHeaders['x-forwarded-for'] = clientIp;
+    // 以实际 socket 是否加密为准：both 模式下同一站点 80 明文 / 443 TLS 都会进来
+    const incomingTls = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+    fwdHeaders['x-forwarded-proto'] = incomingTls ? 'https' : 'http';
+    fwdHeaders['x-forwarded-host'] = String(req.headers.host ?? '');
+    if (!resolvedSite || !resolvedSite.preserveHost) {
+      fwdHeaders['host'] = target.host;
+    }
+    if (resolvedSite) {
+      const extra = fromJsonText<Record<string, string>>(resolvedSite.extraHeaders, {});
+      for (const [k, v] of Object.entries(extra)) {
+        if (typeof v === 'string') fwdHeaders[k.toLowerCase()] = v;
+      }
+    }
+
+    // ---------- 请求改写（头 + 步骤） ----------
+    // 所有改写异常一律吞掉：改写是增强能力，绝不能打断转发。
+    // rewriteMode 生效：按每条规则的模式决定跑哪些能力（legacyFields/headers/steps）。
+    const reqRewriteRules = rewriteRules.filter((r) => capabilitiesOf(r.rewriteMode).headers || capabilitiesOf(r.rewriteMode).steps || capabilitiesOf(r.rewriteMode).legacyFields);
+    const allSteps = reqRewriteRules
+      .filter((r) => capabilitiesOf(r.rewriteMode).steps)
+      .flatMap((r) => parseRewriteSteps(r.rewriteSteps));
+    const initialVars: Record<string, string> = {};
+    for (const r of reqRewriteRules) Object.assign(initialVars, parseStringMap(r.rewriteVariables));
+    const rewriteCtx: RewriteContext = {
+      clientIp,
+      method,
+      path: pathOnly,
+      query: queryParams,
+      reqHeaders: toHeaderMap(req.headers as Record<string, unknown>),
+      resHeaders: {},
+      resBody: '',
+      user: known
+        ? { accountKey: known.accountKey, userName: known.userName, deviceKey: known.deviceKey }
+        : null,
+      vars: initialVars,
+    };
+    const reqWs: RewriteWorkspace = {
+      reqHeaders: fwdHeaders,
+      resHeaders: {},
+      resBodyBuf: '',
+      vars: initialVars,
+    };
+    try {
+      for (const rwRule of reqRewriteRules) {
+        if (!capabilitiesOf(rwRule.rewriteMode).headers) continue;
+        const cfg = fromJsonText<ReqHeaderConfig | null>(rwRule.rewriteReqHeaders, null);
+        if (cfg && typeof cfg === 'object' && cfg.mode) {
+          reqWs.reqHeaders = applyHeaderRewrite(reqWs.reqHeaders, cfg, rewriteCtx, 'req');
+        }
+      }
+      runRewriteSteps(
+        allSteps.filter(isRequestStep),
+        reqWs,
+        rewriteCtx,
+      );
+    } catch (e) {
+      logger.warn(`请求改写失败，按原头转发: ${String(e)}`);
+    }
+    fwdHeaders = reqWs.reqHeaders;
+    rewriteCtx.reqHeaders = fwdHeaders;
+
+    const reqBodyRule = [...reqRewriteRules]
+      .reverse()
+      .find((r) => capabilitiesOf(r.rewriteMode).legacyFields && r.rewriteReqBody != null && r.rewriteReqBody !== '');
+    let effectiveReqBody = reqBodyBuf;
+    if (reqBodyRule && reqBodyRule.rewriteReqBody) {
+      effectiveReqBody = Buffer.from(reqBodyRule.rewriteReqBody, 'utf8');
+    }
+    if (method !== 'GET' && method !== 'HEAD') {
+      fwdHeaders['content-length'] = String(effectiveReqBody?.length ?? 0);
+    }
+
+    // ---------- 响应缓存（命中即回，不打上游） ----------
+    // 键包含站点 id + method + 完整 URL；只有站点开启 cacheEnabled 时才查。
+    const cacheKey = buildCacheKey(resolvedSite?.id ?? null, method, target.href);
+    if (resolvedSite?.cacheEnabled) {
+      try {
+        const hit = responseCache.get(cacheKey);
+        if (hit) {
+          res.statusCode = hit.status;
+          for (const [k, v] of Object.entries(hit.headers)) {
+            if (k.toLowerCase() === 'content-length') continue;
+            if (!isSafeHeaderValue(v)) continue;
+            res.setHeader(k, v);
+          }
+          res.setHeader('x-cache', 'HIT');
+          res.setHeader('content-length', String(hit.body.length));
+          res.end(hit.body);
+
+          await trafficService
+            .record({
+              method,
+              path: pathOnly,
+              query: queryString || null,
+              reqHeaders: incomingHeaders,
+              reqBody: reqBodyBuf,
+              reqContentType,
+              status: hit.status,
+              respHeaders: { ...hit.headers, 'x-cache': 'HIT' },
+              respBody: hit.body,
+              respContentType: typeof hit.headers['content-type'] === 'string' ? hit.headers['content-type'] : null,
+              durationMs: Date.now() - started,
+              matchedRuleId: appliedRuleId(),
+        matchedRules: traceFor(),
+              upstreamUrl: target.href,
+              reqSize: reqBodyBuf?.length ?? 0,
+              respSize: hit.body.length,
+              clientIp,
+              deviceIds,
+              hitRuleIds,
+              timingInboundTlsMs,
+              wafHit,
+              userName: known?.userName ?? null,
+              accountKey: accountKeyOut,
+              deviceKey: deviceKeyOut,
+              tokenHash,
+              kind,
+              siteId: resolvedSite.id,
+              siteName: resolvedSite.name,
+              note: 'cache_hit',
+            })
+            .catch((e) => logger.warn(`缓存命中记录失败: ${String(e)}`));
+          return;
+        }
+      } catch (e) {
+        // 缓存故障绝不能影响转发
+        logger.warn(`响应缓存读取失败，按未命中处理: ${String(e)}`);
+      }
+    }
+
+    const t2 = Date.now();
+    let up: Awaited<ReturnType<typeof requestUpstream>>;
+    try {
+      up = await requestUpstream(target, {
+        method,
+        headers: fwdHeaders,
+        body: method === 'GET' || method === 'HEAD' ? null : (effectiveReqBody ?? null),
+        timeoutMs: UPSTREAM_TIMEOUT_MS,
+        servername: resolvedSite?.preserveHost ? String(req.headers.host ?? '').split(':')[0] : undefined,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const err = classifyError(e);
+      logger.error(`上游请求失败 ${target.href}: ${msg}`);
+      sendJson(res, 502, { status: 502, msg: 'upstream_error', data: null });
+      await trafficService.record({
+        method,
+        path: pathOnly,
+        query: queryString || null,
+        reqHeaders: incomingHeaders,
+        reqBody: reqBodyBuf,
+        reqContentType,
+        status: 502,
+        respHeaders: {},
+        respBody: Buffer.from('{"status":502,"msg":"upstream_error"}'),
+        respContentType: 'application/json',
+        durationMs: Date.now() - started,
+        matchedRuleId: appliedRuleId(),
+        matchedRules: traceFor(),
+        upstreamUrl: target.href,
+        timingRuleMs: t1 - started,
+        timingUpstreamMs: Date.now() - t2,
+        reqSize: reqBodyBuf?.length ?? 0,
+        respSize: 0,
+        errorType: err.type,
+        errorMessage: msg,
+        clientIp,
+        deviceIds,
+        hitRuleIds,
+        timingInboundTlsMs,
+        wafHit,
+        timingDnsMs: 0,
+        timingTcpMs: 0,
+        timingTlsMs: 0,
+        timingTtfbMs: 0,
+        timingDownloadMs: 0,
+        userName: known?.userName ?? null,
+        accountKey: accountKeyOut,
+        deviceKey: deviceKeyOut,
+        tokenHash,
+        kind,
+        siteId: resolvedSite?.id ?? null,
+        siteName: resolvedSite?.name ?? null,
+        note: 'upstream_error',
+      });
+      return;
+    }
+
+    const buf = up.body;
+    const respContentType = typeof up.headers['content-type'] === 'string' ? up.headers['content-type'] : null;
+
+    // ---------- 响应期条件 ----------
+    // 引用 status / 响应头 / 响应体的规则只有到这一步才有值可判；
+    // 判定异常一律 fail-open（保留该规则），绝不因条件写坏丢掉改写。
+    // 候选集来自 rewriteCandidates（与条件阶段解耦），所以带响应条件的 rewrite 规则
+    // 不会再在请求期被踢掉后无法恢复。
+    let responseRules = rewriteCandidates;
+    let resSubject: CondSubject | null = null;
+    try {
+      resSubject = {
+        status: up.status,
+        method,
+        path: pathOnly,
+        query: queryParams,
+        reqHeaders: reqSubject.reqHeaders,
+        resHeaders: toHeaderMap(up.headers as Record<string, unknown>),
+        resBody: buf.toString('utf8'),
+        reqBody: reqBodyText ?? '',
+        user: reqSubject.user,
+        clientIp,
+        vars: { ...initialVars },
+      };
+      const subject = resSubject;
+      const requestPassed = new Set(rewriteRules.map((r) => r.id));
+      responseRules = rewriteCandidates.filter((rule) => {
+        const node = parseCondition(rule.condition);
+        if (conditionStage(node) === 'response') {
+          // 响应条件：此刻才判定，不通过就不在响应期执行
+          return evalCondition(node, subject);
+        }
+        // 请求阶段条件：沿用请求期判定结果（未通过的规则请求期已被剔除）
+        return requestPassed.has(rule.id);
+      });
+    } catch (e) {
+      logger.warn(`响应期条件判定异常，按原样改写: ${String(e)}`);
+    }
+
+    // ---------- 响应改写（按 priority 链式叠加） ----------
+    // v0.10.0：不再以 content-type 为前提整体跳过。头改写永远可做；
+    // 体改写分两类：JSON patch 仍需 JSON，regex/script 的文本改写对任意文本类 content-type 生效。
+    let outBuf = buf;
+    let skippedNonJson = false;
+    const bodyWritable = canRewriteBody(respContentType);
+    const jsonBody = isJsonContentType(respContentType);
+    if (responseRules.length > 0 && !bodyWritable) {
+      // 只有二进制体才记 skipped：头改写/步骤仍会照常执行
+      skippedNonJson = true;
+    }
+    if (responseRules.length > 0 && bodyWritable && jsonBody) {
+      for (const rwRule of responseRules) {
+        if (!capabilitiesOf(rwRule.rewriteMode).legacyFields) continue;
+        try {
+          let current = outBuf;
+          const jsonPatch = fromJsonText<Record<string, unknown> | null>(rwRule.rewriteJsonPatch, null);
+          if (jsonPatch && Object.keys(jsonPatch).length > 0) {
+            const patched = applyJsonPatch(current, jsonPatch);
+            if (patched) current = patched;
+          }
+          const shallowPatch = fromJsonText<Record<string, unknown>>(rwRule.rewritePatch, {});
+          if (Object.keys(shallowPatch).length > 0) {
+            const parsed = JSON.parse(current.toString('utf8')) as Record<string, unknown>;
+            current = Buffer.from(JSON.stringify({ ...parsed, ...shallowPatch }), 'utf8');
+          }
+          outBuf = current;
+        } catch (e) {
+          logger.warn(`规则 ${rwRule.id} rewrite 解析失败: ${String(e)}`);
+        }
+      }
+    }
+
+    // 登录失效码改写
+    let loginExpiredRewritten = false;
+    if (cfg.loginExpiredStatus != null && (respContentType ?? '').toLowerCase().includes('json')) {
+      try {
+        const parsed = JSON.parse(outBuf.toString('utf8')) as SessionEnvelope;
+        if (parsed.status === cfg.loginExpiredStatus) {
+          parsed.msg = cfg.loginExpiredMessage ?? protocol.envelope.loginExpired.msg;
+          outBuf = Buffer.from(JSON.stringify(parsed), 'utf8');
+          loginExpiredRewritten = true;
+        }
+      } catch {
+        /* 非 JSON */
+      }
+    }
+
+    // ---------- 身份补全（用上游原始响应，不用改写后的） ----------
+    let resolvedIdentity = known;
+    if ((respContentType ?? '').includes('json')) {
+      try {
+        const env = JSON.parse(buf.toString('utf8')) as SessionEnvelope;
+        const hitIdentity = identityRunner.onJsonResponse(effectiveMod, ctx, env, {
+          token: hint.token,
+          deviceKey: hint.deviceKey,
+          isSessionEndpoint: protocol.isSessionEndpoint(pathOnly),
+          isStrategy: /getUserStrategy/i.test(pathOnly),
+        });
+        if (hitIdentity) resolvedIdentity = hitIdentity;
+      } catch {
+        /* 非 JSON */
+      }
+    }
+
+    // 登录会话落库（响应发出后再写，不占客户端等待）
+    let loginSession: { accountKey: string; userName: string | null; deviceKey: string | null; token: string | null } | null =
+      null;
+    if (protocol.isSessionEndpoint(pathOnly) && (respContentType ?? '').includes('json')) {
+      try {
+        const env = JSON.parse(buf.toString('utf8')) as SessionEnvelope;
+        loginSession = identityRunner.loginRecord(effectiveMod, env, { token: hint.token, deviceKey: hint.deviceKey });
+      } catch {
+        /* 非 JSON */
+      }
+    }
+
+    // ---------- 响应改写（头 + 步骤） ----------
+    // 先把上游头收集为纯字符串映射，setHeader 之前完成改写，最后统一重算 content-length。
+    const resHeadersRaw: Record<string, string> = {};
+    for (const [k, v] of Object.entries(up.headers)) {
+      const key = k.toLowerCase();
+      if (SKIP_RESPONSE_HEADERS.has(key) || key === 'set-cookie') continue;
+      if (v === undefined) continue;
+      resHeadersRaw[key] = Array.isArray(v) ? v.join(', ') : String(v);
+    }
+    const setCookies = up.headers['set-cookie'];
+    const cookieList = setCookies ? (Array.isArray(setCookies) ? setCookies : [setCookies]) : null;
+
+    // 响应期步骤必须基于 responseRules（含响应条件规则）重新计算：
+    // allSteps 是请求期基于 reqRewriteRules 算的，响应条件规则的步骤根本不在里面。
+    const resSteps = responseRules
+      .filter((r) => capabilitiesOf(r.rewriteMode).steps)
+      .flatMap((r) => parseRewriteSteps(r.rewriteSteps));
+    const resWs: RewriteWorkspace = {
+      reqHeaders: fwdHeaders,
+      resHeaders: resHeadersRaw,
+      resBodyBuf: outBuf.toString('utf8'),
+      vars: reqWs.vars,
+    };
+    rewriteCtx.resHeaders = resHeadersRaw;
+    rewriteCtx.resBody = resWs.resBodyBuf;
+    rewriteCtx.vars = resWs.vars;
+    try {
+      for (const rwRule of responseRules) {
+        if (!capabilitiesOf(rwRule.rewriteMode).headers) continue;
+        const cfg = fromJsonText<ResHeaderConfig | null>(rwRule.rewriteResHeaders, null);
+        if (cfg && typeof cfg === 'object' && cfg.mode) {
+          resWs.resHeaders = applyHeaderRewrite(resWs.resHeaders, cfg, rewriteCtx, 'res');
+        }
+      }
+      // 二进制体不跑体改写步骤（jsonPath/script setBody），但头改写步骤照常
+      const responseSteps = bodyWritable
+        ? resSteps.filter(isResponseStep)
+        : resSteps.filter((s) => isResponseStep(s) && s.op !== 'jsonPath' && s.op !== 'script');
+      runRewriteSteps(responseSteps, resWs, rewriteCtx);
+      rewriteCtx.resBody = resWs.resBodyBuf;
+      outBuf = Buffer.from(resWs.resBodyBuf, 'utf8');
+    } catch (e) {
+      logger.warn(`响应改写失败，按原样回写: ${String(e)}`);
+    }
+    const respHeadersOut = resWs.resHeaders;
+
+    // ---------- 回写 ----------
+    // overrideStatus 命中时以规则为准（低优先级先被选中，高优先级最终覆盖）
+    const outStatus = pickOverrideStatus(resSubject, 'response') ?? up.status;
+    res.statusCode = outStatus;
+    for (const [k, v] of Object.entries(respHeadersOut)) {
+      if (!isSafeHeaderValue(v)) {
+        logger.warn(`丢弃非法上游响应头 ${k}（含 CR/LF/NUL）`);
+        continue;
+      }
+      res.setHeader(k, v);
+    }
+    // cookie 由代理原样透传，不受头改写影响
+    if (cookieList) {
+      res.setHeader('set-cookie', cookieList);
+      respHeadersOut['set-cookie'] = cookieList.join('; ');
+    }
+    res.setHeader('content-length', String(outBuf.length));
+    res.end(outBuf);
+
+    // ---------- 写响应缓存 ----------
+    // 条件：站点开启缓存 + GET + 200 + 上游无 set-cookie + content-type 非流式 + body ≤ 512KB
+    if (resolvedSite?.cacheEnabled && isCacheable(method, outStatus, up.headers) && isCacheableBody(outBuf)) {
+      try {
+        const ttl = Math.max(1, resolvedSite.cacheTtl);
+        const now = Date.now();
+        responseCache.set(
+          {
+            key: cacheKey,
+            status: outStatus,
+            headers: { ...respHeadersOut },
+            body: outBuf,
+            storedAt: now,
+            expiresAt: now + ttl * 1000,
+          },
+          ttl,
+        );
+      } catch (e) {
+        logger.warn(`写入响应缓存失败: ${String(e)}`);
+      }
+    }
+
+    const t4 = Date.now();
+
+    if (loginSession) {
+      try {
+        await sessions.upsertActive({
+          accountKey: loginSession.accountKey,
+          userName: loginSession.userName,
+          deviceKey: loginSession.deviceKey,
+          deviceId: pendingDeviceId,
+          token: loginSession.token ? MASK : null,
+          source: 'client',
+        });
+      } catch (e) {
+        logger.warn(`会话记录失败: ${String(e)}`);
+      }
+    }
+
+    const geo = await geoPromise;
+
+    // v0.9.6：设备号反查真人——此时响应已 res.end，5s 超时不会阻塞客户端；
+    // 反查失败 deviceResolution.ok=false，下面仍按 did 落库（不丢记录）。
+    let deviceResolution: DeviceIdentityResolution | null = null;
+    if (pendingDeviceId) {
+      try {
+        deviceResolution = identityMerge ? await identityMerge.resolve(pendingDeviceId) : null;
+      } catch (e) {
+        logger.warn(`设备号自动反查异常(${pendingDeviceId})，按待识别落库: ${String(e)}`);
+      }
+    }
+    const resolvedAccountKey =
+      resolvedIdentity?.accountKey && !isShortDeviceId(resolvedIdentity.accountKey) ? resolvedIdentity.accountKey : null;
+
+    const log = await trafficService.record({
+      method,
+      path: pathOnly,
+      query: queryString || null,
+      reqHeaders: incomingHeaders,
+      reqBody: reqBodyBuf,
+      reqContentType,
+      status: outStatus,
+      respHeaders: respHeadersOut,
+      respBody: outBuf,
+      respContentType,
+      durationMs: t4 - started,
+      matchedRuleId: appliedRuleId(),
+      matchedRules: traceFor(),
+      upstreamUrl: target.href,
+      timingRuleMs: t1 - started,
+      timingUpstreamMs: up.timing.totalMs,
+      timingBodyMs: up.timing.downloadMs,
+      reqSize: reqBodyBuf?.length ?? 0,
+      respSize: outBuf.length,
+      clientIp,
+      clientIpGeo: geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '',
+      upstreamIp: up.remoteIp,
+      upstreamPort: up.remotePort,
+      listenIp,
+      listenPort: localPort,
+      egressIp: await egressIpPromise,
+      httpVersion: up.httpVersion,
+      tlsVersion: up.tlsVersion,
+      timingDnsMs: up.timing.dnsMs,
+      timingTcpMs: up.timing.tcpMs,
+      timingTlsMs: up.timing.tlsMs,
+      timingTtfbMs: up.timing.ttfbMs,
+      timingDownloadMs: up.timing.downloadMs,
+      // 真人优先：反查结果 > 响应补全 > 裸设备号（前端标「待识别」）
+      userName: deviceResolution?.userName ?? resolvedIdentity?.userName ?? pendingDeviceId ?? null,
+      accountKey: deviceResolution?.accountKey ?? resolvedAccountKey ?? accountKeyOut,
+      deviceKey: resolvedIdentity?.deviceKey ?? deviceKeyOut,
+      tokenHash,
+      deviceIds,
+      hitRuleIds,
+      timingInboundTlsMs,
+      wafHit,
+      kind,
+      siteId: resolvedSite?.id ?? null,
+      siteName: resolvedSite?.name ?? null,
+      note: skippedNonJson
+        ? 'skipped_non_json'
+        : loginExpiredRewritten
+          ? 'login_expired_rewritten'
+          : outStatus !== up.status
+            ? `status_override:${outStatus}`
+            : responseRules.length > 1
+              ? `rewrite×${responseRules.length}`
+              : undefined,
+    });
+    // v0.9.6：反查成功后批量归集历史行（当前行已落库，同一 WHERE 一并覆盖）。
+    // fire-and-forget：归集失败只记日志，绝不影响本请求或后续请求。
+    if (pendingDeviceId && deviceResolution?.ok && deviceResolution.accountKey) {
+      void identityMerge?.mergeHistory(pendingDeviceId, deviceResolution).catch((e) => {
+        logger.warn(`历史身份归集异常(${pendingDeviceId}): ${String(e)}`);
+      });
+    }
+
+    // deviceId 绑定（F10.5）：响应发出后 fire-and-forget，失败静默，绝不影响转发。
+    if (deviceIds.length > 0) {
+      const geoText = geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '';
+      void deviceIdentityService
+        .observe(deviceIds, clientIp, geoText, {
+          accountKey: deviceResolution?.accountKey ?? resolvedAccountKey ?? accountKeyOut,
+          userName: deviceResolution?.userName ?? resolvedIdentity?.userName ?? null,
+          deviceKey: resolvedIdentity?.deviceKey ?? deviceKeyOut,
+        })
+        .catch(() => undefined);
+    }
+    // 活凭证只进内存（30min LRU），供 R4 重放预填与 R12 踢人复用；绝不落库明文
+    if (log) {
+      try {
+        const auth = typeof incomingHeaders.authorization === 'string' ? incomingHeaders.authorization : null;
+        liveCredentials.put(log.id, { headers: toHeaderMap(incomingHeaders as Record<string, unknown>), token: auth });
+      } catch (e) {
+        logger.warn(`活凭证缓存失败: ${String(e)}`);
+      }
+    }
+
+    logger.debug(
+      `${method} ${queryOnly} -> ${up.status} (${Date.now() - started}ms, site=${resolvedSite?.name ?? 'default'})`,
+    );
+  };
+}
+
+/** express IncomingHttpHeaders → 纯字符串映射（数组取第一项） */
+function toHeaderMap(headers: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers ?? {})) {
+    const lower = key.toLowerCase();
+    if (lower === '__proto__' || lower === 'constructor' || lower === 'prototype') continue;
+    if (typeof value === 'string') out[lower] = value;
+    else if (Array.isArray(value) && typeof value[0] === 'string') out[lower] = value[0];
+  }
+  return out;
+}
+
+/** 从规则 JSON 文本解析步骤数组；非法元素直接过滤 */
+function parseRewriteSteps(raw: string | null | undefined): RewriteStep[] {
+  const parsed = fromJsonText<unknown>(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((s): s is RewriteStep => !!s && typeof s === 'object' && typeof (s as { op?: unknown }).op === 'string');
+}
+
+/** 原生 ServerResponse 没有 express 的 status/json，这里补一个 */
+function sendJson(res: Response, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.statusCode = status;
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.setHeader('content-length', String(Buffer.byteLength(text, 'utf8')));
+  res.end(text);
+}
+
+function ensureSlash(base: string): string {
+  return base.endsWith('/') ? base : base + '/';
+}
+
+/** 请求体上限：默认 32MB（PROXY_MAX_REQ_BYTES 可调）。超限直接 413，不再无限缓冲（审计 H-3） */
+const PROXY_REQ_LIMIT = (() => {
+  const n = Number(process.env.PROXY_MAX_REQ_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : 32 * 1024 * 1024;
+})();
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super('proxy request body too large');
+  }
+}
+
+/** 读取请求体；express 已解析过就直接复用；超过 limit 抛 BodyTooLargeError */
+async function readBody(req: Request, limit: number): Promise<Buffer> {
+  const cached = (req as Request & { body?: unknown }).body;
+  if (Buffer.isBuffer(cached)) return cached;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
+    total += buf.length;
+    if (total > limit) throw new BodyTooLargeError();
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** 丢弃剩余请求体（413 后让客户端能收到响应） */
+function discardRequest(req: Request): void {
+  req.removeAllListeners('data');
+  req.removeAllListeners('end');
+  req.resume();
+}
+
+/** 轻量 query 解析（不引 qs，代理只用到一层键值）；畸形 percent-encoding 保留原文不再抛错 */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+function parseQuery(raw: string): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  if (!raw) return out;
+  for (const pair of raw.split('&')) {
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = safeDecode(eq >= 0 ? pair.slice(0, eq) : pair);
+    const v = eq >= 0 ? safeDecode(pair.slice(eq + 1)) : '';
+    if (!k) continue;
+    const prev = out[k];
+    if (prev === undefined) out[k] = v;
+    else if (Array.isArray(prev)) prev.push(v);
+    else out[k] = [prev, v];
+  }
+  return out;
+}
+
+/**
+ * 回写给客户端的头必须干净：含 CR/LF/NUL 的值直接丢弃该头，
+ * 避免 Node setHeader 抛 ERR_INVALID_CHAR 导致整条请求 500（审计 L-3）。
+ */
+function isSafeHeaderValue(v: string): boolean {
+  return !/[\r\n\0]/.test(v);
+}

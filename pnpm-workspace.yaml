@@ -1,0 +1,12 @@
+packages:
+  - "packages/*"
+
+# pnpm ≥10 需在 workspace 配置中声明允许执行构建脚本的依赖
+allowBuilds:
+  '@apollo/protobufjs': true
+  '@nestjs/core': true
+  '@prisma/client': true
+  '@prisma/engines': true
+  esbuild: true
+  prisma: true
+  vue-demi: true

@@ -1,0 +1,307 @@
+/* ==========================================================================
+   暗色主题
+   Element Plus 自带 dark/css-vars，这里补齐自研组件的硬编码颜色。
+   所有覆盖都用 !important，压过各组件 scoped 样式（.sidebar[data-v-x]）。
+   颜色一律走令牌：纯黑（OLED）模式只改令牌，不再逐条覆盖。
+   ========================================================================== */
+html.dark {
+  color-scheme: dark;
+
+  --ink: #e8ecf3;
+  --ink-2: #b7c1d1;
+  --muted: #7f8b9d;
+  --line: #242b38;
+  --line-soft: #1a202a;
+  --field: #121821;
+  --surface: #111722;
+  --bg: #0a0e14;
+  --dock-bg: rgba(17, 23, 34, 0.86);
+  --ok: #3ecf8e;
+  --bad: #ff6a5e;
+  --warn: #e2a03f;
+
+  /* 交互态令牌的深色取值。这两个变量是「鼠标移过列表项白闪」的唯一修法：
+     浅色主题的 hover 背景/边框是近白色，深色下必须整体换成深色，
+     否则任何忘了写深色覆盖的新组件都会闪白。 */
+  --hover-bg: #161d29;
+  --hover-line: #2b3752;
+  --hover-line-strong: #35425e;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.55), 0 28px 64px -30px rgba(0, 0, 0, 0.9);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* 纯黑（OLED）：只换令牌。不想纯黑就关掉这个开关，回到 #111722 的深蓝灰 */
+html.dark.oled {
+  --bg: #000000;
+  --surface: #000000;
+  --field: #0b0b0b;
+  --line: #1e1e1e;
+  --line-soft: #141414;
+  --dock-bg: rgba(12, 12, 12, 0.9);
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-soft: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --hover-bg: #141414;
+  --hover-line: #2a2a2a;
+  --hover-line-strong: #343434;
+}
+
+html.dark body {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+html.dark .blobs .blob {
+  opacity: 0.18;
+  filter: saturate(0.65);
+}
+html.dark.oled .blobs .blob {
+  opacity: 0.08;
+}
+
+/* 容器：侧栏、卡片、表格外壳、抽屉 */
+html.dark .sidebar,
+html.dark .card,
+html.dark .table-card,
+html.dark .top-card,
+html.dark .panel,
+html.dark .sheet,
+html.dark .drawer-body,
+html.dark .drawer-head {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+html.dark .port {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+html.dark .dns-chip {
+  background: var(--field) !important;
+  border-color: var(--line) !important;
+  color: var(--ink-2) !important;
+}
+html.dark .tag {
+  background: var(--field) !important;
+  border-color: var(--line) !important;
+}
+html.dark .tag-ok {
+  background: rgba(62, 207, 142, 0.12) !important;
+  border-color: rgba(62, 207, 142, 0.28) !important;
+  color: #3ecf8e !important;
+}
+html.dark .tag-bad {
+  background: rgba(255, 106, 94, 0.12) !important;
+  border-color: rgba(255, 106, 94, 0.28) !important;
+  color: #ff6a5e !important;
+}
+html.dark .tag-info {
+  background: var(--accent-16) !important;
+  border-color: var(--accent-24) !important;
+  color: var(--accent) !important;
+}
+/* 自研按钮：.btn 硬编码了 #fff，暗色下会变成白块 */
+html.dark .btn {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--ink-2) !important;
+}
+html.dark .btn:hover {
+  background: var(--field) !important;
+  border-color: #2b3752 !important;
+  color: var(--ink) !important;
+}
+html.dark .btn--primary {
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 82%, #000000)) !important;
+  border-color: var(--accent) !important;
+  color: #fff !important;
+}
+html.dark .btn--primary:hover {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 88%, #ffffff), var(--accent)) !important;
+}
+
+html.dark .el-loading-mask {
+  background: rgba(17, 23, 34, 0.72) !important;
+}
+html.dark.oled .el-loading-mask {
+  background: rgba(0, 0, 0, 0.72) !important;
+}
+
+html.dark .nav-item:hover {
+  background: var(--field) !important;
+}
+html.dark .nav-item.active {
+  background: var(--accent-16) !important;
+  color: var(--accent) !important;
+}
+
+/* 输入框 hover/焦点边框在暗色下要压暗，否则一圈亮灰很刺眼 */
+html.dark .el-input__wrapper:hover,
+html.dark .el-textarea__inner:hover,
+html.dark .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px #2b3752 inset !important;
+}
+html.dark .el-input__wrapper.is-focus,
+html.dark .el-input__wrapper:focus-within,
+html.dark .el-textarea__inner:focus,
+html.dark .el-select__wrapper.is-focused {
+  background-color: var(--field) !important;
+  box-shadow: 0 0 0 1px var(--accent-40) inset, 0 0 0 3.5px var(--accent-16) !important;
+}
+
+html.dark .el-select-dropdown,
+html.dark .el-popper.is-light {
+  background: var(--field) !important;
+  border-color: var(--line) !important;
+}
+html.dark .el-select-dropdown__item.is-selected {
+  background: var(--accent-16) !important;
+  color: var(--accent) !important;
+}
+html.dark .el-select-dropdown__item.is-selected.is-hovering {
+  background: var(--accent-24) !important;
+}
+
+/* 下拉项 hover：Element 用 --el-fill-color-light，深色变量本身没问题，
+   但被 element-overrides 的 :root 值压过一层，这里显式钉死 */
+html.dark .el-select-dropdown__item:hover,
+html.dark .el-autocomplete-suggestion li:hover,
+html.dark .el-autocomplete-suggestion li.highlighted {
+  background: var(--hover-bg) !important;
+}
+
+/* 标签页关闭按钮：默认 hover 是 #fff 底，深色下是一小块白点 */
+html.dark .el-tabs__item .is-icon-close:hover {
+  background: var(--hover-line) !important;
+  color: var(--ink) !important;
+}
+
+/* 回到顶部按钮 */
+html.dark .el-backtop {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--ink-2) !important;
+}
+html.dark .el-backtop:hover {
+  background: var(--hover-bg) !important;
+  color: var(--ink) !important;
+}
+
+/* 危险按钮：浅色底是 #fef7f6，深色下必须整体重算 */
+html.dark .btn--danger {
+  background: color-mix(in srgb, var(--bad) 12%, var(--surface)) !important;
+  border-color: color-mix(in srgb, var(--bad) 34%, transparent) !important;
+  color: var(--bad) !important;
+}
+html.dark .btn--danger:hover {
+  background: color-mix(in srgb, var(--bad) 20%, var(--surface)) !important;
+  border-color: color-mix(in srgb, var(--bad) 52%, transparent) !important;
+}
+
+html.dark .seg {
+  background: var(--field) !important;
+}
+html.dark .seg > button.on {
+  background: var(--accent-24) !important;
+  color: var(--ink) !important;
+}
+
+html.dark .logout {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+  color: var(--ink-2) !important;
+}
+html.dark .logout:hover {
+  background: #2a1c1c !important;
+  border-color: #4a2a28 !important;
+  color: #ff8c82 !important;
+}
+
+html.dark .brand-ver,
+html.dark .copy {
+  color: #6b7789 !important;
+}
+
+/* 代码块与编辑器外壳 */
+html.dark .code-shell,
+html.dark .code-view,
+html.dark pre {
+  background: #0e1420 !important;
+  border-color: var(--line) !important;
+}
+html.dark.oled .code-shell,
+html.dark.oled .code-view,
+html.dark.oled pre {
+  background: #080808 !important;
+}
+
+/* 时间线 / 瀑布图轨道 */
+html.dark .wf-track {
+  background: var(--field) !important;
+}
+
+/* 流量详情抽屉的错误条：浅色红底在暗色下是刺眼白块 */
+html.dark .error-bar {
+  background: rgba(255, 106, 94, 0.1) !important;
+  border-color: rgba(255, 106, 94, 0.3) !important;
+}
+html.dark .error-bar .err-msg {
+  color: #ff9c92 !important;
+}
+
+/* 输入类 */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  color-scheme: dark;
+}
+
+/* 表格斑马纹与悬浮 */
+html.dark .el-table {
+  --el-table-row-hover-bg-color: var(--hover-bg) !important;
+}
+html.dark .el-table tr:hover > td.el-table__cell,
+html.dark .el-table__body tr.hover-row > td.el-table__cell {
+  background: var(--field) !important;
+}
+/* 固定列（操作列）走的是 --el-table-row-hover-bg-color，不跟着 td 覆盖走。
+   深色下该令牌曾是浅色 #fafbfd，横向滚动时操作列会闪一条白 —— 一并压掉。 */
+html.dark .el-table tr:hover > .el-table-fixed-column--left,
+html.dark .el-table tr:hover > .el-table-fixed-column--right,
+html.dark .el-table__body tr.hover-row > .el-table-fixed-column--left,
+html.dark .el-table__body tr.hover-row > .el-table-fixed-column--right {
+  background: var(--field) !important;
+}
+
+/* 登录页大卡片 */
+html.dark .login-card {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+/* 移动端卡片 */
+html.dark .t-card {
+  background: var(--surface) !important;
+  border-color: var(--line) !important;
+}
+
+/* ---------------------------------------------------------------- 开关 */
+/* Element 暗色变量把 off 轨道设成浅灰，看起来像一块白条；这里改成深色轨道 */
+html.dark .el-switch {
+  --el-switch-off-color: #2b3752 !important;
+  --el-switch-on-color: var(--accent) !important;
+}
+html.dark .el-switch .el-switch__core {
+  background: var(--el-switch-off-color) !important;
+  border-color: var(--el-switch-off-color) !important;
+}
+html.dark .el-switch.is-checked .el-switch__core {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+html.dark .el-switch .el-switch__action {
+  background: #e8ecf3 !important;
+}
+html.dark.oled .el-switch {
+  --el-switch-off-color: #262626 !important;
+}

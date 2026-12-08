@@ -1,0 +1,1110 @@
+# ------------------------------------------------------
+# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
+# ------------------------------------------------------
+
+type AuditLog {
+  action: String!
+  createdAt: DateTime!
+  detail: String!
+  geo: String!
+  id: ID!
+  operator: String!
+  sourceIp: String
+  target: String
+}
+
+type AuditLogPage {
+  items: [AuditLog!]!
+  total: Int!
+}
+
+type BackupPreview {
+  counts: [BackupTableCount!]!
+  exportedAt: String!
+  version: Int!
+}
+
+type BackupRestoreResult {
+  tables: [BackupTableCount!]!
+  totalWritten: Int!
+}
+
+type BackupTableCount {
+  rows: Int!
+  table: String!
+}
+
+type BannedDevice {
+  createdAt: DateTime!
+  deviceKey: String!
+  reason: String
+}
+
+type BannedIp {
+  createdAt: DateTime!
+  expiresAt: DateTime
+  id: ID!
+  ip: String!
+  method: String!
+  reason: String
+}
+
+type BatchResult {
+  count: Int!
+}
+
+type Certificate {
+  altNames: String!
+  autoRenew: Boolean!
+  challenge: String!
+  createdAt: DateTime!
+  daysLeft: Int
+  dnsAccountId: String
+  domain: String!
+  expiresAt: DateTime
+  hasKey: Boolean!
+  id: ID!
+  keyType: String!
+  lastError: String
+  note: String
+  provider: String!
+  status: String!
+}
+
+type CertificateDetail {
+  altNames: String!
+  autoRenew: Boolean!
+  chainCount: Int!
+  challenge: String!
+  daysLeft: Int
+  domain: String!
+  expiresAt: DateTime
+  hasKey: Boolean!
+  id: ID!
+  issuer: String!
+  keyType: String!
+  lastError: String
+  provider: String!
+  publicKey: String!
+  serialNumber: String!
+  signatureAlgorithm: String!
+  status: String!
+  subject: String!
+  subjectAltNames: String!
+  validFrom: String!
+  validTo: String!
+}
+
+input ClearAllStatsInput {
+  auditLogs: Boolean
+  bannedDevices: Boolean
+  bannedIps: Boolean
+  crawlerMarks: Boolean
+}
+
+type ClearAllStatsResult {
+  detail: String!
+}
+
+type ClearResult {
+  count: Int!
+  mode: String!
+}
+
+input ClearTrafficInput {
+  all: Boolean
+  before: DateTime
+  mode: String!
+}
+
+type Config {
+  banScope: String!
+  bannedDefaultMethod: String!
+  consoleEnabled: Boolean!
+  consolePath: String!
+  consolePort: Int!
+  cookieSecure: Boolean!
+  corsOrigins: String!
+  defaultProxy: Boolean!
+  deviceLookupEnabled: Boolean!
+  deviceLookupParamTemplate: String!
+  deviceLookupProtocol: String!
+  deviceLookupUrl: String!
+  deviceLookupUserFields: String!
+  loginExpiredMessage: String
+  loginExpiredStatus: Int
+  maskSensitiveBody: Boolean!
+  maxUploadBytes: Int!
+  minErrorSamples: Int!
+  otaBaseUrl: String!
+  otaFullUrl: String!
+  otaShareCode: String!
+  theme: String!
+  trustedProxies: String!
+  upstreamBase: String!
+  wafTrustedIps: String!
+}
+
+type ConfigDiff {
+  changes: [ConfigDiffField!]!
+  exportedAt: String!
+  version: String!
+}
+
+type ConfigDiffField {
+  changed: Boolean!
+  current: String!
+  field: String!
+  incoming: String!
+}
+
+type ConsoleLog {
+  level: String!
+  seq: Int!
+  text: String!
+  ts: DateTime!
+}
+
+type ConsoleLogPage {
+  items: [ConsoleLog!]!
+  lastSeq: Int!
+  total: Int!
+}
+
+type CrawlerPathMark {
+  createdAt: DateTime!
+  id: ID!
+  matchType: String!
+  note: String
+  path: String!
+}
+
+input CreateRuleInput {
+  action: String!
+  condition: String
+  delayMs: Int
+  dropMode: String
+  enabled: Boolean
+  matchMethod: String
+  matchPath: String!
+  mockBody: String
+  mockStatus: Int
+  name: String!
+  note: String
+  overrideStatus: Int
+  passthroughMode: String
+  passthroughPathMode: String
+  passthroughPathPrefix: String
+  passthroughUrl: String
+  priority: Int
+  redirectStatus: Int
+  redirectTo: String
+  responseFile: String
+  responseFileType: String
+  rewriteJsonPatch: String
+  rewriteMode: String
+  rewritePatch: String
+  rewriteReqBody: String
+  rewriteReqHeaders: String
+  rewriteResHeaders: String
+  rewriteSteps: String
+  rewriteVariables: String
+  ruleGroupId: String
+  scopeSiteIds: String
+  smartContentType: Boolean
+  userGroupScope: String
+}
+
+input CreateStrategyTemplateInput {
+  name: String!
+  note: String
+  raw: String!
+  source: String
+}
+
+"""
+A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
+"""
+scalar DateTime
+
+type DeviceIdentity {
+  deviceId: String!
+  firstSeenAt: DateTime!
+  hitCount: Int!
+  id: ID!
+  ips: String!
+  lastGeo: String!
+  lastSeenAt: DateTime!
+  users: String!
+}
+
+type DeviceLookupResult {
+  message: String
+  ok: Boolean!
+  users: [DeviceUser!]!
+}
+
+type DeviceUser {
+  accountKey: String
+  name: String
+  organName: String
+  userName: String
+}
+
+input DeviceUserInput {
+  accountKey: String
+  name: String
+  organName: String
+  userName: String
+}
+
+type DnsAccount {
+  apiTokenMasked: String!
+  autoDns: Boolean!
+  createdAt: DateTime!
+  id: ID!
+  name: String!
+  note: String
+  provider: String!
+  publicIp: String!
+  zoneId: String!
+}
+
+type DnsRecord {
+  content: String!
+  id: String!
+  modifiedOn: String
+  name: String!
+  proxied: Boolean!
+  ttl: Int!
+  type: String!
+}
+
+input DnsRecordInput {
+  content: String!
+  id: String
+  name: String!
+  proxied: Boolean
+  ttl: Int
+  type: String!
+}
+
+type DnsZone {
+  id: String!
+  name: String!
+  status: String!
+}
+
+type ExportResult {
+  json: String!
+}
+
+type GatewayPort {
+  console: Boolean!
+  enabled: Boolean!
+  error: String
+  id: ID!
+  listening: Boolean!
+  note: String
+  port: Int!
+  sites: Int!
+  source: String!
+  tls: Boolean!
+}
+
+input GatewayPortInput {
+  enabled: Boolean
+  id: ID
+  note: String
+  port: Int!
+  tls: Boolean
+}
+
+input HostHtmlInput {
+  base64: String!
+  filename: String!
+  overwrite: Boolean
+  path: String!
+  status: Int
+}
+
+type HourlyBucket {
+  hour: String!
+  matched: Int!
+  p95: Float!
+  total: Int!
+}
+
+type IdentityMergeResult {
+  accountKey: String
+  deviceId: String!
+  encryptedToken: String
+  matched: Float!
+  message: String
+  ok: Boolean!
+  userName: String
+}
+
+type IdentityModule {
+  config: String!
+  createdAt: DateTime!
+  enabled: Boolean!
+  id: ID!
+  kind: String!
+  name: String!
+  note: String
+  siteIds: [String!]!
+}
+
+type IpIdentity {
+  accountKey: String
+  banExpiresAt: DateTime
+  banned: Boolean!
+  count: Int!
+  geo: String!
+  ip: String!
+  lastSeen: DateTime!
+  tag: String
+  userName: String
+  users: [IpUserBinding!]!
+  whitelisted: Boolean!
+}
+
+input IpIdentityFilterInput {
+  banned: Boolean
+  countries: [String!]
+  ip: String
+  onlyBound: Boolean
+  region: String
+  tag: String
+  whitelisted: Boolean
+}
+
+input IpIdentitySortInput {
+  field: String!
+  order: String = "desc"
+}
+
+type IpUserBinding {
+  accountKey: String
+  lastSeen: DateTime!
+  userName: String
+}
+
+type JsonSample {
+  body: String
+  capturedAt: DateTime
+  contentType: String
+  ok: Boolean!
+  trafficId: ID
+}
+
+input JsonStepInput {
+  jsonSample: String!
+  path: String!
+  value: String
+  valueMode: String = "literal"
+}
+
+type KickResult {
+  id: ID!
+  ok: Boolean!
+  reason: String
+}
+
+type LicenseInfo {
+  copyright: String!
+  name: String!
+  spdx: String!
+  text: String
+  url: String!
+}
+
+type MethodCount {
+  count: Int!
+  method: String!
+}
+
+type Mutation {
+  addCrawlerPathMark(matchType: String!, note: String, path: String!): CrawlerPathMark!
+  appendRewriteStep(mode: String = "append", ruleId: ID!, step: String!): Boolean!
+  banDevice(deviceKey: String!, reason: String): Boolean!
+  banIp(expiresAt: DateTime, ip: String!, method: String, reason: String): BannedIp!
+  banIps(ips: [String!]!, method: String): BatchResult!
+  banSession(id: ID!, reason: String): Boolean!
+  banSessionDevices(ids: [ID!]!, reason: String): BatchResult!
+  batchBanSessions(ids: [ID!]!, reason: String): BatchResult!
+  batchDeleteRules(ids: [ID!]!): BatchResult!
+  batchSetPriority(ids: [ID!]!, start: Int!, step: Int!): BatchResult!
+  batchToggleRules(enabled: Boolean!, ids: [ID!]!): BatchResult!
+  batchUnbanSessions(ids: [ID!]!): BatchResult!
+  bindDeviceIdentityUsers(deviceId: String!, users: [DeviceUserInput!]!): DeviceIdentity
+  clearAllStats(input: ClearAllStatsInput!): ClearAllStatsResult!
+  clearTrafficResponses(input: ClearTrafficInput!): ClearResult!
+  createCertificate(altNames: String, challenge: String, dnsAccountId: String, domain: String!, keyType: String): Certificate!
+  createHtmlHostRule(input: HostHtmlInput!): Rule!
+  createIdentityModule(config: String, kind: String!, name: String!, note: String): IdentityModule!
+  createRawDownloadToken(id: ID!): String!
+  createRule(input: CreateRuleInput!): Rule!
+  createRuleFromTraffic(action: String!, id: ID!): Rule!
+  createRuleGroup(input: RuleGroupInput!): RuleGroup!
+  createSelfSignedCert(altNames: String, domain: String!): Certificate!
+  createSite(input: SiteInput!): Site!
+  createSiteFromDomain(dnsAccountId: String, domain: String!, issueCert: Boolean, listenPort: Int, protocols: String, sourcePath: String, targetHost: String!, targetPath: String, targetPort: Int!, targetScheme: String, tlsPort: Int): Site!
+  createStrategyTemplate(input: CreateStrategyTemplateInput!): StrategyTemplate!
+  createUserGroup(name: String!): UserGroup!
+  createWafAccessRule(input: WafAccessRuleInput!): WafAccessRule!
+  deleteCertificate(id: ID!): Boolean!
+  deleteDeviceIdentity(deviceId: String!): Boolean!
+  deleteDnsAccount(id: ID!): Boolean!
+  deleteDnsRecord(accountId: String!, recordId: String!, zoneId: String!): Boolean!
+  deleteGatewayPort(id: ID!): [GatewayPort!]!
+  deleteIdentityModule(id: ID!): Boolean!
+  deleteRule(id: ID!): Boolean!
+  deleteRuleGroup(id: ID!, mode: String): Boolean!
+  deleteSite(id: ID!): Boolean!
+  deleteStrategyTemplate(id: ID!): Boolean!
+  deleteUserGroup(id: ID!): Boolean!
+  deleteWafAccessRule(id: String!): Boolean!
+  detectPublicIp: String!
+  disableWafPreset(key: String!): Int!
+  enableWafPreset(key: String!): Int!
+  exportRules(ids: [ID!]!): ExportResult!
+  exportSessions(ids: [ID!]!): ExportResult!
+  exportSessionsResponses(ids: [ID!]!): ExportResult!
+  exportTrafficResponses(filter: TrafficFilterInput!): ExportResult!
+  generateRewriteStep(input: JsonStepInput!): StepPreview!
+  importConfig(apply: Boolean!, passphrase: String!, payload: String!): ConfigDiff!
+  importWafAccessRules(kind: String!, lines: [String!]!, list: String!): WafImportResult!
+  issueCertificate(id: ID!, staging: Boolean): String!
+  kickSessions(ids: [ID!]!): [KickResult!]!
+  lookupDeviceUsers(deviceId: String!): DeviceLookupResult!
+  markRawViewed(id: ID!): Boolean!
+  markTrafficCrawler(id: ID!): Boolean!
+  moveRulesToGroup(groupId: ID, ids: [ID!]!): BatchResult!
+  moveSessionsToGroup(groupId: ID, ids: [ID!]!): BatchResult!
+  previewRewrite(jsonSample: String!, ruleId: ID!): RewritePreview!
+  removeCrawlerPathMark(id: ID!): Boolean!
+  renameRuleGroup(id: ID!, name: String!): RuleGroup!
+  renameUserGroup(id: ID!, name: String!): UserGroup!
+  reorderRuleGroups(items: [PriorityInput!]!): Boolean!
+  reorderRules(items: [PriorityInput!]!): Boolean!
+  restartGateway: String!
+  restoreBackup(apply: Boolean!, passphrase: String!, payload: String!): BackupRestoreResult!
+  retryDeviceLookup(deviceId: String!): IdentityMergeResult!
+  revokeSession(id: ID!): Boolean!
+  saveDnsAccount(apiToken: String, autoDns: Boolean, domain: String, id: String, name: String, publicIp: String, zoneId: String): DnsAccount!
+  saveGatewayPort(input: GatewayPortInput!): [GatewayPort!]!
+  savePluginConfig(config: String!, id: ID!): [Plugin!]!
+  saveProcessConfig(consoleEnabled: Boolean, consolePath: String, consolePort: Int): String!
+  saveRuntimeConfig(defaultProxy: Boolean, theme: String, upstreamBase: String): String!
+  setGroupRulesEnabled(enabled: Boolean!, groupId: ID!): BatchResult!
+  setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
+  setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
+  tagIps(ips: [String!]!, tag: String): BatchResult!
+  testDnsToken(apiToken: String!): [String!]!
+  togglePlugin(enabled: Boolean!, id: ID!): [Plugin!]!
+  toggleRule(enabled: Boolean!, id: ID!): Rule!
+  toggleSite(enabled: Boolean!, id: ID!): Site!
+  toggleWafAccessRule(enabled: Boolean!, id: String!): WafAccessRule!
+  unbanDevice(deviceKey: String!): Boolean!
+  unbanIp(ip: String!): Boolean!
+  unbanIps(ips: [String!]!): BatchResult!
+  unbanSession(id: ID!): Boolean!
+  updateConfig(input: UpdateConfigInput!): Config!
+  updateIdentityModule(config: String, enabled: Boolean, id: ID!, kind: String, name: String, note: String): IdentityModule!
+  updateOtaFullUrl(url: String!): Config!
+  updateRule(input: UpdateRuleInput!): Rule!
+  updateRuleGroup(id: ID!, input: RuleGroupInput!): RuleGroup!
+  updateSite(id: ID!, input: SiteInput!): Site!
+  updateStrategyTemplate(input: UpdateStrategyTemplateInput!): StrategyTemplate!
+  updateWafAccessRule(id: String!, input: WafAccessRuleInput!): WafAccessRule!
+  uploadCertificate(altNames: String, certPem: String!, domain: String!, keyPem: String!): Certificate!
+  upsertDnsRecord(accountId: String!, input: DnsRecordInput!, zoneId: String!): DnsRecord!
+  whitelistIps(enabled: Boolean!, ips: [String!]!): BatchResult!
+}
+
+type PathCount {
+  count: Int!
+  path: String!
+}
+
+type Plugin {
+  capabilities: [String!]!
+  config: String!
+  configSchema: String!
+  description: String
+  enabled: Boolean!
+  id: ID!
+  name: String!
+  note: String
+  version: String!
+}
+
+type PortStatus {
+  console: Boolean!
+  error: String
+  listening: Boolean!
+  port: Int!
+  sites: Int!
+  tls: Boolean!
+}
+
+input PriorityInput {
+  id: ID!
+  priority: Int!
+}
+
+type Query {
+  auditLogs(limit: Int, offset: Int): AuditLogPage!
+  bannedDevices: [BannedDevice!]!
+  bannedIps: [BannedIp!]!
+  certificateDetail(id: ID!): CertificateDetail!
+  certificates: [Certificate!]!
+  config: Config!
+  consoleLogs(level: String, limit: Int, offset: Int): ConsoleLogPage!
+  consoleLogsSince(afterSeq: Int!, limit: Int): [ConsoleLog!]!
+  countTrafficToClear(input: ClearTrafficInput!): Int!
+  crawlerPathMarks: [CrawlerPathMark!]!
+  deviceIdentity(deviceId: String!): DeviceIdentity
+  diffStrategy(after: String!, before: String!): StrategyDiffResult!
+  dnsAccounts: [DnsAccount!]!
+  dnsRecords(accountId: String!, zoneId: String!): [DnsRecord!]!
+  dnsZones(accountId: String!): [DnsZone!]!
+  exportBackup(passphrase: String!): String!
+  exportConfig(passphrase: String!): String!
+  gatewayPorts: [GatewayPort!]!
+  generateStrategy(bumpRandomNum: Boolean, originalRaw: String!, overridesJson: String): StrategyGenerateResult!
+  identityModules: [IdentityModule!]!
+  ipIdentities(filter: IpIdentityFilterInput, keyword: String, onlyBound: Boolean, range: String, sort: IpIdentitySortInput, take: Int): [IpIdentity!]!
+  licenseInfo: LicenseInfo!
+  localMachineIps: [String!]!
+  lookupStrategyOwner(input: StrategyLookupInput): StrategyLookupResult!
+  parseStrategy(raw: String!): StrategyParseResult!
+  plugins: [Plugin!]!
+  ports: [PortStatus!]!
+  previewBackup(passphrase: String!, payload: String!): BackupPreview!
+  previewConfigImport(passphrase: String!, payload: String!): ConfigDiff!
+  ruleDryRun(input: RuleDryRunInput!): RuleDryRunResult!
+  ruleGroups: [RuleGroup!]!
+  ruleJsonSample(pathContains: String, ruleId: ID!): JsonSample!
+  rules: [Rule!]!
+  sessions(limit: Int, offset: Int): SessionPage!
+  sites: [Site!]!
+  stats(range: Int): Stats!
+  strategyCatalog: StrategyCatalog!
+  strategyFromTraffic(trafficId: ID!): StrategyParseResult!
+  strategyTemplate(id: ID!): StrategyTemplate!
+  strategyTemplates(limit: Int, offset: Int): StrategyTemplatePage!
+  traffic(filter: TrafficFilterInput): TrafficPage!
+  trafficDetail(id: ID!): TrafficLog!
+  trafficNear(id: ID!, radius: Int): TrafficPage!
+  trafficUserOptions(search: String): [String!]!
+  userGroups: [UserGroup!]!
+  versionInfo(refresh: Boolean): VersionInfo!
+  wafAccessRules(kind: String, list: String): [WafAccessRule!]!
+  wafPresets: [WafPresetInfo!]!
+  wafProtectedIps: [String!]!
+}
+
+type RewritePreview {
+  after: String
+  before: String
+  error: String
+  ok: Boolean!
+  stepsApplied: Int
+}
+
+type Rule {
+  action: String!
+  condition: String!
+  createdAt: DateTime!
+  delayMs: Int
+  dropMode: String!
+  enabled: Boolean!
+  execCount: Int!
+  id: ID!
+  lastMatchAt: DateTime
+  matchCount: Int!
+  matchMethod: String
+  matchPath: String!
+  mockBody: String
+  mockStatus: Int
+  name: String!
+  note: String
+  overrideStatus: Int
+  passthroughMode: String!
+  passthroughPathMode: String!
+  passthroughPathPrefix: String!
+  passthroughUrl: String!
+  priority: Int!
+  redirectStatus: Int!
+  redirectTo: String
+  responseFile: String
+  responseFileType: String
+  rewriteJsonPatch: String
+  rewriteMode: String!
+  rewritePatch: String
+  rewriteReqBody: String
+  rewriteReqHeaders: String
+  rewriteResHeaders: String
+  rewriteSteps: String
+  rewriteVariables: String
+  ruleGroupId: String
+  scopeSiteIds: String
+  smartContentType: Boolean!
+  updatedAt: DateTime!
+  userGroupScope: String!
+}
+
+input RuleDryRunInput {
+  clientIp: String
+  deviceId: String
+  limit: Int
+  path: String
+  userName: String
+  windowHours: Int
+}
+
+type RuleDryRunResult {
+  matchedCount: Int!
+  matchedIds: [ID!]!
+  samples: [TrafficLog!]!
+  total: Int!
+}
+
+type RuleGroup {
+  color: String!
+  createdAt: DateTime!
+  defaultParams: String!
+  description: String!
+  execCountSum: Int!
+  id: ID!
+  matchCountSum: Int!
+  name: String!
+  priority: Int!
+}
+
+input RuleGroupInput {
+  color: String
+  defaultParams: String
+  description: String
+  name: String!
+}
+
+type RuleHitCount {
+  count: Int!
+  name: String!
+  ruleId: String!
+}
+
+type Session {
+  accountKey: String!
+  active: Boolean!
+  banReason: String
+  banned: Boolean!
+  createdAt: DateTime!
+  deviceKey: String
+  id: ID!
+  lastSeenAt: DateTime!
+  source: String!
+  token: String
+  userGroupId: String
+  userName: String
+}
+
+type SessionPage {
+  hasMore: Boolean!
+  items: [Session!]!
+  total: Int!
+}
+
+type Site {
+  blockExploits: Boolean!
+  blockWebsocket: Boolean!
+  cacheEnabled: Boolean!
+  cacheTtl: Int!
+  certificateId: String
+  createdAt: DateTime!
+  enabled: Boolean!
+  extraHeaders: String!
+  http2: Boolean!
+  id: ID!
+  identityModuleId: String
+  isConsole: Boolean!
+  listenPort: Int!
+  name: String!
+  note: String
+  orderNo: Int!
+  portBindings: String
+  preserveHost: Boolean!
+  protocols: String!
+  publicUrls: [String!]!
+  serverNames: String!
+  sourcePath: String!
+  targetHost: String!
+  targetPath: String!
+  targetPort: Int!
+  targetScheme: String!
+  tls: Boolean!
+  tlsPort: Int!
+  updatedAt: DateTime!
+  upstream: String!
+}
+
+input SiteInput {
+  autoCert: Boolean
+  blockExploits: Boolean
+  blockWebsocket: Boolean
+  cacheEnabled: Boolean
+  cacheTtl: Int
+  certificateId: String
+  enabled: Boolean!
+  extraHeaders: String
+  http2: Boolean
+  identityModuleId: String
+  listenPort: Int!
+  name: String!
+  note: String
+  orderNo: Int
+  portBindings: String
+  preserveHost: Boolean!
+  protocols: String!
+  serverNames: String!
+  sourcePath: String!
+  targetHost: String!
+  targetPath: String!
+  targetPort: Int!
+  targetScheme: String!
+  tls: Boolean!
+  tlsPort: Int!
+}
+
+type Stats {
+  avgDurationMs: Float!
+  byMethod: [MethodCount!]!
+  byStatus: [StatusCount!]!
+  errorRate: Float!
+  errorRateReady: Boolean!
+  hourly: [HourlyBucket!]!
+  matched: Int!
+  p50: Float!
+  p95: Float!
+  p99: Float!
+  rangeHours: Int!
+  reqPerSec: Float!
+  series: [StatsBucket!]!
+  statusBuckets: StatusBuckets!
+  topPaths: [PathCount!]!
+  topRules: [RuleHitCount!]!
+  total: Int!
+}
+
+type StatsBucket {
+  hour: DateTime!
+  matched: Int!
+  total: Int!
+}
+
+type StatusBuckets {
+  s2xx: Int!
+  s3xx: Int!
+  s4xx: Int!
+  s5xx: Int!
+  sBlocked: Int!
+}
+
+type StatusCount {
+  count: Int!
+  status: Int!
+}
+
+type StepPreview {
+  error: String
+  ok: Boolean!
+  patched: String
+  step: String
+}
+
+type StrategyCatalog {
+  json: String!
+}
+
+type StrategyChange {
+  afterJson: String!
+  beforeJson: String!
+  path: String!
+}
+
+type StrategyDiffResult {
+  changes: [StrategyChange!]!
+  issues: [StrategyIssue!]!
+  ok: Boolean!
+}
+
+type StrategyGenerateResult {
+  changed: [String!]!
+  issues: [StrategyIssue!]!
+  json: String!
+  notes: [String!]!
+  policyJson: String!
+}
+
+type StrategyIdentity {
+  accountKey: String!
+  displayName: String
+  name: String
+  organName: String
+}
+
+type StrategyIssue {
+  level: String!
+  message: String!
+  path: String!
+}
+
+input StrategyLookupInput {
+  deviceId: String
+  raw: String
+}
+
+type StrategyLookupResult {
+  cached: Boolean!
+  deviceId: String!
+  identities: [StrategyIdentity!]!
+  message: String
+  ok: Boolean!
+}
+
+type StrategyParseResult {
+  envelopeJson: String!
+  hadEnvelope: Boolean!
+  issues: [StrategyIssue!]!
+  ok: Boolean!
+  policyJson: String!
+}
+
+type StrategyTemplate {
+  createdAt: DateTime!
+  draftJson: String!
+  id: ID!
+  name: String!
+  note: String
+  originalJson: String!
+  source: String!
+  updatedAt: DateTime!
+}
+
+type StrategyTemplatePage {
+  hasMore: Boolean!
+  items: [StrategyTemplate!]!
+  total: Int!
+}
+
+input TrafficFilterInput {
+  banned: String
+  deviceId: String
+  deviceKey: String
+  from: DateTime
+  fuzzyFields: [String!]
+  fuzzyText: String
+  hitRuleId: ID
+  kind: String
+  limit: Int
+  method: String
+  offset: Int
+  path: String
+  status: Int
+  statusPattern: String
+  to: DateTime
+  userId: String
+  userName: String
+  userNames: [String!]
+}
+
+type TrafficLog {
+  accountKey: String
+  bodyIsBinary: Boolean!
+  clientIp: String
+  clientIpGeo: String!
+  contentType: String
+  crawlerHits: String!
+  crawlerLabel: String!
+  crawlerManualFlag: Boolean!
+  crawlerScore: Int!
+  deviceIds: String
+  deviceKey: String
+  durationMs: Int!
+  egressIp: String
+  egressIpGeo: String
+  errorMessage: String
+  errorType: String
+  hitRuleIds: String
+  httpVersion: String
+  id: ID!
+  kind: String
+  listenIp: String
+  listenPort: Int
+  matchedRuleId: String
+  matchedRuleName: String
+  matchedRules: String
+  method: String!
+  note: String
+  path: String!
+  query: String
+  reqBody: String
+  reqContentType: String
+  reqHeaders: String!
+  reqSize: Int
+  respBody: String
+  respHeaders: String!
+  respSize: Int
+  siteId: String
+  siteName: String
+  status: Int!
+  timingBodyMs: Int
+  timingDnsMs: Int
+  timingDownloadMs: Int
+  timingInboundTlsMs: Int
+  timingRuleMs: Int
+  timingTcpMs: Int
+  timingTlsMs: Int
+  timingTtfbMs: Int
+  timingUpstreamMs: Int
+  tlsVersion: String
+  tokenHash: String
+  ts: DateTime!
+  upstreamIp: String
+  upstreamIpGeo: String
+  upstreamPort: Int
+  upstreamUrl: String
+  userName: String
+  wafHit: String
+}
+
+type TrafficPage {
+  anchorIndex: Int
+  hasMore: Boolean!
+  items: [TrafficLog!]!
+  matchMode: String
+  total: Int!
+}
+
+input UpdateConfigInput {
+  banScope: String
+  bannedDefaultMethod: String
+  cookieSecure: Boolean
+  corsOrigins: String
+  deviceLookupEnabled: Boolean
+  deviceLookupParamTemplate: String
+  deviceLookupProtocol: String
+  deviceLookupUrl: String
+  deviceLookupUserFields: String
+  loginExpiredMessage: String
+  loginExpiredStatus: Int
+  maskSensitiveBody: Boolean
+  maxUploadBytes: Int
+  minErrorSamples: Int
+  otaBaseUrl: String
+  otaShareCode: String
+  trustedProxies: String
+  upstreamBase: String
+  wafTrustedIps: String
+}
+
+input UpdateRuleInput {
+  action: String
+  condition: String
+  delayMs: Int
+  dropMode: String
+  enabled: Boolean
+  id: ID!
+  matchMethod: String
+  matchPath: String
+  mockBody: String
+  mockStatus: Int
+  name: String
+  note: String
+  overrideStatus: Int
+  passthroughMode: String
+  passthroughPathMode: String
+  passthroughPathPrefix: String
+  passthroughUrl: String
+  priority: Int
+  redirectStatus: Int
+  redirectTo: String
+  responseFile: String
+  responseFileType: String
+  rewriteJsonPatch: String
+  rewriteMode: String
+  rewritePatch: String
+  rewriteReqBody: String
+  rewriteReqHeaders: String
+  rewriteResHeaders: String
+  rewriteSteps: String
+  rewriteVariables: String
+  ruleGroupId: String
+  scopeSiteIds: String
+  smartContentType: Boolean
+  userGroupScope: String
+}
+
+input UpdateStrategyTemplateInput {
+  draftJson: String
+  id: ID!
+  name: String
+  note: String
+}
+
+type UserGroup {
+  createdAt: DateTime!
+  id: ID!
+  name: String!
+}
+
+type VersionInfo {
+  changelog: String!
+  checkedAt: DateTime
+  current: String!
+  latest: String
+  source: String
+  updateAvailable: Boolean!
+}
+
+type WafAccessRule {
+  country: String!
+  createdAt: DateTime!
+  enabled: Boolean!
+  id: ID!
+  kind: String!
+  list: String!
+  method: String!
+  note: String
+  pattern: String!
+  region: String!
+  updatedAt: DateTime!
+}
+
+input WafAccessRuleInput {
+  country: String
+  enabled: Boolean
+  kind: String
+  list: String
+  method: String
+  note: String
+  pattern: String
+  region: String
+}
+
+type WafImportResult {
+  imported: Int!
+  skipped: [String!]!
+}
+
+type WafPresetInfo {
+  description: String!
+  enabled: Boolean!
+  key: String!
+  name: String!
+  ruleCount: Int!
+}

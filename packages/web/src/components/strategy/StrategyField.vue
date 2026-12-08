@@ -1,0 +1,232 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { StrategyFieldDef } from '../../types';
+import { t } from '../../i18n';
+
+/**
+ * 递归字段渲染（策略编辑器表单页）。
+ *
+ * 直接改写父级对象（`target[key] = ...`），不走 v-model 链——
+ * 策略有 6 层嵌套 + 数组套数组，逐层 emit 会写出几百行样板。
+ * 父组件把 target 包在 reactive 里，改完自动触发重新渲染。
+ */
+const props = defineProps<{
+  def: StrategyFieldDef;
+  target: Record<string, unknown>;
+  /** 深度，用于缩进与卡片层级 */
+  depth?: number;
+}>();
+
+const depth = computed(() => props.depth ?? 0);
+const value = computed({
+  get: () => props.target[props.def.key],
+  set: (v: unknown) => {
+    props.target[props.def.key] = v;
+  },
+});
+
+const isLeaf = computed(() => !['object', 'object[]'].includes(props.def.type));
+
+/** 字符串数组 ↔ 逗号串（后端已兼容两种写法，这里用逗号串更好填） */
+const arrayText = computed({
+  get: () => (Array.isArray(value.value) ? (value.value as string[]).join(', ') : ''),
+  set: (v: string) => {
+    value.value = v
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+  },
+});
+
+function addItem(): void {
+  const cur = Array.isArray(value.value) ? (value.value as unknown[]) : [];
+  cur.push({});
+  value.value = cur;
+}
+
+function removeItem(idx: number): void {
+  const cur = Array.isArray(value.value) ? (value.value as unknown[]) : [];
+  cur.splice(idx, 1);
+  value.value = cur;
+}
+
+function itemLabel(item: unknown, idx: number): string {
+  if (item && typeof item === 'object') {
+    const rec = item as Record<string, unknown>;
+    const name = rec.packageName ?? rec.name ?? rec.appName ?? rec.softwareTimeName ?? rec.desktopThemeSoftwarePackageName;
+    if (typeof name === 'string' && name.trim()) return `${name} #${idx + 1}`;
+  }
+  return `#${idx + 1}`;
+}
+
+const items = computed(() => (Array.isArray(value.value) ? (value.value as Record<string, unknown>[]) : []));
+</script>
+
+<template>
+  <div class="sf" :class="[`sf--${def.type}`, `sf-depth-${Math.min(depth, 3)}`]">
+    <!-- 对象：字段组 -->
+    <template v-if="def.type === 'object'">
+      <div class="sf-group">
+        <div class="sf-group-head">
+          <span class="sf-group-title">{{ def.label }}</span>
+          <span v-if="def.hint" class="sf-hint">{{ def.hint }}</span>
+        </div>
+        <div class="sf-group-body">
+          <StrategyField
+            v-for="child in def.fields"
+            :key="child.key"
+            :def="child"
+            :target="(value as Record<string, unknown>)"
+            :depth="depth + 1"
+          />
+        </div>
+      </div>
+    </template>
+
+    <!-- 对象数组：可增删列表 -->
+    <template v-else-if="def.type === 'object[]'">
+      <div class="sf-array">
+        <div class="sf-array-head">
+          <span class="sf-label">{{ def.label }}</span>
+          <span class="sf-count">{{ items.length }}</span>
+          <span v-if="def.hint" class="sf-hint">{{ def.hint }}</span>
+          <el-button size="small" text type="primary" @click="addItem">{{ t('strategy.addItem') }}</el-button>
+        </div>
+        <div v-if="items.length === 0" class="sf-empty">{{ t('strategy.emptyList') }}</div>
+        <div v-for="(item, idx) in items" :key="idx" class="sf-item">
+          <div class="sf-item-head">
+            <span class="sf-item-title">{{ itemLabel(item, idx) }}</span>
+            <el-button size="small" text type="danger" @click="removeItem(idx)">{{ t('common.delete') }}</el-button>
+          </div>
+          <StrategyField
+            v-for="child in def.fields"
+            :key="child.key"
+            :def="child"
+            :target="item"
+            :depth="depth + 1"
+          />
+        </div>
+      </div>
+    </template>
+
+    <!-- 叶子 -->
+    <div v-else class="sf-leaf">
+      <label class="sf-label" :title="def.hint || ''">{{ def.label }}</label>
+      <div class="sf-control">
+        <el-select v-if="def.options" v-model="value" size="small" class="sf-input">
+          <el-option v-for="opt in def.options" :key="opt" :label="opt" :value="opt" />
+        </el-select>
+        <el-switch v-else-if="def.type === 'bool'" v-model="value" />
+        <el-input-number
+          v-else-if="def.type === 'int' || def.type === 'long'"
+          v-model="value as number"
+          size="small"
+          :controls="false"
+          class="sf-input sf-input--num"
+        />
+        <el-input v-else-if="def.type === 'string[]'" v-model="arrayText" size="small" class="sf-input" :placeholder="t('strategy.commaHint')" />
+        <el-input v-else v-model="value as string" size="small" class="sf-input" />
+      </div>
+      <span v-if="def.hint" class="sf-hint sf-hint--inline">{{ def.hint }}</span>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.sf {
+  min-width: 0;
+}
+.sf-leaf {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  padding: 5px 0;
+}
+.sf-label {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sf-control {
+  min-width: 0;
+}
+.sf-input {
+  width: 100%;
+}
+.sf-input--num {
+  max-width: 200px;
+}
+.sf-hint {
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.sf-hint--inline {
+  grid-column: 2;
+  margin-top: -4px;
+}
+.sf-group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: var(--field);
+}
+.sf-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.sf-group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.sf-group-body {
+  display: flex;
+  flex-direction: column;
+}
+.sf-array {
+  margin: 8px 0;
+}
+.sf-array-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.sf-count {
+  font-size: 11px;
+  color: var(--text-3);
+  background: var(--hover-bg);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+.sf-empty {
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 8px 0;
+}
+.sf-item {
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 8px 12px 10px;
+  margin-bottom: 8px;
+}
+.sf-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.sf-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+</style>

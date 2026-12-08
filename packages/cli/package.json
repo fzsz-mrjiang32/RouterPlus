@@ -1,0 +1,24 @@
+{
+  "name": "cli",
+  "version": "0.9.9",
+  "private": true,
+  "description": "阶段一：设备密钥登录 / 保活 / 单点踢线 CLI",
+  "bin": {
+    "cloudctl": "dist/index.js"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src --ext .ts",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "commander": "12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.17.9",
+    "tsx": "4.19.2",
+    "typescript": "5.6.3",
+    "vitest": "2.1.8"
+  }
+}

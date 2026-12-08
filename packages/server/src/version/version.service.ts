@@ -1,0 +1,153 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tryResolveRepoPath } from '../common/paths';
+import { AppConfigService } from '../config/app-config.service';
+import { BUILD_VERSION } from './build-version';
+
+const CACHE_TTL_MS = 60 * 60 * 1000;
+const DEFAULT_VERSION = '0.7.3';
+
+export interface VersionInfo {
+  current: string;
+  latest: string | null;
+  updateAvailable: boolean;
+  changelog: string;
+  checkedAt: Date | null;
+  /** 本次检查实际使用的更新源；未配置时为 null，前端据此提示去设置页填写 */
+  source: string | null;
+}
+
+interface RemoteVersion {
+  version?: string;
+  changelog?: string;
+}
+
+/**
+ * 版本信息：current 读本地 version.json，latest 走 OTA 接口，1h 缓存。
+ * 更新源地址从 AppConfig 读取（设置页可改），不再硬编码在源码里。
+ * 远端失败一律静默返回 null，绝不阻塞控制台。
+ */
+@Injectable()
+export class VersionService {
+  private readonly logger = new Logger(VersionService.name);
+  private cache: { value: RemoteVersion | null; at: number; baseUrl: string } | null = null;
+  private inflight: Promise<RemoteVersion | null> | null = null;
+
+  constructor(private readonly appConfig: AppConfigService) {}
+
+  private versionFile(): string {
+    return tryResolveRepoPath('version.json') ?? path.resolve(process.cwd(), 'version.json');
+  }
+
+  current(): string {
+    // 优先上报「本进程构建时」的版本：磁盘 version.json 会被 OTA 覆盖为新值，
+    // 旧进程若未重启会谎报新版本，导致 OTA 后无法验证进程是否真的重启过。
+    // String() 展宽字面量类型：BUILD_VERSION 烘焙为具体版本号（如 '0.9.5'）时，
+    // 与 '0.0.0-dev' 的字面量比较会被 TS2367 误判为恒真。
+    const baked = String(BUILD_VERSION);
+    if (baked && baked !== '0.0.0-dev') return baked;
+    const file = this.versionFile();
+    if (!existsSync(file)) {
+      try {
+        writeFileSync(file, JSON.stringify({ version: DEFAULT_VERSION }, null, 2) + '\n', 'utf8');
+      } catch (e) {
+        this.logger.warn(`创建 version.json 失败: ${String(e)}`);
+      }
+      return DEFAULT_VERSION;
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { version?: string };
+      return typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim() : DEFAULT_VERSION;
+    } catch {
+      return DEFAULT_VERSION;
+    }
+  }
+
+  private async fetchLatest(): Promise<RemoteVersion | null> {
+    const source = await this.appConfig.getOtaSource();
+    if (!source) {
+      // 未配置更新源不是错误，只是没有「最新版」这个概念
+      this.logger.debug('未配置 OTA 更新源，跳过版本检查');
+      return null;
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const query = source.shareCode ? `?sharecode=${source.shareCode}` : '';
+      // 新版分发源只暴露 /version.json；少数老源仍暴露 /version。仅 404 时回退，
+      // 两个请求共用同一个 controller，保持原有「整次检查最多 4 秒」的超时上限。
+      try {
+        for (const endpoint of ['/version.json', '/version']) {
+          const res = await fetch(`${source.baseUrl}${endpoint}${query}`, { signal: controller.signal });
+          if (res.status === 404) continue;
+          if (!res.ok) return null;
+          const data = (await res.json()) as RemoteVersion;
+          return typeof data.version === 'string' && data.version.trim() ? data : null;
+        }
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) {
+      this.logger.warn(`检查版本失败: ${String(e)}`);
+      return null;
+    }
+  }
+
+  async latest(): Promise<string | null> {
+    const value = await this.fetchCached();
+    return value?.version ?? null;
+  }
+
+  private async fetchCached(): Promise<RemoteVersion | null> {
+    const source = await this.appConfig.getOtaSource();
+    const baseUrl = source?.baseUrl ?? '';
+    // 更新源换了就立刻作废缓存，否则改完地址还显示旧源的版本号
+    if (this.cache && this.cache.baseUrl === baseUrl && Date.now() - this.cache.at < CACHE_TTL_MS) {
+      return this.cache.value;
+    }
+    if (this.inflight) return this.inflight;
+    this.inflight = this.fetchLatest()
+      .then((value) => {
+        this.cache = { value, at: Date.now(), baseUrl };
+        return value;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.inflight = null;
+      });
+    return this.inflight;
+  }
+
+  /** 清空远端版本缓存（关于页「检查更新」强制回源用） */
+  clearCache(): void {
+    this.cache = null;
+  }
+
+  async info(): Promise<VersionInfo> {
+    const remote = await this.fetchCached();
+    const current = this.current();
+    const latest = remote?.version ?? null;
+    const source = await this.appConfig.getOtaSource();
+    return {
+      current,
+      latest,
+      updateAvailable: !!latest && compareVersions(latest, current) > 0,
+      changelog: typeof remote?.changelog === 'string' ? remote.changelog : '',
+      checkedAt: remote ? new Date() : null,
+      source: source?.baseUrl ?? null,
+    };
+  }
+}
+
+/** 简单语义化版本比较：0.4.1 > 0.4.0；无法解析时按字符串比较 */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map((x) => Number.parseInt(x, 10) || 0);
+  const pb = b.split('.').map((x) => Number.parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}

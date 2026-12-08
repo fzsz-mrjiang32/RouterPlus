@@ -1,0 +1,19 @@
+{
+  "device_key": "SN202412020001",
+  "wifi_mac": "3C:2E:F5:11:22:33",
+  "manufacturer": "HONOR",
+  "brand": "HONOR",
+  "model": "HEY-W09",
+  "os_version": "12",
+  "sdk": "31",
+  "screen": "1200x2000",
+  "density": "320",
+  "storage_total": "128",
+  "storage_used": "46",
+  "battery": "93",
+  "imei": "",
+  "android_id": "b1c2d3e4f5a60708",
+  "serial": "SN202412020001",
+  "cpu": "Qualcomm Snapdragon 8 Gen 1",
+  "ram": "8"
+}

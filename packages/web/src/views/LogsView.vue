@@ -1,0 +1,217 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import LucideIcon from '../components/LucideIcon.vue';
+import PageHeader from '../components/PageHeader.vue';
+import { gql } from '../api';
+import { t } from '../i18n';
+import { formatTime } from '../utils/time';
+
+interface LogRow {
+  seq: number;
+  ts: string;
+  level: string;
+  text: string;
+}
+
+const LOG_FIELDS = `seq ts level text`;
+const levels = ['all', 'error', 'warn', 'info', 'log', 'debug'];
+const level = ref('all');
+const rows = ref<LogRow[]>([]);
+const loading = ref(false);
+const auto = ref(true);
+const follow = ref(true);
+const lastSeq = ref(0);
+const box = ref<HTMLDivElement | null>(null);
+
+const filteredLabel = computed(() => (level.value === 'all' ? t('logs.all') : level.value.toUpperCase()));
+
+async function load(): Promise<void> {
+  loading.value = true;
+  try {
+    const data = await gql<{ consoleLogs: { items: LogRow[]; total: number; lastSeq: number } }>(
+      `query($limit: Int, $level: String) { consoleLogs(limit: $limit, level: $level) { total lastSeq items { ${LOG_FIELDS} } } }`,
+      { limit: 500, level: level.value === 'all' ? null : level.value },
+    );
+    rows.value = data.consoleLogs.items;
+    lastSeq.value = data.consoleLogs.lastSeq;
+  } catch {
+    rows.value = [];
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 增量：只拉新行，避免整页重排 */
+async function pullNew(): Promise<void> {
+  if (loading.value || !auto.value) return;
+  if (document.visibilityState === 'hidden') return;
+  try {
+    const data = await gql<{ consoleLogsSince: LogRow[] }>(
+      `query($after: Int!, $limit: Int) { consoleLogsSince(afterSeq: $after, limit: $limit) { ${LOG_FIELDS} } }`,
+      { after: lastSeq.value, limit: 300 },
+    );
+    const fresh = data.consoleLogsSince;
+    if (fresh.length === 0) return;
+    lastSeq.value = fresh[fresh.length - 1].seq;
+    const visible = level.value === 'all' ? fresh : fresh.filter((r) => r.level === level.value);
+    if (visible.length === 0) return;
+    const merged = [...visible.reverse(), ...rows.value];
+    rows.value = merged.slice(0, 800);
+    if (follow.value) scrollToBottom();
+  } catch {
+    /* 增量失败静默，下一秒再试 */
+  }
+}
+
+function scrollToBottom(): void {
+  requestAnimationFrame(() => {
+    if (box.value) box.value.scrollTop = 0;
+  });
+}
+
+function levelClass(lv: string): string {
+  if (lv === 'error') return 'lv-error';
+  if (lv === 'warn') return 'lv-warn';
+  if (lv === 'debug') return 'lv-debug';
+  return '';
+}
+
+let timer: number | undefined;
+onMounted(async () => {
+  await load();
+  timer = window.setInterval(() => void pullNew(), 3000);
+});
+onUnmounted(() => window.clearInterval(timer));
+watch(level, () => void load());
+</script>
+
+<template>
+  <div>
+    <PageHeader :title="t('logs.title')" :subtitle="t('logs.subtitle')">
+      <template #actions>
+        <el-button :loading="loading" @click="load"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</el-button>
+      </template>
+    </PageHeader>
+
+    <div class="log-bar card">
+      <el-select v-model="level" class="lv-select">
+        <el-option v-for="lv in levels" :key="lv" :label="lv === 'all' ? t('logs.all') : lv.toUpperCase()" :value="lv" />
+      </el-select>
+      <span class="tag">{{ filteredLabel }}</span>
+      <span class="grow"></span>
+      <label class="sw">
+        <el-switch v-model="auto" size="small" />
+        <span>{{ t('logs.autoRefresh') }}</span>
+      </label>
+      <label class="sw">
+        <el-switch v-model="follow" size="small" />
+        <span>{{ t('logs.follow') }}</span>
+      </label>
+    </div>
+
+    <div ref="box" class="log-box card" v-loading="loading">
+      <div v-if="rows.length === 0 && !loading" class="empty">{{ level === 'all' ? t('logs.empty') : t('logs.filterEmpty') }}</div>
+      <div v-for="row in rows" :key="row.seq" class="log-line" :class="levelClass(row.level)">
+        <span class="mono log-ts">{{ formatTime(row.ts) }}</span>
+        <span class="mono log-lv">{{ row.level.toUpperCase() }}</span>
+        <span class="mono log-text">{{ row.text }}</span>
+      </div>
+    </div>
+
+    <div class="hint">{{ t('logs.clearHint') }}</div>
+  </div>
+</template>
+
+<style scoped>
+.log-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.lv-select {
+  width: 130px;
+}
+.sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.tag {
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.log-box {
+  height: min(62vh, 620px);
+  overflow: auto;
+  padding: 8px 0;
+  background: #0b1220;
+  border-color: #1c2740;
+  color: #cbd5e1;
+}
+.log-line {
+  display: grid;
+  grid-template-columns: 78px 58px minmax(0, 1fr);
+  gap: 10px;
+  padding: 2px 14px;
+  font-size: 12px;
+  line-height: 1.55;
+  border-left: 2px solid transparent;
+}
+.log-line:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+.log-ts {
+  color: #64748b;
+  white-space: nowrap;
+}
+.log-lv {
+  color: #94a3b8;
+  font-size: 10.5px;
+  padding-top: 1px;
+}
+.log-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lv-error {
+  border-left-color: #ef4444;
+  background: rgba(239, 68, 68, 0.07);
+}
+.lv-error .log-lv {
+  color: #f87171;
+}
+.lv-warn {
+  border-left-color: #f59e0b;
+}
+.lv-warn .log-lv {
+  color: #fbbf24;
+}
+.lv-debug .log-text {
+  color: #64748b;
+}
+.hint {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .log-line {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    padding: 6px 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  }
+  .log-lv {
+    display: none;
+  }
+}
+</style>

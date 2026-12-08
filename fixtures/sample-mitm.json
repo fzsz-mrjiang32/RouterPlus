@@ -1,0 +1,23 @@
+[
+  {
+    "method": "POST",
+    "path": "/user/user/userLogoutControl",
+    "status": 200,
+    "contentType": "application/json",
+    "respBody": "{\"status\":200,\"msg\":\"success\",\"data\":{\"allow\":true}}"
+  },
+  {
+    "method": "GET",
+    "path": "/user/user/getUserStatus",
+    "status": 200,
+    "contentType": "application/json",
+    "respBody": "{\"status\":200,\"msg\":\"success\",\"data\":{\"userId\":\"10001\",\"deviceKey\":\"SN202412020001\",\"manageState\":true}}"
+  },
+  {
+    "method": "POST",
+    "path": "/xxx/changeManageState",
+    "status": 200,
+    "contentType": "application/json",
+    "respBody": "{\"status\":200,\"msg\":\"success\",\"data\":null}"
+  }
+]

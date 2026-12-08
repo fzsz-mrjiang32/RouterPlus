@@ -1,0 +1,1316 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import { RouterLink } from 'vue-router';
+import PageHeader from '../components/PageHeader.vue';
+import { withBase } from '../base';
+import { downloadText, exportBackup, exportConfig, gql, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
+import ConfigImportDialog from '../components/ConfigImportDialog.vue';
+import { locale, setLocale, t, type Locale } from '../i18n';
+import { ACCENTS, useThemeStore } from '../stores/theme';
+import { useQueryTab } from '../composables/useQueryTab';
+import { readSilentRefresh, writeSilentRefresh } from '../utils/prefs';
+import type { AuditLog, WafPresetInfo } from '../types';
+import { formatTime } from '../utils/time';
+import { auditActionText } from '../utils/audit-text';
+
+const theme = useThemeStore();
+
+/**
+ * F10.11 设置单层化：分类锚点 + 原独立子页（统计/插件/日志/关于）内嵌为 section。
+ * 状态走 ?section=，旧 /settings/plugins、/stats、/plugins、/about 路由 redirect。
+ * 任何设置项 ≤2 次点击可达（dock 设置 → 左侧分类，无二级导航）。
+ * F11.2：「界面语言 / 主题」归入「外观」分组，原「常规」分组移除（旧 ?section=general 链接回退到默认外观页）。
+ */
+const cat = useQueryTab(
+  'section',
+  ['appearance', 'console', 'network', 'security', 'config', 'audit', 'stats', 'plugins', 'logs', 'about'],
+  'appearance',
+);
+
+const StatsManageView = defineAsyncComponent(() => import('./StatsManageView.vue'));
+const PluginsView = defineAsyncComponent(() => import('./PluginsView.vue'));
+const LogsView = defineAsyncComponent(() => import('./LogsView.vue'));
+const AboutView = defineAsyncComponent(() => import('./AboutView.vue'));
+
+/**
+ * 概览静默刷新（SSE）开关。
+ * 存 localStorage（cc-silent-refresh），DashboardView 挂载时读取；
+ * 关闭后概览页退回 30s 轮询，避免弱网环境下的长连接占用。
+ */
+const silentRefresh = ref<boolean>(readSilentRefresh());
+
+function setSilentRefresh(on: boolean): void {
+  silentRefresh.value = on;
+  writeSilentRefresh(on);
+}
+
+/** 审计日志 */
+const auditLogs = ref<AuditLog[]>([]);
+const auditTotal = ref(0);
+async function loadAudit(): Promise<void> {
+  try {
+    const data = await gql<{ auditLogs: { items: AuditLog[]; total: number } }>(
+      `query Audit($limit: Int) { auditLogs(limit: $limit) { total items { id action target operator sourceIp geo detail createdAt } } }`,
+      { limit: 100 },
+    );
+    auditLogs.value = data.auditLogs.items;
+    auditTotal.value = data.auditLogs.total;
+  } catch {
+    auditLogs.value = [];
+  }
+}
+watch(cat, (next) => {
+  if (next === 'audit') void loadAudit();
+  if (next === 'security') void loadWaf();
+});
+
+/* ---------------------------- WAF 预设组 ---------------------------- */
+/**
+ * 预设的名称 / 说明以后端为准，但前端有自己的翻译键：
+ * 后端文案是中文的，英文界面下用 wafLabel/wafDesc 覆盖，缺键时回退后端文本。
+ */
+const wafPresets = ref<WafPresetInfo[]>([]);
+const wafLoading = ref(false);
+const wafBusy = ref('');
+
+const WAF_LABEL: Record<string, string> = {
+  sqli: 'waf.sqli',
+  xss: 'waf.xss',
+  traversal: 'waf.traversal',
+  exploit: 'waf.exploit',
+};
+const WAF_DESC: Record<string, string> = {
+  sqli: 'waf.descSqli',
+  xss: 'waf.descXss',
+  traversal: 'waf.descTraversal',
+  exploit: 'waf.descExploit',
+};
+
+function wafLabel(key: string, fallback: string): string {
+  const dictKey = WAF_LABEL[key];
+  return dictKey ? t(dictKey) : fallback;
+}
+
+function wafDesc(key: string, fallback: string): string {
+  const dictKey = WAF_DESC[key];
+  return dictKey ? t(dictKey) : fallback;
+}
+
+async function loadWaf(): Promise<void> {
+  wafLoading.value = true;
+  try {
+    const data = await gql<{ wafPresets: WafPresetInfo[] }>(
+      `query { wafPresets { key name description enabled ruleCount } }`,
+    );
+    wafPresets.value = data.wafPresets ?? [];
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('waf.loadFailed'));
+  } finally {
+    wafLoading.value = false;
+  }
+}
+
+async function toggleWaf(preset: WafPresetInfo, enabled: boolean): Promise<void> {
+  wafBusy.value = preset.key;
+  try {
+    const mutation = enabled ? 'enableWafPreset' : 'disableWafPreset';
+    const data = await gql<{ result: number }>(
+      `mutation($key: String!) { result: ${mutation}(key: $key) }`,
+      { key: preset.key },
+    );
+    const count = data.result;
+    ElMessage.success(enabled ? t('waf.enabledMsg', { n: count }) : t('waf.disabledMsg', { n: count }));
+    await loadWaf();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('waf.toggleFailed'));
+    await loadWaf();
+  } finally {
+    wafBusy.value = '';
+  }
+}
+
+const categories = computed<Array<{ id: string; label: string }>>(() => [
+  { id: 'appearance', label: t('settingsExtra.catAppearance') },
+  { id: 'console', label: t('settingsExtra.catConsole') },
+  { id: 'network', label: t('settingsExtra.catNetwork') },
+  { id: 'security', label: t('settingsExtra.catSecurity') },
+  { id: 'config', label: t('config.title') },
+  { id: 'audit', label: t('settingsExtra.catAudit') },
+  // 原独立子页下沉为 section（F10.11 设置单层化）
+  { id: 'stats', label: t('nav.stats') },
+  { id: 'plugins', label: t('nav.plugins') },
+  { id: 'logs', label: t('nav.logs') },
+  { id: 'about', label: t('nav.about') },
+]);
+
+const form = reactive({
+  // 进程级参数（改完需要重启）
+  consolePath: '/_console',
+  consolePort: 0,
+  consoleEnabled: true,
+  // 运行时
+  defaultProxy: true,
+  /** 错误率可信所需的最小样本数 */
+  minErrorSamples: 20,
+  /** IP 封禁默认方式：drop=丢弃连接 / status403=返回 403 */
+  bannedDefaultMethod: 'drop',
+  /** 封禁范围：user=只封用户/设备（默认）/ userAndIp=连带封禁关联 IP */
+  banScope: 'user',
+  /** OTA 完整 URL（单输入框；后端拆成 base + sharecode 存储） */
+  otaFullUrl: '',
+  /** 历史两字段仅在 load 时回填到计算值，不再作为两个输入框展示 */
+  otaBaseUrl: '',
+  otaShareCode: '',
+  /** 安全：管理 cookie 仅 HTTPS 传输（需部署在 TLS 之后） */
+  cookieSecure: false,
+  /** 安全：CORS 来源白名单（逗号分隔），空=任意 Origin */
+  corsOrigins: '',
+  /** 安全：可信代理白名单（逗号分隔 IP/CIDR），空=本机与私网 */
+  trustedProxies: '',
+  /** F10.20：WAF 豁免 IP（逗号分隔 IP/CIDR），管理员保护第二来源 */
+  wafTrustedIps: '',
+  /** G10：请求/响应体脱敏开关（默认关=明文落库；headers 始终打码） */
+  maskSensitiveBody: false,
+  /** F11.3：上传大小上限（MB；后端按字节存储 1MB–80MB） */
+  maxUploadMb: 2,
+});
+
+const processSaving = ref(false);
+const loading = ref(false);
+
+let healthTimer: number | undefined;
+
+const isHttps = computed(() => location.protocol === 'https:');
+const origin = computed(() => location.origin);
+const locales: Locale[] = ['zh', 'en'];
+
+/** /health 报告的真实端口状态（该接口豁免 HMAC 签名，可直接 fetch） */
+const health = reactive<{ httpsEnabled: boolean; httpsPort: number | null; httpPort: number | null }>({
+  httpsEnabled: false,
+  httpsPort: null,
+  httpPort: null,
+});
+
+const httpsEntry = computed(() => {
+  const host = location.hostname || 'localhost';
+  return health.httpsPort ? `https://${host}${health.httpsPort === 443 ? '' : `:${health.httpsPort}`}` : '';
+});
+
+async function loadHealth(): Promise<void> {
+  try {
+    const res = await fetch(withBase('/health'), { method: 'GET' });
+    if (!res.ok) return;
+    const data = (await res.json()) as { httpsEnabled?: boolean; httpsPort?: number | null; httpPort?: number | null };
+    health.httpsEnabled = Boolean(data.httpsEnabled);
+    health.httpsPort = typeof data.httpsPort === 'number' ? data.httpsPort : null;
+    health.httpPort = typeof data.httpPort === 'number' ? data.httpPort : null;
+  } catch {
+    /* /health 不可用时保留默认值，不影响页面其余部分 */
+  }
+}
+
+async function load(): Promise<void> {
+  loading.value = true;
+  try {
+    const data = await gql<{
+      config: {
+        consolePath: string;
+        consolePort: number;
+        consoleEnabled: boolean;
+        defaultProxy: boolean;
+        minErrorSamples: number;
+        bannedDefaultMethod: string;
+        banScope: string;
+        otaBaseUrl: string;
+        otaShareCode: string;
+        otaFullUrl: string;
+        cookieSecure: boolean;
+        corsOrigins: string;
+        trustedProxies: string;
+        wafTrustedIps: string;
+        maskSensitiveBody: boolean;
+        maxUploadBytes: number;
+      };
+    }>(
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes } }`,
+    );
+    form.consolePath = data.config.consolePath;
+    form.consolePort = data.config.consolePort;
+    form.consoleEnabled = data.config.consoleEnabled;
+    form.defaultProxy = data.config.defaultProxy;
+    form.minErrorSamples = data.config.minErrorSamples ?? 20;
+    form.bannedDefaultMethod = data.config.bannedDefaultMethod === 'status403' ? 'status403' : 'drop';
+    form.banScope = data.config.banScope === 'userAndIp' ? 'userAndIp' : 'user';
+    // 单输入框回填：历史两字段由后端计算字段拼好，前端无需自己拼接
+    form.otaFullUrl = data.config.otaFullUrl ?? '';
+    form.otaBaseUrl = data.config.otaBaseUrl ?? '';
+    form.otaShareCode = data.config.otaShareCode ?? '';
+    form.cookieSecure = Boolean(data.config.cookieSecure);
+    form.corsOrigins = data.config.corsOrigins ?? '';
+    form.trustedProxies = data.config.trustedProxies ?? '';
+    form.wafTrustedIps = data.config.wafTrustedIps ?? '';
+    form.maskSensitiveBody = Boolean(data.config.maskSensitiveBody);
+    // F11.3：字节 → MB（设置页按 MB 输入）
+    form.maxUploadMb = Math.max(1, Math.round((data.config.maxUploadBytes ?? 2097152) / 1048576));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    loading.value = false;
+  }
+}
+
+/** 保存控制台隐身参数：写 .env 后进程退出，由 systemd 拉起 */
+async function saveProcess(): Promise<void> {
+  processSaving.value = true;
+  try {
+    const r = await gql<{ saveProcessConfig: string }>(
+      `mutation($p: String, $port: Int, $e: Boolean) { saveProcessConfig(consolePath: $p, consolePort: $port, consoleEnabled: $e) }`,
+      { p: form.consolePath, port: Number(form.consolePort) || 0, e: form.consoleEnabled },
+    );
+    if (r.saveProcessConfig === 'restarting') {
+      ElMessage.success(t('settingsExtra.restarting'));
+      // v0.10.1 修复：原来直接拿 form.consolePath 拼结尾斜杠，
+      // 用户填 "admin"（不带前导 /）会得到 "admin/"，被浏览器当相对路径解析到
+      // /_console/admin/ —— 改完前缀就再也打不开控制台。这里强制补前导斜杠。
+      const raw = String(form.consolePath ?? '').trim() || '/_console';
+      const next = (raw.startsWith('/') ? raw : `/${raw}`).replace(/\/+$/, '') + '/';
+      setTimeout(() => {
+        location.href = next;
+      }, 8000);
+    } else {
+      ElMessage.success(t('common.saved'));
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    processSaving.value = false;
+  }
+}
+
+/** 运行时开关（默认代理），立即生效 */
+async function saveRuntime(): Promise<void> {
+  try {
+    await gql<{ saveRuntimeConfig: string }>(`mutation($d: Boolean) { saveRuntimeConfig(defaultProxy: $d) }`, {
+      d: form.defaultProxy,
+    });
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+/** 错误率样本阈值：低于该值时概览显示「样本不足」，不再硬算百分比 */
+async function saveSampleThreshold(): Promise<void> {
+  const n = Math.round(Number(form.minErrorSamples));
+  if (!Number.isFinite(n) || n < 1) {
+    ElMessage.warning(t('settingsExtra.sampleInvalid'));
+    return;
+  }
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { minErrorSamples } }`,
+      { input: { minErrorSamples: n } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+/** v0.10.0 封禁范围：默认只封用户/设备，开启 userAndIp 才连带封关联 IP */
+async function saveBanScope(): Promise<void> {
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { banScope } }`,
+      { input: { banScope: form.banScope } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+/** IP 封禁默认方式：全局兜底，封禁时可按 IP 覆盖 */
+async function saveBannedMethod(): Promise<void> {
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { bannedDefaultMethod } }`,
+      { input: { bannedDefaultMethod: form.bannedDefaultMethod } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+/** OTA 单输入框：完整 URL 交给后端拆分与校验，历史两字段配置零迁移 */
+async function saveOtaFullUrl(): Promise<void> {
+  try {
+    const saved = await updateOtaFullUrl(form.otaFullUrl ?? '');
+    form.otaFullUrl = saved.otaFullUrl ?? '';
+    ElMessage.success(t('config.otaSaved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('config.otaInvalid'));
+    await load();
+  }
+}
+
+/* ---------------------------- 配置加密导出 / 恢复 ---------------------------- */
+const exportPassphrase = ref('');
+const exporting = ref(false);
+const importOpen = ref(false);
+
+async function doExportConfig(): Promise<void> {
+  if (exportPassphrase.value.length < 8) {
+    ElMessage.warning(t('config.passphraseShort'));
+    return;
+  }
+  exporting.value = true;
+  try {
+    const envelope = await exportConfig(exportPassphrase.value);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadText(`cloudctl-config-${stamp}.json`, envelope);
+    ElMessage.success(t('config.exportDone'));
+    exportPassphrase.value = '';
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    exporting.value = false;
+  }
+}
+
+/**
+ * v0.10.3：完整备份（配置 + 业务表）。
+ *
+ * 历史问题：原来的「导出配置」只导出 24 个 AppConfig 字段，
+ * 规则/规则组/会话/封禁/证书全部不在白名单 —— 恢复后规则全没了，
+ * 用户却以为已经备份了整站。现在提供第二个入口，明确区分两种备份范围。
+ */
+const backupPassphrase = ref('');
+const backingUp = ref(false);
+const restoreOpen = ref(false);
+const restorePayload = ref('');
+const restorePreview = ref<Array<{ table: string; rows: number }>>([]);
+const restoring = ref(false);
+
+async function doExportBackup(): Promise<void> {
+  if (backupPassphrase.value.length < 8) {
+    ElMessage.warning(t('config.passphraseShort'));
+    return;
+  }
+  backingUp.value = true;
+  try {
+    const envelope = await exportBackup(backupPassphrase.value);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadText(`cloudctl-backup-${stamp}.json`, envelope);
+    ElMessage.success(t('config.backupExportDone'));
+    backupPassphrase.value = '';
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    backingUp.value = false;
+  }
+}
+
+function pickRestoreFile(): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    restorePayload.value = (await file.text()).trim();
+    restorePreview.value = [];
+    restoreOpen.value = true;
+  };
+  input.click();
+}
+
+async function doPreviewRestore(): Promise<void> {
+  if (backupPassphrase.value.length < 8) {
+    ElMessage.warning(t('config.passphraseShort'));
+    return;
+  }
+  try {
+    const res = await previewBackup(backupPassphrase.value, restorePayload.value);
+    restorePreview.value = res.counts.filter((c) => c.rows > 0);
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+async function doRestore(): Promise<void> {
+  restoring.value = true;
+  try {
+    const res = await restoreBackup(backupPassphrase.value, restorePayload.value, true);
+    ElMessage.success(t('config.restoreDone', { n: res.totalWritten }));
+    restoreOpen.value = false;
+    backupPassphrase.value = '';
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    restoring.value = false;
+  }
+}
+
+async function onConfigImported(): Promise<void> {
+  await load();
+}
+
+/** 安全加固三项 + F10.18 响应体打码 + F11.3 上传大小上限，均为运行时热生效 */
+async function saveSecurity(): Promise<void> {
+  // 用 HTTPS 打开页面才允许开 secure cookie：否则浏览器会拒绝写入，下一次登录直接失败
+  if (form.cookieSecure && !isHttps.value) {
+    ElMessage.warning(t('settingsExtra.secureRequiresHttps'));
+    form.cookieSecure = false;
+    return;
+  }
+  const maxUploadMb = Math.round(Number(form.maxUploadMb));
+  if (!Number.isFinite(maxUploadMb) || maxUploadMb < 1 || maxUploadMb > 80) {
+    ElMessage.warning(t('settingsExtra.maxUploadInvalid'));
+    return;
+  }
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes } }`,
+      {
+        input: {
+          cookieSecure: form.cookieSecure,
+          corsOrigins: form.corsOrigins,
+          trustedProxies: form.trustedProxies,
+          wafTrustedIps: form.wafTrustedIps,
+          maskSensitiveBody: form.maskSensitiveBody,
+          maxUploadBytes: maxUploadMb * 1048576,
+        },
+      },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+    // 后端规范化失败时回填真实值，避免界面显示与生效配置不一致
+    await load();
+  }
+}
+
+const activeAccent = computed(() => theme.accentColor);
+
+onMounted(() => {
+  void load();
+  void loadHealth();
+});
+onUnmounted(() => window.clearInterval(healthTimer));
+</script>
+
+<template>
+  <div>
+    <PageHeader :title="t('settings.title')">
+      <template #actions>
+        <span v-if="loading" class="mono muted">{{ t('common.loading') }}</span>
+      </template>
+    </PageHeader>
+
+    <!-- v0.10.0 G1：会话/文件/IP 身份已从主导航下沉，这里保留快捷入口 -->
+    <!-- v0.10.1 修复：原来用裸 a 标签写死 /sessions 这类根路径，不走 vue-router 的 base，
+         点下去会请求 https://host/sessions（漏掉控制台前缀），控制台直接"消失"。
+         改用 RouterLink，前缀由路由自动带，中键/新标签也正常。 -->
+    <div class="settings-shortcuts">
+      <RouterLink to="/sessions" class="shortcut-link">
+        <span class="shortcut-title">{{ t('nav.sessions') }}</span>
+        <span class="shortcut-hint">{{ t('settings.shortcutSessions') }}</span>
+      </RouterLink>
+      <RouterLink to="/sessions?tab=ip" class="shortcut-link">
+        <span class="shortcut-title">{{ t('nav.ipIdentities') }}</span>
+        <span class="shortcut-hint">{{ t('settings.shortcutIp') }}</span>
+      </RouterLink>
+      <RouterLink to="/files" class="shortcut-link">
+        <span class="shortcut-title">{{ t('nav.files') }}</span>
+        <span class="shortcut-hint">{{ t('settings.shortcutFiles') }}</span>
+      </RouterLink>
+    </div>
+
+    <div class="layout">
+      <!-- 分类：桌面左侧固定，移动端横向 chip -->
+      <aside class="cats">
+        <button
+          v-for="c in categories"
+          :key="c.id"
+          class="cat"
+          :class="{ on: cat === c.id }"
+          type="button"
+          @click="cat = c.id"
+        >
+          {{ c.label }}
+        </button>
+      </aside>
+
+      <div class="panes">
+        <!-- ============ 外观（F11.2：界面语言 / 主题归入本组） ============ -->
+        <section v-show="cat === 'appearance'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catAppearance') }}</h2>
+
+          <div class="group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settings.language') }}</div>
+              </div>
+              <div class="seg">
+                <button v-for="l in locales" :key="l" :class="{ on: locale === l }" @click="setLocale(l)">
+                  {{ l === 'zh' ? t('common.langZh') : t('common.langEn') }}
+                </button>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.theme') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.modeHint') }}</div>
+              </div>
+              <div class="seg">
+                <button :class="{ on: theme.mode === 'light' }" @click="theme.set('light')">{{ t('theme.light') }}</button>
+                <button :class="{ on: theme.mode === 'dark' }" @click="theme.set('dark')">{{ t('theme.dark') }}</button>
+              </div>
+            </div>
+
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.accent') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.accentHint') }}</div>
+              </div>
+              <div class="swatches">
+                <button
+                  v-for="a in ACCENTS"
+                  :key="a.name"
+                  class="swatch"
+                  :class="{ on: activeAccent.toLowerCase() === (theme.mode === 'dark' ? a.dark : a.light).toLowerCase() }"
+                  :style="{ background: theme.mode === 'dark' ? a.dark : a.light }"
+                  :title="a.name"
+                  type="button"
+                  @click="theme.setAccent(theme.mode === 'dark' ? a.dark : a.light)"
+                ></button>
+                <label class="swatch swatch--custom" :title="t('settingsExtra.accentCustom')">
+                  <input type="color" :value="activeAccent" @input="theme.setAccent(($event.target as HTMLInputElement).value)" />
+                  <span>+</span>
+                </label>
+                <button class="swatch swatch--reset" type="button" @click="theme.setAccent('')">
+                  {{ t('settingsExtra.accentAuto') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.oled') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.oledHint') }}</div>
+              </div>
+              <el-switch :model-value="theme.oled" @change="theme.setOled(Boolean($event))" />
+            </div>
+
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.tabbar') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.tabbarHint') }}</div>
+              </div>
+              <div class="seg">
+                <button :class="{ on: theme.tabbar === 'float' }" @click="theme.setTabbar('float')">
+                  {{ t('settingsExtra.tabbarFloat') }}
+                </button>
+                <button :class="{ on: theme.tabbar === 'auto' }" @click="theme.setTabbar('auto')">
+                  {{ t('settingsExtra.tabbarAuto') }}
+                </button>
+                <button :class="{ on: theme.tabbar === 'hidden' }" @click="theme.setTabbar('hidden')">
+                  {{ t('settingsExtra.tabbarHidden') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.silentRefresh') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.silentRefreshHint') }}</div>
+              </div>
+              <el-switch :model-value="silentRefresh" @change="setSilentRefresh(Boolean($event))" />
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 控制台 ============ -->
+        <section v-show="cat === 'console'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catConsole') }}</h2>
+          <div class="group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.consolePath') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.consolePathHint') }}</div>
+              </div>
+              <el-input v-model="form.consolePath" class="mono ctl ctl--md" placeholder="/_console" />
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.consolePort') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.consolePortHint') }}</div>
+              </div>
+              <el-input v-model.number="form.consolePort" type="number" class="ctl ctl--sm" />
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.consoleEnabled') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.consoleEnabledHint') }}</div>
+              </div>
+              <el-switch v-model="form.consoleEnabled" />
+            </div>
+          </div>
+          <p class="foot-hint">{{ t('settingsExtra.restartHint') }}</p>
+          <div class="pane-actions">
+            <button class="btn btn--primary" :disabled="processSaving" @click="saveProcess">
+              {{ processSaving ? t('common.loading') : t('common.save') }}
+            </button>
+          </div>
+        </section>
+
+        <!-- ============ 网络与 HTTPS ============ -->
+        <section v-show="cat === 'network'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catNetwork') }}</h2>
+          <div class="group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.defaultProxy') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.defaultProxyHint') }}</div>
+              </div>
+              <el-switch v-model="form.defaultProxy" @change="saveRuntime" />
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.minErrorSamples') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.minErrorSamplesHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-input-number
+                  v-model="form.minErrorSamples"
+                  :min="1"
+                  :max="100000"
+                  controls-position="right"
+                  @change="saveSampleThreshold"
+                />
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.bannedDefaultMethod') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.bannedDefaultMethodHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-select v-model="form.bannedDefaultMethod" @change="saveBannedMethod">
+                  <el-option :label="t('traffic.banMethodDrop')" value="drop" />
+                  <el-option :label="t('traffic.banMethod403')" value="status403" />
+                </el-select>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.banScope') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.banScopeHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-select v-model="form.banScope" @change="saveBanScope">
+                  <el-option :label="t('settingsExtra.banScopeUser')" value="user" />
+                  <el-option :label="t('settingsExtra.banScopeUserAndIp')" value="userAndIp" />
+                </el-select>
+              </div>
+            </div>
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('config.otaFullUrl') }}</div>
+                <div class="row-hint">{{ t('config.otaFullUrlHint') }}</div>
+              </div>
+              <div class="ota-row">
+                <el-input
+                  v-model="form.otaFullUrl"
+                  class="mono"
+                  :placeholder="t('config.otaFullUrlPlaceholder')"
+                  clearable
+                />
+                <button class="btn btn--sm btn--primary" @click="saveOtaFullUrl">{{ t('config.otaSave') }}</button>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settings.currentOrigin') }}</div>
+                <div class="row-hint">{{ isHttps ? t('settings.tlsOn') : t('settings.tlsOff') }}</div>
+              </div>
+              <span class="mono val">{{ origin }}</span>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.httpPort') }}</div>
+              </div>
+              <span class="mono val">{{ health.httpPort ?? '—' }}</span>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settings.httpsPort') }}</div>
+                <div class="row-hint">{{ health.httpsEnabled ? t('settingsExtra.autoCertHint') : t('settings.tlsHintOff') }}</div>
+              </div>
+              <span class="mono val" :class="{ muted: !health.httpsPort }">{{ health.httpsPort ?? t('settings.disabled') }}</span>
+            </div>
+          </div>
+          <p v-if="!isHttps && health.httpsEnabled" class="foot-hint warn">
+            {{ t('settings.tlsWarn', { port: health.httpsPort ?? '' }) }}
+            <span class="mono">{{ httpsEntry }}</span>
+          </p>
+        </section>
+
+        <!-- ============ 安全 ============ -->
+        <section v-show="cat === 'security'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catSecurity') }}</h2>
+          <div class="group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">HMAC-SHA256</div>
+                <div class="row-hint">x-timestamp · x-nonce · x-signature</div>
+              </div>
+              <span class="pill pill--ok">{{ t('settings.enabled') }}</span>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settings.signKeyStorage') }}</div>
+              </div>
+            </div>
+          </div>
+          <p class="foot-hint">{{ t('settings.hmacHint') }}</p>
+
+          <!-- v0.10.0 G10：脱敏改为可选开关（默认关=请求/响应体明文落库，可完整查看与复制）；请求/响应头始终打码 -->
+          <div class="group security-group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.maskSensitiveBody') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.maskSensitiveBodyHint') }}</div>
+              </div>
+              <el-switch v-model="form.maskSensitiveBody" />
+            </div>
+            <!-- F11.3：上传大小上限（文件管理 413 引导直达这里） -->
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.maxUpload') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.maxUploadHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-input-number
+                  v-model="form.maxUploadMb"
+                  :min="1"
+                  :max="80"
+                  controls-position="right"
+                />
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.cookieSecure') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.cookieSecureHint') }}</div>
+              </div>
+              <el-switch v-model="form.cookieSecure" />
+            </div>
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.corsOrigins') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.corsOriginsHint') }}</div>
+              </div>
+              <el-input
+                v-model="form.corsOrigins"
+                class="mono"
+                :placeholder="t('settingsExtra.corsOriginsPlaceholder')"
+                clearable
+              />
+            </div>
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.trustedProxies') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.trustedProxiesHint') }}</div>
+              </div>
+              <el-input
+                v-model="form.trustedProxies"
+                class="mono"
+                :placeholder="t('settingsExtra.trustedProxiesPlaceholder')"
+                clearable
+              />
+            </div>
+            <!-- F10.20：WAF 豁免 IP（管理员保护第二来源），保存同区生效 -->
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.wafTrustedIps') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.wafTrustedIpsHint') }}</div>
+              </div>
+              <el-input
+                v-model="form.wafTrustedIps"
+                class="mono"
+                :placeholder="t('settingsExtra.wafTrustedIpsPlaceholder')"
+                clearable
+              />
+            </div>
+          </div>
+          <p class="foot-hint">{{ t('settingsExtra.securityHotHint') }}</p>
+          <div class="pane-actions">
+            <button class="btn btn--primary" @click="saveSecurity">{{ t('common.save') }}</button>
+          </div>
+
+          <!-- WAF 预设：一键把常见攻击特征落成 block 规则 -->
+          <div class="group waf-group">
+            <div class="waf-head">
+              <div class="row-label">{{ t('waf.title') }}</div>
+              <div class="row-hint">{{ t('waf.hint') }}</div>
+            </div>
+            <div v-for="preset in wafPresets" :key="preset.key" class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ wafLabel(preset.key, preset.name) }}</div>
+                <div class="row-hint">{{ wafDesc(preset.key, preset.description) }}</div>
+              </div>
+              <div class="waf-side">
+                <span class="mono muted">{{ t('waf.rules', { n: preset.ruleCount }) }}</span>
+                <el-switch
+                  :model-value="preset.enabled"
+                  :loading="wafBusy === preset.key"
+                  @change="toggleWaf(preset, Boolean($event))"
+                />
+              </div>
+            </div>
+            <p v-if="wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('common.loading') }}</p>
+            <p v-else-if="!wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('waf.loadFailed') }}</p>
+          </div>
+        </section>
+
+        <!-- ============ 配置加密导出 / 恢复 ============ -->
+        <section v-show="cat === 'config'" class="pane">
+          <h2 class="pane-title">{{ t('config.title') }}</h2>
+          <p class="foot-hint mt0">{{ t('config.desc') }}</p>
+
+          <div class="group">
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('config.exportSection') }}</div>
+                <div class="row-hint">{{ t('config.exportDesc') }}</div>
+              </div>
+              <el-input
+                v-model="exportPassphrase"
+                type="password"
+                show-password
+                autocomplete="off"
+                :placeholder="t('config.passphrase')"
+              />
+              <div class="row-hint">{{ t('config.passphraseHint') }}</div>
+              <div class="pane-actions">
+                <button class="btn btn--primary" :disabled="exporting" @click="doExportConfig">
+                  {{ exporting ? t('common.loading') : t('config.exportBtn') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('config.importSection') }}</div>
+                <div class="row-hint">{{ t('config.importDesc') }}</div>
+              </div>
+              <div class="pane-actions">
+                <button class="btn" @click="importOpen = true">{{ t('config.importBtn') }}</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- v0.10.3：完整备份（含规则/规则组/会话/封禁/证书） -->
+          <h2 class="pane-title mt">{{ t('config.backupTitle') }}</h2>
+          <p class="foot-hint mt0">{{ t('config.backupDesc') }}</p>
+          <div class="group">
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('config.backupExportSection') }}</div>
+                <div class="row-hint">{{ t('config.backupExportDesc') }}</div>
+              </div>
+              <el-input
+                v-model="backupPassphrase"
+                type="password"
+                show-password
+                autocomplete="off"
+                :placeholder="t('config.passphrase')"
+              />
+              <div class="pane-actions">
+                <button class="btn btn--primary" :disabled="backingUp" @click="doExportBackup">
+                  {{ backingUp ? t('common.loading') : t('config.backupExportBtn') }}
+                </button>
+                <button class="btn" @click="pickRestoreFile">{{ t('config.backupRestoreBtn') }}</button>
+              </div>
+            </div>
+          </div>
+
+          <el-dialog v-model="restoreOpen" :title="t('config.backupRestoreTitle')" width="520px">
+            <p class="foot-hint mt0">{{ t('config.backupRestoreWarn') }}</p>
+            <div class="pane-actions mb">
+              <button class="btn" @click="doPreviewRestore">{{ t('config.backupPreviewBtn') }}</button>
+            </div>
+            <div v-if="restorePreview.length > 0" class="restore-list">
+              <div v-for="row in restorePreview" :key="row.table" class="restore-row mono">
+                <span>{{ row.table }}</span>
+                <span>{{ t('config.backupRows', { n: row.rows }) }}</span>
+              </div>
+            </div>
+            <template #footer>
+              <button class="btn" @click="restoreOpen = false">{{ t('common.cancel') }}</button>
+              <button class="btn btn--danger" :disabled="restoring" @click="doRestore">
+                {{ restoring ? t('common.loading') : t('config.backupRestoreConfirm') }}
+              </button>
+            </template>
+          </el-dialog>
+        </section>
+
+        <!-- ============ 审计日志 ============ -->
+        <section v-show="cat === 'audit'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catAudit') }}</h2>
+          <div class="card table-card">
+            <el-table :data="auditLogs" size="small">
+              <el-table-column :label="t('audit.time')" min-width="150">
+                <template #default="{ row }"><span class="mono small">{{ formatTime(row.createdAt) }}</span></template>
+              </el-table-column>
+              <el-table-column :label="t('audit.action')" min-width="150">
+                <template #default="{ row }"><span class="small" :title="row.action">{{ auditActionText(row.action, row.detail, t) }}</span></template>
+              </el-table-column>
+              <el-table-column :label="t('audit.target')" min-width="140" prop="target" />
+              <el-table-column :label="t('audit.operator')" min-width="110" prop="operator" />
+              <el-table-column :label="t('audit.ip')" min-width="130">
+                <template #default="{ row }"><span class="mono small">{{ row.sourceIp || '—' }}</span></template>
+              </el-table-column>
+              <el-table-column :label="t('audit.geo')" min-width="130">
+                <template #default="{ row }"><span class="small muted">{{ row.geo || '—' }}</span></template>
+              </el-table-column>
+              <el-table-column :label="t('audit.detail')" min-width="200">
+                <template #default="{ row }"><span class="mono small ellipsis" :title="row.detail">{{ row.detail }}</span></template>
+              </el-table-column>
+            </el-table>
+            <div class="hint">{{ t('audit.total', { n: auditTotal }) }}</div>
+          </div>
+        </section>
+
+        <!-- ============ 统计（原 /stats 独立页下沉，F10.11） ============ -->
+        <section v-if="cat === 'stats'" class="pane">
+          <StatsManageView />
+        </section>
+
+        <!-- ============ 插件（原 /plugins 独立页下沉） ============ -->
+        <section v-if="cat === 'plugins'" class="pane">
+          <PluginsView />
+        </section>
+
+        <!-- ============ 日志（原 /settings/logs、/logs 独立页下沉） ============ -->
+        <section v-if="cat === 'logs'" class="pane">
+          <LogsView />
+        </section>
+
+        <!-- ============ 关于（原 /about 独立页下沉） ============ -->
+        <section v-if="cat === 'about'" class="pane">
+          <AboutView />
+        </section>
+      </div>
+    </div>
+
+    <ConfigImportDialog v-model="importOpen" @imported="onConfigImported" />
+  </div>
+</template>
+
+<style scoped>
+/* v0.10.0 G1：下沉入口的快捷卡片 */
+.settings-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.shortcut-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-decoration: none;
+  color: var(--text-1);
+  transition: border-color 0.2s, transform 0.2s;
+}
+.shortcut-link:hover {
+  border-color: var(--accent, #409eff);
+  transform: translateY(-1px);
+}
+.shortcut-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+.shortcut-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-width: 767px) {
+  .settings-shortcuts {
+    grid-template-columns: 1fr;
+  }
+}
+.layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.cats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: sticky;
+  top: 20px;
+  /* 吸顶分类导航必须是实心底色：否则滚动时右侧面板文字会从导航缝隙里透出来，糊在一起 */
+  background: var(--bg);
+  border-radius: 14px;
+  padding: 8px;
+}
+.cat {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 9px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.cat:hover {
+  background: var(--field);
+}
+.cat.on {
+  background: var(--accent-8);
+  color: var(--accent);
+  font-weight: 650;
+}
+.panes {
+  min-width: 0;
+}
+.pane {
+  animation: fade 0.18s ease;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pane-title {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.group {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0 16px;
+  box-shadow: var(--shadow-soft);
+}
+.row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line-soft);
+  min-height: 44px;
+}
+.row-item:last-child {
+  border-bottom: 0;
+}
+.row-item--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.row-main {
+  min-width: 0;
+}
+.row-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.row-hint {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.val {
+  font-size: 12px;
+  color: var(--ink-2);
+  word-break: break-all;
+  text-align: right;
+}
+.ctl {
+  flex: none;
+}
+.ctl--md {
+  width: 210px;
+}
+.ctl--sm {
+  width: 110px;
+}
+.ota-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.ota-row :deep(.el-input) {
+  flex: 1;
+  min-width: 0;
+}
+.foot-hint {
+  margin: 10px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.foot-hint.mt0 {
+  margin-top: 0;
+}
+.foot-hint.warn {
+  color: var(--warn);
+}
+.security-group {
+  margin-top: 16px;
+}
+.waf-group {
+  margin-top: 16px;
+  padding-top: 4px;
+}
+.waf-head {
+  padding: 12px 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.waf-head .row-hint {
+  margin-top: 4px;
+}
+.waf-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+.pane-actions {
+  margin-top: 14px;
+}
+.swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px var(--line) inset;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.swatch:hover {
+  transform: scale(1.06);
+}
+.swatch.on {
+  border-color: var(--surface);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.swatch--custom {
+  display: grid;
+  place-items: center;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+}
+.swatch--custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.swatch--reset {
+  width: auto;
+  height: 28px;
+  border-radius: 999px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.swatch--reset:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+@media (max-width: 899px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .cats {
+    position: static;
+    flex-direction: row;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .cats::-webkit-scrollbar {
+    display: none;
+  }
+  .cat {
+    flex: 0 0 auto;
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .cat.on {
+    border-color: transparent;
+  }
+  .group {
+    padding: 0 14px;
+  }
+  .row-item {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .ctl--md,
+  .ctl--sm {
+    width: 100%;
+  }
+  .ota-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .val {
+    text-align: left;
+  }
+}
+</style>

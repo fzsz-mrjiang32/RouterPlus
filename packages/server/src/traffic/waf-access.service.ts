@@ -1,0 +1,378 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import type { WafAccessRule } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { AppConfigService } from '../config/app-config.service';
+import { cidrMatch, cidrMatchAny, cidrToText, normalizeCidrText, parseCidr, type Cidr } from '../common/cidr';
+import { listLocalMachineIps, normalizeIp } from '../common/local-ip';
+import type { IpGeo } from '../common/ip-geo';
+
+/** 快照 TTL：与 BannedIpService 同档，热路径零查库 */
+const CACHE_TTL_MS = 1_500;
+/** 导入上限：一次最多 200 行，防超长粘贴拖垮库 */
+const MAX_IMPORT_LINES = 200;
+/** 受信 IP 列表上限（与 trustedProxies 同口径） */
+const MAX_TRUSTED_ITEMS = 100;
+
+/** 快照中的一条 CIDR 规则（保留原文与 ruleId，供 wafHit 落库） */
+interface SnapshotCidr {
+  cidr: Cidr;
+  pattern: string;
+  ruleId: string;
+  method: string;
+}
+
+/** 快照中的一条 geo 规则（`country|region` 小写化键 → 规则信息） */
+interface SnapshotGeo {
+  ruleId: string;
+  method: string;
+  country: string;
+  region: string;
+}
+
+/** 快照中的一组（白名单 / 黑名单各一组） */
+interface SnapshotGroup {
+  cidrs: SnapshotCidr[];
+  geoMap: Map<string, SnapshotGeo>;
+}
+
+export interface WafSnapshot {
+  whitelist: SnapshotGroup;
+  blacklist: SnapshotGroup;
+}
+
+export interface WafHit {
+  list: 'whitelist' | 'blacklist';
+  kind: 'cidr' | 'geo';
+  pattern?: string;
+  country?: string;
+  region?: string;
+  ruleId: string;
+  method: string;
+}
+
+export type WafVerdict =
+  | { action: 'allow'; hit: WafHit }
+  | { action: 'block'; hit: WafHit }
+  | { action: 'none' };
+
+/** geoSet 键：`country|region` 小写化 */
+function geoKey(country: string, region: string): string {
+  return `${(country ?? '').trim().toLowerCase()}|${(region ?? '').trim().toLowerCase()}`;
+}
+
+/**
+ * WAF 访问控制（F10.22）：地域 / CIDR 黑白名单。
+ *
+ * 优先级铁律（G.13）：管理员保护 → 白名单 → 黑名单 → 既有链路（IP 封禁/规则匹配）。
+ * 任何配置错误都不能拦截管理员访问控制台（isProtectedIp 三源豁免）。
+ * evaluate 全程 try/catch fail-open：配置写坏不能断流。
+ */
+@Injectable()
+export class WafAccessService {
+  private readonly logger = new Logger(WafAccessService.name);
+  private snapshot: WafSnapshot | null = null;
+  private snapshotAt = 0;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly appConfig: AppConfigService,
+  ) {}
+
+  invalidate(): void {
+    this.snapshotAt = 0;
+  }
+
+  /** 读取启用规则并按 list 分组（1.5s TTL；读路径零查库） */
+  private async loadSnapshot(): Promise<WafSnapshot> {
+    if (this.snapshot && Date.now() - this.snapshotAt < CACHE_TTL_MS) return this.snapshot;
+    const next: WafSnapshot = {
+      whitelist: { cidrs: [], geoMap: new Map() },
+      blacklist: { cidrs: [], geoMap: new Map() },
+    };
+    try {
+      const rows = await this.prisma.wafAccessRule.findMany({ where: { enabled: true } });
+      for (const row of rows) {
+        const group: SnapshotGroup = row.list === 'whitelist' ? next.whitelist : next.blacklist;
+        if (row.kind === 'cidr') {
+          const cidr = parseCidr(row.pattern);
+          if (cidr) group.cidrs.push({ cidr, pattern: row.pattern, ruleId: row.id, method: row.method });
+        } else if (row.kind === 'geo') {
+          const country = (row.country ?? '').trim();
+          if (country) group.geoMap.set(geoKey(country, row.region ?? ''), { ruleId: row.id, method: row.method, country, region: (row.region ?? '').trim() });
+        }
+      }
+      this.snapshot = next;
+    } catch (e) {
+      // 读表失败沿用旧快照；连旧快照都没有时按空规则集（fail-open）
+      this.logger.warn(`WAF 规则快照读取失败，沿用旧快照: ${String(e)}`);
+      if (!this.snapshot) this.snapshot = { whitelist: { cidrs: [], geoMap: new Map() }, blacklist: { cidrs: [], geoMap: new Map() } };
+    }
+    this.snapshotAt = Date.now();
+    return this.snapshot;
+  }
+
+  /**
+   * 纯判定（F10.22）：白名单优先 → 黑名单 → none。
+   * - 属地未知（geo=null / country 空）时 geo 类规则不命中，CIDR 类照常（不误伤）；
+   * - 整个函数 try/catch 不 throw，异常按 none 放行（fail-open）。
+   */
+  async evaluate(ip: string | null | undefined, geo: IpGeo | null | undefined): Promise<WafVerdict> {
+    try {
+      const snap = await this.loadSnapshot();
+      const geoKnown = !!geo && typeof geo.country === 'string' && geo.country.trim() !== '';
+      // ① 白名单：CIDR 任一命中，或 geo 等值命中（属地未知不参与地域匹配）
+      const wlCidr = this.firstCidrHit(ip, snap.whitelist.cidrs);
+      if (wlCidr) {
+        return { action: 'allow', hit: { list: 'whitelist', kind: 'cidr', pattern: wlCidr.pattern, ruleId: wlCidr.ruleId, method: wlCidr.method } };
+      }
+      const wlGeo = geoKnown ? this.firstGeoHit(snap.whitelist.geoMap, geo as IpGeo) : null;
+      if (wlGeo) {
+        return { action: 'allow', hit: { list: 'whitelist', kind: 'geo', country: wlGeo.country, region: wlGeo.region, ruleId: wlGeo.ruleId, method: wlGeo.method } };
+      }
+      // ② 黑名单：CIDR 优先于 geo（同组内任一命中即拦截）
+      const blCidr = this.firstCidrHit(ip, snap.blacklist.cidrs);
+      if (blCidr) {
+        return { action: 'block', hit: { list: 'blacklist', kind: 'cidr', pattern: blCidr.pattern, ruleId: blCidr.ruleId, method: blCidr.method } };
+      }
+      const blGeo = geoKnown ? this.firstGeoHit(snap.blacklist.geoMap, geo as IpGeo) : null;
+      if (blGeo) {
+        return { action: 'block', hit: { list: 'blacklist', kind: 'geo', country: blGeo.country, region: blGeo.region, ruleId: blGeo.ruleId, method: blGeo.method } };
+      }
+      return { action: 'none' };
+    } catch (e) {
+      this.logger.warn(`WAF 判定异常，按放行处理: ${String(e)}`);
+      return { action: 'none' };
+    }
+  }
+
+  /** 列表内任一 CIDR 命中即返回该条（不做最长前缀合并，A.18 拍板） */
+  private firstCidrHit(ip: string | null | undefined, rules: readonly SnapshotCidr[]): SnapshotCidr | null {
+    for (const item of rules) {
+      if (cidrMatch(ip, item.cidr)) return item;
+    }
+    return null;
+  }
+
+  /** geo 等值匹配：`country|region` 全等优先；仅国家级规则（region 空）匹配该国任意地区 */
+  private firstGeoHit(map: Map<string, SnapshotGeo>, geo: IpGeo): SnapshotGeo | null {
+    const exact = map.get(geoKey(geo.country, geo.region));
+    if (exact) return exact;
+    return map.get(geoKey(geo.country, '')) ?? null;
+  }
+
+  /**
+   * 管理员保护三源（F10.22 铁律）：活跃 AdminSession.ip（30min）∪ wafTrustedIps ∪ 本机网卡。
+   * 命中 → 跳过白/黑名单判定直接放行——任何黑名单/地域规则配置错误都拦不到管理员。
+   */
+  async isProtectedIp(ip: string | null | undefined): Promise<boolean> {
+    const raw = typeof ip === 'string' ? normalizeIp(ip) : '';
+    if (!raw) return false;
+    try {
+      const trusted = await this.trustedIpCidrs();
+      // 本机与受信 CIDR 判定不需要查库
+      if (this.isLocalOrTrusted(raw, trusted)) return true;
+      const since = new Date(Date.now() - 30 * 60_000);
+      const sessions = await this.prisma.adminSession
+        .findMany({ where: { revoked: false, lastSeenAt: { gte: since }, ip: { not: null } }, select: { ip: true } })
+        .catch(() => [] as Array<{ ip: string | null }>);
+      for (const s of sessions) {
+        const key = s.ip ? normalizeIp(s.ip) : '';
+        if (!key) continue;
+        if (key === raw || this.isLocalOrTrusted(key, trusted)) return true;
+      }
+      return false;
+    } catch (e) {
+      // 保护判定失败按"不保护"处理（fail-open 放行链路照旧）
+      this.logger.warn(`管理员保护判定失败: ${String(e)}`);
+      return false;
+    }
+  }
+
+  /** wafProtectedIps 可见入口：活跃管理会话 IP + wafTrustedIps 解析结果 + 本机地址 */
+  async protectedIpList(): Promise<string[]> {
+    const set = new Set<string>();
+    for (const ip of listLocalMachineIps()) set.add(ip);
+    const trusted = await this.trustedIpCidrs();
+    for (const t of trusted) {
+      set.add(cidrToText(t));
+    }
+    try {
+      const since = new Date(Date.now() - 30 * 60_000);
+      const sessions = await this.prisma.adminSession
+        .findMany({ where: { revoked: false, lastSeenAt: { gte: since }, ip: { not: null } }, select: { ip: true } })
+        .catch(() => [] as Array<{ ip: string | null }>);
+      for (const s of sessions) {
+        const key = s.ip ? normalizeIp(s.ip) : '';
+        if (key) set.add(key);
+      }
+    } catch {
+      /* 会话查询失败只少展示几项 */
+    }
+    return [...set].filter(Boolean);
+  }
+
+  /** wafTrustedIps → Cidr[]（每次实时解析，配置热生效；非法项跳过） */
+  private async trustedIpCidrs(): Promise<Cidr[]> {
+    try {
+      const cfg = await this.appConfig.get();
+      const out: Cidr[] = [];
+      for (const item of (cfg.wafTrustedIps ?? '').split(',')) {
+        const cidr = parseCidr(item);
+        if (cidr) out.push(cidr);
+        if (out.length >= MAX_TRUSTED_ITEMS) break;
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private isLocalOrTrusted(ip: string, trusted: readonly Cidr[]): boolean {
+    for (const local of listLocalMachineIps()) {
+      if (local === ip) return true;
+    }
+    return cidrMatchAny(ip, trusted);
+  }
+
+  /* ------------------------------ CRUD / 导入 ------------------------------ */
+
+  list(): Promise<WafAccessRule[]> {
+    return this.prisma.wafAccessRule.findMany({ orderBy: [{ list: 'asc' }, { createdAt: 'desc' }] });
+  }
+
+  /** 校验并规范化入参；非法抛 400（GraphQL 直接透传 message） */
+  private normalizeInput(input: {
+    list?: string | null;
+    kind?: string | null;
+    pattern?: string | null;
+    country?: string | null;
+    region?: string | null;
+    method?: string | null;
+    note?: string | null;
+    enabled?: boolean | null;
+  }): Required<Pick<WafAccessRule, 'list' | 'kind' | 'pattern' | 'country' | 'region' | 'method' | 'enabled'>> & { note: string | null } {
+    const list = input.list === 'whitelist' ? 'whitelist' : input.list === 'blacklist' ? 'blacklist' : '';
+    if (!list) throw new BadRequestException('list 只支持 whitelist / blacklist');
+    const kind = input.kind === 'geo' ? 'geo' : input.kind === 'cidr' ? 'cidr' : '';
+    if (!kind) throw new BadRequestException('kind 只支持 cidr / geo');
+    let pattern = '';
+    let country = '';
+    let region = '';
+    if (kind === 'cidr') {
+      const normalized = normalizeCidrText(String(input.pattern ?? ''));
+      if (!normalized) throw new BadRequestException(`CIDR 格式非法：${String(input.pattern ?? '')}`);
+      pattern = normalized;
+    } else {
+      country = String(input.country ?? '').trim();
+      if (!country) throw new BadRequestException('地域规则必须填写国家');
+      if (country.length > 100) throw new BadRequestException('国家名过长（上限 100 字符）');
+      region = String(input.region ?? '').trim();
+      if (region.length > 100) throw new BadRequestException('地区名过长（上限 100 字符）');
+    }
+    const method = input.method === 'status403' ? 'status403' : 'drop';
+    const note = input.note ? String(input.note).slice(0, 255) : null;
+    return { list, kind, pattern, country, region, method, enabled: input.enabled !== false, note };
+  }
+
+  async create(input: Parameters<WafAccessService['normalizeInput']>[0]): Promise<WafAccessRule> {
+    const data = this.normalizeInput(input);
+    await this.assertNotDuplicate(data);
+    const row = await this.prisma.wafAccessRule.create({ data });
+    this.invalidate();
+    return row;
+  }
+
+  async update(id: string, input: Parameters<WafAccessService['normalizeInput']>[0]): Promise<WafAccessRule> {
+    const data = this.normalizeInput(input);
+    const existing = await this.prisma.wafAccessRule.findUnique({ where: { id } });
+    if (!existing) throw new BadRequestException(`规则不存在：${id}`);
+    await this.assertNotDuplicate(data, id);
+    const row = await this.prisma.wafAccessRule.update({ where: { id }, data });
+    this.invalidate();
+    return row;
+  }
+
+  async toggle(id: string, enabled: boolean): Promise<WafAccessRule> {
+    const row = await this.prisma.wafAccessRule.update({ where: { id }, data: { enabled: enabled === true } });
+    this.invalidate();
+    return row;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    await this.prisma.wafAccessRule.delete({ where: { id } });
+    this.invalidate();
+    return true;
+  }
+
+  /**
+   * 批量导入（F10.22）：每行一条，CIDR 行 `10.0.0.0/8`，地域行 `国家` 或 `国家/地区`。
+   * 非法行跳过计数返回（skipped 不中断）；按 (list, kind, pattern/country+region) 去重。
+   */
+  async importRules(list: string, kind: string, lines: readonly string[]): Promise<{ imported: number; skipped: string[] }> {
+    const skipped: string[] = [];
+    let imported = 0;
+    const seen = new Set<string>();
+    const items = lines.slice(0, MAX_IMPORT_LINES);
+    for (const raw of items) {
+      const line = String(raw ?? '').trim();
+      if (!line) continue;
+      try {
+        if (kind === 'cidr') {
+          const normalized = normalizeCidrText(line);
+          if (!normalized) throw new Error('CIDR 格式非法');
+          const key = `${list}|cidr|${normalized}`;
+          if (seen.has(key)) {
+            skipped.push(line);
+            continue;
+          }
+          seen.add(key);
+          await this.prisma.wafAccessRule.create({ data: { list, kind, pattern: normalized, method: 'drop' } });
+          imported += 1;
+        } else if (kind === 'geo') {
+          // 地域行格式：`国家` 或 `国家/地区`；超过一个斜杠视为非法行
+          const parts = line.split('/');
+          if (parts.length > 2) throw new Error('地域格式非法');
+          const country = parts[0].trim();
+          const region = parts.length === 2 ? parts[1].trim() : '';
+          if (!country || country.length > 100 || region.length > 100) throw new Error('地域格式非法');
+          const key = `${list}|geo|${geoKey(country, region)}`;
+          if (seen.has(key)) {
+            skipped.push(line);
+            continue;
+          }
+          seen.add(key);
+          await this.prisma.wafAccessRule.create({ data: { list, kind, country, region, method: 'drop' } });
+          imported += 1;
+        } else {
+          throw new Error('kind 只支持 cidr / geo');
+        }
+      } catch (e) {
+        skipped.push(line);
+        this.logger.debug(`WAF 导入跳过行「${line}」: ${String(e)}`);
+      }
+    }
+    this.invalidate();
+    return { imported, skipped };
+  }
+
+  /** 去重：同 (list, kind, pattern/country+region) 已存在则拒绝（400）；excludeId 供编辑排除自身 */
+  private async assertNotDuplicate(
+    data: {
+      list: string;
+      kind: string;
+      pattern: string;
+      country: string;
+      region: string;
+    },
+    excludeId?: string,
+  ): Promise<void> {
+    const where =
+      data.kind === 'cidr'
+        ? { list: data.list, kind: data.kind, pattern: data.pattern }
+        : { list: data.list, kind: data.kind, country: data.country, region: data.region };
+    const dup = await this.prisma.wafAccessRule.findFirst({ where: { ...where, ...(excludeId ? { id: { not: excludeId } } : {}) } });
+    if (dup) {
+      throw new BadRequestException('相同名单下已存在完全相同的规则（去重拒绝）');
+    }
+  }
+}

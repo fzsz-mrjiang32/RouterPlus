@@ -1,0 +1,45 @@
+{
+  "name": "cloudctl-lab",
+  "version": "0.10.1",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "author": "cloudctl-lab contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fzsz-mrjiang32/node-proxy-mitm.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm --filter web build && pnpm --filter server build",
+    "start": "bash scripts/start.sh",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "dev:server": "pnpm --filter server start:dev",
+    "dev:web": "pnpm --filter web dev",
+    "db:migrate": "pnpm --filter server prisma:migrate",
+    "db:deploy": "pnpm --filter server prisma:deploy",
+    "db:seed": "pnpm --filter server prisma:seed",
+    "db:reset": "rm -f packages/server/prisma/data/cloudctl.db && pnpm --filter server prisma:migrate && pnpm --filter server prisma:seed",
+    "release:ota": "node scripts/ota-release.mjs"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "7.18.0",
+    "@typescript-eslint/parser": "7.18.0",
+    "eslint": "8.57.1",
+    "prettier": "3.3.3",
+    "typescript": "5.6.3",
+    "vitest": "2.1.8"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@nestjs/core",
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "prisma",
+      "vue-demi"
+    ]
+  }
+}

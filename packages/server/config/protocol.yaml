@@ -1,0 +1,80 @@
+# ============================================================
+# 云管控实验室 · 协议集中配置
+# 需求 1.2 节列出的路径与字段名全部集中在这里，代码中不得散落字符串常量。
+# 与上游协议不一致时只改这个文件（或在 .env 里覆盖 UPSTREAM_BASE）。
+# ============================================================
+
+envelope:
+  success:
+    status: 200
+    msg: success
+    data: null
+  # 客户端识别"登录失效"的默认文案（可用 .env 的 LOGIN_EXPIRED_MESSAGE 覆盖）
+  loginExpired:
+    status: 401
+    msg: 登录失效，请重新登录
+
+# 方法 + 路径（相对 UPSTREAM_BASE，不带前导 /）
+paths:
+  deviceKeyLogin:
+    method: POST
+    path: user/userLoginByDeviceKey
+    fields: [device_key, jsonDevice, extraInfo]
+  userNameLogin:
+    method: POST
+    path: user/userLoginByBoeyuUserName
+  qrCodeLogin:
+    method: POST
+    path: user/groupQrCodeLogin
+    fields: [groupId, code, scanLogin, isAutoLogin, jsonDevice, extraInfo]
+  userStatus:
+    method: GET
+    path: user/user/getUserStatus
+  logoutControl:
+    method: POST
+    path: user/user/userLogoutControl
+  changeManageState:
+    method: POST
+    path: xxx/changeManageState
+    fields: [device_id, manage_state]
+  deviceActionLog:
+    method: POST
+    path: deviceActionLog/insertDeviceActionLog
+    fields: [jsonStr]
+  certificateSignature:
+    method: GET
+    path: common/getCertificateSignature
+  getUserStrategy:
+    method: POST
+    path: user/user/getUserStrategy
+  updateControlState:
+    method: POST
+    path: user/updateControlState
+
+# 需要记录"会话"的接口（登录类 + 会话状态查询）
+# getUserStatus 虽然不是登录接口，但它的响应带完整用户身份（userId/userName/name），
+# 用户长期在线时只靠登录报文建档会漏人，所以同样纳入会话观测。
+sessionEndpoints:
+  - user/userLoginByDeviceKey
+  - user/userLoginByBoeyuUserName
+  - user/groupQrCodeLogin
+  - user/user/getUserStatus
+
+# 敏感字段（入库脱敏，大小写不敏感）
+sensitiveKeys:
+  - password
+  - token
+  - access_token
+  - device_key
+  - authorization
+  - cookie
+  - set-cookie
+
+# 响应体判定为文本的 content-type 关键字
+textualContentTypes:
+  - json
+  - text
+  - xml
+  - javascript
+  - x-www-form-urlencoded
+  - graphql
