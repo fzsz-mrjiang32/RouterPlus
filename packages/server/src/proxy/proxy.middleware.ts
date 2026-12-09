@@ -576,6 +576,13 @@ export function createProxyMiddleware(app: INestApplication) {
       deviceId: pendingDeviceId,
     });
 
+    // v0.11.1：按 Authorization 令牌续会话。
+    // 客户端的业务请求（策略/日志/锁屏轮询）只带 token 不带用户名，脱敏关闭后
+    // 令牌原文可落库，这里直接把请求归到对应用户；令牌尚未建档时不新建（等登录响应）。
+    if (hint.token) {
+      void sessions.touchByAuthToken(hint.token, !cfg.maskSensitiveHeaders);
+    }
+
     // ---------- 规则（按站点作用域过滤） ----------
     let matchedRules: Rule[] = [];
     try {
@@ -1443,7 +1450,11 @@ export function createProxyMiddleware(app: INestApplication) {
           userName: loginSession.userName,
           deviceKey: loginSession.deviceKey,
           deviceId: pendingDeviceId,
-          token: loginSession.token ? MASK : null,
+          // 头脱敏关闭时存原文（默认），开启时退回 MASK，行为与旧版一致
+          token: loginSession.token ? (cfg.maskSensitiveHeaders ? MASK : loginSession.token) : null,
+          // 令牌追踪与"头脱敏"解耦：脱敏开=只落哈希（库里无明文，仍可按令牌归并），关=落原文
+          authToken: loginSession.token,
+          storeTokenHashOnly: cfg.maskSensitiveHeaders,
           source: 'client',
         });
       } catch (e) {
@@ -1452,6 +1463,29 @@ export function createProxyMiddleware(app: INestApplication) {
     }
 
     const geo = await geoPromise;
+
+    // v0.11.1：getUserStatus 登录态探测。
+    // 客户端语义（com.boeyu.launcher WebService.queryUserState）：status=101 → logoffUser，
+    // 清本地 token。服务端同步：把该 Authorization 对应会话的 authToken 置空并置为下线，
+    // 之后同一令牌再来请求就匹配不到会话，不会再被当成在线用户。
+    if (protocol.isStatusEndpoint(pathOnly) && (respContentType ?? '').includes('json')) {
+      try {
+        const env = JSON.parse(buf.toString('utf8')) as {
+          status?: number;
+          msg?: string;
+          data?: { userToken?: string };
+        };
+        if (env.status === 101) {
+          const cleared = await sessions.clearAuthToken(hint.token, env.msg ?? null);
+          if (cleared > 0) logger.log(`getUserStatus 判定登录失效，已清空令牌绑定（${cleared} 条）`);
+        } else if (env.status === 200 && env.data?.userToken && hint.token && env.data.userToken !== hint.token) {
+          // 上游换发了新 token：把会话绑到新令牌上，旧令牌自然失效
+          await sessions.bindAuthToken(known?.userName ?? '', env.data.userToken);
+        }
+      } catch {
+        /* 非 JSON：交给流量落库，不做会话处理 */
+      }
+    }
 
     // v0.9.6：设备号反查真人——此时响应已 res.end，5s 超时不会阻塞客户端；
     // 反查失败 deviceResolution.ok=false，下面仍按 did 落库（不丢记录）。

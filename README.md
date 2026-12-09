@@ -64,6 +64,20 @@
 - 证书：自签（首次启动自动生成）、ACME HTTP-01 自动签发与续期、Cloudflare DNS-01
 - IP 身份聚合、设备与会话追踪、IP / 设备封禁
 - 身份口径：**用户名是唯一主键**，`uid` 与 16 位 hex 设备号作辅助线索，加密 `deviceKey`（RSA 密文）一律不落库
+- 按 `Authorization` 令牌追踪：登录响应里的 `userToken` 落到会话，之后任何带同一令牌的请求都能把会话续上，直到 `getUserStatus` 回 `101` 才置空
+- 用户策略中心：按用户名存一份策略 JSON，控制台、API 密钥、ygk-query 三条写入路径共用，`updatedBy` 记来源
+
+**对外接口（API 密钥）**
+
+- `npk_` 前缀密钥 + 5 个权限位（`sessions:read/write`、`traffic:read`、`policy:read/write`），库里只存哈希
+- `/api/v1` 一套 REST：会话查询与封禁、流量查询、用户策略读写
+- 详情见 [docs/api-keys.md](docs/api-keys.md)
+
+**客户端协议**
+
+把 launcher 的接口协议单独整理成文档：登录三种姿势、`getUserStatus` 的 `101` 语义、RSA 分块容器格式、`UserInfo` / 策略字段表。
+
+见 [docs/client-protocol.md](docs/client-protocol.md)。
 
 **安全**
 
@@ -71,7 +85,7 @@
 - OTA 信任链：更新源 manifest 用 ed25519 验签（公钥内嵌，`OTA_SIGN_PUBKEY` 可换），`update.sh` / `project.b64` 哈希与 manifest 逐一对齐，脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`
 - 出站 URL 强制同 origin + 同路径前缀，`../` 越界直接拒绝（SSRF）
 - 代理请求体默认 32MB、上游响应体默认 64MB 硬上限，超限即断，防内存打爆
-- 入库前脱敏：敏感字段名集合 + 词根正则 + JWT 值形态三层匹配，一律替换为 `***`
+- 入库脱敏两个**独立开关**（设置 → 安全，默认都关）：请求体脱敏（`maskSensitiveBody`）、请求头脱敏（`maskSensitiveHeaders`）。关闭时 `authorization` / `cookie` 原文落库——这是按令牌追踪用户的前提；打开后一律替换为 `***`，同时令牌只存哈希，追踪能力不变
 - 活凭证只存进程内存（LRU，30 分钟 TTL），绝不落库；管理会话 signKey 由 `JWT_SECRET` + sid 运行时派生，不落库
 - 管理端 bcrypt + JWT（HttpOnly cookie，可在「设置 → 安全」开启仅 HTTPS 传输）+ 登录限流 + 单会话
 - 可信代理白名单、CORS 白名单均在「设置 → 安全」可视化配置、即时生效；`/events` 本机免认证默认关闭
@@ -322,10 +336,14 @@ cloudctl-lab/
 │     ├─ proxy/              规则引擎 + 反向代理 + 上游客户端
 │     ├─ rules/              规则匹配、命中轨迹、响应文件、WAF 预设
 │     ├─ traffic/            流量记录、脱敏、会话、封禁
+│     ├─ api-keys/           密钥 + 权限位 + /api/v1
+│     ├─ user-policy/        用户策略存储（控制台 / API / ygk 共用）
+│     ├─ plugins/boeyu/      客户端专属逻辑（字段表、状态码、身份解析）
 │     ├─ gateway/            站点、证书、ACME、监听端口
 │     ├─ auth/               bcrypt + JWT + HMAC 验签
 │     └─ graphql/            code-first schema
 ├─ packages/web/             Vue 3 + Element Plus + Monaco
+├─ docs/                     客户端协议、API 密钥、策略字段说明
 └─ scripts/start.sh          单进程启动（迁移 + 服务）
 ```
 

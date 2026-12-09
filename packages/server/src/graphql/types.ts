@@ -244,6 +244,9 @@ export class ConfigModel {
   @Field() trustedProxies!: string;
   /** 请求/响应体隐私打码开关（G10 可选开关）：开=落库前打码；关=体明文落库（默认） */
   @Field() maskSensitiveBody!: boolean;
+
+  /** v0.11.1：请求/响应头打码（authorization 等是否变 ***） */
+  @Field() maskSensitiveHeaders!: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22）：逗号分隔 IP/CIDR，空串=无 */
   @Field() wafTrustedIps!: string;
   /** deviceId 反查总开关（F10.27）：false=前端入口置灰 */
@@ -653,6 +656,8 @@ export class UpdateConfigInput {
   @Field(() => String, { nullable: true }) trustedProxies?: string;
   /** 请求/响应体隐私打码开关（G10 可选开关）：开=落库前打码；关=体明文落库（默认） */
   @Field(() => Boolean, { nullable: true }) maskSensitiveBody?: boolean;
+
+  @Field(() => Boolean, { nullable: true }) maskSensitiveHeaders?: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22）：逗号分隔 IP/CIDR，空串=无 */
   @Field(() => String, { nullable: true }) wafTrustedIps?: string;
   /** deviceId 反查总开关（F10.27）：false=前端入口置灰 */
@@ -878,4 +883,69 @@ export class BackupPreviewModel {
 export class BackupRestoreResultModel {
   @Field(() => [BackupTableCountModel]) tables!: BackupTableCountModel[];
   @Field(() => Int) totalWritten!: number;
+}
+
+// ---------------------------------------------------------------- v0.11.1 API 密钥 / 用户策略
+
+@ObjectType('ApiKey')
+export class ApiKeyModel {
+  @Field(() => ID) id!: string;
+  @Field() name!: string;
+  /** 展示前缀（npk_ + 8 位）；明文只在创建时返回一次 */
+  @Field() prefix!: string;
+  @Field(() => [String]) scopes!: string[];
+  @Field() enabled!: boolean;
+  @Field(() => String, { nullable: true }) note?: string | null;
+  @Field(() => Date, { nullable: true }) lastUsedAt?: Date | null;
+  @Field(() => Date, { nullable: true }) expiresAt?: Date | null;
+  @Field() createdAt!: Date;
+  @Field() expired!: boolean;
+}
+
+@ObjectType('ApiScopeInfo')
+export class ApiScopeInfoModel {
+  @Field() id!: string;
+  @Field() label!: string;
+  @Field() hint!: string;
+}
+
+@ObjectType('CreatedApiKey')
+export class CreatedApiKeyModel {
+  /** 完整密钥，只出现这一次 */
+  @Field() key!: string;
+  @Field(() => ApiKeyModel) view!: ApiKeyModel;
+}
+
+@InputType('CreateApiKeyInput')
+export class CreateApiKeyInput {
+  @Field() name!: string;
+  @Field(() => [String]) scopes!: string[];
+  @Field(() => String, { nullable: true }) note?: string | null;
+  /** 有效期天数；空 = 永久 */
+  @Field(() => Int, { nullable: true }) expiresInDays?: number | null;
+}
+
+@ObjectType('UserPolicy')
+export class UserPolicyModel {
+  @Field(() => ID) id!: string;
+  @Field() userName!: string;
+  /** 策略 JSON 文本（前端用编辑器展示，避免自定义 scalar） */
+  @Field() policyJson!: string;
+  @Field(() => String, { nullable: true }) note?: string | null;
+  @Field() updatedBy!: string;
+  @Field() createdAt!: Date;
+  @Field() updatedAt!: Date;
+}
+
+@ObjectType('UserPolicyPage')
+export class UserPolicyPageModel {
+  @Field(() => [UserPolicyModel]) items!: UserPolicyModel[];
+  @Field(() => Int) total!: number;
+}
+
+@InputType('SaveUserPolicyInput')
+export class SaveUserPolicyInput {
+  @Field() userName!: string;
+  @Field() policyJson!: string;
+  @Field(() => String, { nullable: true }) note?: string | null;
 }

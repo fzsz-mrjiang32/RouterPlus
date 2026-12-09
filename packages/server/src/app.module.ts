@@ -69,6 +69,11 @@ import { VersionService } from './version/version.service';
 import { LicenseService } from './version/license.service';
 import { AuditService } from './audit/audit.service';
 import { AuditInterceptor } from './audit/audit.interceptor';
+import { ApiKeyService } from './api-keys/api-key.service';
+import { ApiKeyGuard } from './api-keys/api-key.guard';
+import { ApiV1Controller } from './api-keys/api-v1.controller';
+import { UserPolicyService } from './user-policy/user-policy.service';
+import { ApiKeyResolver } from './graphql/api-key.resolver';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -91,6 +96,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     TrafficModule,
   ],
   controllers: [
+    // v0.11.1：机器接口（API 密钥鉴权，不走 JWT/HMAC）
+    ApiV1Controller,
     RawController,
     ToolsController,
     OtaController,
@@ -124,6 +131,10 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     IdentityMergeService,
     // F13：getUserStrategy 策略解析/生成/模板库
     StrategyService,
+    // v0.11.1：API 密钥（机器凭证）与用户策略
+    ApiKeyService,
+    ApiKeyGuard,
+    UserPolicyService,
     // IP 身份视图（聚合 + 绑定 + 封禁 + 标记/白名单）
     IpIdentityService,
     IpMetaService,
@@ -162,6 +173,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     IpBatchResolver,
     // F13：策略编辑器（解析 / 生成 / 差异 / 模板库）
     StrategyResolver,
+    // v0.11.1：API 密钥 + 用户策略（控制台侧）
+    ApiKeyResolver,
     DnsResolver,
     GatewayResolver,
   ],

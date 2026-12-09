@@ -82,15 +82,17 @@ export class ReplayController {
 
     const source = await this.traffic.findById(id);
     const stored = fromJsonText<Record<string, unknown>>(source?.reqHeaders, {});
-    const redacted = redactHeaders(stored);
+    // v0.11.1：头脱敏关闭时库里就是原文，直接回填（complete=true），不再二次打码
+    const cfg = await this.config.get();
+    const visible = cfg.maskSensitiveHeaders ? redactHeaders(stored) : stored;
     const headers: Record<string, string> = {};
-    for (const [key, value] of Object.entries(redacted)) {
+    for (const [key, value] of Object.entries(visible)) {
       const lower = key.toLowerCase();
       if (SKIP_REPLAY_HEADERS.has(lower)) continue;
       if (typeof value !== 'string' || value === MASK) continue;
       headers[lower] = value;
     }
-    return { headers, complete: false };
+    return { headers, complete: !cfg.maskSensitiveHeaders };
   }
 
   @Post()

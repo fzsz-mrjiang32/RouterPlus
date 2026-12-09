@@ -19,6 +19,8 @@ export interface ProtocolConfig {
   envelope: { success: ProtocolEnvelope; loginExpired: ProtocolEnvelope };
   paths: Record<string, ProtocolPath>;
   sessionEndpoints: string[];
+  /** v0.11.1：登录态探测接口（getUserStatus）；status=101 视为登录失效 */
+  statusEndpoint?: string;
   sensitiveKeys: string[];
   textualContentTypes: string[];
 }
@@ -53,6 +55,13 @@ export class ProtocolService {
 
   path(name: keyof ProtocolConfig['paths']): string {
     return this.config.paths[name].path;
+  }
+
+  /** v0.11.1：是否为登录态探测接口（getUserStatus） */
+  isStatusEndpoint(normalizedPath: string): boolean {
+    const target = this.config.statusEndpoint;
+    if (!target) return false;
+    return target.toLowerCase() === normalizedPath.toLowerCase().replace(/^\/+/, '');
   }
 
   isSessionEndpoint(normalizedPath: string): boolean {

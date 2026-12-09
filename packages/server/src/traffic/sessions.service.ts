@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import type { Session } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { redactObject } from '../common/redact';
@@ -19,8 +20,15 @@ export interface UpsertSessionInput {
   deviceKey?: string | null;
   /** 客户端 16 位 hex 设备号（非加密，辅助线索；F13） */
   deviceId?: string | null;
-  /** 调用方必须已掩码（MASK），本服务不接触明文 token */
+  /** 展示用 token：脱敏开启时是 MASK，关闭时是原文 */
   token?: string | null;
+  /** v0.11.1：明文 Authorization 令牌（Bearer 已剥离），用于按令牌追踪用户 */
+  authToken?: string | null;
+  /**
+   * 只存令牌哈希、不存原文（头脱敏开启时用）。
+   * 追踪仍然有效（按哈希匹配），但库里不出现明文令牌。
+   */
+  storeTokenHashOnly?: boolean;
   source: 'cli' | 'client';
 }
 
@@ -69,6 +77,15 @@ export class SessionsService {
     const deviceKey = persistableDeviceKey(input.deviceKey);
     const deviceId = normalizeDeviceId(input.deviceId);
     const now = new Date();
+    // v0.11.1：明文令牌 + 哈希。令牌是"当前有效登录"的凭据，
+    // 后续普通请求只要带同一个 Authorization 就能归到这一行；
+    // getUserStatus 返回 101 时由 clearAuthToken 置空。
+    const authToken = normalizeToken(input.authToken);
+    const authPatch = authToken
+      ? input.storeTokenHashOnly
+        ? { authToken: null, tokenHash: hashAuthToken(authToken), tokenSeenAt: now }
+        : { authToken, tokenHash: hashAuthToken(authToken), tokenSeenAt: now }
+      : {};
     // 唯一主键：用户名优先，没有用户名时退回 uid
     const primary = userName ?? (accountKey !== UNKNOWN_ACCOUNT_KEY ? accountKey : null);
 
@@ -108,6 +125,7 @@ export class SessionsService {
             deviceKey: deviceKey ?? existing.deviceKey ?? null,
             deviceId: deviceId ?? existing.deviceId ?? null,
             token: input.token ?? existing.token ?? null,
+            ...authPatch,
             source: input.source,
             active: true,
             // 封禁状态只能由 BannedService 解除，登录不得覆盖
@@ -147,6 +165,7 @@ export class SessionsService {
             deviceKey: deviceKey ?? existing.deviceKey ?? null,
             deviceId: deviceId ?? existing.deviceId ?? null,
             token: input.token ?? existing.token ?? null,
+            ...authPatch,
             source: input.source,
             active: true,
             banned: existing.banned,
@@ -172,6 +191,7 @@ export class SessionsService {
           data: {
             userName: userName ?? byAccount.userName ?? null,
             token: input.token ?? byAccount.token ?? null,
+            ...authPatch,
             source: input.source,
             active: true,
             deviceKey: deviceKey ?? null,
@@ -192,6 +212,7 @@ export class SessionsService {
         deviceKey,
         deviceId,
         token: input.token ?? null,
+        ...authPatch,
         source: input.source,
         active: true,
         banned: false,
@@ -253,6 +274,106 @@ export class SessionsService {
       // 调用方是 fire-and-forget（void），这里必须吞掉异常，否则会变成 unhandled rejection
       this.logger.warn(`刷新会话活跃时间失败 ${throttleKey}: ${String(e)}`);
     }
+  }
+
+  /**
+   * v0.11.1：按 Authorization 令牌刷新会话。
+   *
+   * 为什么单独一条路径：客户端的业务请求（策略拉取、日志上报、锁屏轮询）都只带
+   * `Authorization: <userToken>`，不带用户名。关掉头脱敏后这个令牌原文可落库，
+   * 于是「谁在线」不再只能靠登录响应，普通请求也能把会话续上。
+   *
+   * 只更新已存在的行，绝不新建：令牌第一次出现时还没有身份信息，
+   * 由登录 / getUserStatus 响应负责建档（upsertActive）。
+   */
+  async touchByAuthToken(token: string | null | undefined, backfillPlaintext = true): Promise<void> {
+    const raw = normalizeToken(token);
+    if (!raw) return;
+    const hash = hashAuthToken(raw);
+    const now = Date.now();
+    const key = `token:${hash}`;
+    const last = this.touchedAt.get(key) ?? 0;
+    if (now - last < TOUCH_THROTTLE_MS) return;
+    if (this.touchedAt.size > TOUCH_PRUNE_AT) this.touchedAt.clear();
+    this.touchedAt.set(key, now);
+    try {
+      const row = await this.prisma.session.findFirst({
+        where: { tokenHash: hash, deletedAt: null },
+        orderBy: { lastSeenAt: 'desc' },
+      });
+      if (!row) return;
+      await this.prisma.session.update({
+        where: { id: row.id },
+        data: {
+          lastSeenAt: new Date(now),
+          tokenSeenAt: new Date(now),
+          active: true,
+          // 历史上可能只有哈希（脱敏开着时写的），脱敏关闭时补一次原文
+          ...(row.authToken || !backfillPlaintext ? {} : { authToken: raw }),
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`按令牌刷新会话失败 ${hash.slice(0, 8)}: ${String(e)}`);
+    }
+  }
+
+  /**
+   * v0.11.1：getUserStatus 判定登录失效（status=101）时清空令牌绑定。
+   *
+   * 客户端拿到 101 会执行 logoffAccount（清本地 token），服务端做同一件事：
+   * 把 authToken / tokenHash / 展示 token 一并置空并置为下线，
+   * 之后同一令牌再来请求就匹配不到会话，不会再被当成在线用户。
+   */
+  async clearAuthToken(token: string | null | undefined, reason: string | null = null): Promise<number> {
+    const raw = normalizeToken(token);
+    if (!raw) return 0;
+    const hash = hashAuthToken(raw);
+    try {
+      const result = await this.prisma.session.updateMany({
+        where: { tokenHash: hash, deletedAt: null },
+        data: {
+          authToken: null,
+          tokenHash: null,
+          token: null,
+          active: false,
+          lastSeenAt: new Date(),
+        },
+      });
+      if (result.count > 0) {
+        this.logger.log(
+          `登录失效（getUserStatus 101${reason ? `: ${reason}` : ''}），已清空 ${result.count} 条会话令牌`,
+        );
+      }
+      return result.count;
+    } catch (e) {
+      this.logger.warn(`清空会话令牌失败 ${hash.slice(0, 8)}: ${String(e)}`);
+      return 0;
+    }
+  }
+
+  /** v0.11.1：把令牌绑到指定用户名的会话上（getUserStatus 200 且响应带新 token 时用） */
+  async bindAuthToken(userName: string, token: string | null | undefined): Promise<void> {
+    const name = normalizeText(userName);
+    const raw = normalizeToken(token);
+    if (!name || !raw) return;
+    try {
+      await this.prisma.session.updateMany({
+        where: { userName: name, deletedAt: null },
+        data: { authToken: raw, tokenHash: hashAuthToken(raw), tokenSeenAt: new Date() },
+      });
+    } catch (e) {
+      this.logger.warn(`绑定会话令牌失败 ${name}: ${String(e)}`);
+    }
+  }
+
+  /** v0.11.1：按令牌查会话（API / 排障用） */
+  findByAuthToken(token: string | null | undefined): Promise<Session | null> {
+    const raw = normalizeToken(token);
+    if (!raw) return Promise.resolve(null);
+    return this.prisma.session.findFirst({
+      where: { tokenHash: hashAuthToken(raw), deletedAt: null },
+      orderBy: { lastSeenAt: 'desc' },
+    });
   }
 
   /** 兼容旧调用：只有设备号时按设备号刷新（加密 deviceKey 会被丢弃 → 直接跳过） */
@@ -426,6 +547,18 @@ function normalizeDeviceId(v: string | null | undefined): string | null {
   if (!t) return null;
   if (!/^[0-9a-f]{16}$/i.test(t)) return null;
   return t.toUpperCase();
+}
+
+/** Authorization 令牌归一：去掉 Bearer 前缀与空白 */
+function normalizeToken(v: string | null | undefined): string | null {
+  if (typeof v !== 'string') return null;
+  const trimmed = v.replace(/^Bearer\s+/i, '').trim();
+  return trimmed ? trimmed : null;
+}
+
+/** 令牌哈希：定长 64 位 hex，按令牌查会话只走这一列 */
+function hashAuthToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
 }
 
 /** 去掉首尾空白，空串归一为 null */

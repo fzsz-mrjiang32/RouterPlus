@@ -397,8 +397,15 @@ model Session {
   deviceKey  String?
   /// 客户端 16 位 hex 设备号（非加密，辅助追踪用；F13）
   deviceId   String?
-  /// 掩码后的 token（固定 "***"），从不存明文
+  /// 展示用 token：脱敏开启时为 "***"；关闭时为原文（默认关闭）
   token      String?
+  /// 明文 Authorization 令牌（Bearer 前缀已剥离）。脱敏关闭时写入，用于按令牌追踪用户；
+  /// getUserStatus 返回 101（客户端判定登录失效）时置空。
+  authToken  String?
+  /// sha256(authToken)：定长、可索引，按令牌查会话只走这一列
+  tokenHash  String?
+  /// 最近一次由 Authorization 令牌识别到该用户的时间
+  tokenSeenAt DateTime?
   /// client / cli
   source     String
   lastSeenAt DateTime @default(now())
@@ -412,7 +419,45 @@ model Session {
   @@index([deviceKey])
   @@index([deviceId])
   @@index([userName])
+  @@index([tokenHash])
   @@index([active, lastSeenAt])
+}
+
+/// API 密钥：给脚本 / 外部系统（如 ygk-query）用的机器凭证。
+/// 明文只在创建时返回一次，库里只存 sha256；scopes 为 JSON 数组。
+model ApiKey {
+  id         String    @id @default(cuid())
+  name       String
+  /// 展示前缀（npk_ + 8 位），列表只露这个，用于人工核对
+  prefix     String    @unique
+  /// sha256(secret)
+  keyHash    String    @unique
+  /// 权限范围 JSON 数组，如 ["sessions:read","policy:write"]
+  scopes     String    @default("[]")
+  enabled    Boolean   @default(true)
+  note       String?
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([enabled])
+}
+
+/// 用户策略：按用户名保存的客户端策略 JSON（UserPolicy：switch_on/switch_off/ui_off）。
+/// 控制台、API 密钥、ygk-query 联动三条写入路径共用这一张表。
+model UserPolicy {
+  id         String   @id @default(cuid())
+  /// 用户名（与 Session.userName 同口径）
+  userName   String   @unique
+  /// 策略 JSON 文本（不做结构强校验，允许厂商新增字段）
+  policyJson String   @default("{}")
+  note       String?
+  /// 最近一次写入来源：console / api / ygk
+  updatedBy  String   @default("console")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([updatedAt])
 }
 
 /// 策略模板：getUserStrategy 响应 JSON 的编辑草稿（F13 策略编辑器）
@@ -493,8 +538,11 @@ model AppConfig {
   corsOrigins         String   @default("")
   /// 可信代理白名单（逗号分隔 IP/CIDR）；空=信任本机与全部私网（历史行为）
   trustedProxies      String   @default("")
-  /// 请求/响应体隐私打码开关（G10 可选开关）：开=落库前打码；关=体明文落库（默认，headers 永远打码）
+  /// 请求/响应体隐私打码开关（G10 可选开关）：开=落库前打码；关=体明文落库（默认）
   maskSensitiveBody   Boolean  @default(false)
+  /// 请求/响应头打码开关（v0.11.1）：开=authorization/cookie 等头变 ***；
+  /// 关=头原文落库（默认）。关闭后 authorization 才能用于按令牌追踪用户。
+  maskSensitiveHeaders Boolean @default(false)
   /// WAF 持久受信管理 IP 列表（F10.22，逗号分隔 IP/CIDR，热生效）；管理员保护三源之一
   wafTrustedIps       String   @default("")
   /// deviceId 反查总开关（F10.27）：false 时前端入口置灰

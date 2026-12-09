@@ -2,6 +2,25 @@
 # THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
 # ------------------------------------------------------
 
+type ApiKey {
+  createdAt: DateTime!
+  enabled: Boolean!
+  expired: Boolean!
+  expiresAt: DateTime
+  id: ID!
+  lastUsedAt: DateTime
+  name: String!
+  note: String
+  prefix: String!
+  scopes: [String!]!
+}
+
+type ApiScopeInfo {
+  hint: String!
+  id: String!
+  label: String!
+}
+
 type AuditLog {
   action: String!
   createdAt: DateTime!
@@ -135,6 +154,7 @@ type Config {
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean!
+  maskSensitiveHeaders: Boolean!
   maxUploadBytes: Int!
   minErrorSamples: Int!
   otaBaseUrl: String!
@@ -180,6 +200,13 @@ type CrawlerPathMark {
   path: String!
 }
 
+input CreateApiKeyInput {
+  expiresInDays: Int
+  name: String!
+  note: String
+  scopes: [String!]!
+}
+
 input CreateRuleInput {
   action: String!
   condition: String
@@ -221,6 +248,11 @@ input CreateStrategyTemplateInput {
   note: String
   raw: String!
   source: String
+}
+
+type CreatedApiKey {
+  key: String!
+  view: ApiKey!
 }
 
 """
@@ -442,6 +474,7 @@ type Mutation {
   bindDeviceIdentityUsers(deviceId: String!, users: [DeviceUserInput!]!): DeviceIdentity
   clearAllStats(input: ClearAllStatsInput!): ClearAllStatsResult!
   clearTrafficResponses(input: ClearTrafficInput!): ClearResult!
+  createApiKey(input: CreateApiKeyInput!): CreatedApiKey!
   createCertificate(altNames: String, challenge: String, dnsAccountId: String, domain: String!, keyType: String): Certificate!
   createHtmlHostRule(input: HostHtmlInput!): Rule!
   createIdentityModule(config: String, kind: String!, name: String!, note: String): IdentityModule!
@@ -466,6 +499,7 @@ type Mutation {
   deleteSite(id: ID!): Boolean!
   deleteStrategyTemplate(id: ID!): Boolean!
   deleteUserGroup(id: ID!): Boolean!
+  deleteUserPolicy(userName: String!): Boolean!
   deleteWafAccessRule(id: String!): Boolean!
   detectPublicIp: String!
   disableWafPreset(key: String!): Int!
@@ -493,12 +527,15 @@ type Mutation {
   restartGateway: String!
   restoreBackup(apply: Boolean!, passphrase: String!, payload: String!): BackupRestoreResult!
   retryDeviceLookup(deviceId: String!): IdentityMergeResult!
+  revokeApiKey(id: ID!): Boolean!
   revokeSession(id: ID!): Boolean!
   saveDnsAccount(apiToken: String, autoDns: Boolean, domain: String, id: String, name: String, publicIp: String, zoneId: String): DnsAccount!
   saveGatewayPort(input: GatewayPortInput!): [GatewayPort!]!
   savePluginConfig(config: String!, id: ID!): [Plugin!]!
   saveProcessConfig(consoleEnabled: Boolean, consolePath: String, consolePort: Int): String!
   saveRuntimeConfig(defaultProxy: Boolean, theme: String, upstreamBase: String): String!
+  saveUserPolicy(input: SaveUserPolicyInput!): UserPolicy!
+  setApiKeyEnabled(enabled: Boolean!, id: ID!): ApiKey!
   setGroupRulesEnabled(enabled: Boolean!, groupId: ID!): BatchResult!
   setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
   setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
@@ -557,6 +594,8 @@ input PriorityInput {
 }
 
 type Query {
+  apiKeys: [ApiKey!]!
+  apiScopes: [ApiScopeInfo!]!
   auditLogs(limit: Int, offset: Int): AuditLogPage!
   bannedDevices: [BannedDevice!]!
   bannedIps: [BannedIp!]!
@@ -602,6 +641,8 @@ type Query {
   trafficNear(id: ID!, radius: Int): TrafficPage!
   trafficUserOptions(search: String): [String!]!
   userGroups: [UserGroup!]!
+  userPolicies(limit: Int, offset: Int, q: String): UserPolicyPage!
+  userPolicy(userName: String!): UserPolicy
   versionInfo(refresh: Boolean): VersionInfo!
   wafAccessRules(kind: String, list: String): [WafAccessRule!]!
   wafPresets: [WafPresetInfo!]!
@@ -697,6 +738,12 @@ type RuleHitCount {
   count: Int!
   name: String!
   ruleId: String!
+}
+
+input SaveUserPolicyInput {
+  note: String
+  policyJson: String!
+  userName: String!
 }
 
 type Session {
@@ -1005,6 +1052,7 @@ input UpdateConfigInput {
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean
+  maskSensitiveHeaders: Boolean
   maxUploadBytes: Int
   minErrorSamples: Int
   otaBaseUrl: String
@@ -1062,6 +1110,21 @@ type UserGroup {
   createdAt: DateTime!
   id: ID!
   name: String!
+}
+
+type UserPolicy {
+  createdAt: DateTime!
+  id: ID!
+  note: String
+  policyJson: String!
+  updatedAt: DateTime!
+  updatedBy: String!
+  userName: String!
+}
+
+type UserPolicyPage {
+  items: [UserPolicy!]!
+  total: Int!
 }
 
 type VersionInfo {

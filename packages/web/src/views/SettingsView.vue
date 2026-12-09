@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import { withBase } from '../base';
@@ -175,8 +175,10 @@ const form = reactive({
   trustedProxies: '',
   /** F10.20：WAF 豁免 IP（逗号分隔 IP/CIDR），管理员保护第二来源 */
   wafTrustedIps: '',
-  /** G10：请求/响应体脱敏开关（默认关=明文落库；headers 始终打码） */
+  /** G10：请求/响应体脱敏开关（默认关=明文落库） */
   maskSensitiveBody: false,
+  /** v0.11.1：请求/响应头脱敏开关（默认关=authorization 原文落库，可据令牌追踪用户） */
+  maskSensitiveHeaders: false,
   /** F11.3：上传大小上限（MB；后端按字节存储 1MB–80MB） */
   maxUploadMb: 2,
   /** v0.10.4：移动端长按拖拽门限（毫秒；40–600，独立保存、即时生效） */
@@ -237,11 +239,12 @@ async function load(): Promise<void> {
         trustedProxies: string;
         wafTrustedIps: string;
         maskSensitiveBody: boolean;
+        maskSensitiveHeaders: boolean;
         maxUploadBytes: number;
         dragPressMs: number;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes dragPressMs } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -259,6 +262,7 @@ async function load(): Promise<void> {
     form.trustedProxies = data.config.trustedProxies ?? '';
     form.wafTrustedIps = data.config.wafTrustedIps ?? '';
     form.maskSensitiveBody = Boolean(data.config.maskSensitiveBody);
+    form.maskSensitiveHeaders = Boolean(data.config.maskSensitiveHeaders);
     // F11.3：字节 → MB（设置页按 MB 输入）
     form.maxUploadMb = Math.max(1, Math.round((data.config.maxUploadBytes ?? 2097152) / 1048576));
     // v0.10.4：长按门限（毫秒），越界值由全局夹紧函数兜底
@@ -512,7 +516,7 @@ async function saveSecurity(): Promise<void> {
   }
   try {
     await gql(
-      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maxUploadBytes } }`,
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes } }`,
       {
         input: {
           cookieSecure: form.cookieSecure,
@@ -520,6 +524,7 @@ async function saveSecurity(): Promise<void> {
           trustedProxies: form.trustedProxies,
           wafTrustedIps: form.wafTrustedIps,
           maskSensitiveBody: form.maskSensitiveBody,
+          maskSensitiveHeaders: form.maskSensitiveHeaders,
           maxUploadBytes: maxUploadMb * 1048576,
         },
       },
@@ -539,6 +544,133 @@ onMounted(() => {
   void loadHealth();
 });
 onUnmounted(() => window.clearInterval(healthTimer));
+
+// ---------------------------------------------------------------- v0.11.1 API 密钥
+interface ApiKeyRow {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  enabled: boolean;
+  note?: string | null;
+  lastUsedAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  expired: boolean;
+}
+interface ApiScopeRow {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+const apiKeys = ref<ApiKeyRow[]>([]);
+const apiScopes = ref<ApiScopeRow[]>([]);
+const keyDialog = ref(false);
+const keyBusy = ref(false);
+/** 新建后完整密钥只显示一次 */
+const createdKey = ref('');
+const newKey = reactive({ name: '', scopes: [] as string[], days: 0 });
+
+const API_KEY_FIELDS = `id name prefix scopes enabled note lastUsedAt expiresAt createdAt expired`;
+
+async function loadApiKeys(): Promise<void> {
+  try {
+    const data = await gql<{ apiKeys: ApiKeyRow[]; apiScopes: ApiScopeRow[] }>(
+      `query { apiKeys { ${API_KEY_FIELDS} } apiScopes { id label hint } }`,
+    );
+    apiKeys.value = data.apiKeys ?? [];
+    apiScopes.value = data.apiScopes ?? [];
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+function openKeyDialog(): void {
+  newKey.name = '';
+  newKey.scopes = ['sessions:read'];
+  newKey.days = 0;
+  createdKey.value = '';
+  keyDialog.value = true;
+}
+
+async function createKey(): Promise<void> {
+  if (!newKey.name.trim()) {
+    ElMessage.warning('请填写密钥名称');
+    return;
+  }
+  if (newKey.scopes.length === 0) {
+    ElMessage.warning('至少选择一个权限');
+    return;
+  }
+  keyBusy.value = true;
+  try {
+    const data = await gql<{ createApiKey: { key: string } }>(
+      `mutation($input: CreateApiKeyInput!) { createApiKey(input: $input) { key } }`,
+      {
+        input: {
+          name: newKey.name.trim(),
+          scopes: newKey.scopes,
+          expiresInDays: newKey.days > 0 ? newKey.days : null,
+        },
+      },
+    );
+    createdKey.value = data.createApiKey.key;
+    await loadApiKeys();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    keyBusy.value = false;
+  }
+}
+
+async function copyCreatedKey(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(createdKey.value);
+    ElMessage.success('已复制');
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制');
+  }
+}
+
+async function toggleKey(row: ApiKeyRow, enabled: boolean): Promise<void> {
+  try {
+    await gql(
+      `mutation($id: ID!, $enabled: Boolean!) { setApiKeyEnabled(id: $id, enabled: $enabled) { id enabled } }`,
+      { id: row.id, enabled },
+    );
+    row.enabled = enabled;
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+    await loadApiKeys();
+  }
+}
+
+async function revokeKey(row: ApiKeyRow): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`删除后使用该密钥的调用方会立即失效：${row.name}`, '删除 API 密钥', {
+      type: 'warning',
+    });
+  } catch {
+    return;
+  }
+  try {
+    await gql(`mutation($id: ID!) { revokeApiKey(id: $id) }`, { id: row.id });
+    ElMessage.success('已删除');
+    await loadApiKeys();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+function scopeLabel(id: string): string {
+  return apiScopes.value.find((s) => s.id === id)?.label ?? id;
+}
+
+onMounted(() => {
+  void loadApiKeys();
+});
+
 </script>
 
 <template>
@@ -847,6 +979,14 @@ onUnmounted(() => window.clearInterval(healthTimer));
               </div>
               <el-switch v-model="form.maskSensitiveBody" />
             </div>
+            <!-- v0.11.1：头脱敏独立开关（默认关）。关闭后 authorization 原文落库，才能按令牌追踪用户 -->
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">请求头脱敏（authorization / cookie）</div>
+                <div class="row-hint">关闭=头原文落库，可按 Authorization 令牌追踪用户；开启=一律显示 ***（关闭后不再能按令牌识别用户）</div>
+              </div>
+              <el-switch v-model="form.maskSensitiveHeaders" />
+            </div>
             <!-- F11.3：上传大小上限（文件管理 413 引导直达这里） -->
             <div class="row-item">
               <div class="row-main">
@@ -910,6 +1050,36 @@ onUnmounted(() => window.clearInterval(healthTimer));
           <p class="foot-hint">{{ t('settingsExtra.securityHotHint') }}</p>
           <div class="pane-actions">
             <button class="btn btn--primary" @click="saveSecurity">{{ t('common.save') }}</button>
+          </div>
+
+          <!-- v0.11.1：API 密钥（机器凭证，可指定权限） -->
+          <div class="group api-key-group">
+            <div class="waf-head">
+              <div class="row-label">API 密钥</div>
+              <div class="row-hint">给脚本 / ygk-query 用的机器凭证：可单独指定权限，明文只在创建时显示一次</div>
+              <button class="btn" @click="openKeyDialog">新建密钥</button>
+            </div>
+            <p v-if="apiKeys.length === 0" class="foot-hint">还没有密钥。创建后调用方带 <code>Authorization: Bearer npk_…</code> 访问 <code>/api/v1</code>。</p>
+            <div v-for="k in apiKeys" :key="k.id" class="row-item">
+              <div class="row-main">
+                <div class="row-label">
+                  {{ k.name }}
+                  <span class="pill" :class="k.enabled && !k.expired ? 'pill--ok' : 'pill--muted'">
+                    {{ k.expired ? '已过期' : k.enabled ? '启用' : '已停用' }}
+                  </span>
+                </div>
+                <div class="row-hint mono">
+                  {{ k.prefix }}…
+                  <template v-if="k.scopes.length"> · {{ k.scopes.map(scopeLabel).join(' / ') }}</template>
+                  <template v-if="k.lastUsedAt"> · 最近使用 {{ formatTime(k.lastUsedAt) }}</template>
+                  <template v-if="k.expiresAt"> · 到期 {{ formatTime(k.expiresAt) }}</template>
+                </div>
+              </div>
+              <div class="api-key-actions">
+                <el-switch :model-value="k.enabled" @change="toggleKey(k, Boolean($event))" />
+                <button class="btn btn--danger" @click="revokeKey(k)">删除</button>
+              </div>
+            </div>
           </div>
 
           <!-- WAF 预设：一键把常见攻击特征落成 block 规则 -->
@@ -1070,6 +1240,39 @@ onUnmounted(() => window.clearInterval(healthTimer));
 
     <ConfigImportDialog v-model="importOpen" @imported="onConfigImported" />
   </div>
+  <!-- v0.11.1：新建 API 密钥（明文只显示一次） -->
+  <el-dialog v-model="keyDialog" title="新建 API 密钥" width="520px">
+    <div v-if="!createdKey">
+      <el-form label-position="top">
+        <el-form-item label="名称">
+          <el-input v-model="newKey.name" placeholder="如 ygk-query / 运维脚本" />
+        </el-form-item>
+        <el-form-item label="权限">
+          <el-checkbox-group v-model="newKey.scopes">
+            <el-checkbox v-for="sc in apiScopes" :key="sc.id" :label="sc.id">
+              <span class="scope-label">{{ sc.label }}</span>
+              <span class="scope-hint">{{ sc.hint }}</span>
+            </el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+        <el-form-item label="有效期（天，0 = 永久）">
+          <el-input-number v-model="newKey.days" :min="0" :max="3650" />
+        </el-form-item>
+      </el-form>
+    </div>
+    <div v-else class="created-key">
+      <p>请立即复制保存，关闭后无法再次查看完整密钥：</p>
+      <code>{{ createdKey }}</code>
+      <button class="btn" @click="copyCreatedKey">复制</button>
+    </div>
+    <template #footer>
+      <button class="btn" @click="keyDialog = false">{{ createdKey ? '关闭' : '取消' }}</button>
+      <button v-if="!createdKey" class="btn btn--primary" :disabled="keyBusy" @click="createKey">
+        {{ keyBusy ? '创建中…' : '创建' }}
+      </button>
+    </template>
+  </el-dialog>
+
 </template>
 
 <style scoped>
@@ -1392,5 +1595,49 @@ onUnmounted(() => window.clearInterval(healthTimer));
   .val {
     text-align: left;
   }
+}
+
+/* v0.11.1：API 密钥 */
+.api-key-group .waf-head {
+  align-items: center;
+}
+.api-key-group .waf-head .btn {
+  margin-left: auto;
+}
+.api-key-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.api-key-group .row-label .pill {
+  margin-left: 8px;
+  font-weight: 500;
+}
+.pill--muted {
+  opacity: 0.6;
+}
+.scope-label {
+  font-weight: 500;
+}
+.scope-hint {
+  margin-left: 8px;
+  font-size: 11px;
+  opacity: 0.6;
+}
+.created-key code {
+  display: block;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.12);
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  word-break: break-all;
+}
+.created-key p {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.75;
 }
 </style>

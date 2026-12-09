@@ -55,8 +55,10 @@ export interface AppConfigView {
   corsOrigins: string;
   /** 可信代理白名单（逗号分隔 IP/CIDR）；空串=信任本机与私网 */
   trustedProxies: string;
-  /** 请求/响应体隐私打码开关（F10.10）：开=落库前打码（默认）；关=体明文落库（headers 永远打码） */
+  /** 请求/响应体隐私打码开关（F10.10）：开=落库前打码（默认）；关=体明文落库 */
   maskSensitiveBody: boolean;
+  /** 请求/响应头隐私打码开关（v0.11.1）：开=authorization/cookie 变 ***；关=头原文落库（默认） */
+  maskSensitiveHeaders: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22，逗号分隔 IP/CIDR，热生效） */
   wafTrustedIps: string;
   /** deviceId 反查总开关（F10.27）：false 时前端入口置灰 */
@@ -334,6 +336,8 @@ export class AppConfigService implements OnModuleInit {
       trustedProxies: normalizeTrustedProxies(process.env.TRUSTED_PROXIES ?? ''),
       // G10：脱敏为可选开关，默认关闭（体明文落库）；MASK_SENSITIVE_BODY=1 可让首次建库即为开启
       maskSensitiveBody: process.env.MASK_SENSITIVE_BODY === '1',
+      // v0.11.1：头脱敏默认关闭（authorization 原文落库，才能按令牌追踪用户）
+      maskSensitiveHeaders: process.env.MASK_SENSITIVE_HEADERS === '1',
       // 反查接口（F10.27）默认关闭、默认模板；启用只能在设置页配置（避免 env 误开）
       wafTrustedIps: normalizeWafTrustedIps(process.env.WAF_TRUSTED_IPS ?? ''),
       deviceLookupEnabled: false,
@@ -410,6 +414,7 @@ export class AppConfigService implements OnModuleInit {
           corsOrigins: row.corsOrigins ?? env.corsOrigins,
           trustedProxies: row.trustedProxies ?? env.trustedProxies,
           maskSensitiveBody: row.maskSensitiveBody ?? env.maskSensitiveBody,
+          maskSensitiveHeaders: row.maskSensitiveHeaders ?? env.maskSensitiveHeaders,
           wafTrustedIps: row.wafTrustedIps ?? env.wafTrustedIps,
           deviceLookupEnabled: row.deviceLookupEnabled ?? env.deviceLookupEnabled,
           deviceLookupUrl: row.deviceLookupUrl ?? env.deviceLookupUrl,
@@ -458,6 +463,8 @@ export class AppConfigService implements OnModuleInit {
       trustedProxies:
         patch.trustedProxies === undefined ? current.trustedProxies : normalizeTrustedProxies(patch.trustedProxies),
       maskSensitiveBody: patch.maskSensitiveBody === undefined ? current.maskSensitiveBody : !!patch.maskSensitiveBody,
+      maskSensitiveHeaders:
+        patch.maskSensitiveHeaders === undefined ? current.maskSensitiveHeaders : !!patch.maskSensitiveHeaders,
       wafTrustedIps: patch.wafTrustedIps === undefined ? current.wafTrustedIps : normalizeWafTrustedIps(patch.wafTrustedIps),
       deviceLookupEnabled: patch.deviceLookupEnabled === undefined ? current.deviceLookupEnabled : !!patch.deviceLookupEnabled,
       deviceLookupUrl:
@@ -499,6 +506,7 @@ export class AppConfigService implements OnModuleInit {
         corsOrigins: next.corsOrigins,
         trustedProxies: next.trustedProxies,
         maskSensitiveBody: next.maskSensitiveBody,
+        maskSensitiveHeaders: next.maskSensitiveHeaders,
         wafTrustedIps: next.wafTrustedIps,
         deviceLookupEnabled: next.deviceLookupEnabled,
         deviceLookupUrl: next.deviceLookupUrl,

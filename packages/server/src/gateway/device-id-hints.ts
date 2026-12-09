@@ -13,25 +13,24 @@
  */
 
 import { isEncryptedBlob, sanitizeIdentityValue } from '../common/identity-sanitize';
+import {
+  BOEYU_DEVICE_FIELD_KEYS,
+  BOEYU_FZ_ACCOUNT_RE,
+  BOEYU_LONG_UID_RE,
+  BOEYU_SHORT_DEVICE_ID_RE,
+} from '../plugins/boeyu/boeyu.fields';
 
 /** 16 位十六进制 = boeyu_device_id（大小写不敏感） */
-export const SHORT_DEVICE_ID_RE = /^[0-9a-f]{16}$/i;
+export const SHORT_DEVICE_ID_RE = BOEYU_SHORT_DEVICE_ID_RE;
 /** 32 位十六进制 = 真实 uid，禁止归入 deviceId */
-export const LONG_UID_RE = /^[0-9a-f]{32}$/i;
+export const LONG_UID_RE = BOEYU_LONG_UID_RE;
 /** FZ 开头账号（FZ4779118240） */
-export const FZ_ACCOUNT_RE = /^FZ\d+$/i;
+export const FZ_ACCOUNT_RE = BOEYU_FZ_ACCOUNT_RE;
 /** 中文姓名（2~20 字，允许中间点） */
 export const CHINESE_NAME_RE = /^[\u4e00-\u9fa5·]{2,20}$/;
 
-/** 设备号字段白名单（字段名小写化并去掉 -/_ 后比对） */
-const DEVICE_ID_FIELD_KEYS: ReadonlySet<string> = new Set([
-  'deviceid',
-  'boeyudeviceid',
-  'boeyusharedeviceid',
-  'sharedeviceid',
-  // DEVICE_KEY 保留为线索：16 位 hex 视作 did，RSA 密文归一化时会被丢弃
-  'devicekey',
-]);
+/** 设备号字段白名单（v0.11.1：字段名来自 plugins/boeyu/boeyu.fields） */
+const DEVICE_ID_FIELD_KEYS: ReadonlySet<string> = new Set(BOEYU_DEVICE_FIELD_KEYS);
 
 /** 明文设备号字符白名单（避免把整段 JSON / token 当设备号） */
 const PLAIN_DEVICE_ID_RE = /^[A-Za-z0-9._:-]{4,128}$/;

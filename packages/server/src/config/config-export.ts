@@ -28,6 +28,7 @@ export const CONFIG_EXPORT_FIELDS = [
   'corsOrigins',
   'trustedProxies',
   'maskSensitiveBody',
+  'maskSensitiveHeaders',
   'wafTrustedIps',
   'deviceLookupEnabled',
   'deviceLookupUrl',

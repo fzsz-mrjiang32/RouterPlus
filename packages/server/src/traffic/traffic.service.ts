@@ -113,8 +113,10 @@ export interface RecordInput {
   hitRuleIds?: readonly string[] | null;
   /** WAF 访问控制命中说明（JSON 文本；F10.22，白名单放行/管理员豁免/黑名单拦截都记录） */
   wafHit?: string | null;
-  /** 请求/响应体打码开关（F10.10）：undefined 时按 AppConfig 当前值；headers 永远打码 */
+  /** 请求/响应体打码开关（F10.10）：undefined 时按 AppConfig 当前值 */
   maskBody?: boolean;
+  /** 请求/响应头打码开关（v0.11.1）：undefined 时按 AppConfig 当前值（默认关闭） */
+  maskHeaders?: boolean;
   // ---- 请求分类：api / log / auth ----
   kind?: string | null;
   // ---- 命中的站点 ----
@@ -534,13 +536,19 @@ export class TrafficService implements OnModuleInit {
       }
       // G10 可选脱敏开关（设置页 maskSensitiveBody，热生效）：
       // 调用方显式传入优先；未传时读 AppConfig。默认关闭=明文落库（v0.10.0 起的默认行为），
-      // 开启后请求/响应体在落库前打码。隐私请求头仍无条件打码（redactHeaders，安全底线不受影响）。
+      // 开启后请求/响应体在落库前打码。
+      // v0.11.1：头脱敏也改为独立开关（maskSensitiveHeaders，默认关闭）——
+      // 关闭后 authorization / cookie 原文落库，才能按令牌把请求归到具体用户。
       let maskBody = input.maskBody;
-      if (maskBody === undefined) {
+      let maskHeaders = input.maskHeaders;
+      if (maskBody === undefined || maskHeaders === undefined) {
         try {
-          maskBody = (await this.appConfig.get()).maskSensitiveBody;
+          const cfg = await this.appConfig.get();
+          maskBody = maskBody ?? cfg.maskSensitiveBody;
+          maskHeaders = maskHeaders ?? cfg.maskSensitiveHeaders;
         } catch {
-          maskBody = false;
+          maskBody = maskBody ?? false;
+          maskHeaders = maskHeaders ?? false;
         }
       }
       const reqText = input.reqBody ? input.reqBody.toString('utf8') : null;
@@ -570,10 +578,10 @@ export class TrafficService implements OnModuleInit {
           method: input.method,
           path: input.path,
           query: input.query,
-          reqHeaders: toJsonText(redactHeaders(input.reqHeaders)),
+          reqHeaders: toJsonText(maskHeaders ? redactHeaders(input.reqHeaders) : input.reqHeaders),
           reqBody: reqRedacted,
           status: input.status,
-          respHeaders: toJsonText(redactHeaders(input.respHeaders)),
+          respHeaders: toJsonText(maskHeaders ? redactHeaders(input.respHeaders) : input.respHeaders),
           respBody,
           durationMs: Math.round(input.durationMs),
           matchedRuleId: input.matchedRuleId,

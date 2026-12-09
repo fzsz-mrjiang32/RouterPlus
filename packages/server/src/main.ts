@@ -90,6 +90,8 @@ async function bootstrap(): Promise<void> {
   app.use(`${consolePath}/ota`, jsonParser);
   // 规则响应文件上传（base64 JSON body，独立解析器，维持 2MB 级别）
   app.use(`${consolePath}/rule-asset`, jsonParser);
+  // API 密钥面（/api/v1）：外部系统用 JSON 调用，同样要解析 body
+  app.use(`${consolePath}/api/v1`, jsonParser);
   // 文件管理上传（F11.3）：解析层只设宽松天花板（默认 128MB，可用 UPLOAD_BODY_LIMIT 覆盖），
   // 精确上限由 AppConfig.maxUploadBytes 在 ManagedFileController 内校验（超限 413 可读报错）。
   // 天花板必须 ≥ 配置上限 × 1.4（base64 约膨胀 1.37 倍），保证「调大配置后无需重启即生效」。

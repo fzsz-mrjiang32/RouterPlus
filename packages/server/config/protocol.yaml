@@ -9,17 +9,19 @@ envelope:
     status: 200
     msg: success
     data: null
-  # 客户端识别"登录失效"的默认文案（可用 .env 的 LOGIN_EXPIRED_MESSAGE 覆盖）
+  # 客户端识别"登录失效"的判据：status=101（不是 401），见 docs/client-protocol.md 2.4
+  # 文案可用 .env 的 LOGIN_EXPIRED_MESSAGE 覆盖
   loginExpired:
-    status: 401
-    msg: 登录失效，请重新登录
+    status: 101
+    msg: 该设备没有绑定用户
 
 # 方法 + 路径（相对 UPSTREAM_BASE，不带前导 /）
 paths:
   deviceKeyLogin:
     method: POST
     path: user/userLoginByDeviceKey
-    fields: [device_key, jsonDevice, extraInfo]
+    # 外层表单参数是驼峰 deviceKey；内层 jsonDevice 里的键才是 device_key
+    fields: [deviceKey, jsonDevice, extraInfo]
   userNameLogin:
     method: POST
     path: user/userLoginByBoeyuUserName
@@ -28,19 +30,22 @@ paths:
     path: user/groupQrCodeLogin
     fields: [groupId, code, scanLogin, isAutoLogin, jsonDevice, extraInfo]
   userStatus:
-    method: GET
+    # 客户端用 OkGo.post 发起（无请求体，只有 Authorization 头）
+    method: POST
     path: user/user/getUserStatus
   logoutControl:
     method: POST
     path: user/user/userLogoutControl
   changeManageState:
+    # 客户端真实路径是 user/updateControlState（表单参数 deviceId + state，1 开 / 2 关）；
+    # 这里保留占位路径以免改动已部署环境的预置规则，完整说明见 docs/client-protocol.md
     method: POST
     path: xxx/changeManageState
-    fields: [device_id, manage_state]
+    fields: [deviceId, state]
   deviceActionLog:
     method: POST
     path: deviceActionLog/insertDeviceActionLog
-    fields: [jsonStr]
+    fields: [deviceId, jsonStr]
   certificateSignature:
     method: GET
     path: common/getCertificateSignature
@@ -50,6 +55,11 @@ paths:
   updateControlState:
     method: POST
     path: user/updateControlState
+
+# 登录态探测接口（v0.11.1）：客户端带 Authorization 调用，
+# 响应 status=101 即"登录失效"（客户端会执行 logoffAccount 清本地 token），
+# 服务端据此把会话的 authToken 置空，不再把该令牌算作在线用户。
+statusEndpoint: user/user/getUserStatus
 
 # 需要记录"会话"的接口（登录类 + 会话状态查询）
 # getUserStatus 虽然不是登录接口，但它的响应带完整用户身份（userId/userName/name），
