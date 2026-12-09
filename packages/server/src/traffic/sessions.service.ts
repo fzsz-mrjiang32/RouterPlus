@@ -13,6 +13,10 @@ const TOUCH_PRUNE_AT = 5_000;
 const UNKNOWN_ACCOUNT_KEY = 'unknown';
 /** 同一身份历史上可能已被写成多行，收敛时最多看这么多候选 */
 const MERGE_CANDIDATES = 5;
+/** uid → 真人反查缓存 TTL：身份映射变化不频繁，10 秒内复用，避免每条流量都查库 */
+const ACCOUNT_LOOKUP_TTL_MS = 10_000;
+/** 反查缓存条目上限，超过则整体清空（简单够用，规模很小） */
+const ACCOUNT_LOOKUP_PRUNE_AT = 5_000;
 
 export interface UpsertSessionInput {
   accountKey: string;
@@ -374,6 +378,42 @@ export class SessionsService {
       where: { tokenHash: hashAuthToken(raw), deletedAt: null },
       orderBy: { lastSeenAt: 'desc' },
     });
+  }
+
+  /**
+   * v0.11.3：按 uid（accountKey）反查真人 userName。
+   *
+   * 背景：博喻大量业务接口（日志上报 / 锁屏轮询 / userLogoutControl 等）只带 uid，
+   * 既无 device_key 也无 Authorization。过去流量行拿不到 userName，前端详情只能显示
+   * `uid 520998…`，即使用户早已登录、会话表里存了真人。
+   *
+   * 这里从持久化会话表按 accountKey 反查，补上真人映射；带 10s 缓存，避免每条流量查库。
+   * 只取有 userName 的行，且优先最近活跃的，避免把占位行（accountKey=unknown）当真人。
+   */
+  private readonly accountLookup = new Map<string, { name: string | null; at: number }>();
+
+  async findUserNameByAccountKey(accountKey: string | null | undefined): Promise<string | null> {
+    const key = normalizeText(accountKey);
+    if (!key || key === UNKNOWN_ACCOUNT_KEY) return null;
+    const cached = this.accountLookup.get(key);
+    const now = Date.now();
+    if (cached && now - cached.at < ACCOUNT_LOOKUP_TTL_MS) return cached.name;
+
+    let name: string | null = null;
+    try {
+      const row = await this.prisma.session.findFirst({
+        where: { accountKey: key, userName: { not: null }, deletedAt: null },
+        orderBy: { lastSeenAt: 'desc' },
+        select: { userName: true },
+      });
+      name = normalizeText(row?.userName) || null;
+    } catch (e) {
+      this.logger.warn(`按 uid 反查真人失败 ${key.slice(0, 8)}: ${String(e)}`);
+      return null; // 查询失败不写缓存，下次重试
+    }
+    if (this.accountLookup.size > ACCOUNT_LOOKUP_PRUNE_AT) this.accountLookup.clear();
+    this.accountLookup.set(key, { name, at: now });
+    return name;
   }
 
   /** 兼容旧调用：只有设备号时按设备号刷新（加密 deviceKey 会被丢弃 → 直接跳过） */

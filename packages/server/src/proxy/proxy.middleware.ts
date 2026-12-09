@@ -1503,6 +1503,14 @@ export function createProxyMiddleware(app: INestApplication) {
     const resolvedAccountKey =
       resolvedIdentity?.accountKey && !isShortDeviceId(resolvedIdentity.accountKey) ? resolvedIdentity.accountKey : null;
 
+    // v0.11.3：只带 uid 的业务请求（userLogoutControl / 日志上报 / 锁屏轮询）没有真人线索。
+    // 内存 byAccount 索引在服务重启或未捕获登录响应时为空，拿不到 userName。
+    // 这里用 uid 从持久化会话表反查真人，补到流量行，前端详情就能显示用户名而非裸 uid。
+    const effectiveAccountKey = deviceResolution?.accountKey ?? resolvedAccountKey ?? accountKeyOut;
+    const accountUserName = await sessions.findUserNameByAccountKey(effectiveAccountKey);
+    const effectiveUserName =
+      deviceResolution?.userName ?? resolvedIdentity?.userName ?? accountUserName ?? pendingDeviceId ?? null;
+
     const log = await trafficService.record({
       method,
       path: pathOnly,
@@ -1537,9 +1545,9 @@ export function createProxyMiddleware(app: INestApplication) {
       timingTlsMs: up.timing.tlsMs,
       timingTtfbMs: up.timing.ttfbMs,
       timingDownloadMs: up.timing.downloadMs,
-      // 真人优先：反查结果 > 响应补全 > 裸设备号（前端标「待识别」）
-      userName: deviceResolution?.userName ?? resolvedIdentity?.userName ?? pendingDeviceId ?? null,
-      accountKey: deviceResolution?.accountKey ?? resolvedAccountKey ?? accountKeyOut,
+      // 真人优先：设备号反查 > 响应补全 > uid 反查真人 > 裸设备号（前端标「待识别」）
+      userName: effectiveUserName,
+      accountKey: effectiveAccountKey,
       deviceKey: resolvedIdentity?.deviceKey ?? deviceKeyOut,
       tokenHash,
       deviceIds,
@@ -1572,8 +1580,8 @@ export function createProxyMiddleware(app: INestApplication) {
       const geoText = geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '';
       void deviceIdentityService
         .observe(deviceIds, clientIp, geoText, {
-          accountKey: deviceResolution?.accountKey ?? resolvedAccountKey ?? accountKeyOut,
-          userName: deviceResolution?.userName ?? resolvedIdentity?.userName ?? null,
+          accountKey: effectiveAccountKey,
+          userName: effectiveUserName,
           deviceKey: resolvedIdentity?.deviceKey ?? deviceKeyOut,
         })
         .catch(() => undefined);

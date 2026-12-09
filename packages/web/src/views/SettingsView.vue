@@ -140,6 +140,8 @@ const categories = computed<Array<{ id: string; label: string }>>(() => [
   { id: 'console', label: t('settingsExtra.catConsole') },
   { id: 'network', label: t('settingsExtra.catNetwork') },
   { id: 'security', label: t('settingsExtra.catSecurity') },
+  // v0.11.3：API 密钥独立入口（原先藏在「安全」页深处，运维找不到）
+  { id: 'apikey', label: t('settingsExtra.catApiKey') },
   { id: 'config', label: t('config.title') },
   { id: 'audit', label: t('settingsExtra.catAudit') },
   // 原独立子页下沉为 section（F10.11 设置单层化）
@@ -566,6 +568,7 @@ interface ApiScopeRow {
 
 const apiKeys = ref<ApiKeyRow[]>([]);
 const apiScopes = ref<ApiScopeRow[]>([]);
+const apiKeyLoading = ref(false);
 const keyDialog = ref(false);
 const keyBusy = ref(false);
 /** 新建后完整密钥只显示一次 */
@@ -575,6 +578,7 @@ const newKey = reactive({ name: '', scopes: [] as string[], days: 0 });
 const API_KEY_FIELDS = `id name prefix scopes enabled note lastUsedAt expiresAt createdAt expired`;
 
 async function loadApiKeys(): Promise<void> {
+  apiKeyLoading.value = true;
   try {
     const data = await gql<{ apiKeys: ApiKeyRow[]; apiScopes: ApiScopeRow[] }>(
       `query { apiKeys { ${API_KEY_FIELDS} } apiScopes { id label hint } }`,
@@ -583,6 +587,8 @@ async function loadApiKeys(): Promise<void> {
     apiScopes.value = data.apiScopes ?? [];
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    apiKeyLoading.value = false;
   }
 }
 
@@ -1052,36 +1058,6 @@ onMounted(() => {
             <button class="btn btn--primary" @click="saveSecurity">{{ t('common.save') }}</button>
           </div>
 
-          <!-- v0.11.1：API 密钥（机器凭证，可指定权限） -->
-          <div class="group api-key-group">
-            <div class="waf-head">
-              <div class="row-label">API 密钥</div>
-              <div class="row-hint">给脚本 / ygk-query 用的机器凭证：可单独指定权限，明文只在创建时显示一次</div>
-              <button class="btn" @click="openKeyDialog">新建密钥</button>
-            </div>
-            <p v-if="apiKeys.length === 0" class="foot-hint">还没有密钥。创建后调用方带 <code>Authorization: Bearer npk_…</code> 访问 <code>/api/v1</code>。</p>
-            <div v-for="k in apiKeys" :key="k.id" class="row-item">
-              <div class="row-main">
-                <div class="row-label">
-                  {{ k.name }}
-                  <span class="pill" :class="k.enabled && !k.expired ? 'pill--ok' : 'pill--muted'">
-                    {{ k.expired ? '已过期' : k.enabled ? '启用' : '已停用' }}
-                  </span>
-                </div>
-                <div class="row-hint mono">
-                  {{ k.prefix }}…
-                  <template v-if="k.scopes.length"> · {{ k.scopes.map(scopeLabel).join(' / ') }}</template>
-                  <template v-if="k.lastUsedAt"> · 最近使用 {{ formatTime(k.lastUsedAt) }}</template>
-                  <template v-if="k.expiresAt"> · 到期 {{ formatTime(k.expiresAt) }}</template>
-                </div>
-              </div>
-              <div class="api-key-actions">
-                <el-switch :model-value="k.enabled" @change="toggleKey(k, Boolean($event))" />
-                <button class="btn btn--danger" @click="revokeKey(k)">删除</button>
-              </div>
-            </div>
-          </div>
-
           <!-- WAF 预设：一键把常见攻击特征落成 block 规则 -->
           <div class="group waf-group">
             <div class="waf-head">
@@ -1105,6 +1081,45 @@ onMounted(() => {
             <p v-if="wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('common.loading') }}</p>
             <p v-else-if="!wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('waf.loadFailed') }}</p>
           </div>
+        </section>
+
+        <!-- ============ API 密钥（v0.11.3 独立入口） ============ -->
+        <section v-show="cat === 'apikey'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catApiKey') }}</h2>
+          <p class="foot-hint mt0">{{ t('settingsExtra.apiKeyDesc') }}</p>
+
+          <div class="group api-key-group">
+            <div class="waf-head">
+              <div class="row-label">{{ t('settingsExtra.apiKeyTitle') }}</div>
+              <div class="row-hint">{{ t('settingsExtra.apiKeyHint') }}</div>
+              <button class="btn btn--primary" @click="openKeyDialog">{{ t('settingsExtra.apiKeyCreate') }}</button>
+            </div>
+
+            <p v-if="apiKeyLoading" class="foot-hint">{{ t('common.loading') }}</p>
+            <p v-else-if="apiKeys.length === 0" class="foot-hint" v-html="t('settingsExtra.apiKeyEmpty')"></p>
+            <div v-for="k in apiKeys" :key="k.id" class="row-item">
+              <div class="row-main">
+                <div class="row-label">
+                  {{ k.name }}
+                  <span class="pill" :class="k.enabled && !k.expired ? 'pill--ok' : 'pill--muted'">
+                    {{ k.expired ? t('settingsExtra.apiKeyExpired') : k.enabled ? t('settingsExtra.apiKeyEnabled') : t('settingsExtra.apiKeyDisabled') }}
+                  </span>
+                </div>
+                <div class="row-hint mono">
+                  {{ k.prefix }}…
+                  <template v-if="k.scopes.length"> · {{ k.scopes.map(scopeLabel).join(' / ') }}</template>
+                  <template v-if="k.lastUsedAt"> · {{ t('settingsExtra.apiKeyLastUsed') }} {{ formatTime(k.lastUsedAt) }}</template>
+                  <template v-if="k.expiresAt"> · {{ t('settingsExtra.apiKeyExpires') }} {{ formatTime(k.expiresAt) }}</template>
+                </div>
+              </div>
+              <div class="api-key-actions">
+                <el-switch :model-value="k.enabled" @change="toggleKey(k, Boolean($event))" />
+                <button class="btn btn--danger" @click="revokeKey(k)">{{ t('common.delete') }}</button>
+              </div>
+            </div>
+          </div>
+
+          <p class="foot-hint">{{ t('settingsExtra.apiKeySecurityHint') }}</p>
         </section>
 
         <!-- ============ 配置加密导出 / 恢复 ============ -->
