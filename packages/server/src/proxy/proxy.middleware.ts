@@ -547,11 +547,14 @@ export function createProxyMiddleware(app: INestApplication) {
     }
 
     const tokenHash = hint.token ? identity.hashToken(hint.token) : null;
-    const known = hint.direct ?? identity.resolve({ deviceKey: hint.deviceKey, tokenHash });
 
     // 用户 ID：请求里带 uid / userId 时用它做账号线索（用户名留空）。
     // 以前这里 fallback 到 deviceKey，导致页面把 deviceKey 显示成「uid xxx」——两者不是一回事。
+    // v0.11.3：必须在 resolve 之前提取——走 uid 的业务请求（日志上报 / 锁屏轮询 / 状态查询）
+    // 只带 uid、不带 device_key / token，要靠 accountKey 命中登录时建档的真人身份。
     const userKey = identity.extractUserKey(ctx);
+    const known =
+      hint.direct ?? identity.resolve({ deviceKey: hint.deviceKey, tokenHash, accountKey: userKey });
 
     // 只泄露了 uid + deviceKey 的接口：把两者绑起来，后续同设备请求就能认出来
     if (userKey && !known && (hint.deviceKey || hint.token)) {

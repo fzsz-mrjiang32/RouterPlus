@@ -23,6 +23,7 @@ import StrategyField from '../components/strategy/StrategyField.vue';
 import DeviceInterfacePanel from '../components/strategy/DeviceInterfacePanel.vue';
 import PreferenceCustomPanel from '../components/strategy/PreferenceCustomPanel.vue';
 import ComponentSwitchPanel from '../components/strategy/ComponentSwitchPanel.vue';
+import ApiEditorPanel from '../components/strategy/ApiEditorPanel.vue';
 import {
   ApiError,
   createStrategyTemplate,
@@ -95,6 +96,8 @@ const issues = ref<StrategyIssue[]>([]);
 const changedPaths = ref<string[]>([]);
 const notes = ref<string[]>([]);
 const tab = ref<'form' | 'components' | 'interfaces' | 'preference' | 'json' | 'diff'>('form');
+/** v0.11.3 全能编辑器：策略 / 其它接口响应 两种模式 */
+const editorMode = ref<'strategy' | 'api'>('strategy');
 /** JSON 视图正在输入时，别让 draft 的 watch 把光标顶回去 */
 const editingJson = ref(false);
 
@@ -355,15 +358,35 @@ function openTemplate(row: StrategyTemplate): void {
   }
 }
 
-/** 表单改动 → 同步 JSON 视图（JSON 视图正在输入时不抢） */
+/** 表单改动 → 同步 JSON 视图（JSON 视图正在输入时不抢）。
+ *  v0.11.3 性能：深监听 + 全量 stringify 在连续输入时每键都跑一遍（草稿含 208 字段偏好
+ *  文本，单次 stringify 数毫秒），叠加上面的重 tab 挂载就是"越.edit 越卡"。这里做 180ms
+ *  防抖：停手后才序列化一次；切到 JSON tab 时 forceSyncJsonText 立刻补一次，保证所见即所得。 */
+let draftSyncTimer: ReturnType<typeof setTimeout> | null = null;
+function syncJsonNow(): void {
+  if (editingJson.value) return;
+  draftText.value = envelopeText();
+}
 watch(
   draft,
   () => {
     if (editingJson.value) return;
-    draftText.value = envelopeText();
+    if (draftSyncTimer) clearTimeout(draftSyncTimer);
+    draftSyncTimer = setTimeout(syncJsonNow, 180);
   },
   { deep: true },
 );
+
+/** 切换到 JSON tab 时立即同步一次（不等防抖），保证打开 JSON 页看到的是最新草稿 */
+watch(tab, (next) => {
+  if (next === 'json') {
+    if (draftSyncTimer) {
+      clearTimeout(draftSyncTimer);
+      draftSyncTimer = null;
+    }
+    syncJsonNow();
+  }
+});
 
 /** JSON 视图改动 → 解析回草稿（失焦/停止输入 600ms 后） */
 let jsonTimer: ReturnType<typeof setTimeout> | null = null;
@@ -589,6 +612,18 @@ onMounted(load);
 
       <!-- 右：编辑器 -->
       <div class="editor-pane">
+        <!-- v0.11.3 全能编辑器：策略 / 其它接口响应 模式切换 -->
+        <div class="mode-switch">
+          <el-radio-group v-model="editorMode" size="small">
+            <el-radio-button value="strategy">{{ t('strategy.modeStrategy') }}</el-radio-button>
+            <el-radio-button value="api">{{ t('strategy.modeApi') }}</el-radio-button>
+          </el-radio-group>
+          <span class="mode-hint">{{ editorMode === 'strategy' ? t('strategy.modeStrategyHint') : t('strategy.modeApiHint') }}</span>
+        </div>
+
+        <ApiEditorPanel v-if="editorMode === 'api'" />
+
+        <template v-if="editorMode === 'strategy'">
         <div class="editor-head">
           <el-input v-model="templateName" size="small" class="name-input" :placeholder="t('strategy.namePlaceholder')" />
           <span v-if="strategyName" class="editor-strategy">{{ strategyName }}</span>
@@ -603,8 +638,12 @@ onMounted(load);
         </div>
 
         <el-tabs v-model="tab" class="editor-tabs">
+          <!-- v0.11.3 性能：所有重 tab 懒挂载。
+               el-tabs 默认会把 6 个 pane 一次全挂上，其中 preference 是 208 字段表单、
+               interfaces 是 72 项开关、json 会初始化 Monaco——首屏一次性构造上千个控件
+               正是"打开就卡住"的根因。lazy 让它们只在首次激活时才挂载。 -->
           <!-- 表单 -->
-          <el-tab-pane :label="t('strategy.tabForm')" name="form">
+          <el-tab-pane :label="t('strategy.tabForm')" name="form" lazy>
             <div class="form-scroll">
               <template v-if="catalog">
                 <p class="form-tip">{{ t('strategy.specialTabsTip') }}</p>
@@ -696,28 +735,28 @@ onMounted(load);
           </el-tab-pane>
 
           <!-- 组件开关：三态 -->
-          <el-tab-pane :label="t('strategy.tabComponents')" name="components">
+          <el-tab-pane :label="t('strategy.tabComponents')" name="components" lazy>
             <div class="comp-scroll">
               <ComponentSwitchPanel :catalog="catalog" v-model="componentEntries" />
             </div>
           </el-tab-pane>
 
           <!-- 设备接口白名单（72 项） -->
-          <el-tab-pane :label="t('strategy.tabInterfaces')" name="interfaces">
+          <el-tab-pane :label="t('strategy.tabInterfaces')" name="interfaces" lazy>
             <div class="comp-scroll">
               <DeviceInterfacePanel :catalog="catalog?.deviceInterface ?? null" v-model="deviceInterfaceText" />
             </div>
           </el-tab-pane>
 
           <!-- preferenceCustom（208 字段） -->
-          <el-tab-pane :label="t('strategy.tabPreference')" name="preference">
+          <el-tab-pane :label="t('strategy.tabPreference')" name="preference" lazy>
             <div class="comp-scroll">
               <PreferenceCustomPanel :catalog="catalog?.preference ?? null" v-model="preferenceText" />
             </div>
           </el-tab-pane>
 
           <!-- JSON -->
-          <el-tab-pane :label="t('strategy.tabJson')" name="json">
+          <el-tab-pane :label="t('strategy.tabJson')" name="json" lazy>
             <div class="json-scroll">
               <CodeEditor
                 :model-value="draftText"
@@ -730,7 +769,7 @@ onMounted(load);
           </el-tab-pane>
 
           <!-- 差异 -->
-          <el-tab-pane :label="t('strategy.tabDiff')" name="diff">
+          <el-tab-pane :label="t('strategy.tabDiff')" name="diff" lazy>
             <div class="diff-scroll">
               <div v-if="notes.length" class="diff-notes">
                 <div v-for="(n, i) in notes" :key="i" class="diff-note">{{ n }}</div>
@@ -764,6 +803,7 @@ onMounted(load);
           </button>
           <button class="btn" @click="download">{{ t('strategy.download') }}</button>
         </footer>
+        </template>
       </div>
     </div>
 
@@ -812,6 +852,20 @@ onMounted(load);
   flex-direction: column;
   gap: 14px;
   min-height: 0;
+}
+.mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.mode-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 .strategy-layout {
   display: grid;

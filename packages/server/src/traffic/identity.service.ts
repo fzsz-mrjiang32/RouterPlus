@@ -29,6 +29,8 @@ export interface RememberInput {
 export interface ResolveInput {
   deviceKey?: string | null;
   tokenHash?: string | null;
+  /** v0.11.3：请求直接带 uid / userId 时用 accountKey 反查已建档身份 */
+  accountKey?: string | null;
 }
 
 /** 请求的最小形状：headers / query / body 都可能来自 express 的不同解析阶段 */
@@ -65,6 +67,13 @@ export class IdentityService {
   private readonly byDevice = new Map<string, Identity>();
   /** key = tokenHash */
   private readonly byToken = new Map<string, Identity>();
+  /**
+   * v0.11.3：key = accountKey（uid）。
+   * 博喻大量业务接口（日志上报 / 锁屏轮询 / 状态查询）只带 uid，不带 device_key / token。
+   * 过去只有 byDevice / byToken 两个索引，这类请求拿不到已建档真人，流量落到裸设备号。
+   * 登录建档（remember）时把 uid 一并索引进来，走 uid 的请求就能反查到真人。
+   */
+  private readonly byAccount = new Map<string, Identity>();
 
   /** token 只做 sha256 前 16 位十六进制，不保存明文 */
   hashToken(token: string): string {
@@ -83,9 +92,11 @@ export class IdentityService {
     this.prune();
 
     const tokenHash = token ? this.hashToken(token) : null;
+    const incomingAccount = clean(input.accountKey);
     const seed =
       (deviceKey ? this.byDevice.get(deviceKey) : undefined) ??
       (tokenHash ? this.byToken.get(tokenHash) : undefined) ??
+      (incomingAccount ? this.byAccount.get(incomingAccount) : undefined) ??
       null;
 
     // F12.1：userName / accountKey 落映射前先清洗——
@@ -99,27 +110,41 @@ export class IdentityService {
 
     if (merged.deviceKey) this.byDevice.set(merged.deviceKey, merged);
     if (tokenHash) this.byToken.set(tokenHash, merged);
+    // v0.11.3：uid → 真人索引。只有 32 位 hex 之类的真实 uid 才值得索引，
+    // 16 位短设备号由调用方（boeyu.identity）在 before 已经过滤，这里只做一次性清洗兜底。
+    if (merged.accountKey && !isShortAccount(merged.accountKey)) this.byAccount.set(merged.accountKey, merged);
 
     this.logger.debug(
-      `记住身份 device=${merged.deviceKey ?? '-'} token=${tokenHash ?? '-'} -> ${merged.userName ?? '-'}`,
+      `记住身份 device=${merged.deviceKey ?? '-'} token=${tokenHash ?? '-'} account=${merged.accountKey ?? '-'} -> ${merged.userName ?? '-'}`,
     );
   }
 
-  /** deviceKey 命中优先，其次 tokenHash；过期视为未命中 */
+  /**
+   * deviceKey 命中优先，其次 tokenHash，最后 accountKey（uid）；过期视为未命中。
+   * v0.11.3：新增 accountKey 一路——只带 uid 的业务请求（日志上报、锁屏轮询等）
+   * 靠它命中登录时建档的真人身份，避免流量落到裸设备号。
+   */
   resolve(input: ResolveInput): Identity | null {
     const deviceKey = clean(input.deviceKey);
     if (deviceKey) {
-      const hit = this.fresh(deviceKey, this.byDevice.get(deviceKey));
+      const hit = this.fresh(deviceKey, this.byDevice.get(deviceKey), this.byDevice, this.byToken, this.byAccount);
       if (hit) return hit;
     }
     const tokenHash = clean(input.tokenHash);
-    if (tokenHash) return this.fresh(tokenHash, this.byToken.get(tokenHash));
+    if (tokenHash) {
+      const hit = this.fresh(tokenHash, this.byToken.get(tokenHash), this.byToken, this.byDevice, this.byAccount);
+      if (hit) return hit;
+    }
+    const accountKey = clean(input.accountKey);
+    if (accountKey && !isShortAccount(accountKey)) {
+      return this.fresh(accountKey, this.byAccount.get(accountKey), this.byAccount, this.byDevice, this.byToken);
+    }
     return null;
   }
 
   /** 维护当前条目数，仅用于排障 */
   get size(): number {
-    return this.byDevice.size + this.byToken.size;
+    return this.byDevice.size + this.byToken.size + this.byAccount.size;
   }
 
   /**
@@ -229,13 +254,22 @@ export class IdentityService {
     return null;
   }
 
-  /** 命中即刷新 lastSeenAt（空闲 TTL），过期即删除 */
-  private fresh(key: string, hit: Identity | undefined): Identity | null {
+  /**
+   * 命中即刷新 lastSeenAt（空闲 TTL），过期即删除。
+   * 三条索引里指向同一个 Identity 的键都要一起淘汰，避免残留陈旧映射。
+   */
+  private fresh(
+    key: string,
+    hit: Identity | undefined,
+    primary: Map<string, Identity>,
+    ...others: Array<Map<string, Identity>>
+  ): Identity | null {
     if (!hit) return null;
     const now = Date.now();
     if (now - hit.lastSeenAt > TTL_MS) {
-      this.byDevice.delete(key);
-      this.byToken.delete(key);
+      for (const m of [primary, ...others]) {
+        for (const [k, v] of m) if (v === hit) m.delete(k);
+      }
       return null;
     }
     hit.lastSeenAt = now;
@@ -245,16 +279,16 @@ export class IdentityService {
   /** TTL 清理 + 容量上限 */
   private prune(): void {
     const now = Date.now();
-    for (const [key, val] of Array.from(this.byDevice.entries())) {
-      if (now - val.lastSeenAt > TTL_MS) this.byDevice.delete(key);
+    for (const m of [this.byDevice, this.byToken, this.byAccount]) {
+      for (const [key, val] of Array.from(m.entries())) {
+        if (now - val.lastSeenAt > TTL_MS) m.delete(key);
+      }
     }
-    for (const [key, val] of Array.from(this.byToken.entries())) {
-      if (now - val.lastSeenAt > TTL_MS) this.byToken.delete(key);
-    }
-    const overflow = this.byDevice.size + this.byToken.size - MAX_ENTRIES;
+    const overflow = this.byDevice.size + this.byToken.size + this.byAccount.size - MAX_ENTRIES;
     if (overflow > 0) {
-      for (const key of Array.from(this.byDevice.keys()).slice(0, PRUNE_BATCH)) this.byDevice.delete(key);
-      for (const key of Array.from(this.byToken.keys()).slice(0, PRUNE_BATCH)) this.byToken.delete(key);
+      for (const m of [this.byDevice, this.byToken, this.byAccount]) {
+        for (const key of Array.from(m.keys()).slice(0, PRUNE_BATCH)) m.delete(key);
+      }
     }
   }
 }
@@ -395,6 +429,14 @@ function deviceFromForm(text: string): string | null {
 /** 长度与字符集兜底：防止把 token / base64 大块内容误当 uid */
 function isPlausibleKey(v: string): boolean {
   return v.length > 0 && v.length <= 64;
+}
+
+/**
+ * 是否短设备号（16 位 hex）——这种值不是真人 accountKey，不进 byAccount 索引。
+ * 与 gateway/device-id-hints 的口径一致（32 位 uid 才是账号主键）。
+ */
+function isShortAccount(v: string): boolean {
+  return /^[0-9a-f]{16}$/i.test(v);
 }
 
 function userKeyFromQuery(query: unknown): string | null {

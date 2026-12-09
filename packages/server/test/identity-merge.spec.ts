@@ -177,13 +177,15 @@ describe('v0.9.6 deviceId 反查 + 历史归集', () => {
     spy.mockRestore();
   });
 
-  it('同一 did + 真人的 updateMany 只跑一次（幂等归集）', async () => {
+  it('同一 did + 真人每次重归集（v0.11.2：后到的行也能补上真人）', async () => {
     const { prisma, calls } = makePrisma(2);
     const service = new IdentityMergeService(prisma, makeLookup(successLookup));
     const resolution = await service.resolve(DID);
+    // 不再用一次性标记：每次成功反查都重跑 updateMany，
+    // 让"先失败、后成功"到达的行也能被补上真人身份。
     expect(await service.mergeHistory(DID, resolution)).toBe(2);
-    expect(await service.mergeHistory(DID, resolution)).toBe(0);
-    expect(calls).toHaveLength(1);
+    expect(await service.mergeHistory(DID, resolution)).toBe(2);
+    expect(calls).toHaveLength(2);
   });
 
   it('mergeHistory 在 identity.ok=false 时直接跳过', async () => {

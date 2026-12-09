@@ -137,9 +137,9 @@ describe('buildOtaWrapperScript / manifest 签名', () => {
 });
 
 describe('OTA 公钥环（v0.9.7 密钥轮换）', () => {
-  it('内嵌默认公钥是逗号分隔的两把，且都能解析', () => {
+  it('内嵌默认公钥是逗号分隔的三把，且都能解析（v0.11.1 起含新发布密钥）', () => {
     const keys = DEFAULT_OTA_SIGN_PUBKEY_B64.split(',').map((k) => k.trim());
-    expect(keys.length).toBe(2);
+    expect(keys.length).toBe(3);
     for (const k of keys) {
       expect(() => createPublicKey(`-----BEGIN PUBLIC KEY-----\n${k}\n-----END PUBLIC KEY-----`)).not.toThrow();
     }

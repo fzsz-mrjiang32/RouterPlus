@@ -716,6 +716,37 @@ export async function createTrafficInterceptRule(row: TrafficRow): Promise<Rule>
   return data.createRule;
 }
 
+/**
+ * 全能编辑器：把编辑好的接口响应一键生成 mock 规则。
+ * 规则默认禁用（enabled=false），运维确认无误后在规则页启用，避免误伤线上流量。
+ */
+export async function createMockRuleFromEditor(input: {
+  name: string;
+  matchMethod: string;
+  matchPath: string;
+  mockStatus: number;
+  mockBody: string;
+  note: string;
+}): Promise<Rule> {
+  const data = await gql<{ createRule: Rule }>(
+    `mutation CreateMockRuleFromEditor($input: CreateRuleInput!) { createRule(input: $input) { id name } }`,
+    {
+      input: {
+        name: input.name.slice(0, 120),
+        enabled: false,
+        priority: 100,
+        matchMethod: input.matchMethod,
+        matchPath: input.matchPath,
+        action: 'mock',
+        mockStatus: input.mockStatus,
+        mockBody: input.mockBody,
+        note: input.note.slice(0, 500),
+      },
+    },
+  );
+  return data.createRule;
+}
+
 /* ---------------------------- 管理类页面（T04） ---------------------------- */
 
 const CONFIG_FIELDS = `upstreamBase loginExpiredStatus loginExpiredMessage consolePath consoleEnabled

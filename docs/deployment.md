@@ -102,7 +102,26 @@ https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 ```
 
 - **新装/重装**：直接按第 2 节跑 `deploy.sh`，公钥环已随脚本更新。
-- **应用内 OTA**：控制台「设置 → 网络与 HTTPS → 更新源地址」填上面的地址，再到「关于 → 检查更新 / 立即更新」。服务端验签 `manifest.json` → 核对 `update.sh` sha256 → `update.sh` 再核对 `project.b64` sha256。
+- **应用内 OTA**：控制台「设置 → 网络与 HTTPS → 更新源地址」填下面的完整 URL，再到「关于 → 检查更新 / 立即更新」。服务端验签 `manifest.json` → 核对 `update.sh` sha256 → `update.sh` 再核对 `project.b64` sha256。
+
+### 应用内 OTA 更新地址怎么填
+
+更新源是**一个完整 URL**，填在「设置 → 网络与 HTTPS → 完整更新 URL」这一个输入框里，后端会自动拆成 base + 分享码存库（历史的两字段配置会自动合并显示）：
+
+| 场景 | 填写示例 | 说明 |
+| --- | --- | --- |
+| 公开 Release（无分享码） | `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1` | 直接粘贴 Release 目录 URL，**不要带文件名** |
+| 带分享码的网盘/私有源 | `https://pan.example.com/ota/abc123?sharecode=s3cr3t` | 只有 `sharecode` 一个 query 参数会被接受 |
+| 自建离线源 | `https://ota.internal.example.com/cloudctl` | 目录里需有 `manifest.json` + `update.sh` + `update-script` + `project.b64` |
+
+填写规则（否则保存会报 400）：
+
+- **必须是 `https://`**：明文 `http://` 默认拒绝（中间人可替换升级脚本）。确需应急时在服务环境变量加 `OTA_ALLOW_HTTP=1` 并重启。
+- **只保留 scheme + 主机 + 路径**：不能带 `#` 片段；query 只允许 `sharecode=` 一个参数，其它参数一律拒绝（如 `?foo=bar` 会报错）。
+- **字符白名单**：只允许字母、数字、`.` `-` `_` `~` `:` `/`，`%` 空格 引号 `$` 反引号等一律拒绝（防止拼进升级脚本时命令注入）；长度上限 500 字符。
+- **不要指向单个文件**：地址是"目录前缀"，运行端会在后面拼 `/manifest.json`、`/update-script`。填成 `…/manifest.json` 会导致请求 `…/manifest.json/manifest.json` 而 404。
+
+保存后到「关于」页点检查更新；未配置时该页会提示"未配置更新源"。更新默认后台执行约 1–3 分钟，失败自动回滚，日志见 `/var/log/cloudctl-ota.log`。
 - **从 ≤ v0.11.0 的实例做应用内 OTA**：旧实例的内嵌公钥环里没有 v0.11.1 的新公钥，需先在服务环境变量里配置一次，并重启服务：
 
   ```bash
