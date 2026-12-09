@@ -5,6 +5,9 @@
 内容来源：APK 反编译（`com.boeyu.launcher.net.*`、`com.boeyu.launcher.user.*`、`com.boeyu.launcher.encrypt.*`）与真机抓包交叉验证。
 路径、参数名、加密方式、状态码分支都直接来自实现代码；数据结构取自对应的 Gson 模型类（字段名即 JSON key）。
 
+> v0.11.2 起，`UserPolicy` / `PreferenceSettings` 的字段目录（含嵌套对象子字段）与组件开关码表都放在
+> `packages/server/src/plugins/boeyu/`，`src/strategy/` 只保留兼容转发；新增字段只改插件里的表。
+
 > 与 `packages/server/config/protocol.yaml` 的关系：yaml 是运行时用的**最小事实集**（路径、需要观测的字段、登录失效码），本文是**完整协议参考**。两者冲突时以本文为准，并回头修 yaml。
 
 ---

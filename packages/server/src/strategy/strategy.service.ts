@@ -8,7 +8,7 @@ import {
   STRATEGY_MISC_FIELDS,
   STRATEGY_TOP_LEVEL_KEYS,
   type FieldDef,
-} from './strategy-schema';
+} from '../plugins/boeyu/boeyu.strategy-schema';
 import {
   DEVICE_INTERFACE_ID_MIN,
   DEVICE_INTERFACE_ID_MAX,
@@ -17,7 +17,7 @@ import {
   DEVICE_INTERFACE_SWITCHES,
   isValidDeviceInterfaceId,
   parseDeviceInterfaceFlagList,
-} from './device-interface';
+} from '../plugins/boeyu/boeyu.device-interface';
 import {
   PREFERENCE_FIELD_COUNT,
   PREFERENCE_GROUPS,
@@ -26,8 +26,8 @@ import {
   PREFERENCE_NESTED_OBJECTS,
   PREFERENCE_NULLABLE_BOOL_FIELDS,
   parsePreferenceCustom,
-} from './preference-schema';
-import { COMPONENT_MODE_LABELS, componentsByApp } from './component-switch';
+} from '../plugins/boeyu/boeyu.preference-schema';
+import { COMPONENT_MODE_LABELS, componentsByApp } from '../plugins/boeyu/component-switch';
 
 /** 校验/生成过程中发现的一条问题 */
 export interface StrategyIssue {

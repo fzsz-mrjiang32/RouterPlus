@@ -4,12 +4,12 @@
  * 范围 = 快捷时间点 / 全部 / 手动时间之前；模式 = 物理删除 / 仅清响应体。
  * 必须先查影响条数，再二次确认。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import PageHeader from '../components/PageHeader.vue';
-import { clearAllStats, clearTrafficResponses, countTrafficToClear } from '../api';
+import { clearAllStats, clearTrafficResponses, countTrafficToClear, fetchDatabaseSizes } from '../api';
 import { t } from '../i18n';
-import type { ClearTrafficInput } from '../types';
+import type { ClearTrafficInput, DbSizeInfo } from '../types';
 
 type RangeKind = '1d' | '7d' | 'custom' | 'all';
 
@@ -101,6 +101,67 @@ const clearBannedIps = ref(false);
 const clearBannedDevices = ref(false);
 const clearAuditLogs = ref(false);
 const clearCrawlerMarks = ref(false);
+/* ---------------- 数据库大小饼图 ---------------- */
+const DB_UNITS = ['B', 'KB', 'MB', 'GB'] as const;
+type DbUnit = (typeof DB_UNITS)[number];
+const DB_COLORS = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9b59b6', '#17a2b8', '#d4a373', '#8c8c8c'];
+
+const dbInfo = ref<DbSizeInfo | null>(null);
+const dbUnit = ref<DbUnit>('MB');
+const dbLoading = ref(false);
+const dbError = ref('');
+
+async function loadDbSizes(): Promise<void> {
+  dbLoading.value = true;
+  dbError.value = '';
+  try {
+    dbInfo.value = await fetchDatabaseSizes();
+  } catch (e) {
+    dbError.value = e instanceof Error ? e.message : t('stats.dbLoadFailed');
+  } finally {
+    dbLoading.value = false;
+  }
+}
+onMounted(() => { void loadDbSizes(); });
+
+function scaledBytes(bytes: number): number {
+  return bytes / 1024 ** DB_UNITS.indexOf(dbUnit.value);
+}
+
+function fmtBytes(bytes: number): string {
+  const v = scaledBytes(bytes);
+  return `${v.toFixed(Math.abs(v) >= 100 ? 1 : 2)} ${dbUnit.value}`;
+}
+
+const dbSegments = computed(() => {
+  const info = dbInfo.value;
+  if (!info) return [];
+  const raw = info.rows.slice(0, 8).map((r) => ({ label: r.label, bytes: r.bytes }));
+  if (info.otherBytes > 0) raw.push({ label: t('stats.dbOther'), bytes: info.otherBytes });
+  const total = info.totalBytes || raw.reduce((n, s) => n + s.bytes, 0);
+  if (total <= 0) return [];
+  let acc = 0;
+  return raw
+    .filter((s) => s.bytes > 0)
+    .map((s, i) => {
+      const start = (acc / total) * 100;
+      acc += s.bytes;
+      const end = (acc / total) * 100;
+      return {
+        ...s,
+        color: DB_COLORS[i % DB_COLORS.length],
+        pct: `${((s.bytes / total) * 100).toFixed(1)}%`,
+        css: `${DB_COLORS[i % DB_COLORS.length]} ${start.toFixed(3)}% ${end.toFixed(3)}%`,
+      };
+    });
+});
+
+const dbPieStyle = computed(() => ({
+  background: dbSegments.value.length
+    ? `conic-gradient(${dbSegments.value.map((s) => s.css).join(', ')})`
+    : 'var(--line)',
+}));
+
 const clearingAll = ref(false);
 
 const CLEAR_WORD = '清空';
@@ -208,6 +269,46 @@ async function clearEverything(): Promise<void> {
       </div>
     </div>
 
+    <!-- v0.11.2：数据库大小饼图 -->
+    <div class="card panel db-panel">
+      <div class="db-head">
+        <div>
+          <h2 class="panel-title">{{ t('stats.dbTitle') }}</h2>
+          <p class="hint">{{ t('stats.dbDesc') }}</p>
+        </div>
+        <div class="db-actions">
+          <span class="hint">{{ t('stats.dbUnit') }}</span>
+          <button
+            v-for="u in DB_UNITS"
+            :key="u"
+            class="chip"
+            :class="{ on: dbUnit === u }"
+            type="button"
+            @click="dbUnit = u"
+          >{{ u }}</button>
+          <button class="btn" :disabled="dbLoading" @click="loadDbSizes">{{ dbLoading ? '…' : t('stats.dbRefresh') }}</button>
+        </div>
+      </div>
+      <div v-if="dbInfo" class="db-body">
+        <div class="db-pie" :style="dbPieStyle">
+          <div class="db-pie-center">
+            <strong>{{ fmtBytes(dbInfo.totalBytes) }}</strong>
+            <span>{{ t('stats.dbTotal') }}</span>
+          </div>
+        </div>
+        <div class="db-legend">
+          <div v-for="seg in dbSegments" :key="seg.label" class="db-legend-row">
+            <i :style="{ background: seg.color }"></i>
+            <span class="db-legend-name">{{ seg.label }}</span>
+            <b>{{ fmtBytes(seg.bytes) }}</b>
+            <small>{{ seg.pct }}</small>
+          </div>
+          <div v-if="!dbSegments.length" class="hint">{{ t('stats.dbEmpty') }}</div>
+        </div>
+      </div>
+      <p v-else class="hint">{{ dbError || t('stats.dbEmpty') }}</p>
+    </div>
+
     <!-- 清空全部统计（quickfix） -->
     <div class="card panel danger-panel">
       <h2 class="panel-title">{{ t('stats.clearAllTitle') }}</h2>
@@ -231,6 +332,34 @@ async function clearEverything(): Promise<void> {
 </template>
 
 <style scoped>
+.db-panel { margin-bottom: 16px; }
+.db-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.db-actions { display: flex; align-items: center; gap: 6px; }
+.db-body { display: flex; align-items: center; gap: 28px; margin-top: 18px; flex-wrap: wrap; }
+.db-pie {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.db-pie::after {
+  content: '';
+  position: absolute;
+  inset: 34px;
+  border-radius: 50%;
+  background: var(--surface, #fff);
+}
+.db-pie-center { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.db-pie-center strong { font-size: 15px; color: var(--ink); }
+.db-pie-center span { font-size: 11px; color: var(--muted); }
+.db-legend { flex: 1 1 280px; min-width: 240px; }
+.db-legend-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; color: var(--ink); border-bottom: 1px solid var(--line); }
+.db-legend-row i { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
+.db-legend-name { flex: 1; }
+.db-legend-row b { font-variant-numeric: tabular-nums; }
+.db-legend-row small { width: 48px; text-align: right; color: var(--muted); }
+
 .panel {
   padding: 18px;
 }

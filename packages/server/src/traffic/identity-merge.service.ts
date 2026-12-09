@@ -106,7 +106,6 @@ export class IdentityMergeService {
   /** TTL 结果缓存（成功 10min / 失败 1min） */
   private readonly cache = new Map<string, { at: number; value: DeviceIdentityResolution }>();
   /** 已完成的批量归集标记：同一 did + 真人只跑一次 updateMany */
-  private readonly merged = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -173,9 +172,14 @@ export class IdentityMergeService {
       return { ...base, message: lookup.message ?? '反查未返回绑定用户' };
     }
     const user = lookup.users[0];
-    const accountKey = String(user.accountKey ?? '').trim();
-    if (!accountKey || isShortDeviceId(accountKey)) {
-      return { ...base, message: '反查返回的用户 ID 无效，跳过归集' };
+    const userName = composeLookupUserName(user);
+    const rawAccountKey = String(user.accountKey ?? '').trim();
+    // v0.11.2：上游偶尔只返回 userName（或 uid 被误填成设备号）。
+    // 此时不能整条丢弃——否则该设备号的所有请求都停在「待识别」。
+    // 用户名是本仓库的唯一主键，拿它兜底 accountKey 仍可归集/筛选。
+    const accountKey = rawAccountKey && !isShortDeviceId(rawAccountKey) ? rawAccountKey : userName ?? '';
+    if (!accountKey) {
+      return { ...base, message: '反查返回的用户 ID 与用户名都无效，跳过归集' };
     }
     // token 仅用于匹配历史行的 deviceKey；算不出来不影响落库
     let encryptedToken: string | null = null;
@@ -189,7 +193,7 @@ export class IdentityMergeService {
       message: null,
       deviceId: did,
       accountKey,
-      userName: composeLookupUserName(user),
+      userName,
       encryptedToken,
     };
   }
@@ -200,8 +204,10 @@ export class IdentityMergeService {
    */
   async mergeHistory(did: string, identity: DeviceIdentityResolution): Promise<number> {
     if (!identity.ok || !identity.accountKey) return 0;
-    const marker = `${String(did).trim().toUpperCase()}|${identity.accountKey}|${identity.encryptedToken ?? ''}`;
-    if (this.merged.has(marker)) return 0;
+    // v0.11.2 修复「同一个设备号，上面有真人、下面仍然是裸 did」：
+    // 旧实现用 did|账号 标记只归集一次，之后到达的行再也不会被 UPDATE。
+    // 现在每次成功反查都重跑 updateMany（WHERE 已限定该 did，行命中才会写），
+    // 让先失败、后成功的行也能补上真人身份。
     const user: DeviceLookupUser = {
       accountKey: identity.accountKey,
       userName: identity.userName,
@@ -214,7 +220,6 @@ export class IdentityMergeService {
           ...(identity.userName ? { userName: identity.userName } : {}),
         },
       });
-      this.merged.add(marker);
       return result.count;
     } catch (e) {
       this.logger.warn(`历史归集失败(${did}): ${String(e)}`);
@@ -230,10 +235,7 @@ export class IdentityMergeService {
     deviceId: string,
     fetchImpl?: FetchLike,
   ): Promise<DeviceIdentityMergeResult> {
-    const did = String(deviceId ?? '').trim().toUpperCase();
-    for (const key of Array.from(this.merged)) {
-      if (key.startsWith(`${did}|`)) this.merged.delete(key);
-    }
+    // 强制重查（force=true）后总是重新归集，不再依赖一次性标记。
     const resolution = await this.resolve(deviceId, fetchImpl, true);
     const matched = await this.mergeHistory(resolution.deviceId, resolution);
     return { ...resolution, matched };

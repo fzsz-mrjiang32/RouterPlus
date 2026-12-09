@@ -265,6 +265,23 @@ export class ConfigModel {
   @Field(() => Int) dragPressMs!: number;
 }
 
+/** 数据库表占用（设置 → 统计的饼图） */
+@ObjectType('DbSizeRow')
+export class DbSizeRowModel {
+  @Field() name!: string;
+  @Field() label!: string;
+  @Field(() => Float) bytes!: number;
+  @Field(() => Int) rows!: number;
+}
+
+@ObjectType('DbSizeInfo')
+export class DbSizeInfoModel {
+  @Field(() => Float) totalBytes!: number;
+  @Field(() => [DbSizeRowModel]) rows!: DbSizeRowModel[];
+  @Field(() => Float) otherBytes!: number;
+  @Field() file!: string;
+}
+
 @ObjectType('StatsBucket')
 export class StatsBucketModel {
   @Field(() => Date) hour!: Date;

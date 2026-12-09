@@ -295,6 +295,21 @@ export interface Stats {
   topPaths: Array<{ path: string; count: number }>;
 }
 
+/** 数据库大小（设置 → 统计） */
+export interface DbSizeRow {
+  name: string;
+  label: string;
+  bytes: number;
+  rows: number;
+}
+
+export interface DbSizeInfo {
+  totalBytes: number;
+  rows: DbSizeRow[];
+  otherBytes: number;
+  file: string;
+}
+
 /** 流量筛选条件 */
 export interface TrafficFilter {
   path?: string;

@@ -19,6 +19,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
+/** v0.11.2：跨分组搜索字段（字段名 / 中文名 / 嵌套子字段） */
+const fieldSearch = ref('');
+
 const rawTab = ref<'form' | 'json'>('form');
 const rawText = ref(typeof props.modelValue === 'string' ? props.modelValue : '');
 const editingRaw = ref(false);
@@ -47,6 +50,49 @@ const unknownKeys = computed(() => {
   const obj = parsed.value.value;
   return obj ? Object.keys(obj).filter((k) => !knownKeys.value.has(k)) : [];
 });
+
+function nestedFields(key: string): string[] {
+  return props.catalog?.nestedObjects?.[key] ?? [];
+}
+
+const filteredGroups = computed(() => {
+  const q = fieldSearch.value.trim().toLowerCase();
+  const groups = props.catalog?.groups ?? [];
+  if (!q) return groups;
+  return groups
+    .map((g) => ({
+      ...g,
+      fields: g.fields.filter(
+        (f) =>
+          f.key.toLowerCase().includes(q) ||
+          f.label.toLowerCase().includes(q) ||
+          nestedFields(f.key).some((n) => n.toLowerCase().includes(q)),
+      ),
+    }))
+    .filter((g) => g.fields.length > 0);
+});
+
+function nestedValue(key: string, child: string): string {
+  const raw = parsed.value.value?.[key];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '';
+  const v = (raw as Record<string, unknown>)[child];
+  if (v === undefined || v === null) return '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
+function onNestedInput(key: string, child: string, value: string): void {
+  const raw = parsed.value.value?.[key];
+  const obj: Record<string, unknown> = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? { ...(raw as Record<string, unknown>) }
+    : {};
+  if (!value.trim()) delete obj[child];
+  else if (typeof obj[child] === 'boolean') obj[child] = value === 'true';
+  else {
+    const n = Number(value);
+    obj[child] = value.trim() !== '' && Number.isFinite(n) ? n : value;
+  }
+  writeValue(key, obj);
+}
 
 function typeOf(v: unknown): string {
   if (v === null) return 'null';
@@ -193,6 +239,13 @@ function switchTab(next: 'form' | 'json'): void {
       <p class="pref-tip">
         {{ t('strategy.preferenceTip', { n: catalog?.count ?? 208 }) }}
       </p>
+      <el-input
+        v-model="fieldSearch"
+        size="small"
+        class="pref-search"
+        :placeholder="t('strategy.searchFields')"
+        clearable
+      />
       <div class="pref-tabs">
         <el-radio-group :model-value="rawTab" size="small" @update:model-value="(v: unknown) => switchTab(String(v) as 'form' | 'json')">
           <el-radio-button value="form">{{ t('strategy.tabForm') }}</el-radio-button>
@@ -223,7 +276,7 @@ function switchTab(next: 'form' | 'json'): void {
       </div>
 
       <el-collapse v-if="catalog" class="pref-groups">
-        <el-collapse-item v-for="g in catalog.groups" :key="g.key" :name="g.key">
+        <el-collapse-item v-for="g in filteredGroups" :key="g.key" :name="g.key">
           <template #title>
             <span class="pref-group-title">{{ g.label }}</span>
             <span class="pref-group-count">{{ g.fields.length }}</span>
@@ -266,6 +319,18 @@ function switchTab(next: 'form' | 'json'): void {
                   @update:model-value="(v: unknown) => onComplexInput(f.key, String(v))"
                   @blur="onComplexBlur(f.key, f.type)"
                 />
+                <div v-if="f.type === 'object' && nestedFields(f.key).length" class="pref-nested">
+                  <div v-for="n in nestedFields(f.key)" :key="n" class="pref-nested-row">
+                    <label :title="n">{{ n }}</label>
+                    <el-input
+                      :model-value="nestedValue(f.key, n)"
+                      size="small"
+                      class="pref-input"
+                      :placeholder="t('strategy.unset')"
+                      @update:model-value="(v: unknown) => onNestedInput(f.key, n, String(v))"
+                    />
+                  </div>
+                </div>
               </div>
               <span class="pref-key">{{ f.key }}</span>
             </div>
@@ -294,6 +359,11 @@ function switchTab(next: 'form' | 'json'): void {
   margin: 2px 0;
   line-height: 1.6;
 }
+.pref-search { width: 220px; flex: 0 0 auto; }
+.pref-nested { margin-top: 8px; padding: 8px; border: 1px dashed var(--line-soft); border-radius: 8px; }
+.pref-nested-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.pref-nested-row label { width: 140px; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+
 .pref-tabs {
   display: flex;
   align-items: center;

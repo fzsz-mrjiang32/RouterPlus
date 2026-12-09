@@ -5,6 +5,7 @@ import type {
   ClearResult,
   ClearTrafficInput,
   ConfigDiff,
+  DbSizeInfo,
   ConfigModel,
   DeviceIdentity,
   DeviceLookupResult,
@@ -825,6 +826,14 @@ export async function restoreBackup(
     { passphrase, payload, apply },
   );
   return data.restoreBackup;
+}
+
+/** 数据库占用：总大小 + 各表逻辑大小（设置 → 统计饼图） */
+export async function fetchDatabaseSizes(): Promise<DbSizeInfo> {
+  const data = await gql<{ databaseSizes: DbSizeInfo }>(
+    `query { databaseSizes { totalBytes otherBytes file rows { name label bytes rows } } }`,
+  );
+  return data.databaseSizes;
 }
 
 /** 统计将影响的响应记录数（清空前二次确认用） */

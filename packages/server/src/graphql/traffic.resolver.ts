@@ -17,6 +17,7 @@ import {
   ClearAllStatsResultModel,
   ClearResultModel,
   ClearTrafficInput,
+  DbSizeInfoModel,
   DeviceIdentityModel,
   DeviceLookupResultModel,
   DeviceUserInput,
@@ -29,6 +30,7 @@ import {
 import { RawDownloadTokenService } from '../traffic/raw-download-token.service';
 import { DeviceLookupService } from '../traffic/device-lookup.service';
 import { IdentityMergeService } from '../traffic/identity-merge.service';
+import { DbSizeService } from '../traffic/db-size.service';
 
 type ResolverContext = { req?: Request };
 
@@ -135,6 +137,7 @@ export class TrafficResolver {
     private readonly deviceLookup: DeviceLookupService,
     private readonly ruleStats: RuleStatsService,
     private readonly identityMerge: IdentityMergeService,
+    private readonly dbSize: DbSizeService,
   ) {}
 
   /** 命中规则名：按 id 解析，规则已删除时回落为 id 本身 */
@@ -322,6 +325,12 @@ export class TrafficResolver {
   ): Promise<TrafficPageModel> {
     const { items, index } = await this.trafficService.near(id, radius ?? 15);
     return { items: items.map(toTrafficModel), total: items.length, hasMore: false, anchorIndex: index };
+  }
+
+  /** 数据库占用：总大小 + 各表逻辑大小（设置 → 统计饼图） */
+  @Query(() => DbSizeInfoModel)
+  async databaseSizes() {
+    return this.dbSize.info();
   }
 
   /** 清空前显示影响条数（clear_body 只统计有响应体的记录） */

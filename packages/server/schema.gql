@@ -260,6 +260,20 @@ A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date
 """
 scalar DateTime
 
+type DbSizeInfo {
+  file: String!
+  otherBytes: Float!
+  rows: [DbSizeRow!]!
+  totalBytes: Float!
+}
+
+type DbSizeRow {
+  bytes: Float!
+  label: String!
+  name: String!
+  rows: Int!
+}
+
 type DeviceIdentity {
   deviceId: String!
   firstSeenAt: DateTime!
@@ -606,6 +620,7 @@ type Query {
   consoleLogsSince(afterSeq: Int!, limit: Int): [ConsoleLog!]!
   countTrafficToClear(input: ClearTrafficInput!): Int!
   crawlerPathMarks: [CrawlerPathMark!]!
+  databaseSizes: DbSizeInfo!
   deviceIdentity(deviceId: String!): DeviceIdentity
   diffStrategy(after: String!, before: String!): StrategyDiffResult!
   dnsAccounts: [DnsAccount!]!

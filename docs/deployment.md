@@ -4,7 +4,7 @@
 
 | 通道 | 适用场景 | 命令 |
 | --- | --- | --- |
-| 预构建一键部署 | 低配设备、不想装 Node 工具链 | `curl … deploy.sh \| OTA_VERSION=v0.11.1-rc.1 bash` |
+| 预构建一键部署 | 低配设备、不想装 Node 工具链 | `curl … deploy.sh \| OTA_VERSION=v0.11.2-rc.1 bash` |
 | 源码部署 | 要改代码、开箱即用 | `pnpm install && pnpm build && pnpm start` |
 
 两种通道最终都是**单进程 Node 服务 + SQLite 单文件**，不需要 Docker / Redis / MySQL。
@@ -20,11 +20,11 @@
 ```bash
 # 指定本次预发布版本，避免误装更新版本
 curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
-  | OTA_VERSION=v0.11.1-rc.1 bash
+  | OTA_VERSION=v0.11.2-rc.1 bash
 
 # 国内直连 GitHub 慢时，脚本本身走镜像
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
-  | OTA_VERSION=v0.11.1-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
+  | OTA_VERSION=v0.11.2-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
 脚本会：选版本 → 拉 `manifest.json` 用内嵌公钥环验签 → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `prisma/data` → 迁移 → 重启 systemd。任何一步失败会瞬时空洞回滚。
@@ -33,8 +33,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 
 | 变量 | 说明 |
 | --- | --- |
-| `OTA_VERSION` | 版本 tag，如 `v0.11.1-rc.1`；不填则列出 Releases 让你选 |
-| `OTA_BASE` | 完整下载地址，最高优先级，如 `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.1-rc.1` |
+| `OTA_VERSION` | 版本 tag，如 `v0.11.2-rc.1`；不填则列出 Releases 让你选 |
+| `OTA_BASE` | 完整下载地址，最高优先级，如 `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1` |
 | `CLOUDCTL_DIR` | 安装目录，默认 `/opt/cloudctl-lab` |
 | `OTA_DOWNLOAD_HOST` | 强制下载镜像前缀，如 `https://gh-proxy.com` |
 | `OTA_MIRROR` | 自动镜像列表，逗号分隔；`off` 关闭 |
@@ -98,7 +98,7 @@ WantedBy=multi-user.target
 预发布的更新源地址：
 
 ```
-https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.1-rc.1
+https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 ```
 
 - **新装/重装**：直接按第 2 节跑 `deploy.sh`，公钥环已随脚本更新。

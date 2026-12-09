@@ -63,6 +63,7 @@ import { WafAccessService } from './traffic/waf-access.service';
 import { RawDownloadTokenService } from './traffic/raw-download-token.service';
 import { DeviceLookupService } from './traffic/device-lookup.service';
 import { IdentityMergeService } from './traffic/identity-merge.service';
+import { DbSizeService } from './traffic/db-size.service';
 import { WafAccessResolver } from './graphql/waf-access.resolver';
 import { KickService } from './kick/kick.service';
 import { VersionService } from './version/version.service';
@@ -129,6 +130,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     DeviceLookupService,
     // v0.9.6：deviceId → 真人反查 + 历史批量归集
     IdentityMergeService,
+    // 设置 → 统计：数据库大小饼图
+    DbSizeService,
     // F13：getUserStrategy 策略解析/生成/模板库
     StrategyService,
     // v0.11.1：API 密钥（机器凭证）与用户策略
