@@ -48,9 +48,12 @@ OTA_BASE="${OTA_BASE:-}"
 # OTA 签名公钥环（ed25519 SPKI base64；与 packages/server 内嵌一致）
 #   第 1 把：v0.7.x 起的历史密钥
 #   第 2 把：v0.9.7 起启用的发布密钥
+#   第 3 把：v0.11.1 起启用的发布密钥
 PUBKEYS=(
   'MCowBQYDK2VwAyEAro2arlRLmDl9coQlLlbEAe7n4O7PbS75ByxFnuCSUlg='
   'MCowBQYDK2VwAyEAwW76yMhY/syZcNepd5lsaAlXNy+b39SjmheT33tH3QM='
+  # 第 3 把：v0.11.1 预发布启用
+  'MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI='
 )
 
 log() { echo "[deploy $(date '+%m-%d %H:%M:%S')] $*"; }

@@ -212,7 +212,7 @@ pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
 ```
 
 私钥默认取 `~/.cloudctl/ota-sign-key.pem`，不存在会自动生成（生成后会提示把公钥配到实例的 `OTA_SIGN_PUBKEY`）。
-`OTA_SIGN_PUBKEY` 支持逗号分隔多把公钥，换密钥期间新旧都能验签。
+`OTA_SIGN_PUBKEY` 支持逗号分隔多把公钥，换密钥期间新旧都能验签。v0.11.1 预发布的公钥已并入内嵌密钥环，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
 
 `update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `prisma/data`）→ 装依赖 → 迁移 → 重启 → 健康检查，任一步失败自动回滚。
 

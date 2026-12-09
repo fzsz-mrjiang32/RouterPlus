@@ -32,6 +32,8 @@ import path from 'node:path';
 const DEFAULT_PUBKEYS_B64 = [
   'MCowBQYDK2VwAyEAro2arlRLmDl9coQlLlbEAe7n4O7PbS75ByxFnuCSUlg=',
   'MCowBQYDK2VwAyEAwW76yMhY/syZcNepd5lsaAlXNy+b39SjmheT33tH3QM=',
+  // v0.11.1 起启用：发布密钥 ~/.cloudctl/ota-sign-key.pem 对应公钥
+  'MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI=',
 ];
 
 const root = path.resolve(import.meta.dirname, '..');

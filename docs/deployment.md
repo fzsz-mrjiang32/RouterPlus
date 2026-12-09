@@ -1,0 +1,147 @@
+# 部署指南
+
+两个部署通道：
+
+| 通道 | 适用场景 | 命令 |
+| --- | --- | --- |
+| 预构建一键部署 | 低配设备、不想装 Node 工具链 | `curl … deploy.sh \| OTA_VERSION=v0.11.1-rc.1 bash` |
+| 源码部署 | 要改代码、开箱即用 | `pnpm install && pnpm build && pnpm start` |
+
+两种通道最终都是**单进程 Node 服务 + SQLite 单文件**，不需要 Docker / Redis / MySQL。
+
+## 1. 环境
+
+- Linux（systemd 可选），Node.js **≥ 20**（含 `node` 与 `npm`/`pnpm`），`curl`
+- 若从源码构建：`corepack enable && pnpm install --frozen-lockfile`
+- 代理端口默认 8080（明文 HTTP），控制台默认挂在 `/_console`
+
+## 2. 预构建部署（推荐）
+
+```bash
+# 指定本次预发布版本，避免误装更新版本
+curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
+  | OTA_VERSION=v0.11.1-rc.1 bash
+
+# 国内直连 GitHub 慢时，脚本本身走镜像
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
+  | OTA_VERSION=v0.11.1-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
+```
+
+脚本会：选版本 → 拉 `manifest.json` 用内嵌公钥环验签 → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `prisma/data` → 迁移 → 重启 systemd。任何一步失败会瞬时空洞回滚。
+
+可用环境变量：
+
+| 变量 | 说明 |
+| --- | --- |
+| `OTA_VERSION` | 版本 tag，如 `v0.11.1-rc.1`；不填则列出 Releases 让你选 |
+| `OTA_BASE` | 完整下载地址，最高优先级，如 `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.1-rc.1` |
+| `CLOUDCTL_DIR` | 安装目录，默认 `/opt/cloudctl-lab` |
+| `OTA_DOWNLOAD_HOST` | 强制下载镜像前缀，如 `https://gh-proxy.com` |
+| `OTA_MIRROR` | 自动镜像列表，逗号分隔；`off` 关闭 |
+| `OTA_INTERACTIVE` | `0` 关闭所有交互（管道/定时任务里默认就是 0） |
+
+## 3. 源码部署
+
+```bash
+git clone https://github.com/fzsz-mrjiang32/node-proxy-mitm.git
+cd node-proxy-mitm
+cp .env.example .env
+# 编辑 .env：ADMIN_PASSWORD、JWT_SECRET、UPSTREAM_BASE、HTTP_PORT 等
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start                    # = prisma migrate deploy + node dist/main.js
+```
+
+首次启动会建库、写管理员 bcrypt 哈希、生成自签证书。打开 `http://<host>:8080/_console`，用 `.env` 里的 `ADMIN_PASSWORD` 登录。
+
+systemd 单元：
+
+```ini
+[Unit]
+Description=cloudctl-lab
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/node-proxy-mitm
+EnvironmentFile=/opt/node-proxy-mitm/.env
+ExecStart=/bin/bash /opt/node-proxy-mitm/scripts/start.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+> `.env` 里的 `ADMIN_PASSWORD` **只在首次建库时生效**；之后改口令要在控制台里操作或重建 `AdminUser`。`JWT_SECRET` 建议 32 字节随机串。
+
+## 4. 关键配置
+
+| 项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HTTP_PORT` / `PORT` | 8080 | 明文 HTTP 端口；平台注入的 `PORT` 优先 |
+| `TLS_ENABLED` / `HTTPS_PORT` | 1 / 443 | 双栈；首次启动自签证书落在 `prisma/data/tls/` |
+| `CONSOLE_PATH` / `CONSOLE_ENABLED` | `/_console` / 1 | 控制台前缀；改后需重启 |
+| `UPSTREAM_BASE` | `https://s.boeyu.com` | 真实上游；仅首次建库写入，之后以控制台设置页为准 |
+| `DATABASE_URL` | `file:./data/cloudctl.db` | 相对 `packages/server/prisma` |
+| `HMAC_ENFORCE` | 1 | 控制台 API 验签，排障时才置 0 |
+| `MASK_SENSITIVE_BODY` | 0 | 请求体落库前打码 |
+| `MASK_SENSITIVE_HEADERS` | 0 | 请求头（`authorization`/`cookie`）打码；默认关才能原文落库并按令牌追踪用户 |
+| `OTA_BASE_URL` / `OTA_SHARE_CODE` | 空 | 在线更新源；也可在「设置 → 网络与 HTTPS」改，存库即时生效 |
+
+更多变量见 [README](../README.md#环境变量) 与 `.env.example`。
+
+**不要长期把明文 HTTP 端口暴露公网**：客户端要求 http 才能跳过证书校验，所以 8080 应仅对内网/VPN 开放；确需公网时至少保留控制台密码并限制来源 IP，管理端口建议放 TLS 之后。
+
+## 5. OTA 更新
+
+预发布的更新源地址：
+
+```
+https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.1-rc.1
+```
+
+- **新装/重装**：直接按第 2 节跑 `deploy.sh`，公钥环已随脚本更新。
+- **应用内 OTA**：控制台「设置 → 网络与 HTTPS → 更新源地址」填上面的地址，再到「关于 → 检查更新 / 立即更新」。服务端验签 `manifest.json` → 核对 `update.sh` sha256 → `update.sh` 再核对 `project.b64` sha256。
+- **从 ≤ v0.11.0 的实例做应用内 OTA**：旧实例的内嵌公钥环里没有 v0.11.1 的新公钥，需先在服务环境变量里配置一次，并重启服务：
+
+  ```bash
+  OTA_SIGN_PUBKEY=MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI=
+  ```
+
+  或者直接用 `deploy.sh` 升级（脚本自带新公钥，无需配环境变量）。
+
+离线自建更新源时，把 Release 的三个文件放到同一目录，其中脚本要**另存一份叫 `update-script`**（运行端拉这个路径，`.sh` 后缀容易被 WAF 拦）：
+
+```
+<更新源>/
+  manifest.json
+  update.sh
+  update-script     # 与 update.sh 内容完全相同
+  project.b64
+```
+
+日志：`/var/log/cloudctl-ota.log`（不可写时退回安装目录 `.ota.log`）。
+
+## 6. 备份与恢复
+
+需要备份的只有三项：
+
+```bash
+cp packages/server/prisma/data/cloudctl.db  backup/cloudctl.db   # 所有配置/会话/流量/策略/密钥哈希
+cp -a packages/server/prisma/data/tls       backup/tls           # 自签/ACME 证书
+cp .env                                     backup/.env          # 端口、首次初始化用口令
+```
+
+恢复时停服务 → 覆盖回去 → `pnpm start`（迁移幂等）。OTA 更新自身也会保留 `.env` 与数据目录，失败自动回滚。
+
+## 7. API 密钥（供 ygk-query 等外部系统调用）
+
+控制台「设置 → 安全 → API 密钥」创建 `npk_` 前缀密钥，勾选所需 scope（`policy:read` / `policy:write` / `sessions:read` / `sessions:write` / `traffic:read`），明文只在创建时显示一次，库里只存哈希。调用时：
+
+```bash
+curl -H 'Authorization: Bearer npk_…' \
+  'http://127.0.0.1:8080/_console/api/v1/me'
+```
+
+完整的 scope、端点与错误码见 [api-keys.md](api-keys.md)。
