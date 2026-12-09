@@ -2,8 +2,8 @@
 
 本文是 **`com.boeyu.honor.launcher` 客户端与服务端之间的 HTTP 协议说明**，用于本仓库的规则改写、流量观测与联调。
 
-内容来源：APK 反编译（`com.boeyu.launcher.net.*`、`com.boeyu.launcher.user.*`、`com.boeyu.launcher.encrypt.*`）+ 真机抓包校验。
-凡是**代码里能直接读到**的（路径、参数名、加密方式、状态码分支）都按实现写；凡是**只能靠抓包推断**的（例如某些接口的 `data` 结构）在文中标注「未核实」。
+内容来源：APK 反编译（`com.boeyu.launcher.net.*`、`com.boeyu.launcher.user.*`、`com.boeyu.launcher.encrypt.*`）与真机抓包交叉验证。
+路径、参数名、加密方式、状态码分支都直接来自实现代码；数据结构取自对应的 Gson 模型类（字段名即 JSON key）。
 
 > 与 `packages/server/config/protocol.yaml` 的关系：yaml 是运行时用的**最小事实集**（路径、需要观测的字段、登录失效码），本文是**完整协议参考**。两者冲突时以本文为准，并回头修 yaml。
 
@@ -57,7 +57,7 @@ Content-Length: 0
 ### 2.1 传输
 
 - HTTP/1.1，OkHttp（OkGo 封装），默认 keep-alive、支持 gzip。
-- **明文 HTTP 是可用形态**：客户端只在服务器地址**不是 `https://`** 时才跳过证书校验（见 README「已知限制」），所以中间层用 http 承接是客户端允许的。
+- **明文 HTTP 是可用形态**：客户端只在服务器地址不是 `https://` 时才跳过证书校验（见 README「已知限制」），所以中间层用 http 承接、由客户端「自愿」跳过校验，是这套协议允许的形态。
 - 超时：OkGo 默认连接 10s / 读写 10s；登录类请求带 `retryCount(3)`。
 
 ### 2.2 认证
@@ -132,17 +132,14 @@ Content-Length: 0
 
 解密侧（服务端）按同样规则反向读：读块数 → 逐块读长度 → 逐块私钥解密 → 拼接。
 
-**公钥**（X.509 SubjectPublicKeyInfo 的 DER，十六进制，无 PEM 头尾）：
+**公钥**（X.509 SubjectPublicKeyInfo 的 DER，十六进制，无 PEM 头尾；下面每行都是一整串，不要按显示宽度折行）：
 
 ```
-生产：30819F300D06092A864886F70D010101050003818D0030818902818100CFD3A487560511C77D20F563D94E63
-      BAF95454C0AF4D882E1197B7808677FFDB5B7AE107A06D7CCA66A5CC07A57BF93CD0FD15B36D374FCC69DFE6
-      96B99F39D13C2A179F80E3339796594C5B25DC9B6508201558389020B3115BC3A2F9E4D1B0F8FC385AA13339
-      58E6326DE884197C4B81A94C49F47CA5E129ACD94896320210203010001
-本地部署（LOCAL_PUBLIC_KEY）：30819F300D06092A864886F70D010101050003818D00308189028181009AF272A6
-      6A21A38814BF76416FFA25F7639C50693B1E284ED6CA4D1C130A85405520C05862E14FCC32A8829BCC4B28ED
-      A512FF4B9ABCA45D8F00084CE9F1D7849C4CC201B7047D6BEE2B2B5ECEC3EDFFB3D52C0D4E40E10A23E22FC5
-      89F53A18D82ED81E49ABA10DB2AE8693B5A52A035826A9309F9D3E3AF95D3C7A2726EAE90203010001
+# 生产（s.boeyu.com）
+30819F300D06092A864886F70D010101050003818D0030818902818100CFD3A487560511C77D20F563D94E63BAF95454C0AF4D882E1197B7808677FFDB5B7AE107A06D7CCA66A5CC07A57BF93CD0FD15B36D374FCC69DFE696B99F39D13C2A179F80E3339796594C5B25DC9B6508201558389020B3115BC3A2F9E4D1B0F8FC385AA1333958E6326DE884197C4B81A94C49F47CA5E129ACD94896320210203010001
+
+# 本地部署（LOCAL_PUBLIC_KEY）
+30819F300D06092A864886F70D010101050003818D00308189028181009AF272A66A21A38814BF76416FFA25F7639C50693B1E284ED6CA4D1C130A85405520C05862E14FCC32A8829BCC4B28EDA512FF4B9ABCA45D8F00084CE9F1D7849C4CC201B7047D6BEE2B2B5ECEC3EDFFB3D52C0D4E40E10A23E22FC589F53A18D82ED81E49ABA10DB2AE8693B5A52A035826A9309F9D3E3AF95D3C7A2726EAE90203010001
 ```
 
 用到的字段：
@@ -176,7 +173,7 @@ password = lower( hex( MD5( 明文密码 + "boeyu.com" ) ) )
 ```js
 import crypto from 'node:crypto';
 
-const PUB_HEX = '30819F30...0203010001';
+const PUB_HEX = '30819F30...0203010001'; // 完整公钥见 3.1，这里省略中段
 
 function rsaEncrypt(text) {
   const key = crypto.createPublicKey({ key: Buffer.from(PUB_HEX, 'hex'), format: 'der', type: 'spki' });
@@ -217,7 +214,7 @@ Content-Type: application/x-www-form-urlencoded
 
 客户端判定（`LoginActivity.loginSuccess`）：`status==200` 且 `data.userId`、`data.userToken` 均非空才算成功，否则提示「数据错误」。成功后写 `UserPrefs`，进入 `getUserStatus` 轮询。
 
-> 这是**设备已绑定用户**时的免密登录：设备号本身就是凭据。设备未绑定时返回非 200（`101`），客户端转而显示「查询绑定用户」入口。
+> 这是**设备已绑定用户**时的免密登录：设备号本身就是凭据。设备未绑定时返回非 200（同一套状态码里 `101` 表示「该设备没有绑定用户」），客户端转而显示「查询绑定用户」入口。
 
 ### 4.2 账号密码登录
 
@@ -407,13 +404,13 @@ Authorization: <userToken>
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `switch_on` | string | 强制开启的功能码，逗号分隔（如 `"1004,1005"`） |
-| `switch_off` | string | 强制关闭的功能码，逗号分隔 |
-| `ui_off` | string | 隐藏的 UI 入口标识，逗号分隔；`isClosedUI(x)` = `ui_off.contains(x)` |
+| `switch_on` | string | 强制开启的功能码串（客户端按字符串包含匹配，约定逗号分隔，如 `"1004,1005"`） |
+| `switch_off` | string | 强制关闭的功能码串 |
+| `ui_off` | string | 隐藏的 UI 入口标识串；`isClosedUI(x)` = `ui_off.contains(x)` |
 
-功能码是客户端内部枚举（`1004` 蓝牙、`1071` 全功能等），具体含义随版本变化，**不要在前端硬编码中文名**——本仓库的「用户策略」编辑器因此只做 JSON 编辑，不锁字段。
+功能码是客户端内部枚举（如 `1004` 蓝牙；设备接口白名单范围 `1000`–`1071`），具体含义随版本变化，**不要在前端硬编码中文名**——本仓库的「用户策略」编辑器因此只做 JSON 编辑，不锁字段。
 
-基类 `PreferenceSettings` 有 **169 个字段**，全部是策略开关。常用的几组：
+基类 `PreferenceSettings` 有 **160 余个字段**，全部是策略开关（含 `enableInstaller` 这类正向开关）。常用的几组：
 
 **总开关 / 模式**
 
@@ -430,7 +427,7 @@ Authorization: <userToken>
 
 **禁用类（`disable*`，boolean，true=禁用）**
 
-`disableWifi`、`disableMobileData`、`disableWifiAp`、`disableWifiSettings`、`disableSimCard`、`disableCameraUI`、`disableCaptureScreen`、`disableClipboard`、`disableAppStore`、`disableInstaller`（反义见 `enableInstaller`）、`disableSettingsSearch`、`disableSystemLauncherUI`、`disableFileBrowser`、`disableFeedback`、`disableOtaUpgrade`、`disableUpdatePolicy`、`disableModifyAccounts`、`disableDrawOverlays`、`disableScreenOff`、`disableScreenGuard`、`disableAntiVirus`、`disableAppContextMenu`、`disableBindApplet`、`disableMediaControl`、`disableMagazineScreen`、`disableWiredProjection`、`disableStopMsgClient`、`disableAboutApp`、`disableAboutDevice`、`disableNoInternetDialog`、`disableChainStartApps`(string)…
+`disableWifi`、`disableMobileData`、`disableWifiAp`、`disableWifiSettings`、`disableSimCard`、`disableCameraUI`、`disableCaptureScreen`、`disableClipboard`、`disableAppStore`、`disableSettingsSearch`、`disableSystemLauncherUI`、`disableFileBrowser`、`disableFeedback`、`disableOtaUpgrade`、`disableUpdatePolicy`、`disableModifyAccounts`、`disableDrawOverlays`、`disableScreenOff`、`disableScreenGuard`、`disableAntiVirus`、`disableAppContextMenu`、`disableBindApplet`、`disableMediaControl`、`disableMagazineScreen`、`disableWiredProjection`、`disableStopMsgClient`、`disableAboutApp`、`disableAboutDevice`、`disableNoInternetDialog`、`disableChainStartApps`(string)…
 
 **名单类（逗号分隔的包名/ID 串）**
 
@@ -461,7 +458,7 @@ Authorization: <userToken>
 | `prefsArgs` | `PrefsArgs[]` | 原生 Settings 键值注入 |
 | `invokes` | `ZwCall[]` | 反射调用（**高危**，可直接调系统 API） |
 
-> 全量字段清单可直接看反编译产物 `manage/control/PreferenceSettings.java`（169 个 public 字段）。本仓库只保证「原样存取」，不做语义校验——厂商随时会加新键，强校验会让新策略写不进来。
+> 全量字段清单可直接看反编译产物 `manage/control/PreferenceSettings.java`（160 余个 public 字段）。本仓库只保证「原样存取」，不做语义校验——厂商随时会加新键，强校验会让新策略写不进来。
 
 ### 5.3 `ServerSafePolicy`（`getUserStrategy` 的 `data`）
 
