@@ -1,6 +1,7 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import type { CrawlerPathMark } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { AppConfigService } from '../config/app-config.service';
 import { toJsonText } from '../common/json-field';
 
 /** 单维度命中明细 */
@@ -64,6 +65,10 @@ export interface CrawlerEvaluateInput {
   rowGeo?: string | null;
   /** 本行 IP 归属 ISP/org（来自 ip-geo.lookupGeo().isp；无则恒未命中并注明） */
   ipIsp?: string | null;
+  /** v0.11.7：本行归属组织（lookupGeo().org）；云厂商常把「机房」写进 org 而不是 isp */
+  ipOrg?: string | null;
+  /** v0.11.7：本行 ASN 文本（lookupGeo().asn），如 "AS14061 DigitalOcean" */
+  ipAsn?: string | null;
 }
 
 /** 按页预取的上下文（TrafficResolver 批量预取，不逐行查库） */
@@ -111,8 +116,103 @@ export const ANTIBOT_BODY_TOKENS: readonly string[] = [
   '滑动验证',
 ];
 
-/** IDC 判定关键词（ipwho.is connection.isp/org 透出时匹配；未透出该信号恒未命中） */
-const IDC_ISP_TOKENS: readonly string[] = ['hosting', 'cloud', 'data center', 'datacenter', 'idc', 'vps'];
+/**
+ * IDC / 云厂商 / 匿名出口判定关键词（v0.11.7 补全）。
+ *
+ * 旧实现只有 6 个词（hosting/cloud/data center/datacenter/idc/vps），
+ * 真实流量里大量机房 IP 的 isp 字段写的是运营商名（"Alibaba Cloud"、"DigitalOcean"、
+ * "Amazon.com"…），旧词表一个都命中不了，IP 段维度几乎恒为 0。
+ * 这里按「通用机房词 + 主流云厂商/IDC 服务商 + 匿名出口 + 中文机房词」四组补全，
+ * 并同时匹配 isp / org / asn 三个字段（云厂商常把机房写进 org）。
+ */
+export const IDC_TOKENS: readonly string[] = [
+  // —— 通用机房词 ——
+  'hosting',
+  'hosted',
+  'data center',
+  'datacenter',
+  'data-center',
+  'idc',
+  'vps',
+  'vds',
+  'dedicated',
+  'colocation',
+  'server farm',
+  'serverfarm',
+  'cloud',
+  'cloud computing',
+  'cdn',
+  'edge network',
+  // —— 云厂商 / IDC 服务商 ——
+  'amazon',
+  'aws',
+  'alibaba',
+  'aliyun',
+  'tencent',
+  'huawei',
+  'google cloud',
+  'google llc',
+  'microsoft',
+  'azure',
+  'digitalocean',
+  'linode',
+  'vultr',
+  'ovh',
+  'hetzner',
+  'scaleway',
+  'contabo',
+  'choopa',
+  'leaseweb',
+  'godaddy',
+  'namecheap',
+  'oracle',
+  'ibm cloud',
+  'upcloud',
+  'kamatera',
+  'netcup',
+  'kimsufi',
+  'dreamhost',
+  'bluehost',
+  'hostgator',
+  'liquidweb',
+  'rackspace',
+  'equinix',
+  'cogent',
+  'm247',
+  'datacamp',
+  'frantech',
+  'buyvm',
+  'ramnode',
+  'psychz',
+  'quadranet',
+  'servermania',
+  'zenlayer',
+  'ucloud',
+  'jdcloud',
+  'kingsoft',
+  'volcengine',
+  'tianyi',
+  'cloudflare',
+  'akamai',
+  'fastly',
+  'incapsula',
+  'sucuri',
+  // —— 匿名出口（爬虫常用跳板）——
+  'vpn',
+  'proxy',
+  'tor exit',
+  'tor-exit',
+  // —— 中文机房词 ——
+  '数据中心',
+  '机房',
+  '云主机',
+  '云服务',
+  '服务器托管',
+  '托管',
+];
+
+/** 兼容旧引用：IDC 关键词表 */
+const IDC_ISP_TOKENS: readonly string[] = IDC_TOKENS;
 
 /** 原三维权重（请求侧 20 封顶等比缩放的分母基准） */
 const LEGACY_WEIGHT_TOTAL = 40 + 35 + 25;
@@ -371,6 +471,41 @@ export function isIdcIsp(isp: string | null | undefined): boolean {
   return IDC_ISP_TOKENS.some((token) => text.includes(token));
 }
 
+/** IDC 命中明细：命中哪个字段（isp/org/asn）+ 命中的关键词 + 原始文本 */
+export interface IdcMatch {
+  hit: boolean;
+  /** 命中的字段名（isp / org / asn），未命中为 null */
+  field: 'isp' | 'org' | 'asn' | null;
+  /** 命中的关键词（原文小写），未命中为 null */
+  token: string | null;
+  /** 命中的字段原始文本（用于证据展示） */
+  text: string;
+}
+
+/**
+ * v0.11.7：IDC 判定同时看 isp / org / asn 三个字段。
+ * 云厂商常把机房信息写进 org（isp 只写「某某电信」），只看 isp 会漏掉一大片机房 IP。
+ */
+export function matchIdcNetwork(net: {
+  isp?: string | null;
+  org?: string | null;
+  asn?: string | null;
+}): IdcMatch {
+  const fields: Array<['isp' | 'org' | 'asn', string]> = [
+    ['isp', String(net.isp ?? '').trim()],
+    ['org', String(net.org ?? '').trim()],
+    ['asn', String(net.asn ?? '').trim()],
+  ];
+  for (const [field, raw] of fields) {
+    if (!raw) continue;
+    const lower = raw.toLowerCase();
+    const token = IDC_TOKENS.find((t) => lower.includes(t));
+    if (token) return { hit: true, field, token, text: raw };
+  }
+  const any = fields.find(([, raw]) => raw.length > 0);
+  return { hit: false, field: null, token: null, text: any ? any[1] : '' };
+}
+
 /**
  * 六维度爬虫特征度评分（纯函数，查询时调用）。
  *
@@ -502,10 +637,15 @@ export function evaluateCrawler(
   }
 
   // ---- 维度 6：IP 段（IDC）----
-  const ipRangeHit: CrawlerDimensionHit = isIdcIsp(input.ipIsp)
-    ? { hit: true, evidence: `IP 归属 ISP 命中数据中心特征：${input.ipIsp}` }
-    : { hit: false, evidence: input.ipIsp ? 'IP 归属 ISP 未见数据中心特征' : '数据源无 IDC 标记（geo 未透出 ISP 字段）' };
-  const ipRangeScore = isIdcIsp(input.ipIsp) ? options.weights.ipRange : 0;
+  // v0.11.7：isp / org / asn 三个字段一起判（云厂商常把机房写进 org），关键词表同步补全
+  const idc = matchIdcNetwork({ isp: input.ipIsp, org: input.ipOrg, asn: input.ipAsn });
+  const ipRangeHit: CrawlerDimensionHit = idc.hit
+    ? { hit: true, evidence: `IP 归属命中数据中心特征（${idc.field}：「${idc.token}」）：${idc.text}` }
+    : {
+        hit: false,
+        evidence: idc.text ? 'IP 归属 ISP/组织未见数据中心特征' : '数据源无 IDC 标记（geo 未透出 ISP/组织字段）',
+      };
+  const ipRangeScore = idc.hit ? options.weights.ipRange : 0;
 
   // ---- 维度 7：地理偏离 ----
   const dominantGeo = ip ? ctx.geoNorm?.get(ip) : undefined;
@@ -569,12 +709,66 @@ export function normalizeMarkPath(raw: string | undefined | null): string {
 }
 
 /**
+ * 智能反爬被关闭时的评分结果：0 分 / 低风险 / 七维全部未命中并注明原因。
+ * 保持与 evaluateCrawler 相同的结构，前端无需特判。
+ */
+export function disabledCrawlerEvaluation(reason = '智能反爬评分已在设置中关闭'): CrawlerEvaluation {
+  const miss = (): CrawlerDimensionHit => ({ hit: false, evidence: reason });
+  const hits: CrawlerHits = {
+    response: miss(),
+    body: miss(),
+    request: { path: miss(), header: miss(), cors: miss() },
+    ua: miss(),
+    behavior: miss(),
+    ipRange: miss(),
+    geo: miss(),
+  };
+  hits.path = hits.request?.path;
+  hits.header = hits.request?.header;
+  hits.cors = hits.request?.cors;
+  return { score: 0, label: 'low', hits, hitsText: toJsonText(hits) };
+}
+
+/**
  * 爬虫特征度服务：标记增删查 + 实时评分。
  * 判定不写代理热路径：@ResolveField 查询时实时计算，标记后历史请求立即重判。
  */
 @Injectable()
 export class CrawlerService {
-  constructor(private readonly prisma: PrismaService) {}
+  /** 配置短 TTL 缓存：一页流量几十行，不能每行读一次 AppConfig */
+  private optionsCache: { at: number; value: CrawlerOptions } | null = null;
+  private static readonly OPTIONS_TTL_MS = 5_000;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * v0.11.7：实时评分必须与落库评分同口径——权重/阈值/状态码分值都读设置。
+     * Optional：既有单测按位构造 `new CrawlerService(prisma)` 不受影响（回退默认参数）。
+     */
+    @Optional() private readonly appConfig?: AppConfigService,
+  ) {}
+
+  /** 读取并规范化设置页的智能反爬参数（失败回退默认，绝不 throw） */
+  private async options(): Promise<CrawlerOptions> {
+    const now = Date.now();
+    if (this.optionsCache && now - this.optionsCache.at < CrawlerService.OPTIONS_TTL_MS) {
+      return this.optionsCache.value;
+    }
+    let raw = '';
+    try {
+      raw = (await this.appConfig?.get())?.crawlerConfig ?? '';
+    } catch {
+      raw = '';
+    }
+    const value = normalizeCrawlerOptions(raw);
+    this.optionsCache = { at: now, value };
+    return value;
+  }
+
+  /** 配置变更后立即失效（设置页保存后调用） */
+  invalidateOptions(): void {
+    this.optionsCache = null;
+  }
 
   /** 列出全部手动标记（新标记在前） */
   listMarks(): Promise<CrawlerPathMark[]> {
@@ -612,6 +806,9 @@ export class CrawlerService {
    * 实时评分：每次查标记库（不缓存），保证"标记后历史立即重判"。
    * 标记库为空时仍会走一次轻量查询，量级可控（标记数个位/十位）。
    * ctx 由调用方按页预取（TrafficResolver），避免逐行查库。
+   *
+   * v0.11.7 修复「分数不按设置来」：此前这里直接用 DEFAULT_CRAWLER_OPTIONS，
+   * 设置页改了权重/阈值/状态码分值，列表与详情里的实时评分完全不变。
    */
   async evaluate(
     row: {
@@ -623,9 +820,13 @@ export class CrawlerService {
       clientIp?: string | null;
       rowGeo?: string | null;
       ipIsp?: string | null;
+      ipOrg?: string | null;
+      ipAsn?: string | null;
     },
     ctx: CrawlerContext = {},
   ): Promise<CrawlerEvaluation> {
+    const options = await this.options();
+    if (!options.enabled) return disabledCrawlerEvaluation();
     const marks = await this.listMarks();
     return evaluateCrawler(
       {
@@ -637,9 +838,12 @@ export class CrawlerService {
         clientIp: row.clientIp,
         rowGeo: row.rowGeo,
         ipIsp: row.ipIsp,
+        ipOrg: row.ipOrg,
+        ipAsn: row.ipAsn,
       },
       ctx,
       marks.map((m) => ({ path: m.path, matchType: m.matchType })),
+      options,
     );
   }
 }

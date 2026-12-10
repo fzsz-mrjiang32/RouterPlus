@@ -3,6 +3,7 @@ import { BadRequestException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AppConfigService, normalizeBanScope, type AppConfigView } from '../config/app-config.service';
 import { TrafficService } from '../traffic/traffic.service';
+import { CrawlerService } from '../traffic/crawler.service';
 import { ConfigCryptoService } from '../config/config-crypto.service';
 import { BackupService, type BackupSnapshot } from '../config/backup.service';
 import {
@@ -79,6 +80,11 @@ export class ConfigResolver {
     private readonly audit: AuditService,
     /** v0.10.3：业务表备份（规则/规则组/会话/封禁等，此前完全没导出） */
     private readonly backup: BackupService,
+    /**
+     * v0.11.7：设置保存后立即失效实时评分用的参数缓存。
+     * 否则「设置改了权重/阈值，流量页分数不变」——CrawlerService 里有 5s TTL 缓存。
+     */
+    private readonly crawler: CrawlerService,
   ) {}
 
   @Query(() => ConfigModel)
@@ -121,6 +127,8 @@ export class ConfigResolver {
     }
     // 更新源可能变了，版本缓存跟着作废
     this.versionService.clearCache();
+    // v0.11.7：智能反爬参数可能变了，实时评分缓存立即失效（改完设置立刻生效）
+    this.crawler.invalidateOptions();
     return toConfigModel(c);
   }
 

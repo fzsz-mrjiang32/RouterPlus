@@ -198,6 +198,46 @@ function statusCls(status: number): string {
   return '';
 }
 
+/**
+ * v0.11.7：统计/概览页点击 → 流量页并带上筛选条件。
+ * 状态段（2xx/3xx/…）与精确状态码走 status；按小时明细/条形图走 from+to 时间段；
+ * 方法分布走 method。流量页 onMounted 会把这些 query 落成筛选胶囊。
+ */
+function openTraffic(query: Record<string, string>): void {
+  void router.push({ path: '/traffic', query });
+}
+
+/** 状态段 → 流量页（2xx/3xx/4xx/5xx 走范围语法；拦截走精确 999） */
+function openStatusSegment(key: keyof StatusBuckets): void {
+  const map: Record<keyof StatusBuckets, string> = {
+    s2xx: '2xx',
+    s3xx: '3xx',
+    s4xx: '4xx',
+    s5xx: '5xx',
+    sBlocked: '999',
+  };
+  openTraffic({ status: map[key] });
+}
+
+/** 精确状态码 → 流量页 */
+function openStatus(status: number): void {
+  openTraffic({ status: String(status) });
+}
+
+/** 请求方法 → 流量页 */
+function openMethod(method: string): void {
+  if (!method) return;
+  openTraffic({ method });
+}
+
+/** 某一小时 → 流量页（该小时的起止时间） */
+function openHour(hourIso: string): void {
+  const start = new Date(hourIso);
+  if (Number.isNaN(start.getTime())) return;
+  const end = new Date(start.getTime() + 3600_000 - 1);
+  openTraffic({ from: start.toISOString(), to: end.toISOString() });
+}
+
 /** 命中规则排行点击 → 规则页定位并高亮 */
 function openRule(ruleId: string): void {
   if (!ruleId) return;
@@ -435,7 +475,14 @@ onUnmounted(() => {
           {{ t('dashboard.noData') }}
         </div>
         <div v-else class="tbars" role="img" :aria-label="t('dashboard.trafficVolume')">
-          <div v-for="b in trafficBarLabels" :key="b.hour" class="tbar" :title="b.title">
+          <button
+            v-for="b in trafficBarLabels"
+            :key="b.hour"
+            class="tbar"
+            type="button"
+            :title="`${b.title} · ${t('dashboard.jumpTrafficHint')}`"
+            @click="openHour(b.hour)"
+          >
             <div class="tbar-track">
               <div class="tbar-stack" :style="{ height: `${b.height}%` }">
                 <div class="tbar-seg tbar-seg--in" :style="{ height: `${b.inPct}%` }"></div>
@@ -443,7 +490,7 @@ onUnmounted(() => {
               </div>
             </div>
             <span class="tbar-x mono">{{ b.showLabel ? b.label : '' }}</span>
-          </div>
+          </button>
         </div>
       </div>
     </div>
@@ -473,22 +520,31 @@ onUnmounted(() => {
         <div v-if="statusTotal === 0" class="empty">{{ t('common.empty') }}</div>
         <template v-else>
           <div class="status-bar" role="img" :aria-label="t('dashboard.statusCodes')">
-            <span
+            <button
               v-for="s in statusSegments"
               :key="s.key"
               class="status-seg"
               :class="s.cls"
               :style="{ width: `${s.pct}%` }"
-              :title="`${s.label}: ${s.count}`"
-            ></span>
+              :title="`${s.label}: ${s.count} · ${t('dashboard.jumpTrafficHint')}`"
+              type="button"
+              @click="openStatusSegment(s.key)"
+            ></button>
           </div>
           <div class="status-legend">
-            <span v-for="s in statusSegments" :key="s.key" class="status-item" :title="s.key === 'sBlocked' ? t('dashboard.blockedHint') : undefined">
+            <button
+              v-for="s in statusSegments"
+              :key="s.key"
+              class="status-item"
+              type="button"
+              :title="s.key === 'sBlocked' ? t('dashboard.blockedHint') : t('dashboard.jumpTrafficHint')"
+              @click="openStatusSegment(s.key)"
+            >
               <i class="dot" :class="s.cls"></i>
               <span class="mono">{{ s.label }}</span>
               <b class="mono">{{ s.count }}</b>
               <span class="muted mono">{{ s.pct }}%</span>
-            </span>
+            </button>
           </div>
           <p class="legend-hint">{{ t('dashboard.blockedHint') }}</p>
         </template>
@@ -512,7 +568,13 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in hourlyRows" :key="row.hour">
+              <tr
+                v-for="row in hourlyRows"
+                :key="row.hour"
+                class="hourly-row"
+                :title="t('dashboard.jumpTrafficHint')"
+                @click="openHour(row.hour)"
+              >
                 <td class="mono">{{ row.label }}</td>
                 <td class="num mono">{{ row.total }}</td>
                 <td class="num mono">{{ row.matched }}</td>
@@ -596,7 +658,14 @@ onUnmounted(() => {
           </div>
           <div v-if="byMethod.length === 0" class="empty">{{ t('common.empty') }}</div>
           <div v-else>
-            <div v-for="m in byMethod" :key="m.method" class="bar-row bar-row--static">
+            <div
+              v-for="m in byMethod"
+              :key="m.method"
+              class="bar-row"
+              role="button"
+              :title="t('dashboard.jumpTrafficHint')"
+              @click="openMethod(m.method)"
+            >
               <div class="grow">
                 <div class="row">
                   <span class="path mono">{{ m.method }}</span>
@@ -620,7 +689,14 @@ onUnmounted(() => {
           </div>
           <div v-if="byStatus.length === 0" class="empty">{{ t('common.empty') }}</div>
           <div v-else>
-            <div v-for="st in byStatus" :key="st.status" class="bar-row bar-row--static">
+            <div
+              v-for="st in byStatus"
+              :key="st.status"
+              class="bar-row"
+              role="button"
+              :title="t('dashboard.jumpTrafficHint')"
+              @click="openStatus(st.status)"
+            >
               <div class="grow">
                 <div class="row">
                   <i class="dot" :class="statusCls(st.status)"></i>
@@ -722,7 +798,13 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in hourlyRows" :key="row.hour">
+              <tr
+                v-for="row in hourlyRows"
+                :key="row.hour"
+                class="hourly-row"
+                :title="t('dashboard.jumpTrafficHint')"
+                @click="openHour(row.hour)"
+              >
                 <td class="mono">{{ row.label }}</td>
                 <td class="num mono">{{ row.total }}</td>
                 <td class="num mono">{{ row.matched }}</td>
@@ -794,6 +876,16 @@ onUnmounted(() => {
 .status-seg {
   height: 100%;
   transition: width 0.3s ease;
+  /* v0.11.7：色段改成按钮（点击跳流量页），清掉原生按钮外观 */
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 2px;
+  cursor: pointer;
+}
+.status-seg:hover {
+  filter: brightness(1.12);
 }
 /* 图例圆点与色段同色：dot 复用 seg--* 类，背景色必须两类都给，否则暗色下圆点隐形 */
 .dot.seg--2xx {
@@ -844,6 +936,19 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   color: var(--ink-2);
+  /* v0.11.7：图例项改成按钮（点击跳流量页） */
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.status-item:hover {
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
 }
 .status-item b {
   font-weight: 600;
@@ -879,6 +984,14 @@ onUnmounted(() => {
 }
 .hourly tbody tr:last-child td {
   border-bottom: 0;
+}
+/* v0.11.7：按小时明细整行可点（跳该小时流量） */
+.hourly-row {
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.hourly-row:hover {
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
 }
 .num {
   text-align: right;
@@ -1018,6 +1131,16 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: flex-end;
   height: 100%;
+  /* v0.11.7：柱子改成按钮（点击跳该小时的流量） */
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tbar:hover .tbar-track {
+  background: linear-gradient(to top, var(--line), transparent 70%);
 }
 .tbar-track {
   flex: 1;

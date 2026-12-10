@@ -279,6 +279,17 @@ export function createProxyMiddleware(app: INestApplication) {
     // 放在 IP 封禁判定之前：被封请求同样要记 deviceIds，流量页才查得到。
     // 纯函数内部 try/catch 不 throw，提取失败返回空数组，转发不受影响。
     const deviceIds = extractDeviceIds({ query: queryParams, reqBodyText, reqContentType });
+    // v0.11.7：早退路径（IP 封禁 / WAF 拦截 / 设备封禁 / drop 规则）此前只落 deviceIds、
+    // 从不反查，流量页只能看到「待识别设备号」。这里统一补一次后台反查 + 历史归集：
+    // 响应已结束或连接已断，不阻塞客户端；失败只记日志，绝不影响转发。
+    const kickDeviceLookup = (ids: readonly string[]): void => {
+      const did = pickShortDeviceId(ids ?? []);
+      if (!did || !identityMerge) return;
+      void identityMerge
+        .resolve(did)
+        .then((res) => (res.ok && res.accountKey ? identityMerge?.mergeHistory(did, res) : 0))
+        .catch((e) => logger.warn(`早退路径设备号反查失败(${did}): ${String(e)}`));
+    };
     // 客户端入站 TLS 握手合计（代理视角；明文入站/取值失败为 null，不伪造）
     const timingInboundTlsMs = readInboundTlsMs(req);
 
@@ -353,6 +364,7 @@ export function createProxyMiddleware(app: INestApplication) {
               note: 'waf_access',
             })
             .catch(() => undefined);
+          kickDeviceLookup(deviceIds);
           return;
         }
       }
@@ -406,6 +418,7 @@ export function createProxyMiddleware(app: INestApplication) {
             note: 'ip_banned',
           })
           .catch(() => undefined);
+        kickDeviceLookup(deviceIds);
         return;
       }
     } catch (e) {
@@ -499,10 +512,13 @@ export function createProxyMiddleware(app: INestApplication) {
     // v0.9.6：16 位 hex 设备号（boeyu_device_id）不是真人账号。
     // 请求侧字段（boeyu_device_id / boeyu_share_device_id / device_id / DEVICE_KEY）
     // 统一归一为设备线索；命中后加入 deviceIds，落库后反查真人并批量归集历史。
+    // v0.11.7：deviceIds（宽口径键名匹配）也要参与挑选——此前只认 hints 白名单字段，
+    // 设备号明明落进了 deviceIds 却因为 pendingDeviceId 为空而完全不反查。
     const pendingDeviceId = pickShortDeviceId([
       ...extractDeviceIdHints({ headers: incomingHeaders, query: queryParams, body: ctx.body, rawBodyText: ctx.rawBodyText }),
       hint.deviceIdHint,
       hint.deviceKey,
+      ...deviceIds,
     ]);
     if (pendingDeviceId && !deviceIds.some((d) => d.toUpperCase() === pendingDeviceId)) {
       deviceIds.push(pendingDeviceId);
@@ -542,6 +558,7 @@ export function createProxyMiddleware(app: INestApplication) {
           siteName: resolvedSite?.name ?? null,
           note: 'device_banned',
         });
+        kickDeviceLookup(deviceIds);
         return;
       }
     }
@@ -797,6 +814,7 @@ export function createProxyMiddleware(app: INestApplication) {
             note: `drop:${dropRule.id}`,
           })
           .catch((e) => logger.warn(`drop 记录失败: ${String(e)}`));
+        kickDeviceLookup(deviceIds);
         return;
       }
     }

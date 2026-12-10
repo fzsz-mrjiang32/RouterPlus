@@ -180,6 +180,11 @@ export class TrafficLogModel {
   @Field(() => String, { nullable: true }) hitRuleIds?: string | null;
   /** WAF 访问控制命中说明（JSON 文本 {list,kind,ruleId,method,action,...}；F10.22） */
   @Field(() => String, { nullable: true }) wafHit?: string | null;
+  /**
+   * v0.11.7：拦截原因（JSON 文本；仅被拦截的行有值）。
+   * 由 @ResolveField 按 note / wafHit / errorType 推导，并补封禁原因与规则名。
+   */
+  @Field(() => String, { nullable: true }) blockReason?: string | null;
   /** 爬虫特征度：以下三项由 @ResolveField 实时计算，不取数据库快照 */
   @Field(() => Int) crawlerScore!: number;
   @Field() crawlerLabel!: string;
@@ -527,6 +532,8 @@ export class LicenseInfoModel {
 
 @InputType()
 export class TrafficFilterInput {
+  /** v0.11.7：按流量 ID 精确筛选 */
+  @Field(() => ID, { nullable: true }) id?: string;
   @Field(() => String, { nullable: true }) path?: string;
   @Field(() => String, { nullable: true }) method?: string;
   @Field(() => Int, { nullable: true }) status?: number;
@@ -534,6 +541,10 @@ export class TrafficFilterInput {
   @Field(() => [String], { nullable: true }) userNames?: string[];
   @Field(() => String, { nullable: true }) deviceKey?: string;
   @Field(() => String, { nullable: true }) kind?: string;
+  /** v0.11.7：来源 IP（contains） */
+  @Field(() => String, { nullable: true }) clientIp?: string;
+  /** v0.11.7：站点名（contains） */
+  @Field(() => String, { nullable: true }) siteName?: string;
   /** 业务设备号（deviceId）筛选：同时匹配 deviceIds 数组与旧 deviceKey 轴（F10.9） */
   @Field(() => String, { nullable: true }) deviceId?: string;
   /** 用户（accountKey）筛选：ID 匹配优先 + IP 推测，失败回退 userName（F10.9） */

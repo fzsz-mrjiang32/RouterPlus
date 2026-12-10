@@ -5,6 +5,8 @@ import type { TrafficLog } from '@prisma/client';
 import { TrafficService, type TrafficFilter } from '../traffic/traffic.service';
 import { RuleStatsService } from '../rules/rule-stats.service';
 import { CrawlerService, type CrawlerContext, type CrawlerEvaluation } from '../traffic/crawler.service';
+import { buildBlockReason } from '../traffic/block-reason';
+import { cidrMatch, parseCidr } from '../common/cidr';
 import { DeviceIdentityService } from '../traffic/device-identity.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -34,9 +36,10 @@ import { DbSizeService } from '../traffic/db-size.service';
 
 type ResolverContext = { req?: Request };
 
-/** GraphQL 入参 → Service 过滤条件：列表与导出共用，保证筛选口径一致 */
-function toTrafficFilter(f: TrafficFilterInput): TrafficFilter {
+/** GraphQL 入参 → Service 过滤条件：列表与导出共用，保证筛选口径一致（导出以便抽检覆盖默认口径） */
+export function toTrafficFilter(f: TrafficFilterInput): TrafficFilter {
   return {
+    id: f.id,
     path: f.path,
     method: f.method,
     status: f.status,
@@ -50,7 +53,10 @@ function toTrafficFilter(f: TrafficFilterInput): TrafficFilter {
     userId: f.userId,
     hitRuleId: f.hitRuleId,
     kind: f.kind,
-    banned: f.banned === 'only' || f.banned === 'all' || f.banned === 'hide' ? f.banned : 'hide',
+    clientIp: f.clientIp,
+    siteName: f.siteName,
+    // v0.11.7：默认显示所有流量（含被封禁/拦截的 999 记录），不再默认隐藏
+    banned: f.banned === 'only' || f.banned === 'all' || f.banned === 'hide' ? f.banned : 'all',
     from: f.from,
     to: f.to,
     limit: f.limit,
@@ -232,14 +238,20 @@ export class TrafficResolver {
     const cached = this.crawlerCache.get(row);
     if (cached) return cached;
     let ipIsp: string | null = null;
+    let ipOrg: string | null = null;
+    let ipAsn: string | null = null;
     try {
-      // ISP 信息来自 ip-geo（24h 缓存 + in-flight 去重）；未透出时 IDC 信号恒未命中
+      // ISP/组织/ASN 来自 ip-geo（24h 缓存 + in-flight 去重）；未透出时 IDC 信号恒未命中
       if (row.clientIp) {
         const geo = await lookupGeo(row.clientIp);
         ipIsp = geo?.isp ?? null;
+        ipOrg = geo?.org ?? null;
+        ipAsn = geo?.asn ?? null;
       }
     } catch {
       ipIsp = null;
+      ipOrg = null;
+      ipAsn = null;
     }
     const ctx = await this.crawlerContext();
     const result = await this.crawler.evaluate(
@@ -252,6 +264,8 @@ export class TrafficResolver {
         clientIp: row.clientIp,
         rowGeo: row.clientIpGeo,
         ipIsp,
+        ipOrg,
+        ipAsn,
       },
       ctx,
     );
@@ -272,6 +286,75 @@ export class TrafficResolver {
   @ResolveField(() => String, { name: 'crawlerHits' })
   async crawlerHits(@Parent() row: TrafficLogModel): Promise<string> {
     return (await this.evaluate(row)).hitsText;
+  }
+
+  /**
+   * v0.11.7：拦截原因（JSON 文本）。
+   *
+   * 只有被拦截的行（999 / note=ip_banned|waf_access|device_banned / drop 规则）才会查库，
+   * 其余行直接返回 null —— 列表页按需请求这个字段不会拖慢普通流量。
+   */
+  @ResolveField(() => String, { name: 'blockReason', nullable: true })
+  async blockReason(@Parent() row: TrafficLogModel): Promise<string | null> {
+    const base = buildBlockReason({
+      status: row.status,
+      note: row.note,
+      wafHit: row.wafHit,
+      errorType: row.errorType,
+      errorMessage: row.errorMessage,
+      matchedRuleId: row.matchedRuleId,
+    });
+    if (!base) return null;
+    const info = { ...base };
+    try {
+      if (info.source === 'ip_banned' && row.clientIp) {
+        const ban = await this.findBan(row.clientIp);
+        if (ban) {
+          info.reason = ban.reason ?? null;
+          info.method = ban.method === 'status403' ? 'status403' : 'drop';
+          info.expiresAt = ban.expiresAt ? ban.expiresAt.toISOString() : null;
+          info.active = !ban.expiresAt || ban.expiresAt.getTime() > Date.now();
+        } else {
+          // 封禁记录已被删除/过期：如实标为「已失效」，不编造原因
+          info.active = false;
+        }
+      } else if (info.source === 'device_banned' && row.deviceKey) {
+        const device = await this.prisma.bannedDevice.findUnique({
+          where: { deviceKey: row.deviceKey },
+          select: { reason: true },
+        });
+        info.reason = device?.reason ?? null;
+        info.method = 'drop';
+      } else if (info.source === 'rule_drop' && info.ruleId) {
+        const rule = await this.prisma.rule.findUnique({ where: { id: info.ruleId }, select: { name: true } });
+        info.ruleName = rule?.name ?? null;
+        if (!info.reason) info.reason = rule?.name ?? null;
+      }
+    } catch {
+      // 查库失败不影响展示：保留已推导出的结构化原因
+    }
+    return JSON.stringify(info);
+  }
+
+  /** 精确 IP 封禁优先，其次网段（CIDR）封禁；命中返回处置方式与原因 */
+  private async findBan(clientIp: string): Promise<{ reason: string | null; method: string; expiresAt: Date | null } | null> {
+    const ip = String(clientIp).trim().replace(/^::ffff:/i, '');
+    if (!ip) return null;
+    const exact = await this.prisma.bannedIp.findUnique({
+      where: { ip },
+      select: { reason: true, method: true, expiresAt: true },
+    });
+    if (exact) return exact;
+    const cidrs = await this.prisma.bannedIp.findMany({
+      where: { ip: { contains: '/' } },
+      select: { ip: true, reason: true, method: true, expiresAt: true },
+      take: 200,
+    });
+    for (const row of cidrs) {
+      const cidr = parseCidr(row.ip);
+      if (cidr && cidrMatch(ip, cidr)) return { reason: row.reason, method: row.method, expiresAt: row.expiresAt };
+    }
+    return null;
   }
 
   @Query(() => TrafficPageModel)

@@ -127,6 +127,8 @@ export interface RecordInput {
 }
 
 export interface TrafficFilter {
+  /** v0.11.7：按流量 ID 精确筛选（详情页复制 ID 后可直接回查） */
+  id?: string;
   path?: string;
   method?: string;
   status?: number;
@@ -139,6 +141,10 @@ export interface TrafficFilter {
   deviceKeys?: string[];
   /** 业务设备号（deviceId）筛选：deviceIds 数组 + 旧 deviceKey 轴一次匹配（F10.9） */
   deviceId?: string;
+  /** v0.11.7：来源 IP 筛选（contains，兼容只记了前三段的情况） */
+  clientIp?: string;
+  /** v0.11.7：站点名筛选（contains） */
+  siteName?: string;
   /** 用户（accountKey）筛选原始入参（F10.9，仅用于 matchMode 口径说明） */
   userId?: string;
   /** 用户（accountKey）筛选的解析结果（F10.9；由调用方经 resolveUserIdentity 预解析） */
@@ -328,8 +334,11 @@ const FUZZY_FIELD_MAP: Readonly<Record<string, string>> = {
 export function buildTrafficWhere(f: TrafficFilter): Prisma.TrafficLogWhereInput {
   const where: Prisma.TrafficLogWhereInput = {};
   // SQLite 的 LIKE 对 ASCII 本身不区分大小写，且 SQLite 连接器不支持 mode 参数
+  if (f.id && f.id.trim()) where.id = f.id.trim();
   if (f.path) where.path = { contains: f.path };
   if (f.method) where.method = f.method.toUpperCase();
+  if (f.clientIp && f.clientIp.trim()) where.clientIp = { contains: f.clientIp.trim() };
+  if (f.siteName && f.siteName.trim()) where.siteName = { contains: f.siteName.trim() };
 
   const range = parseStatusPattern(f.statusPattern);
   if (range) where.status = { gte: range.gte, lt: range.lt };
@@ -591,7 +600,7 @@ export class TrafficService implements OnModuleInit {
       // 修复点：此前只写业务字段，crawlerScore/Label/Hits 恒为 null，
       // 前端 parseCrawlerHits('{}') 七维全 false，雷达图塌成一个点。
       // 评分失败绝不能影响落库 → 整段 try/catch 兜底为 null。
-      const crawler = await this.evaluateCrawlerFor(input, respBody, binary);
+      const crawler = await this.evaluateCrawlerFor(input, respBody, binary, geo);
 
       const row = await this.prisma.trafficLog.create({
         data: {
@@ -708,6 +717,7 @@ export class TrafficService implements OnModuleInit {
     input: RecordInput,
     respBody: string | null,
     binary: boolean,
+    geo: { isp?: string; org?: string; asn?: string } | null = null,
   ): Promise<{ score: number; label: string; hitsText: string } | null> {
     try {
       const marks = await this.crawlerMarks.list();
@@ -726,7 +736,10 @@ export class TrafficService implements OnModuleInit {
           respBody: binary ? null : respBody,
           clientIp: input.clientIp ?? null,
           rowGeo: input.clientIpGeo ?? null,
-          ipIsp: null,
+          // v0.11.7：落库时同样带上 ISP/组织/ASN，IDC 维度不再恒为 0
+          ipIsp: geo?.isp ?? null,
+          ipOrg: geo?.org ?? null,
+          ipAsn: geo?.asn ?? null,
         },
         ctx,
         marks,

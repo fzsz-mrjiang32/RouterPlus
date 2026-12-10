@@ -69,6 +69,11 @@ export interface TrafficRow {
   hitRuleIds?: string | null;
   /** F10.22：WAF 访问控制命中说明（JSON 文本 {list,kind,ruleId,method,action,...}） */
   wafHit?: string | null;
+  /**
+   * v0.11.7：拦截原因（JSON 文本；仅被拦截的行有值）。
+   * 结构见 utils/block-reason.ts：{ source, method, reason, ruleId, ruleName, waf, expiresAt, active, note }
+   */
+  blockReason?: string | null;
   /** 以下四项由后端 @ResolveField 实时计算；列表未请求时为 undefined */
   crawlerScore?: number;
   crawlerLabel?: string;
@@ -319,12 +324,14 @@ export interface DbSizeInfo {
 
 /** 流量筛选条件 */
 export interface TrafficFilter {
+  /** v0.11.7：按流量 ID 精确筛选 */
+  id?: string;
   path?: string;
   userName?: string;
   userNames?: string[];
   method?: string;
   kind?: string;
-  /** 封禁访问：only=只看 / all=全部 / hide=隐藏（默认） */
+  /** 封禁访问：only=只看 / all=全部（默认）/ hide=隐藏 */
   banned?: string;
   status?: number;
   /** F9.4：状态码范围语法（5xx / 2xx / 500-599），非法值后端忽略 */
@@ -337,6 +344,10 @@ export interface TrafficFilter {
   deviceKeys?: string[];
   /** F10.9：业务设备号筛选（deviceIds 数组 OR 旧 deviceKey 轴） */
   deviceId?: string;
+  /** v0.11.7：来源 IP（contains） */
+  clientIp?: string;
+  /** v0.11.7：站点名（contains） */
+  siteName?: string;
   /** F10.9：用户（accountKey）筛选，ID 优先 + IP 推测回退 userName */
   userId?: string;
   /** F10.19：命中规则筛选（服务端带引号 contains） */

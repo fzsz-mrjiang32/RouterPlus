@@ -6,14 +6,20 @@ import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import TrafficDrawer from '../components/TrafficDrawer.vue';
 import TrafficFilterBar from '../components/traffic/TrafficFilterBar.vue';
-import type { FilterCond, FilterField } from '../components/traffic/TrafficFilterBar.vue';
-import { banIp, fetchTrafficPage, fetchTrafficUserOptions, gql, unbanIp } from '../api';
+import {
+  RANGE_HOURS,
+  type FilterCond,
+  type FilterField,
+  type RangeKey,
+} from '../components/traffic/traffic-filter';
+import { banIp, copyText, fetchTrafficPage, fetchTrafficUserOptions, gql, unbanIp } from '../api';
 import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
 import { formatMs, formatTime } from '../utils/time';
 import { truncateIdentity } from '../utils/identity-display';
 import { sizeText } from '../utils/traffic-display';
 import { parseRuleTrace } from '../utils/rule-trace';
+import { blockReasonOf, blockSourceLabel, blockSummary } from '../utils/block-reason';
 import type { TrafficFilter, TrafficRow } from '../types';
 
 /** 每次拉取 100 条；「加载更多」按 offset 累加（不做无限滚动，避免和下拉刷新打架） */
@@ -75,21 +81,13 @@ async function searchUsers(query: string): Promise<void> {
   }
 }
 
-/** 时间范围：默认最近 24 小时；服务端保留 30 天 */
-const RANGES = [
-  { key: '1h', hours: 1 },
-  { key: '24h', hours: 24 },
-  { key: '7d', hours: 24 * 7 },
-  { key: '30d', hours: 24 * 30 },
-  { key: 'all', hours: 0 },
-] as const;
-/** 只存选择，from 在每次查询时按当前时间计算，避免自动刷新时窗口被冻住 */
-const rangeKey = ref<string>('24h');
-
-function applyRange(key: string): void {
-  rangeKey.value = key;
-  void load(true);
-}
+/** 时间范围：v0.11.7 起默认「全部」（默认显示所有流量）；服务端保留 30 天。
+ *  预设小时数来自 traffic-filter.ts（与筛选弹窗同一份口径）。
+ *  只存选择，from 在每次查询时按当前时间计算，避免自动刷新时窗口被冻住 */
+const rangeKey = ref<RangeKey>('all');
+/** custom 范围：弹窗里手填的起止时间（datetime-local 文本） */
+const customFrom = ref('');
+const customTo = ref('');
 
 /* IP 封禁按钮只在详情抽屉与 IP 身份页；列表行只展示「已封禁」标签：
    按钮放列表行容易误触，但封禁状态必须可见，且抽屉操作后要回传同步 */
@@ -263,12 +261,26 @@ function buildFilter(limit: number, offset: number): TrafficFilter {
   if (method) filter.method = method;
   const kind = condValue('kind');
   if (kind) filter.kind = kind;
+  const idCond = condValue('id').trim();
+  if (idCond) filter.id = idCond;
+  const ipCond = condValue('clientIp').trim();
+  if (ipCond) filter.clientIp = ipCond;
+  const siteCond = condValue('siteName').trim();
+  if (siteCond) filter.siteName = siteCond;
   applyStatusInput(filter, condValue('status'));
-  // 封禁访问：默认隐藏，胶囊里可切只看 / 全部
+  // v0.11.7：默认显示所有流量（含被封禁/拦截的 999 记录），不再默认隐藏
   const banned = condValue('banned');
-  filter.banned = banned === 'only' || banned === 'all' ? banned : 'hide';
-  const hours = RANGES.find((r) => r.key === rangeKey.value)?.hours ?? 0;
-  if (hours > 0) filter.from = new Date(Date.now() - hours * 3600_000).toISOString();
+  filter.banned = banned === 'only' || banned === 'all' || banned === 'hide' ? banned : 'all';
+  // 时间范围：预设按当前时间推算；custom 用弹窗里手填的起止时间
+  if (rangeKey.value === 'custom') {
+    const from = customFrom.value ? new Date(customFrom.value) : null;
+    const to = customTo.value ? new Date(customTo.value) : null;
+    if (from && Number.isFinite(from.getTime())) filter.from = from.toISOString();
+    if (to && Number.isFinite(to.getTime())) filter.to = to.toISOString();
+  } else {
+    const hours = RANGE_HOURS[rangeKey.value] ?? 0;
+    if (hours > 0) filter.from = new Date(Date.now() - hours * 3600_000).toISOString();
+  }
   return filter;
 }
 
@@ -311,6 +323,10 @@ function resetFilters(): void {
   filters.conds = [];
   filters.userNames = [];
   filters.deviceKeys = [];
+  // v0.11.7：重置回到「全部流量」，不做任何隐藏
+  rangeKey.value = 'all';
+  customFrom.value = '';
+  customTo.value = '';
   void load(true);
 }
 
@@ -418,6 +434,29 @@ function clock(iso: string): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+/** ISO → datetime-local 文本（本地时区，秒级精度足够） */
+function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 流量 ID 短展示：保留首尾各 6 位，中间省略（完整值在 title / 详情里） */
+function shortId(id: string): string {
+  const text = String(id ?? '');
+  return text.length <= 14 ? text : `${text.slice(0, 6)}…${text.slice(-6)}`;
+}
+
+async function copyTrafficId(id: string): Promise<void> {
+  try {
+    await copyText(id);
+    ElMessage.success(t('traffic.idCopied'));
+  } catch {
+    ElMessage.error(t('common.failed'));
+  }
+}
+
 const totalLabel = computed(() => t('traffic.count', { n: knownTotal.value }));
 
 /* ------------------------------- 滑动加载 ------------------------------- */
@@ -459,6 +498,21 @@ onMounted(async () => {
   // F10.9：deviceId 直达筛选
   const qdi = route.query.deviceId;
   if (typeof qdi === 'string' && qdi.trim()) setCond('deviceId', qdi.trim());
+  // v0.11.7：统计/概览页点击跳转带来的筛选（状态码 / 时间段 / 方法 / 流量 ID / IP / 站点）
+  for (const field of ['status', 'method', 'id', 'clientIp', 'siteName', 'kind', 'hitRuleId'] as const) {
+    const q = route.query[field];
+    if (typeof q === 'string' && q.trim()) setCond(field, q.trim());
+  }
+  const qfrom = route.query.from;
+  const qto = route.query.to;
+  if (typeof qfrom === 'string' || typeof qto === 'string') {
+    rangeKey.value = 'custom';
+    customFrom.value = typeof qfrom === 'string' ? toLocalInput(qfrom) : '';
+    customTo.value = typeof qto === 'string' ? toLocalInput(qto) : '';
+  } else {
+    const qr = route.query.range;
+    if (typeof qr === 'string' && qr in RANGE_HOURS) rangeKey.value = qr as RangeKey;
+  }
   void loadRuleOptions();
   void loadBanState();
   await load(true);
@@ -493,23 +547,6 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <!-- 时间范围：服务端保留 30 天 -->
-    <div class="range-bar">
-      <span class="range-label label">{{ t('traffic.range') }}</span>
-      <button
-        v-for="r in RANGES"
-        :key="r.key"
-        class="range-chip"
-        :class="{ on: rangeKey === r.key }"
-        type="button"
-        @click="applyRange(r.key)"
-      >
-        {{ r.key === 'all' ? t('traffic.rangeAll') : r.key }}
-      </button>
-      <span class="grow"></span>
-      <span v-if="rangeKey === '30d'" class="mono muted range-note">{{ t('traffic.range30dNote') }}</span>
-    </div>
-
     <!-- 会话页批量跳转带入的筛选条件：可见、可一键清除 -->
     <div v-if="hasBatchFilter" class="batch-filter-banner">
       <span class="label">{{ t('traffic.batchFilter') }}</span>
@@ -530,6 +567,9 @@ onUnmounted(() => {
     <TrafficFilterBar
       v-model:keyword="filters.keyword"
       v-model:conds="filters.conds"
+      v-model:range="rangeKey"
+      v-model:custom-from="customFrom"
+      v-model:custom-to="customTo"
       :user-options="userOptions"
       :loading-users="loadingUsers"
       :rule-options="ruleOptions"
@@ -559,6 +599,17 @@ onUnmounted(() => {
         <el-table-column :label="t('traffic.time')" min-width="84">
           <template #default="{ row }">
             <span class="mono" :title="formatTime(row.ts)">{{ clock(row.ts) }}</span>
+          </template>
+        </el-table-column>
+        <!-- v0.11.7：流量 ID 列（点一下复制完整 ID；筛选弹窗里可按 ID 精确回查） -->
+        <el-table-column :label="t('traffic.trafficId')" min-width="118">
+          <template #default="{ row }">
+            <button
+              class="tid-cell mono"
+              type="button"
+              :title="`${t('traffic.copyId')}：${row.id}`"
+              @click.stop="copyTrafficId(row.id)"
+            >{{ shortId(row.id) }}</button>
           </template>
         </el-table-column>
         <el-table-column :label="t('traffic.method')" min-width="72">
@@ -612,6 +663,12 @@ onUnmounted(() => {
         <el-table-column :label="t('traffic.status')" min-width="68">
           <template #default="{ row }">
             <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
+            <!-- v0.11.7：999 / 403 等被拦截的行直接给出原因，不再只有一个光秃秃的 999 -->
+            <span
+              v-if="blockReasonOf(row)"
+              class="block-tag"
+              :title="blockSummary(blockReasonOf(row))"
+            >{{ blockSourceLabel(blockReasonOf(row)!.source) }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="showCrawlerScore" :label="t('crawler.scoreLabel')" min-width="92">
@@ -664,6 +721,11 @@ onUnmounted(() => {
           <span class="pill pill--mono">{{ row.method }}</span>
           <span class="mono t-path ellipsis">{{ row.path }}</span>
           <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
+          <span
+            v-if="blockReasonOf(row)"
+            class="block-tag"
+            :title="blockSummary(blockReasonOf(row))"
+          >{{ blockSourceLabel(blockReasonOf(row)!.source) }}</span>
           <span v-if="showCrawlerScore && typeof row.crawlerScore === 'number'" class="crawler-cell" :class="`crawler-cell--${row.crawlerLabel || 'low'}`">
             {{ row.crawlerScore }} · {{ t(`crawler.label.${row.crawlerLabel || 'low'}`) }}
           </span>
@@ -693,6 +755,13 @@ onUnmounted(() => {
           </span>
         </div>
         <div v-if="row.clientIpGeo" class="t-geo muted mono">{{ row.clientIpGeo }}</div>
+        <!-- v0.11.7：移动端也给出流量 ID 与拦截原因摘要 -->
+        <div class="t-meta">
+          <button class="tid-cell mono" type="button" :title="`${t('traffic.copyId')}：${row.id}`" @click.stop="copyTrafficId(row.id)">
+            {{ t('traffic.trafficId') }} {{ shortId(row.id) }}
+          </button>
+          <span v-if="blockReasonOf(row)" class="block-summary ellipsis">{{ blockSummary(blockReasonOf(row)) }}</span>
+        </div>
         <!-- 移动端设备号 chip：点击即按该设备号筛选 -->
         <div v-if="deviceChips(row).length" class="t-devices">
           <button
@@ -736,40 +805,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.range-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.range-label {
-  margin-right: 2px;
-}
-.range-chip {
-  appearance: none;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--muted);
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.range-chip:hover {
-  color: var(--ink);
-}
-.range-chip.on {
-  background: var(--accent-8);
-  border-color: var(--accent-24);
-  color: var(--accent);
-}
-.range-note {
-  font-size: 11px;
-}
 .filters {
   display: flex;
   gap: 10px;
@@ -1066,6 +1101,47 @@ onUnmounted(() => {
   display: block;
   font-size: 10.5px;
   margin-top: 2px;
+}
+/* v0.11.7：流量 ID 单元格（按钮形态，可点复制） */
+.tid-cell {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+}
+.tid-cell:hover {
+  color: var(--accent);
+}
+/* v0.11.7：拦截原因徽标（999 / 403 行） */
+.block-tag {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2.5px 6px;
+  border-radius: 999px;
+  color: var(--bad);
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.t-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  min-width: 0;
+}
+.block-summary {
+  font-size: 10.5px;
+  color: var(--bad);
+  min-width: 0;
 }
 /* 「已封禁」标签：列表行可见，状态由 bannedSet 驱动（抽屉操作后同步） */
 .banned-tag {

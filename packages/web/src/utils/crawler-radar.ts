@@ -143,3 +143,22 @@ export function crawlerRadarPoints(hits: CrawlerHits): CrawlerRadarPoint[] {
     };
   });
 }
+
+/**
+ * v0.11.7：雷达图半径下限。
+ *
+ * 历史问题：数据多边形用原始 ratio（未命中维 = 0 → 塌到圆心），顶点却用 max(0.04, ratio)，
+ * 于是「多个维度低分」时多边形退化成一条线/一个点，圆点还飘在多边形外面，看起来像渲染错乱。
+ * 现在多边形与顶点共用同一个下限，保证：
+ *   1. 七个顶点始终构成一个可辨认的七边形（不会自交/塌成点）；
+ *   2. 顶点圆点一定落在多边形上（点线不再错位）。
+ */
+export const RADAR_MIN_RATIO = 0.08;
+
+/** 雷达图实际使用的半径比例（多边形与顶点共用，带下限与 0~1 夹紧） */
+export function radarRatios(points: readonly CrawlerRadarPoint[]): number[] {
+  return points.map((p) => {
+    const raw = Number.isFinite(p.ratio) ? p.ratio : 0;
+    return Math.min(1, Math.max(RADAR_MIN_RATIO, raw));
+  });
+}

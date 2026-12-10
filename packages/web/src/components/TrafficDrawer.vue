@@ -10,12 +10,14 @@ import {
   fetchTrafficDetail,
   fetchTrafficNear,
   copyText,
+  retryDeviceLookup,
   unbanIp,
 } from '../api';
 import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
 import { formatTime } from '../utils/time';
-import { safeIdentity, truncateIdentity } from '../utils/identity-display';
+import { isPendingDeviceIdentity, safeIdentity, truncateIdentity } from '../utils/identity-display';
+import { blockMethodLabel, blockReasonOf, blockSourceLabel } from '../utils/block-reason';
 import {
   decodeSafely,
   formatPretty,
@@ -458,6 +460,51 @@ const statusClass = computed(() => {
   return 'pill--ok';
 });
 
+/* ------------------------------ v0.11.7：流量 ID / 拦截原因 / 待识别反查 ------------------------------ */
+async function copyTrafficId(): Promise<void> {
+  const id = props.row?.id;
+  if (!id) return;
+  try {
+    await copyText(id);
+    ElMessage.success(t('traffic.idCopied'));
+  } catch {
+    ElMessage.error(t('common.failed'));
+  }
+}
+
+/** 拦截原因（后端只在被拦截的行上返回 blockReason） */
+const blockInfo = computed(() => blockReasonOf(props.row));
+
+/** 仍停在「待识别」的设备号：16 位 hex，尚未反查到真人 */
+const pendingDeviceId = computed(() => {
+  const row = props.row;
+  if (!row) return '';
+  if (isPendingDeviceIdentity(row.userName)) return String(row.userName);
+  if (isPendingDeviceIdentity(row.accountKey)) return String(row.accountKey);
+  if (isPendingDeviceIdentity(row.deviceKey)) return String(row.deviceKey);
+  return '';
+});
+
+const lookupBusy = ref(false);
+async function retryLookup(): Promise<void> {
+  const did = pendingDeviceId.value;
+  if (!did || lookupBusy.value) return;
+  lookupBusy.value = true;
+  try {
+    const res = await retryDeviceLookup(did);
+    if (res.ok) {
+      ElMessage.success(t('detail.lookupDone', { n: res.matched }));
+      refreshDetail();
+    } else {
+      ElMessage.warning(res.message || t('detail.lookupFailed'));
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('detail.lookupFailed'));
+  } finally {
+    lookupBusy.value = false;
+  }
+}
+
 const upstreamHost = computed(() => {
   const url = props.row?.upstreamUrl;
   if (!url) return '';
@@ -486,6 +533,10 @@ const upstreamHost = computed(() => {
         <span v-else class="mono dpath ellipsis">/{{ row.path }}</span>
         <span class="pill" :class="statusClass">{{ statusText(row.status) }}</span>
         <span class="mono muted">{{ formatTime(row.ts) }}</span>
+        <!-- v0.11.7：流量 ID（点一下复制，可粘到流量页筛选弹窗精确回查） -->
+        <button class="tid-chip mono" type="button" :title="t('traffic.copyId')" @click="copyTrafficId">
+          {{ t('traffic.trafficId') }} {{ row.id }}
+        </button>
       </div>
       <div v-else class="dhead">
         <span class="mono muted">{{ t('detail.title') }}</span>
@@ -493,6 +544,49 @@ const upstreamHost = computed(() => {
     </template>
 
     <div v-if="row" class="drawer-body">
+      <!-- v0.11.7：拦截原因面板（999 / IP 封禁 / WAF 名单 / 设备封禁 / drop 规则） -->
+      <section v-if="blockInfo" class="block-panel">
+        <div class="block-head">
+          <span class="pill pill--bad">{{ t('block.title') }}</span>
+          <span class="block-source">{{ blockSourceLabel(blockInfo.source) }}</span>
+          <span v-if="blockInfo.method" class="pill pill--mono">{{ blockMethodLabel(blockInfo.method) }}</span>
+          <span v-if="blockInfo.active === false" class="pill pill--warn">{{ t('block.inactive') }}</span>
+        </div>
+        <div class="block-rows">
+          <div v-if="blockInfo.reason" class="block-row">
+            <span class="label">{{ t('block.reason') }}</span>
+            <span class="mono">{{ blockInfo.reason }}</span>
+          </div>
+          <div v-if="blockInfo.ruleName || blockInfo.ruleId" class="block-row">
+            <span class="label">{{ t('block.rule') }}</span>
+            <span class="mono">{{ blockInfo.ruleName || blockInfo.ruleId }}</span>
+          </div>
+          <div v-if="blockInfo.waf?.list" class="block-row">
+            <span class="label">{{ t('block.list') }}</span>
+            <span class="mono">{{ blockInfo.waf.list }}{{ blockInfo.waf.kind ? `（${blockInfo.waf.kind}）` : '' }}</span>
+          </div>
+          <div v-if="blockInfo.source === 'ip_banned'" class="block-row">
+            <span class="label">{{ t('block.expiresAt') }}</span>
+            <span class="mono">{{ blockInfo.expiresAt ? formatTime(blockInfo.expiresAt) : t('block.permanent') }}</span>
+          </div>
+          <div v-if="blockInfo.note" class="block-row">
+            <span class="label">{{ t('block.note') }}</span>
+            <span class="mono muted">{{ blockInfo.note }}</span>
+          </div>
+        </div>
+        <p class="block-hint">{{ t('traffic.blockReasonHint') }}</p>
+      </section>
+
+      <!-- v0.11.7：设备号仍停在「待识别」时给出手动重试入口（服务端反查 + 历史归集） -->
+      <section v-if="pendingDeviceId" class="pending-panel">
+        <span class="pending-badge">{{ t('detail.pendingDevice') }}</span>
+        <span class="mono pending-id">{{ pendingDeviceId }}</span>
+        <span class="grow"></span>
+        <button class="btn btn--sm" type="button" :disabled="lookupBusy" @click="retryLookup">
+          {{ lookupBusy ? t('common.loading') : t('detail.retryLookup') }}
+        </button>
+      </section>
+
       <CrawlerScoreBar :row="row" @changed="refreshDetail" />
 
       <!-- F10.4：左侧主机图标竖排 + 右侧详情（替代三个 Tab 按钮） -->
@@ -735,6 +829,90 @@ const upstreamHost = computed(() => {
   font-size: 13px;
   color: var(--ink);
   max-width: 46vw;
+}
+/* v0.11.7：页头流量 ID（可点复制） */
+.tid-chip {
+  appearance: none;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 3px 9px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tid-chip:hover {
+  color: var(--accent);
+  border-color: var(--accent-24);
+}
+/* v0.11.7：拦截原因面板 */
+.block-panel {
+  border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line));
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.block-source {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--bad);
+}
+.block-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.block-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  min-width: 0;
+}
+.block-row .label {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  min-width: 64px;
+}
+.block-row .mono {
+  min-width: 0;
+  word-break: break-all;
+}
+.block-hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+/* v0.11.7：待识别设备号 + 手动重试反查 */
+.pending-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid var(--accent-24);
+  border-radius: 12px;
+  background: var(--accent-8);
+}
+.pending-id {
+  font-size: 11px;
+  color: var(--ink-2);
 }
 .ellipsis {
   overflow: hidden;

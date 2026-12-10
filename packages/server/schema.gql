@@ -979,17 +979,20 @@ type StrategyTemplatePage {
 
 input TrafficFilterInput {
   banned: String
+  clientIp: String
   deviceId: String
   deviceKey: String
   from: DateTime
   fuzzyFields: [String!]
   fuzzyText: String
   hitRuleId: ID
+  id: ID
   kind: String
   limit: Int
   method: String
   offset: Int
   path: String
+  siteName: String
   status: Int
   statusPattern: String
   to: DateTime
@@ -1000,6 +1003,7 @@ input TrafficFilterInput {
 
 type TrafficLog {
   accountKey: String
+  blockReason: String
   bodyIsBinary: Boolean!
   clientIp: String
   clientIpGeo: String!

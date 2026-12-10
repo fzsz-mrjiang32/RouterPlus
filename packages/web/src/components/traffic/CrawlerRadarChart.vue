@@ -5,10 +5,13 @@
  * 7 层同心多边形网格 + 7 条轴线 + 顶点短标签 + 数据多边形 + 命中顶点高亮。
  * 颜色全部走现有深浅色 CSS token；viewBox 自适应，360px 屏可完整显示。
  * 装饰性图标（如有）一律走 LucideIcon，本图没有手绘 path 图标。
+ *
+ * v0.11.7：多边形与顶点共用 radarRatios()（带半径下限），
+ * 修掉「多个维度低分时多边形塌成一条线、圆点飘在外面」的错乱渲染。
  */
 import { computed } from 'vue';
 import { t } from '../../i18n';
-import type { CrawlerRadarPoint } from '../../utils/crawler-radar';
+import { radarRatios, type CrawlerRadarPoint } from '../../utils/crawler-radar';
 
 const props = defineProps<{ points: CrawlerRadarPoint[] }>();
 
@@ -18,9 +21,11 @@ const RADIUS = 82;
 const LABEL_RADIUS = 110;
 const RINGS = 7;
 
+const AXIS_COUNT = 7;
+
 /** 正上方为第 0 轴（响应码），顺时针均分 7 维 */
 function polar(index: number, ratio: number): { x: number; y: number } {
-  const angle = -Math.PI / 2 + (index * 2 * Math.PI) / 7;
+  const angle = -Math.PI / 2 + (index * 2 * Math.PI) / AXIS_COUNT;
   return {
     x: CX + Math.cos(angle) * RADIUS * ratio,
     y: CY + Math.sin(angle) * RADIUS * ratio,
@@ -37,21 +42,24 @@ function polygon(ratios: number[]): string {
 }
 
 const ringPolygons = computed(() =>
-  Array.from({ length: RINGS }, (_, idx) => polygon(Array.from({ length: 7 }, () => (idx + 1) / RINGS))),
+  Array.from({ length: RINGS }, (_, idx) => polygon(Array.from({ length: AXIS_COUNT }, () => (idx + 1) / RINGS))),
 );
 
+/** 多边形与顶点共用的半径比例（未命中维也有下限，不会塌到圆心） */
+const ratios = computed(() => radarRatios(props.points));
+
 const axes = computed(() =>
-  props.points.map((_, i) => {
+  props.points.map((point, i) => {
     const end = polar(i, 1);
-    return { x1: CX, y1: CY, x2: end.x, y2: end.y };
+    return { x1: CX, y1: CY, x2: end.x, y2: end.y, hit: point.hit, key: point.key };
   }),
 );
 
-const dataPolygon = computed(() => polygon(props.points.map((p) => p.ratio)));
+const dataPolygon = computed(() => polygon(ratios.value));
 
 const vertices = computed(() =>
   props.points.map((point, i) => {
-    const data = polar(i, Math.max(0.04, point.ratio));
+    const data = polar(i, ratios.value[i] ?? 0);
     const label = polar(i, LABEL_RADIUS / RADIUS);
     return {
       key: point.key,
@@ -65,11 +73,17 @@ const vertices = computed(() =>
     };
   }),
 );
+
+/** 命中维数：低分多维时图形很小，用文字补足可读性 */
+const hitCount = computed(() => props.points.filter((p) => p.hit).length);
 </script>
 
 <template>
   <figure class="radar">
-    <figcaption>{{ t('crawler.radarTitle') }}</figcaption>
+    <figcaption>
+      {{ t('crawler.radarTitle') }}
+      <span class="radar-sub mono">{{ t('crawler.radarHitCount', { n: hitCount, total: points.length }) }}</span>
+    </figcaption>
     <svg class="radar-svg" viewBox="0 0 320 260" role="img" :aria-label="t('crawler.radarTitle')">
       <title>{{ t('crawler.radarTitle') }}</title>
       <!-- 7 层同心七边形网格 -->
@@ -79,11 +93,12 @@ const vertices = computed(() =>
         class="radar-ring"
         :points="ring"
       />
-      <!-- 7 条轴线 -->
+      <!-- 7 条轴线（命中维高亮） -->
       <line
         v-for="(axis, i) in axes"
         :key="`axis-${i}`"
         class="radar-axis"
+        :class="{ 'radar-axis--hit': axis.hit }"
         :x1="axis.x1"
         :y1="axis.y1"
         :x2="axis.x2"
@@ -106,6 +121,7 @@ const vertices = computed(() =>
         v-for="v in vertices"
         :key="`label-${v.key}`"
         class="radar-label"
+        :class="{ 'radar-label--hit': v.hit }"
         :x="v.labelX"
         :y="v.labelY"
         :text-anchor="v.textAnchor"
@@ -129,6 +145,12 @@ figcaption {
   font-weight: 700;
   color: var(--ink-2);
 }
+.radar-sub {
+  margin-left: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
 .radar-svg {
   width: 100%;
   max-width: 320px;
@@ -143,6 +165,11 @@ figcaption {
 .radar-axis {
   stroke: var(--line-soft);
   stroke-width: 1;
+}
+.radar-axis--hit {
+  stroke: var(--bad);
+  stroke-opacity: 0.45;
+  stroke-dasharray: 3 3;
 }
 .radar-data {
   fill: var(--accent);
@@ -164,6 +191,9 @@ figcaption {
   font-size: 10.5px;
   font-weight: 600;
   fill: var(--ink-2);
+}
+.radar-label--hit {
+  fill: var(--bad);
 }
 @media (max-width: 400px) {
   .radar-label {

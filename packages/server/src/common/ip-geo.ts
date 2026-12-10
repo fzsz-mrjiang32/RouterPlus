@@ -10,6 +10,12 @@ export interface IpGeo {
   region: string;
   city: string;
   isp: string;
+  /**
+   * v0.11.7：归属组织 / ASN 文本（ipwho.is connection.org / connection.asn、ip-api org/as）。
+   * 数据中心（IDC）判定不能只看 isp——很多云厂商把「机房」写进 org，isp 只写运营商名。
+   */
+  org: string;
+  asn: string;
   source: 'private' | 'local' | 'remote' | 'unknown';
 }
 
@@ -30,7 +36,7 @@ const FETCH_TIMEOUT_MS = 2500;
  */
 const GEO_ENDPOINTS = [
   (ip: string) => `https://ipwho.is/${encodeURIComponent(ip)}`,
-  (ip: string) => `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city,isp`,
+  (ip: string) => `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city,isp,org,as`,
 ];
 
 const cache = new Map<string, CacheEntry>();
@@ -79,7 +85,7 @@ export function isPrivateIp(ip: string): boolean {
 /** 私网 / 本地 IP 的静态归属 */
 export function localGeo(ip: string): IpGeo | null {
   if (!isPrivateIp(ip)) return null;
-  return { country: '内网', region: '', city: '', isp: '', source: 'private' };
+  return { country: '内网', region: '', city: '', isp: '', org: '', asn: '', source: 'private' };
 }
 
 /** 缓存命中（含过期判断）；过期项直接删除。失败条目用更短的 TTL */
@@ -108,6 +114,11 @@ function remember(ip: string, value: IpGeo | null): void {
   }
 }
 
+/** 安全取字符串字段（非 string 或空串 → ''） */
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
+}
+
 /** 依次尝试多个归属源；全部失败返回 null，绝不向上抛 */
 async function fetchGeo(ip: string): Promise<IpGeo | null> {
   for (const build of GEO_ENDPOINTS) {
@@ -126,11 +137,15 @@ async function fetchGeo(ip: string): Promise<IpGeo | null> {
         (data.status === 'success' || data.success === true) &&
         (typeof data.country === 'string' || typeof data.city === 'string');
       if (!ok) continue;
+      // ipwho.is 把运营商/组织/ASN 放在 connection 里；ip-api 直接平铺
+      const conn = (data.connection ?? null) as { isp?: unknown; org?: unknown; asn?: unknown } | null;
       return {
-        country: typeof data.country === 'string' ? data.country : '',
-        region: typeof data.regionName === 'string' ? data.regionName : typeof data.region === 'string' ? data.region : '',
-        city: typeof data.city === 'string' ? data.city : '',
-        isp: typeof data.isp === 'string' ? data.isp : typeof data.connection === 'object' && data.connection !== null && typeof (data.connection as { isp?: unknown }).isp === 'string' ? (data.connection as { isp: string }).isp : '',
+        country: str(data.country),
+        region: str(data.regionName) || str(data.region),
+        city: str(data.city),
+        isp: str(data.isp) || str(conn?.isp),
+        org: str(data.org) || str(conn?.org),
+        asn: str(data.as) || str(conn?.asn),
         source: 'remote',
       };
     } catch {

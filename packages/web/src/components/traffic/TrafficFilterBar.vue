@@ -1,34 +1,17 @@
 <script setup lang="ts">
 /**
- * 流量筛选条（v0.11.6：弹窗化）
+ * 流量筛选条（v0.11.7）
  *
- * 旧实现把「字段菜单 → 取值面板」放在按钮下方的绝对定位弹层里，
- * 窄屏（手机 / 分屏）时弹层会顶出视口，用户看不到也点不到。
- * 现在整条只留：搜索框 + 「筛选(N)」按钮 + 查询 + 重置，
- * 条件的新增 / 编辑 / 删除全部在居中弹窗里完成（宽度自适应，窄屏可用）。
- *
- * 条件模型不变：仍是一组 { field, value } 胶囊，由父组件持有并落库查询。
+ * - 条件模型不变：一组 { field, value } 胶囊，由父组件持有并落库查询；
+ * - 时间范围从页面顶部搬进弹窗（原来单独占一行，筛选器里却选不到时间）；
+ * - 新增筛选字段：来源 IP / 站点 / 流量 ID（配合详情页复制 ID 直接回查）；
+ * - 修掉「已添加 {n} 个条件」占位符没被替换的问题（t() 必须传 vars）。
  */
 import { computed, nextTick, ref } from 'vue';
 import LucideIcon from '../LucideIcon.vue';
 import { t } from '../../i18n';
-
-/** 支持的筛选字段（key 与 TrafficFilter 的落库口径一一对应） */
-export type FilterField =
-  | 'path'
-  | 'status'
-  | 'method'
-  | 'kind'
-  | 'userName'
-  | 'deviceId'
-  | 'hitRuleId'
-  | 'banned';
-
-export interface FilterCond {
-  field: FilterField;
-  /** 状态码等文本输入用 string；banned 用 '' / only / all */
-  value: string;
-}
+// 类型与常量放在同目录的 traffic-filter.ts（<script setup> 不允许 export）
+import { RANGE_OPTIONS, type FilterCond, type FilterField, type RangeKey } from './traffic-filter';
 
 const props = defineProps<{
   /** 搜索框内容（默认按路径匹配） */
@@ -42,11 +25,19 @@ const props = defineProps<{
   ruleOptions: Array<{ id: string; name: string }>;
   /** 当前结果总数，用于按钮旁的轻提示 */
   total: number;
+  /** v0.11.7：时间范围（弹窗内选择） */
+  range: RangeKey;
+  /** custom 范围下的起止时间（datetime-local 文本） */
+  customFrom: string;
+  customTo: string;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:keyword', v: string): void;
   (e: 'update:conds', v: FilterCond[]): void;
+  (e: 'update:range', v: RangeKey): void;
+  (e: 'update:customFrom', v: string): void;
+  (e: 'update:customTo', v: string): void;
   (e: 'search'): void;
   (e: 'reset'): void;
   (e: 'search-users', q: string): void;
@@ -61,6 +52,7 @@ const KINDS: Array<{ value: string; labelKey: string }> = [
 const BANNED: Array<{ value: string; labelKey: string }> = [
   { value: 'only', labelKey: 'traffic.bannedFilterOnly' },
   { value: 'all', labelKey: 'traffic.bannedFilterAll' },
+  { value: 'hide', labelKey: 'traffic.bannedFilterHide' },
 ];
 
 const FIELD_LABELS: Record<FilterField, string> = {
@@ -71,6 +63,9 @@ const FIELD_LABELS: Record<FilterField, string> = {
   userName: 'traffic.fieldUser',
   deviceId: 'traffic.fieldDevice',
   hitRuleId: 'traffic.fieldRule',
+  clientIp: 'traffic.fieldClientIp',
+  siteName: 'traffic.fieldSite',
+  id: 'traffic.fieldId',
   banned: 'traffic.fieldBanned',
 };
 const ALL_FIELDS = Object.keys(FIELD_LABELS) as FilterField[];
@@ -82,6 +77,10 @@ const valueInput = ref<HTMLInputElement | null>(null);
 const dialogOpen = ref(false);
 /** 弹窗内的草稿条件：点「应用」才回写父组件，取消不影响列表 */
 const draft = ref<FilterCond[]>([]);
+/** 弹窗内的草稿时间范围 */
+const draftRange = ref<RangeKey>('all');
+const draftFrom = ref('');
+const draftTo = ref('');
 /** 正在编辑的字段（null = 还没选字段，显示字段网格） */
 const picking = ref<FilterField | null>(null);
 const draftValue = ref('');
@@ -102,11 +101,35 @@ function condText(c: FilterCond): string {
 }
 
 function isText(f: FilterField): boolean {
-  return f === 'path' || f === 'status' || f === 'deviceId';
+  return f === 'path' || f === 'status' || f === 'deviceId' || f === 'clientIp' || f === 'siteName' || f === 'id';
 }
+
+function textPlaceholder(f: FilterField): string {
+  if (f === 'path') return t('traffic.pathContains');
+  if (f === 'status') return t('traffic.statusHint');
+  if (f === 'clientIp') return t('traffic.clientIpHint');
+  if (f === 'siteName') return t('traffic.siteHint');
+  if (f === 'id') return t('traffic.idHint');
+  return t('traffic.fieldDevice');
+}
+
+function rangeLabel(key: RangeKey): string {
+  return t(RANGE_OPTIONS.find((r) => r.key === key)?.labelKey ?? 'traffic.rangeAll');
+}
+
+/** 当前生效的时间范围文案（胶囊展示用） */
+const currentRangeLabel = computed(() => {
+  if (props.range !== 'custom') return rangeLabel(props.range);
+  const from = props.customFrom ? props.customFrom.replace('T', ' ') : '…';
+  const to = props.customTo ? props.customTo.replace('T', ' ') : '…';
+  return `${from} → ${to}`;
+});
 
 function openDialog(): void {
   draft.value = props.conds.map((c) => ({ ...c }));
+  draftRange.value = props.range;
+  draftFrom.value = props.customFrom;
+  draftTo.value = props.customTo;
   picking.value = null;
   draftValue.value = '';
   draftMulti.value = [];
@@ -154,6 +177,9 @@ function clearDraft(): void {
 
 function apply(): void {
   emit('update:conds', draft.value.map((c) => ({ ...c })));
+  emit('update:range', draftRange.value);
+  emit('update:customFrom', draftFrom.value);
+  emit('update:customTo', draftTo.value);
   dialogOpen.value = false;
   emit('search');
 }
@@ -198,7 +224,7 @@ defineExpose({
         </button>
       </div>
 
-      <button class="btn fbar-add" type="button" :class="{ on: conds.length > 0 }" @click="openDialog">
+      <button class="btn fbar-add" type="button" :class="{ on: conds.length > 0 || range !== 'all' }" @click="openDialog">
         <LucideIcon name="filter" :size="14" />
         <span class="fbar-add-text">{{ t('traffic.filters') }}</span>
         <span v-if="conds.length" class="fbar-count">{{ conds.length }}</span>
@@ -210,7 +236,7 @@ defineExpose({
       </button>
 
       <button
-        v-if="conds.length || keyword"
+        v-if="conds.length || keyword || range !== 'all'"
         class="btn fbar-reset"
         type="button"
         :title="t('common.reset')"
@@ -220,8 +246,13 @@ defineExpose({
       </button>
     </div>
 
-    <!-- 第二行：已生效条件胶囊（点击进弹窗改） -->
-    <div v-if="conds.length" class="fbar-chips">
+    <!-- 第二行：时间范围胶囊 + 已生效条件胶囊（点击进弹窗改） -->
+    <div class="fbar-chips">
+      <button class="fchip fchip--range" type="button" :title="t('traffic.editFilter')" @click="openDialog">
+        <LucideIcon name="clock" :size="12" />
+        <span class="fchip-label">{{ t('traffic.range') }}</span>
+        <span class="fchip-value">{{ currentRangeLabel }}</span>
+      </button>
       <button
         v-for="(c, i) in conds"
         :key="`${c.field}-${c.value}-${i}`"
@@ -254,10 +285,40 @@ defineExpose({
       @closed="picking = null"
     >
       <div class="fdlg">
+        <!-- 时间范围（v0.11.7：从页面顶部搬进来） -->
+        <div class="fdlg-block">
+          <div class="fdlg-head">
+            <span class="fdlg-title">{{ t('traffic.range') }}</span>
+            <span class="fdlg-note">{{ t('traffic.range30dNote') }}</span>
+          </div>
+          <div class="fdlg-fields">
+            <button
+              v-for="r in RANGE_OPTIONS"
+              :key="r.key"
+              class="fdlg-field"
+              type="button"
+              :class="{ on: draftRange === r.key }"
+              @click="draftRange = r.key"
+            >
+              {{ t(r.labelKey) }}
+            </button>
+          </div>
+          <div v-if="draftRange === 'custom'" class="fdlg-custom">
+            <label class="fdlg-custom-item">
+              <span class="fdlg-custom-label">{{ t('traffic.rangeFrom') }}</span>
+              <input v-model="draftFrom" type="datetime-local" class="fdlg-input" />
+            </label>
+            <label class="fdlg-custom-item">
+              <span class="fdlg-custom-label">{{ t('traffic.rangeTo') }}</span>
+              <input v-model="draftTo" type="datetime-local" class="fdlg-input" />
+            </label>
+          </div>
+        </div>
+
         <!-- 已添加条件 -->
         <div class="fdlg-block">
           <div class="fdlg-head">
-            <span class="fdlg-title">{{ t('traffic.filterApplied') }}</span>
+            <span class="fdlg-title">{{ t('traffic.filterApplied', { n: draft.length }) }}</span>
             <button v-if="draft.length" class="fdlg-clear" type="button" @click="clearDraft">
               {{ t('common.clear') }}
             </button>
@@ -308,13 +369,7 @@ defineExpose({
               ref="valueInput"
               v-model="draftValue"
               class="fdlg-input"
-              :placeholder="
-                picking === 'path'
-                  ? t('traffic.pathContains')
-                  : picking === 'status'
-                    ? t('traffic.statusHint')
-                    : t('traffic.fieldDevice')
-              "
+              :placeholder="textPlaceholder(picking)"
               @keyup.enter="commitPicking"
             />
             <button class="btn btn--primary" type="button" :disabled="!draftValue.trim()" @click="commitPicking">
@@ -528,6 +583,10 @@ defineExpose({
   border-color: var(--hover-line-strong);
   background: var(--hover-bg);
 }
+.fchip--range {
+  padding-left: 8px;
+  border-style: dashed;
+}
 .fchip-label {
   color: var(--muted);
   font-size: 11px;
@@ -575,6 +634,10 @@ defineExpose({
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.02em;
+}
+.fdlg-note {
+  font-size: 11px;
+  color: var(--muted);
 }
 .fdlg-clear {
   border: 0;
@@ -644,6 +707,23 @@ defineExpose({
 .fdlg-field:disabled {
   opacity: 0.42;
   cursor: not-allowed;
+}
+.fdlg-custom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.fdlg-custom-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.fdlg-custom-label {
+  font-size: 11px;
+  color: var(--muted);
 }
 .fdlg-value {
   padding: 12px;
@@ -734,7 +814,6 @@ defineExpose({
 .fdlg-item.on {
   background: var(--accent-8);
   color: var(--accent);
-  font-weight: 600;
 }
 .fdlg-hint {
   padding: 8px;
