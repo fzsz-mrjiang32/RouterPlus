@@ -70,6 +70,24 @@ export function composeLookupUserName(user: DeviceLookupUser | null | undefined)
 }
 
 /**
+ * 早退路径入库前的身份字段决策（纯函数，便于单测）：
+ * 反查命中真人 → 写真人 accountKey/userName；未命中 → 回退调用方原有口径
+ * （如设备封禁下 deviceKey 加密串不能冒充 accountKey）。
+ */
+export function earlyIdentityFields(
+  resolution: DeviceIdentityResolution | null | undefined,
+  fallback: { accountKey: string | null; userName: string | null },
+): { accountKey: string | null; userName: string | null } {
+  if (resolution?.ok && resolution.accountKey) {
+    return {
+      accountKey: resolution.accountKey,
+      userName: resolution.userName ?? fallback.userName,
+    };
+  }
+  return fallback;
+}
+
+/**
  * 历史归集 WHERE 条件（纯函数，spec 直接断言 SQL 口径）。
  * 命中任一条即归入真人：
  *   1. deviceIds JSON 文本含 did（大小写两形态）
@@ -103,7 +121,7 @@ export class IdentityMergeService {
   private readonly logger = new Logger(IdentityMergeService.name);
   /** 同一 did 并发请求共用一次反查（5s 窗口内自然去重） */
   private readonly inFlight = new Map<string, Promise<DeviceIdentityResolution>>();
-  /** TTL 结果缓存（成功 10min / 失败 1min） */
+  /** 按设备 id 缓存反查结果（成功 14 天 / 失败不缓存） */
   private readonly cache = new Map<string, { at: number; value: DeviceIdentityResolution }>();
   /** 已完成的批量归集标记：同一 did + 真人只跑一次 updateMany */
 

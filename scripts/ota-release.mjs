@@ -44,7 +44,8 @@ function arg(name, fallback = '') {
 }
 
 const version = arg('version') || JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).version;
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
+// 允许 semver 预发布后缀（如 0.11.8-rc1 / 0.11.8-rc.1），同时保持纯三段兼容。
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   console.error(`版本号不合法: ${version}`);
   process.exit(1);
 }

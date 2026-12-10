@@ -38,7 +38,7 @@ import { DeviceIdentityService } from '../traffic/device-identity.service';
 import { extractDeviceIds } from '../traffic/device-identity';
 import { sanitizeIdentityValue } from '../common/identity-sanitize';
 import { extractDeviceIdHints, isShortDeviceId, pickShortDeviceId } from '../gateway/device-id-hints';
-import { IdentityMergeService, type DeviceIdentityResolution } from '../traffic/identity-merge.service';
+import { earlyIdentityFields, IdentityMergeService, type DeviceIdentityResolution } from '../traffic/identity-merge.service';
 import { readInboundTlsMs } from '../gateway/inbound-tls';
 import { requestUpstreamStream } from './upstream-client';
 import { detectExploitProbe } from './exploit-guard';
@@ -500,16 +500,29 @@ export function createProxyMiddleware(app: INestApplication) {
     // 放在 IP 封禁判定之前：被封请求同样要记 deviceIds，流量页才查得到。
     // 纯函数内部 try/catch 不 throw，提取失败返回空数组，转发不受影响。
     const deviceIds = extractDeviceIds({ query: queryParams, reqBodyText, reqContentType });
-    // v0.11.7：早退路径（IP 封禁 / WAF 拦截 / 设备封禁 / drop 规则）此前只落 deviceIds、
-    // 从不反查，流量页只能看到「待识别设备号」。这里统一补一次后台反查 + 历史归集：
-    // 响应已结束或连接已断，不阻塞客户端；失败只记日志，绝不影响转发。
-    const kickDeviceLookup = (ids: readonly string[]): void => {
+    // v0.11.8：早退路径（IP 封禁 / WAF 拦截 / 设备封禁 / drop 规则）此前在落库后
+    // 才 fire-and-forget 反查，入库时仍是裸设备号（流量页标「待识别」），只能靠人工
+    // 到详情页点「重试反查」。现在改为入库前同步反查真人身份：
+    // - resolve() 走 IdentityMergeService 按设备 id 缓存（成功 14 天）+ inFlight 去重，
+    //   同一设备不会重复打外部反查接口；
+    // - 反查到的 accountKey/userName 直接写进本条落库记录，落库即是真人，减少人工干预；
+    // - 反查成功时顺带归集历史老记录（fire-and-forget，不阻塞）；失败仍按 did 落库，
+    //   只记日志，绝不影响拦截/转发（响应此时已结束或连接已断，await 不阻塞客户端）。
+    const resolveEarlyIdentity = async (ids: readonly string[]): Promise<DeviceIdentityResolution | null> => {
       const did = pickShortDeviceId(ids ?? []);
-      if (!did || !identityMerge) return;
-      void identityMerge
-        .resolve(did)
-        .then((res) => (res.ok && res.accountKey ? identityMerge?.mergeHistory(did, res) : 0))
-        .catch((e) => logger.warn(`早退路径设备号反查失败(${did}): ${String(e)}`));
+      if (!did || !identityMerge) return null;
+      try {
+        const res = await identityMerge.resolve(did);
+        if (res.ok && res.accountKey) {
+          void identityMerge.mergeHistory(did, res).catch((e) =>
+            logger.warn(`早退路径历史归集失败(${did}): ${String(e)}`),
+          );
+          return res;
+        }
+      } catch (e) {
+        logger.warn(`早退路径设备号反查失败(${did}): ${String(e)}`);
+      }
+      return null;
     };
     // 客户端入站 TLS 握手合计（代理视角；明文入站/取值失败为 null，不伪造）
     const timingInboundTlsMs = readInboundTlsMs(req);
@@ -560,6 +573,8 @@ export function createProxyMiddleware(app: INestApplication) {
             geoForWaf && geoForWaf.country
               ? `${geoForWaf.country}${geoForWaf.region ? ' ' + geoForWaf.region : ''}${geoForWaf.city ? ' ' + geoForWaf.city : ''}`.trim()
               : '';
+          // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
+          const earlyIdentity = await resolveEarlyIdentity(deviceIds);
           await trafficService
             .record({
               method,
@@ -579,6 +594,7 @@ export function createProxyMiddleware(app: INestApplication) {
               clientIpGeo: geoText,
               listenIp,
               listenPort: localPort,
+              ...earlyIdentityFields(earlyIdentity, { accountKey: null, userName: null }),
               deviceIds,
               timingInboundTlsMs,
               wafHit: hitText,
@@ -588,7 +604,6 @@ export function createProxyMiddleware(app: INestApplication) {
               note: 'waf_access',
             })
             .catch(() => undefined);
-          kickDeviceLookup(deviceIds);
           return;
         }
       }
@@ -614,6 +629,8 @@ export function createProxyMiddleware(app: INestApplication) {
           req.socket?.destroy();
         }
         const geo = await geoPromise;
+        // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
+        const earlyIdentity = await resolveEarlyIdentity(deviceIds);
         await trafficService
           .record({
             method,
@@ -633,6 +650,7 @@ export function createProxyMiddleware(app: INestApplication) {
             clientIpGeo: geo ? `${geo.country}${geo.region ? ' ' + geo.region : ''}${geo.city ? ' ' + geo.city : ''}`.trim() : '',
             listenIp,
             listenPort: localPort,
+            ...earlyIdentityFields(earlyIdentity, { accountKey: null, userName: null }),
             deviceIds,
             timingInboundTlsMs,
             kind: 'api',
@@ -641,7 +659,6 @@ export function createProxyMiddleware(app: INestApplication) {
             note: 'ip_banned',
           })
           .catch(() => undefined);
-        kickDeviceLookup(deviceIds);
         return;
       }
     } catch (e) {
@@ -752,6 +769,8 @@ export function createProxyMiddleware(app: INestApplication) {
       if (banned) {
         logger.warn(`已封禁设备请求被丢弃: ${hint.deviceKey} ${method} /${pathOnly}`);
         req.socket?.destroy();
+        // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
+        const earlyIdentity = await resolveEarlyIdentity(deviceIds);
         await trafficService.record({
           method,
           path: pathOnly,
@@ -771,16 +790,17 @@ export function createProxyMiddleware(app: INestApplication) {
           deviceIds,
           timingInboundTlsMs,
           wafHit,
-          userName: null,
-          // F12.1：deviceKey 不是身份记录，加密长串不允许落成 accountKey
-          accountKey: sanitizeIdentityValue(hint.deviceKey),
+          // 反查命中真人时写真人身份；未命中回退原口径（deviceKey 加密串不冒充 accountKey）
+          ...earlyIdentityFields(earlyIdentity, {
+            accountKey: sanitizeIdentityValue(hint.deviceKey),
+            userName: null,
+          }),
           tokenHash: null,
           kind,
           siteId: resolvedSite?.id ?? null,
           siteName: resolvedSite?.name ?? null,
           note: 'device_banned',
         });
-        kickDeviceLookup(deviceIds);
         return;
       }
     }
@@ -1024,17 +1044,24 @@ export function createProxyMiddleware(app: INestApplication) {
       }
       if (dropped) {
         markApplied(dropRule, true);
+        // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
+        const earlyIdentity = await resolveEarlyIdentity(deviceIds);
+        const dropBase = await earlyRecordBase();
         await trafficService
           .record({
-            ...(await earlyRecordBase()),
+            ...dropBase,
             // 丢弃连接在 HTTP 层没有状态码，但流量页需要可见：约定用 999 展示
             status: 999,
             matchedRuleId: dropRule.id,
             errorType: 'dropped',
+            // 反查命中真人时覆盖 earlyRecordBase 里的裸设备号口径
+            ...earlyIdentityFields(earlyIdentity, {
+              accountKey: dropBase.accountKey ?? null,
+              userName: dropBase.userName ?? null,
+            }),
             note: `drop:${dropRule.id}`,
           })
           .catch((e) => logger.warn(`drop 记录失败: ${String(e)}`));
-        kickDeviceLookup(deviceIds);
         return;
       }
     }
