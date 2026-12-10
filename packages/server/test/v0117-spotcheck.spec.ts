@@ -289,6 +289,13 @@ describe('抽检 4：筛选器补齐 + 默认显示所有流量', () => {
     expect(toTrafficFilter({ banned: 'bogus' } as never).banned).toBe('all');
   });
 
+  it('v0.11.8：会话页多选查看流量传来的 deviceKeys 能透传并生成 IN 条件', () => {
+    // 会话页跳流量页带 ?deviceKeys=k1,k2；此前 GraphQL Input 缺该字段导致查询报错。
+    const f = toTrafficFilter({ deviceKeys: ['k1', 'k2'] } as never);
+    expect(f.deviceKeys).toEqual(['k1', 'k2']);
+    expect(buildTrafficWhere(f).deviceKey).toEqual({ in: ['k1', 'k2'] });
+  });
+
   it('only / hide 语义没被改坏', () => {
     expect(buildTrafficWhere({ banned: 'only' }).note).toBe('ip_banned');
     expect(buildTrafficWhere({ banned: 'hide' }).OR).toEqual([{ note: null }, { NOT: { note: 'ip_banned' } }]);

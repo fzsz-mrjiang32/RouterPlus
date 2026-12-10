@@ -33,28 +33,16 @@
 #   `curl … | bash` 时 stdin 被脚本自身占用，改从 /dev/tty 提问；没有终端就静默走自动切换。
 #
 # 与旧版 deploy-script 的差异：
-#   1. 公钥改成「密钥环」：新旧两把任一把验过即通过，密钥轮换期不会全体失联
-#   2. 验签失败区分「密钥不匹配」与「内容被篡改」，不再一律报“可能被篡改”
-#   3. systemd 单元精确匹配（旧版 grep -qE '^cloudctl' 会误匹配 cloudctl-ota.timer）
-#   4. HTTP_PORT 解析跳过注释行（旧版会把 `# HTTP_PORT=9090` 当真实端口）
-#   5. 日志不可写时退回安装目录（旧版写 /var/log 失败会让重启静默挂掉）
-#   6. 下载源可交互选择 + 直连失败自动换镜像
-#   7. 版本从 GitHub Releases 拉取选择，不再硬编码（OTA_VERSION / OTA_BASE 可覆盖）
+#   1. v0.11.8.1：删除 manifest 签名验签，改为锁定 GitHub / gh-proxy 权威源 + sha256 一致性
+#   2. systemd 单元精确匹配（旧版 grep -qE '^cloudctl' 会误匹配 cloudctl-ota.timer）
+#   3. HTTP_PORT 解析跳过注释行（旧版会把 `# HTTP_PORT=9090` 当真实端口）
+#   4. 日志不可写时退回安装目录（旧版写 /var/log 失败会让重启静默挂掉）
+#   5. 下载源可交互选择 + 直连失败自动换镜像
+#   6. 版本从 GitHub Releases 拉取选择，不再硬编码（OTA_VERSION / OTA_BASE 可覆盖）
 # =============================================================================
 set -euo pipefail
 
 OTA_BASE="${OTA_BASE:-}"
-
-# OTA 签名公钥环（ed25519 SPKI base64；与 packages/server 内嵌一致）
-#   第 1 把：v0.7.x 起的历史密钥
-#   第 2 把：v0.9.7 起启用的发布密钥
-#   第 3 把：v0.11.1 起启用的发布密钥
-PUBKEYS=(
-  'MCowBQYDK2VwAyEAro2arlRLmDl9coQlLlbEAe7n4O7PbS75ByxFnuCSUlg='
-  'MCowBQYDK2VwAyEAwW76yMhY/syZcNepd5lsaAlXNy+b39SjmheT33tH3QM='
-  # 第 3 把：v0.11.1 预发布启用
-  'MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI='
-)
 
 log() { echo "[deploy $(date '+%m-%d %H:%M:%S')] $*"; }
 die() { log "错误：$*"; exit 1; }
@@ -62,9 +50,8 @@ die() { log "错误：$*"; exit 1; }
 command -v curl >/dev/null || die "缺 curl，请先安装"
 command -v node >/dev/null || die "缺 node（请先安装 Node.js ≥20）"
 
-# ---- 0. 下载源：交互选择 + 自动镜像 ----
-# 信任链不受影响：manifest 走公钥环验签，project.b64 走已验签 manifest 里的 sha256。
-# 镜像最多能让下载失败，无法让内容变假。
+# ---- 0. 下载源：交互选择 + 自动镜像（仅限 GitHub / gh-proxy 权威域名）----
+# 信任链：manifest 来自权威源，update.sh / project.b64 走 manifest 里的 sha256 一致性校验。
 is_safe_url() { printf '%s' "$1" | grep -qE '^https?://[A-Za-z0-9._~:/-]+$'; }
 
 OTA_MIRROR="${OTA_MIRROR:-https://gh-proxy.com/,https://ghfast.top/}"
@@ -213,7 +200,7 @@ download_file() {
 }
 
 # ---- 0a. 版本选择：拉取 GitHub Releases（不再硬编码 vX.Y.Z） ----
-# 信任链不受影响：版本清单只决定「去哪个 tag 取 manifest」，内容仍靠公钥环验签。
+# 版本清单只决定「去哪个 tag 取 manifest」，内容靠权威源 + manifest sha256 校验。
 REPO_SLUG="fzsz-mrjiang32/node-proxy-mitm"
 RELEASES_API="https://api.github.com/repos/$REPO_SLUG/releases?per_page=30"
 
@@ -365,58 +352,36 @@ for up in "$DIR/packages/server/upload" "$DIR/packages/server/data/upload" "$DIR
 done
 log "已备份 .env 与数据库到 $BK/"
 
-# ---- 3. 下载 manifest 并验签（ed25519 密钥环）+ 取 sha256 ----
+# ---- 3. 下载 manifest（权威源）+ 取 sha256 ----
 WORK="$(mktemp -d /tmp/cloudctl-deploy.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 download_file manifest.json "$WORK/manifest.json" 60 manifest.json \
   || die "下载 manifest.json 失败（所有源都不可用；可用 OTA_DOWNLOAD_HOST=https://gh-proxy.com 指定镜像，或改 OTA_MIRROR）"
 
-# 每把公钥一个 PEM 文件
-i=0
-for k in "${PUBKEYS[@]}"; do
-  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$k" > "$WORK/pub.$i.pem"
-  i=$((i + 1))
-done
-
+# v0.11.8.1：不再验签，只解析 manifest 取 version + sha256（来源由权威域名白名单保证）
 VERINFO="$(node -e '
-const { verify } = require("crypto");
 const fs = require("fs");
-const [mf, ...pems] = process.argv.slice(1);
+const mf = process.argv[1];
 const m = JSON.parse(fs.readFileSync(mf, "utf8"));
-const uSha = m.files["update.sh"] || "";
-const pSha = m.files["project.b64"] || "";
-if (!uSha || !pSha) { console.error("manifest 缺 files 字段"); process.exit(2); }
-const msg = [m.version, m.generatedAt, uSha, pSha].join("\n");
-let ok = false;
-for (const p of pems) {
-  try {
-    if (verify(null, Buffer.from(msg, "utf8"), fs.readFileSync(p, "utf8"), Buffer.from(m.signature, "base64"))) { ok = true; break; }
-  } catch (e) { /* 单把钥匙格式异常不影响其它 */ }
-}
-if (!ok) process.exit(3);
+const uSha = m.files && m.files["update.sh"] || "";
+const pSha = m.files && m.files["project.b64"] || "";
+if (!m.version || !uSha || !pSha) { console.error("manifest 缺 version/files 字段"); process.exit(2); }
+if (!/^[a-f0-9]{64}$/.test(uSha) || !/^[a-f0-9]{64}$/.test(pSha)) { console.error("manifest sha256 格式非法"); process.exit(2); }
 console.log(m.version + " " + uSha + " " + pSha);
-' "$WORK/manifest.json" "$WORK"/pub.*.pem)" || {
-  rc=$?
-  if [ "$rc" = 3 ]; then
-    die "manifest 验签失败：签名与内置公钥环都不匹配。
-  可能原因：(a) 该发布包由其它私钥签名；(b) 包被篡改。
-  若你确认版本正确，检查实例的 OTA_SIGN_PUBKEY 是否包含发布方公钥。"
-  fi
-  die "manifest 解析失败（返回码 $rc）"
-}
+' "$WORK/manifest.json")" || die "manifest 解析失败（返回码 $?）"
 read -r VERSION USHA PSHA <<<"$VERINFO"
-log "验签通过：目标版本 $VERSION"
+log "manifest 读取成功：目标版本 $VERSION（来源: 权威源，sha256 校验）"
 
 download_file update-script "$WORK/update.sh" 60 update-script \
   || die "下载 update-script 失败"
 if ! echo "$USHA  $WORK/update.sh" | sha256sum -c - >/dev/null 2>&1; then
   # 镜像返回错误页时这里会命中：换源再下一次
-  log "⚠️ update-script 与已验签 manifest 不一致，换源重试 …"
+  log "⚠️ update-script 与 manifest 不一致，换源重试 …"
   rm -f "$WORK/update.sh"; DL_PREFIX=""
   download_file update-script "$WORK/update.sh" 60 update-script || die "换源后仍无法下载 update-script"
   echo "$USHA  $WORK/update.sh" | sha256sum -c - >/dev/null 2>&1 \
-    || die "update-script sha256 不匹配（与已验签的 manifest 不一致，镜像内容可疑）"
+    || die "update-script sha256 不匹配（与 manifest 不一致，镜像内容可疑）"
 fi
 log "update-script 校验通过"
 

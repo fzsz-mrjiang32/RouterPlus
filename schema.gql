@@ -905,6 +905,7 @@ input TrafficFilterInput {
   banned: String
   deviceId: String
   deviceKey: String
+  deviceKeys: [String!]
   from: DateTime
   fuzzyFields: [String!]
   fuzzyText: String

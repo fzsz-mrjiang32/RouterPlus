@@ -44,7 +44,8 @@ const navGroups: NavGroup[] = [
   {
     key: 'nav.groupCore',
     items: [
-      { path: '/', key: 'nav.overview', icon: 'layout-dashboard', exact: true, dock: true },
+      { path: '/', key: 'nav.home', icon: 'home', exact: true, dock: true },
+      { path: '/overview', key: 'nav.overview', icon: 'layout-dashboard', exact: true },
       { path: '/traffic', key: 'nav.traffic', icon: 'activity', dock: true },
       { path: '/rules', key: 'nav.rules', icon: 'filter', dock: true },
     ],
@@ -304,9 +305,9 @@ onUnmounted(() => observer?.disconnect());
         <kbd class="sidebar-search-kbd">Ctrl K</kbd>
       </button>
 
+      <!-- v0.11.8：侧栏只保留导航按钮，不再显示「核心 / 网关 / 设置」分组标题文本 -->
       <nav class="nav">
-        <div v-for="group in navGroups" :key="group.key" class="nav-group">
-          <div class="nav-group-label">{{ t(group.key) }}</div>
+        <template v-for="group in navGroups" :key="group.key">
           <RouterLink
             v-for="item in group.items"
             :key="item.path"
@@ -317,7 +318,7 @@ onUnmounted(() => observer?.disconnect());
             <LucideIcon :name="item.icon as string" :size="17" />
             <span>{{ t(item.key) }}</span>
           </RouterLink>
-        </div>
+        </template>
       </nav>
 
       <div class="sidebar-foot">
@@ -582,7 +583,6 @@ onUnmounted(() => observer?.disconnect());
   padding-right: 10px;
 }
 .shell.sidebar-collapsed .brand-text,
-.shell.sidebar-collapsed .nav-group-label,
 .shell.sidebar-collapsed .nav-item span,
 .shell.sidebar-collapsed .sidebar-foot .theme-toggle span,
 .shell.sidebar-collapsed .sidebar-foot .copy,

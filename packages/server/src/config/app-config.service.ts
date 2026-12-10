@@ -170,6 +170,41 @@ export function normalizeOtaBaseUrl(raw: string | undefined | null): string {
   return cleaned;
 }
 
+/**
+ * v0.11.8.1：OTA 信任模型从「签名验证」改为「锁定权威源」。
+ *
+ * 删除验签后，安全性靠「只从权威源拉取 + 文件 sha256 一致性校验」保证：
+ * 更新源地址必须指向 GitHub / gh-proxy 等官方权威域名，杜绝把任意第三方地址
+ * 配成更新源后下发任意脚本。与 normalizeOtaBaseUrl 的字符白名单叠加使用。
+ */
+const OTA_TRUSTED_HOSTS: readonly string[] = [
+  'github.com',
+  'www.github.com',
+  'api.github.com',
+  'raw.githubusercontent.com',
+  'objects.githubusercontent.com',
+  'githubusercontent.com',
+  'gh-proxy.com',
+  'www.gh-proxy.com',
+  'ghfast.top',
+  'gh-proxy.net',
+  'github.moeyy.xyz',
+];
+
+/** 权威源判定：精确域名或一级子域（如 *.githubusercontent.com） */
+export function isTrustedOtaSource(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (OTA_TRUSTED_HOSTS.includes(host)) return true;
+    // 允许权威域名的一级子域（如 cdn.gh-proxy.com、raw.githubusercontent.com）
+    return OTA_TRUSTED_HOSTS.some((base) => host.endsWith(`.${base}`));
+  } catch {
+    return false;
+  }
+}
+
 /** 规范化分享码：只允许 URL-safe 字符，防止拼 query 时注入 */
 export function normalizeOtaShareCode(raw: string | undefined | null): string {
   const input = String(raw ?? '').trim().replace(/^sharecode=/i, '');

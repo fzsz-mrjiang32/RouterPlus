@@ -87,6 +87,18 @@ describe('WafAccessService.evaluate：白名单优先铁律', () => {
     expect((await svc.evaluate('5.6.7.8', GEO_US)).action).toBe('block');
   });
 
+  it('v0.11.8.1：地域白名单但属地未知时 fail-open，不误拦中国 IP（前后端属地认定一致）', async () => {
+    const svc = makeService([
+      { id: 'g1', list: 'whitelist', kind: 'geo', country: '中国', region: '', method: 'drop', enabled: true },
+    ]);
+    // 属地未知（查询超时/失败）不能当成「名单外」——否则属地一时没查到的中国 IP 被误拦
+    expect((await svc.evaluate('59.82.83.38', null)).action).toBe('none');
+    expect((await svc.evaluate('59.82.83.38', { ...GEO_CN, country: '' })).action).toBe('none');
+    // 属地已知时照常判定：中国放行、美国拦截
+    expect((await svc.evaluate('59.82.83.38', GEO_CN)).action).toBe('allow');
+    expect((await svc.evaluate('5.6.7.8', GEO_US)).action).toBe('block');
+  });
+
   it('国家名归一化：CN / 中国 / China 视为同一国家', async () => {
     for (const country of ['CN', '中国', 'China', 'cn']) {
       const svc = makeService([

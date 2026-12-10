@@ -32,13 +32,12 @@ const STATS_FIELDS = `
  */
 const pageTab = useQueryTab('tab', ['overview', 'stats'], 'overview');
 /**
- * issue #1：页签必须指向**已注册**的路由。
- * 概览页的真实路径是 `/`（`/dashboard` 只是兼容重定向），此前写死 `/dashboard?...`
- * 会落进兜底重定向并丢掉 query，统计页签点不进去、刷新也回不到统计页。
+ * 页签必须指向**已注册**的路由。v0.11.8 起 `/` 是欢迎主页，概览下沉到 `/overview`，
+ * 页签走规范路径 `/overview?tab=`（`/dashboard` 仅作兼容重定向），刷新/分享均保持位置。
  */
 const DASH_TABS = [
-  { to: '/?tab=overview', key: 'dashboard.tabOverview' },
-  { to: '/?tab=stats', key: 'dashboard.tabStats' },
+  { to: '/overview?tab=overview', key: 'dashboard.tabOverview' },
+  { to: '/overview?tab=stats', key: 'dashboard.tabStats' },
 ];
 
 /** 关闭 SSE 时的兜底轮询间隔 */
@@ -396,8 +395,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div>
-    <SectionTabs :items="DASH_TABS" :active="`/?tab=${pageTab}`" />
+  <div class="dashboard">
+    <SectionTabs :items="DASH_TABS" :active="`/overview?tab=${pageTab}`" />
 
     <PageHeader :title="t('dashboard.title')" :subtitle="pageTab === 'stats' ? t('dashboard.statsSubtitle') : t('dashboard.last24h')">
       <template #actions>
@@ -824,6 +823,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* v0.11.8.1：概览容器过于紧凑——统一放宽块间距与卡片内边距（仅作用于本页，不影响全局卡片） */
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.dashboard > .stat-grid,
+.dashboard > .card,
+.dashboard > .grid-2 {
+  margin: 0;
+}
+.dashboard :deep(.stat-card) {
+  padding: 22px 24px;
+}
+.dashboard .traffic-card,
+.dashboard .chart-card {
+  gap: 24px;
+}
 .err {
   margin-bottom: 16px;
   color: var(--bad);
@@ -1192,9 +1209,15 @@ onUnmounted(() => {
 }
 
 @media (max-width: 899px) {
+  .dashboard {
+    gap: 16px;
+  }
+  .dashboard :deep(.stat-card) {
+    padding: 18px 18px;
+  }
   .grid-2 {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: 14px;
   }
   .traffic-card {
     grid-template-columns: 1fr;

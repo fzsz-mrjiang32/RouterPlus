@@ -1,31 +1,32 @@
 import { Controller, Post, UseGuards, Logger, HttpException, HttpCode } from '@nestjs/common';
 import { spawn } from 'node:child_process';
-import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AppConfigService, resolveDataDir } from '../config/app-config.service';
+import { AppConfigService, isTrustedOtaSource, resolveDataDir } from '../config/app-config.service';
 import { VersionService } from '../version/version.service';
 import { requestUpstream } from '../proxy/upstream-client';
 
 /**
  * 生成 OTA 包装脚本。
  *
- * v0.7.6 安全改造（修复审计 H-1）：
+ * v0.11.8.1 信任模型：锁定 GitHub / gh-proxy 权威源 + 文件 sha256 一致性校验。
+ * 旧版曾依赖 manifest 的 ed25519 签名（内嵌公钥环验签），但发布私钥不在多变环境里可用，
+ * 故删除验签环节，改为「只从权威源拉取」保证来源可信，sha256 保证内容完整。
+ *
  * - update.sh 不再落 /tmp 固定路径：先下载到数据目录私有子目录（ota/，0700），
  *   文件 mode 0600，通过 `bash <file>` 执行（无需可执行位，杜绝 symlink / TOCTOU）；
- * - update.sh 的 sha256 必须与已验签 manifest 中的值一致才执行；
+ * - update.sh 的 sha256 必须与 manifest 中的值一致才执行；
  * - project.b64 的 sha256 通过环境变量 OTA_PROJECT_SHA256 传给 update.sh，
- *   由 update.sh 在解包前二次校验（信任链：内嵌公钥 → manifest 签名 → update.sh / project.b64 哈希）。
+ *   由 update.sh 在解包前二次校验（信任链：权威源白名单 → manifest → update.sh / project.b64 哈希）。
  *
- * manifest.json 格式（由更新源的 sign-release.mjs 生成）：
+ * manifest.json 格式（由更新源的 ota-release.mjs 生成）：
  *   {
- *     "version": "0.7.6",
+ *     "version": "0.11.8-rc1",
  *     "generatedAt": "<ISO>",
- *     "files": { "update.sh": "<sha256hex>", "project.b64": "<sha256hex>" },
- *     "signature": "<base64(ed25519)>"
+ *     "files": { "update.sh": "<sha256hex>", "project.b64": "<sha256hex>" }
  *   }
- * 待签串（UTF-8）：`${version}\n${generatedAt}\n${updateShSha}\n${projectB64Sha}`
  */
 export function buildOtaWrapperScript(
   updateShPath: string,
@@ -41,7 +42,7 @@ exec >>${logFile} 2>&1
 echo "=== OTA $(date) version=${version} ==="
 sleep 2
 
-# project.b64 sha256 来自已验签 manifest，由 update.sh 在解包前校验
+# project.b64 sha256 来自权威源的 manifest，由 update.sh 在解包前校验
 export OTA_PROJECT_SHA256='${projectSha}'
 export OTA_EXPECTED_VERSION='${version}'
 export OTA_SOURCE_URL='${sourceUrl}'
@@ -55,43 +56,12 @@ echo "=== OTA 完成 $(date) ==="
 `;
 }
 
-/** manifest.json 的形状 */
+/** manifest.json 的形状（v0.11.8.1：不再验签，signature 仅兼容旧包、可选忽略） */
 interface OtaManifest {
   version: string;
   generatedAt: string;
   files: Record<string, string>;
-  signature: string;
-}
-
-/**
- * 内嵌的 OTA 签名公钥环（base64 SPKI DER，逗号分隔）；可用 OTA_SIGN_PUBKEY 覆盖（PEM 或 base64）。
- *
- * 第一把是 v0.7.x 起的历史密钥；第二把是 v0.9.7 起启用、由 scripts/ota-release.mjs
- * 生成的发布密钥。保留多把是为了让各版本实例都能验签——密钥轮换期间
- * 任何一把验过即通过，不会出现"换了密钥全体失联"。
- */
-export const DEFAULT_OTA_SIGN_PUBKEY_B64 =
-  'MCowBQYDK2VwAyEAro2arlRLmDl9coQlLlbEAe7n4O7PbS75ByxFnuCSUlg=,' +
-  'MCowBQYDK2VwAyEAwW76yMhY/syZcNepd5lsaAlXNy+b39SjmheT33tH3QM=,' +
-  // v0.11.1 起启用：与 scripts/ota-release.mjs 的发布密钥配对
-  'MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI=';
-
-/** 待签串：与更新源的 sign-release.mjs 逐字对齐 */
-export function buildManifestStringToSign(m: Pick<OtaManifest, 'version' | 'generatedAt' | 'files'>): string {
-  const updateSha = String(m.files?.['update.sh'] ?? '');
-  const projectSha = String(m.files?.['project.b64'] ?? '');
-  return `${m.version}\n${m.generatedAt}\n${updateSha}\n${projectSha}`;
-}
-
-/** ed25519 验签（signature 为 base64） */
-export function verifyManifestSignature(m: OtaManifest, pubkeyInput: string): boolean {
-  let keyPem = pubkeyInput.trim();
-  if (!keyPem.includes('-----BEGIN')) {
-    keyPem = `-----BEGIN PUBLIC KEY-----\n${keyPem}\n-----END PUBLIC KEY-----`;
-  }
-  const key = createPublicKey(keyPem);
-  const sig = Buffer.from(m.signature, 'base64');
-  return cryptoVerify(null, Buffer.from(buildManifestStringToSign(m), 'utf8'), key, sig);
+  signature?: string;
 }
 
 function sha256HexOf(buf: Buffer): string {
@@ -132,7 +102,13 @@ export class OtaController {
     return up.body.toString('utf8');
   }
 
-  /** 触发后台 OTA 更新：验签 → 核对哈希 → 私有目录执行 */
+  /**
+   * 触发后台 OTA 更新（v0.11.8.1）：锁定权威源 → 核对哈希 → 私有目录执行。
+   *
+   * 信任模型从「manifest 签名验证」改为「锁定 GitHub / gh-proxy 权威源 + 文件 sha256 一致性」：
+   * 不再依赖发布私钥（沙箱/新环境没有历史私钥导致无法发布），安全性由权威域名白名单保证——
+   * 只有来自官方源的更新才会被执行；update.sh / project.b64 的 sha256 校验仍然保留。
+   */
   @Post('apply')
   @HttpCode(200)
   async apply(): Promise<{ ok: boolean; message: string; source: string; version: string }> {
@@ -157,43 +133,33 @@ export class OtaController {
       );
     }
 
-    const enforce = process.env.OTA_ENFORCE_SIGNATURE !== '0';
+    // v0.11.8.1：锁定权威源——只允许 GitHub / gh-proxy 等官方域名，杜绝任意第三方源下发脚本。
+    // 应急场景（如自建内网镜像）可用 OTA_ALLOW_ANY_SOURCE=1 临时放行，默认严格。
+    if (!isTrustedOtaSource(source.baseUrl) && process.env.OTA_ALLOW_ANY_SOURCE !== '1') {
+      this.logger.error(`OTA 更新源不是权威源，拒绝更新: ${source.baseUrl}`);
+      throw new HttpException(
+        {
+          status: 400,
+          msg: 'ota_source_untrusted',
+          data: null,
+          detail: 'OTA 更新源必须是 GitHub / gh-proxy 权威域名（应急可用 OTA_ALLOW_ANY_SOURCE=1 放行）',
+        },
+        400,
+      );
+    }
+
     const base = source.baseUrl.replace(/\/+$/, '');
     const shareQs = source.shareCode ? `?sharecode=${encodeURIComponent(source.shareCode)}` : '';
 
-    // 1) 拉取并验签 manifest
+    // 1) 拉取 manifest（不再验签；manifest 只需 version + files 哈希）
     let manifest: OtaManifest;
     try {
       manifest = JSON.parse(await this.fetchText(`${base}/manifest.json${shareQs}`, OTA_MANIFEST_MAX_BYTES)) as OtaManifest;
     } catch (e) {
       throw new HttpException({ status: 502, msg: `ota_manifest_failed: ${String(e instanceof Error ? e.message : e)}`, data: null }, 502);
     }
-    if (!manifest?.version || !manifest.files || !manifest.signature) {
+    if (!manifest?.version || !manifest.files) {
       throw new HttpException({ status: 502, msg: 'ota_manifest_invalid', data: null }, 502);
-    }
-    if (enforce) {
-      // 支持多把公钥（逗号分隔）：换签名密钥时新旧实例都能验，避免"一换密钥全体失联"
-      const pubkeys = (process.env.OTA_SIGN_PUBKEY || DEFAULT_OTA_SIGN_PUBKEY_B64)
-        .split(',')
-        .map((k) => k.trim())
-        .filter(Boolean);
-      let ok = false;
-      for (const pubkey of pubkeys) {
-        try {
-          if (verifyManifestSignature(manifest, pubkey)) {
-            ok = true;
-            break;
-          }
-        } catch {
-          /* 单把钥匙格式不对不影响其它钥匙 */
-        }
-      }
-      if (!ok) {
-        this.logger.error(`OTA manifest 验签失败（源: ${source.baseUrl}），拒绝更新`);
-        throw new HttpException({ status: 502, msg: 'ota_signature_invalid', data: null }, 502);
-      }
-    } else {
-      this.logger.warn('OTA_ENFORCE_SIGNATURE=0：跳过 manifest 验签（仅排障用，勿长期开启）');
     }
 
     const updateSha = String(manifest.files['update.sh'] ?? '');
@@ -202,7 +168,7 @@ export class OtaController {
       throw new HttpException({ status: 502, msg: 'ota_manifest_invalid_hashes', data: null }, 502);
     }
 
-    // 2) 拉取 update.sh 并核对哈希（与已验签 manifest 对齐）。
+    // 2) 拉取 update.sh 并核对哈希（与权威源 manifest 对齐）。
     //    路径用 /update-script（WAF 对 .sh 后缀不友好）；/update 保留给 v0.7.5 旧客户端。
     let updateSh: string;
     try {

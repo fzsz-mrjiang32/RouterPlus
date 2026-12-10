@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import { useRouter } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
@@ -269,6 +269,17 @@ async function exportSelected(): Promise<void> {
   }
 }
 
+/* v0.11.8：批量操作收进「更多」下拉，命令分发到既有 handler */
+function onBatchCommand(command: string): void {
+  if (command === 'exportResponses') void exportResponsesSelected();
+  else if (command === 'banDevices') void banDevicesSelected();
+  else if (command === 'banSessions') void batch('batchBanSessions', { reason: 'batch' });
+  else if (command === 'unbanSessions') void batch('batchUnbanSessions');
+  else if (command === 'kick') void kickSelected();
+  else if (command === 'moveOut') void batch('moveSessionsToGroup', { groupId: null });
+  else if (command === 'export') void exportSelected();
+}
+
 /* ---------------------------- F9.1：批量与查看入口 ---------------------------- */
 function openCredentials(row: SessionRow): void {
   credentialRow.value = row;
@@ -401,21 +412,6 @@ onMounted(load);
         <button class="btn btn--sm" :disabled="!selectedIds.length" @click="viewTraffic()">
           {{ t('batch.viewTraffic') }}
         </button>
-        <button class="btn btn--sm" :disabled="!selectedIds.length" @click="exportResponsesSelected">
-          {{ t('batch.exportResponses') }}
-        </button>
-        <button class="btn btn--sm btn--danger" :disabled="!selectedIds.length" @click="banDevicesSelected">
-          {{ t('sessionBatch.banDevices') }}
-        </button>
-        <button class="btn btn--sm" :disabled="!selectedIds.length" @click="batch('batchBanSessions', { reason: 'batch' })">
-          {{ t('sessions.ban') }}
-        </button>
-        <button class="btn btn--sm" :disabled="!selectedIds.length" @click="batch('batchUnbanSessions')">
-          {{ t('sessions.unban') }}
-        </button>
-        <button class="btn btn--sm btn--danger" :disabled="!selectedIds.length" @click="kickSelected">
-          {{ t('batch.kick') }}
-        </button>
         <el-select
           :placeholder="t('batch.moveToGroup')"
           clearable
@@ -424,10 +420,24 @@ onMounted(load);
         >
           <el-option v-for="g in userGroups" :key="g.id" :label="g.name" :value="g.id" />
         </el-select>
-        <button class="btn btn--sm" :disabled="!selectedIds.length" @click="batch('moveSessionsToGroup', { groupId: null })">
-          {{ t('batch.moveOut') }}
-        </button>
-        <button class="btn btn--sm" :disabled="!selectedIds.length" @click="exportSelected">{{ t('batch.export') }}</button>
+        <!-- v0.11.8：大量批量操作收进「更多」下拉，工具条保持清爽 -->
+        <ElDropdown trigger="click" @command="onBatchCommand">
+          <button class="btn btn--sm" type="button" :disabled="!selectedIds.length">
+            <LucideIcon name="ellipsis" :size="13" />
+            {{ t('common.more') }}
+          </button>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem command="exportResponses">{{ t('batch.exportResponses') }}</ElDropdownItem>
+              <ElDropdownItem command="export">{{ t('batch.export') }}</ElDropdownItem>
+              <ElDropdownItem command="banSessions">{{ t('sessions.ban') }}</ElDropdownItem>
+              <ElDropdownItem command="unbanSessions">{{ t('sessions.unban') }}</ElDropdownItem>
+              <ElDropdownItem command="banDevices">{{ t('sessionBatch.banDevices') }}</ElDropdownItem>
+              <ElDropdownItem command="moveOut">{{ t('batch.moveOut') }}</ElDropdownItem>
+              <ElDropdownItem command="kick" divided>{{ t('batch.kick') }}</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
       </div>
     </div>
 

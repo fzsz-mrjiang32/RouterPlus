@@ -49,6 +49,7 @@ export function toTrafficFilter(f: TrafficFilterInput): TrafficFilter {
     userName: f.userName,
     userNames: f.userNames,
     deviceKey: f.deviceKey,
+    deviceKeys: f.deviceKeys,
     deviceId: f.deviceId,
     userId: f.userId,
     hitRuleId: f.hitRuleId,

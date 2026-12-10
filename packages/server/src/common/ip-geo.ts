@@ -1,9 +1,36 @@
 /**
- * 客户端 IP 归属查询。
+ * 客户端 IP 归属查询（v0.11.8.1：本地离线库版）。
  *
- * 私网直接判定为「内网」，不联网；公网可选走 ip-api.com（免费、无需 key），
- * 失败一律静默。模块级缓存 24h / 上限 5000 条，同时去重 in-flight 请求。
+ * 历史：公网 IP 走 ipwho.is / ip-api.com 联网查询，超时 800ms 会把属地判成「未知」，
+ * 「仅允许中国」白名单因此把中国 IP 误拦（落库时又查到 China，前后台显示不一致）。
+ * 现在改为 ip2region 本地库：查询微秒级、无需联网、无外部依赖，从根上消除超时误判。
+ *
+ * 口径一致性（关键）：ip2region 对中国返回中文（中国 / 广东省 / 深圳市），对其他国家
+ * 返回英文（United States / California），而 WAF 地域规则与前端候选表统一用英文标准名
+ * （China / Guangdong）。这里把本地结果归一化到前端同口径，避免「配了规则却不命中」。
+ *
+ * 私网直接判定为「内网」，不查库。模块级缓存 24h / 上限 5000 条。
  */
+
+/**
+ * ip2region/node 是条件导出（exports），本项目 tsconfig 用 moduleResolution=node（CJS），
+ * 直接 `import type` 无法解析其类型。这里声明最小结构 + require（运行时已验证 CJS 可用）。
+ */
+interface RegionLookupResult {
+  country?: { name?: string; code?: string };
+  subdivisions?: Array<{ name?: string }>;
+  city?: { name?: string };
+  isp?: string;
+  organization?: string;
+  asn?: number;
+}
+interface RegionQuery {
+  lookup(ip: string): RegionLookupResult | null;
+  close(): void;
+}
+interface RegionCtor {
+  open(options: { families: number[]; mappedIPv6: string }): Promise<RegionQuery>;
+}
 
 export interface IpGeo {
   country: string;
@@ -11,7 +38,7 @@ export interface IpGeo {
   city: string;
   isp: string;
   /**
-   * v0.11.7：归属组织 / ASN 文本（ipwho.is connection.org / connection.asn、ip-api org/as）。
+   * v0.11.7：归属组织 / ASN 文本（本地库无独立 org 字段，回退到 isp）。
    * 数据中心（IDC）判定不能只看 isp——很多云厂商把「机房」写进 org，isp 只写运营商名。
    */
   org: string;
@@ -25,22 +52,76 @@ interface CacheEntry {
 }
 
 const TTL_MS = 24 * 60 * 60 * 1000;
-/** 失败结果（网络抖动/限流）只短缓存，10 分钟后允许重试，避免一次故障封死 24h */
+/** 失败结果只短缓存，10 分钟后允许重试，避免一次故障封死 24h */
 const FAIL_TTL_MS = 10 * 60 * 1000;
 const MAX_ENTRIES = 5000;
-const FETCH_TIMEOUT_MS = 2500;
-/**
- * 多源回退：
- * - ipwho.is 免费无 key 且支持 HTTPS（首选）
- * - ip-api.com 免费版仅支持 HTTP（HTTPS 需付费），作为回退源
- */
-const GEO_ENDPOINTS = [
-  (ip: string) => `https://ipwho.is/${encodeURIComponent(ip)}`,
-  (ip: string) => `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,regionName,city,isp,org,as`,
-];
 
-const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<IpGeo | null>>();
+/** 本地库单例（懒加载）：首次公网查询时异步读库，之后同步 lookup（微秒级） */
+let regionPromise: Promise<RegionQuery> | null = null;
+function getRegion(): Promise<RegionQuery> {
+  if (!regionPromise) {
+    regionPromise = Promise.resolve()
+      .then(() => {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { IP2Region } = require('ip2region/node') as { IP2Region: RegionCtor };
+        return IP2Region.open({ families: [4, 6], mappedIPv6: 'ipv4' });
+      })
+      .catch((e) => {
+        regionPromise = null; // 允许下次重试，避免一次失败永久失效
+        throw e;
+      });
+  }
+  return regionPromise;
+}
+
+/** ISO 国家码 → 前端候选表英文标准名（与 web/utils/geo-options.ts 同口径） */
+const COUNTRY_CODE_EN: Record<string, string> = {
+  CN: 'China', HK: 'Hong Kong', TW: 'Taiwan', MO: 'Macao',
+  US: 'United States', JP: 'Japan', KR: 'South Korea', SG: 'Singapore',
+  RU: 'Russia', IN: 'India', VN: 'Vietnam', TH: 'Thailand', MY: 'Malaysia',
+  GB: 'United Kingdom', DE: 'Germany', FR: 'France', AU: 'Australia', CA: 'Canada',
+  ID: 'Indonesia', PH: 'Philippines', BR: 'Brazil', MX: 'Mexico', TR: 'Turkey',
+  IT: 'Italy', ES: 'Spain', NL: 'Netherlands', PL: 'Poland', SE: 'Sweden',
+  NZ: 'New Zealand', ZA: 'South Africa', AE: 'United Arab Emirates',
+};
+
+/** 中国省级行政区中文名 → 前端候选表英文名（与 REGION_OPTIONS.China 同口径） */
+const CN_REGION_EN: Record<string, string> = {
+  '北京': 'Beijing', '天津': 'Tianjin', '上海': 'Shanghai', '重庆': 'Chongqing',
+  '河北': 'Hebei', '山西': 'Shanxi', '辽宁': 'Liaoning', '吉林': 'Jilin', '黑龙江': 'Heilongjiang',
+  '江苏': 'Jiangsu', '浙江': 'Zhejiang', '安徽': 'Anhui', '福建': 'Fujian', '江西': 'Jiangxi',
+  '山东': 'Shandong', '河南': 'Henan', '湖北': 'Hubei', '湖南': 'Hunan', '广东': 'Guangdong',
+  '海南': 'Hainan', '四川': 'Sichuan', '贵州': 'Guizhou', '云南': 'Yunnan', '陕西': 'Shaanxi',
+  '甘肃': 'Gansu', '青海': 'Qinghai', '内蒙古': 'Inner Mongolia', '广西': 'Guangxi',
+  '西藏': 'Tibet', '宁夏': 'Ningxia', '新疆': 'Xinjiang', '香港': 'Hong Kong',
+  '澳门': 'Macao', '台湾': 'Taiwan',
+};
+
+/** 归一化国家名：优先 ISO 码映射英文标准名；无码时用原名（本地库多为英文） */
+export function normalizeCountry(name: string, code: string): string {
+  const c = (code ?? '').trim().toUpperCase();
+  if (c && COUNTRY_CODE_EN[c]) return COUNTRY_CODE_EN[c];
+  const n = String(name ?? '').trim();
+  // 本地库对中国等国家返回中文名，兜底映射到英文标准名
+  if (n === '中国') return 'China';
+  if (n === '中国香港' || n === '香港') return 'Hong Kong';
+  if (n === '中国台湾' || n === '台湾') return 'Taiwan';
+  if (n === '中国澳门' || n === '澳门') return 'Macao';
+  return n;
+}
+
+/** 归一化地区名：中国省份中文 → 拼音；其他国家本地库已是英文，原样返回 */
+export function normalizeRegion(countryEn: string, regionRaw: string): string {
+  const r = String(regionRaw ?? '').trim();
+  if (!r || r === '0') return '';
+  if (countryEn !== 'China' && countryEn !== 'Hong Kong' && countryEn !== 'Taiwan' && countryEn !== 'Macao') return r;
+  // 去掉行政后缀再查表：广东省/北京市/内蒙古自治区 → 广东/北京/内蒙古
+  const bare = r
+    .replace(/(维吾尔|壮族|回族|藏族)?自治区$/, '')
+    .replace(/特别行政区$/, '')
+    .replace(/[省市县区]$/, '');
+  return CN_REGION_EN[bare] ?? CN_REGION_EN[r] ?? r;
+}
 
 /** IPv4 点分十进制 → uint32；非法返回 null */
 function ipv4ToInt(ip: string): number | null {
@@ -114,52 +195,43 @@ function remember(ip: string, value: IpGeo | null): void {
   }
 }
 
+const cache = new Map<string, CacheEntry>();
+
 /** 安全取字符串字段（非 string 或空串 → ''） */
 function str(v: unknown): string {
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 }
 
-/** 依次尝试多个归属源；全部失败返回 null，绝不向上抛 */
-async function fetchGeo(ip: string): Promise<IpGeo | null> {
-  for (const build of GEO_ENDPOINTS) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-      let res: Response;
-      try {
-        res = await fetch(build(ip), { signal: controller.signal, headers: { 'user-agent': 'cloudctl/1.0' } });
-      } finally {
-        clearTimeout(timer);
-      }
-      if (!res.ok) continue;
-      const data = (await res.json()) as Record<string, unknown>;
-      const ok =
-        (data.status === 'success' || data.success === true) &&
-        (typeof data.country === 'string' || typeof data.city === 'string');
-      if (!ok) continue;
-      // ipwho.is 把运营商/组织/ASN 放在 connection 里；ip-api 直接平铺
-      const conn = (data.connection ?? null) as { isp?: unknown; org?: unknown; asn?: unknown } | null;
-      return {
-        country: str(data.country),
-        region: str(data.regionName) || str(data.region),
-        city: str(data.city),
-        isp: str(data.isp) || str(conn?.isp),
-        org: str(data.org) || str(conn?.org),
-        asn: str(data.as) || str(conn?.asn),
-        source: 'remote',
-      };
-    } catch {
-      // 换下一个源
-    }
+/** 本地库查询 → 归一化 IpGeo；未命中/异常返回 null，绝不向上抛 */
+async function lookupLocal(ip: string): Promise<IpGeo | null> {
+  try {
+    const region = await getRegion();
+    const res = region.lookup(ip);
+    if (!res) return null;
+    const country = normalizeCountry(res.country?.name ?? '', res.country?.code ?? '');
+    const regionName = normalizeRegion(country, str(res.subdivisions?.[0]?.name));
+    const isp = str(res.isp);
+    const asn = typeof res.asn === 'number' && res.asn > 0 ? `AS${res.asn}` : '';
+    return {
+      country,
+      region: regionName,
+      city: str(res.city?.name),
+      isp,
+      // 本地库无独立 org 字段：回退到 isp，供爬虫 IDC 判定使用
+      org: str(res.organization) || isp,
+      asn,
+      source: 'local',
+    };
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**
  * 查 IP 归属。
- * - 私网 → 立即返回「内网」（source=private）
- * - IP_GEO_ENABLED=0 → 公网返回 null（不联网）
- * - 公网 → 查缓存 / 复用 in-flight / 远端查询；失败返回 null
+ * - 私网 → 立即返回「内网」（source=private），不查库
+ * - IP_GEO_ENABLED=0 → 公网返回 null（禁用查询）
+ * - 公网 → 查缓存 / 本地库（ip2region，离线、微秒级）；失败返回 null
  */
 export async function lookupGeo(ip: string): Promise<IpGeo | null> {
   if (typeof ip !== 'string' || ip.trim() === '') return null;
@@ -171,18 +243,7 @@ export async function lookupGeo(ip: string): Promise<IpGeo | null> {
   if (hit !== undefined) return hit;
   if (process.env.IP_GEO_ENABLED === '0') return null;
 
-  const pending = inflight.get(clean);
-  if (pending) return pending;
-
-  const task = fetchGeo(clean)
-    .then((value) => {
-      remember(clean, value);
-      return value;
-    })
-    .catch(() => null)
-    .finally(() => {
-      inflight.delete(clean);
-    });
-  inflight.set(clean, task);
-  return task;
+  const value = await lookupLocal(clean);
+  remember(clean, value);
+  return value;
 }

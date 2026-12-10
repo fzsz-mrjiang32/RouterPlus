@@ -542,6 +542,8 @@ export class TrafficFilterInput {
   @Field(() => String, { nullable: true }) userName?: string;
   @Field(() => [String], { nullable: true }) userNames?: string[];
   @Field(() => String, { nullable: true }) deviceKey?: string;
+  /** 多设备过滤（会话页批量查看流量跳转发来），后端 buildTrafficWhere 已支持 */
+  @Field(() => [String], { nullable: true }) deviceKeys?: string[];
   @Field(() => String, { nullable: true }) kind?: string;
   /** v0.11.7：来源 IP（contains） */
   @Field(() => String, { nullable: true }) clientIp?: string;

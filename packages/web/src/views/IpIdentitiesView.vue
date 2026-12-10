@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { banIp, banIps, deleteDeviceIdentity, gqlBatch, tagIps, unbanIp, unbanIps, whitelistIps } from '../api';
@@ -206,6 +206,15 @@ async function unban(row: IpIdentityRow): Promise<void> {
   } finally {
     busyIp.value = null;
   }
+}
+
+/* v0.11.8：IP 批量操作收进「更多」下拉 */
+function onIpBatchCommand(command: string): void {
+  if (command === 'ban') openBatchBan();
+  else if (command === 'unban') void batchUnban();
+  else if (command === 'tag') void batchTag();
+  else if (command === 'whitelist') void batchWhitelist(true);
+  else if (command === 'unwhitelist') void batchWhitelist(false);
 }
 
 /* ---------------------------- F9.2：四项批量操作 ---------------------------- */
@@ -439,17 +448,22 @@ onMounted(load);
       <button class="btn btn--sm" @click="selectAllIps">
         {{ selectedIps.length === rows.length && rows.length > 0 ? t('batch.clear') : t('batch.selectAll') }}
       </button>
-      <button class="btn btn--sm btn--danger" :disabled="!selectedIps.length" @click="openBatchBan">
-        {{ t('ipBatch.ban') }}
-      </button>
-      <button class="btn btn--sm" :disabled="!selectedIps.length" @click="batchUnban">{{ t('ipBatch.unban') }}</button>
-      <button class="btn btn--sm" :disabled="!selectedIps.length" @click="batchTag">{{ t('ipBatch.tag') }}</button>
-      <button class="btn btn--sm" :disabled="!selectedIps.length" @click="batchWhitelist(true)">
-        {{ t('ipBatch.whitelist') }}
-      </button>
-      <button class="btn btn--sm" :disabled="!selectedIps.length" @click="batchWhitelist(false)">
-        {{ t('ipBatch.unwhitelist') }}
-      </button>
+      <!-- v0.11.8：批量操作收进「更多」下拉 -->
+      <ElDropdown trigger="click" @command="onIpBatchCommand">
+        <button class="btn btn--sm" type="button" :disabled="!selectedIps.length">
+          <LucideIcon name="ellipsis" :size="13" />
+          {{ t('common.more') }}
+        </button>
+        <template #dropdown>
+          <ElDropdownMenu>
+            <ElDropdownItem command="ban">{{ t('ipBatch.ban') }}</ElDropdownItem>
+            <ElDropdownItem command="unban">{{ t('ipBatch.unban') }}</ElDropdownItem>
+            <ElDropdownItem command="tag">{{ t('ipBatch.tag') }}</ElDropdownItem>
+            <ElDropdownItem command="whitelist">{{ t('ipBatch.whitelist') }}</ElDropdownItem>
+            <ElDropdownItem command="unwhitelist">{{ t('ipBatch.unwhitelist') }}</ElDropdownItem>
+          </ElDropdownMenu>
+        </template>
+      </ElDropdown>
       <span class="hint batch-hint">{{ t('ipBatch.skippedLocal') }}</span>
     </div>
 

@@ -15,7 +15,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import CodeEditor from '../components/CodeEditor.vue';
@@ -98,6 +98,18 @@ const notes = ref<string[]>([]);
 const tab = ref<'form' | 'components' | 'interfaces' | 'preference' | 'json' | 'diff'>('form');
 /** v0.11.3 全能编辑器：策略 / 其它接口响应 两种模式 */
 const editorMode = ref<'strategy' | 'api'>('strategy');
+
+/** v0.11.8.1：UI 简化——顶部「更多」收纳低频入口，底部「导出」收纳保存/复制/下载 */
+function onTopMore(cmd: string): void {
+  if (cmd === 'refresh') void load();
+  else if (cmd === 'paste') openPaste();
+  else if (cmd === 'lookup') lookupOpen.value = true;
+}
+function onExport(cmd: string): void {
+  if (cmd === 'save') void save();
+  else if (cmd === 'copy') void copyResult();
+  else if (cmd === 'download') download();
+}
 /** JSON 视图正在输入时，别让 draft 的 watch 把光标顶回去 */
 const editingJson = ref(false);
 
@@ -551,26 +563,37 @@ onMounted(load);
   <section class="strategy-page">
     <PageHeader :title="t('strategy.title')" :subtitle="t('strategy.subtitle')">
       <template #actions>
-        <button class="btn" :disabled="loading" @click="load">
-          <LucideIcon name="refresh-cw" :size="14" :class="{ spin: loading }" />
-          {{ t('common.refresh') }}
-        </button>
         <button class="btn" @click="openImport">
           <LucideIcon name="download" :size="14" />
           {{ t('strategy.importTraffic') }}
-        </button>
-        <button class="btn" @click="openPaste">
-          <LucideIcon name="upload" :size="14" />
-          {{ t('strategy.paste') }}
         </button>
         <button class="btn" @click="newDraft">
           <LucideIcon name="plus" :size="14" />
           {{ t('strategy.new') }}
         </button>
-        <button class="btn" @click="lookupOpen = true">
-          <LucideIcon name="search" :size="14" />
-          {{ t('strategy.lookupOwner') }}
-        </button>
+        <el-dropdown trigger="click" @command="onTopMore">
+          <button class="btn">
+            <LucideIcon name="ellipsis" :size="14" />
+            {{ t('strategy.moreActions') }}
+            <LucideIcon name="chevron-down" :size="13" />
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="refresh">
+                <LucideIcon name="refresh-cw" :size="14" :class="{ spin: loading }" />
+                {{ t('common.refresh') }}
+              </el-dropdown-item>
+              <el-dropdown-item command="paste">
+                <LucideIcon name="upload" :size="14" />
+                {{ t('strategy.paste') }}
+              </el-dropdown-item>
+              <el-dropdown-item command="lookup">
+                <LucideIcon name="search" :size="14" />
+                {{ t('strategy.lookupOwner') }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </template>
     </PageHeader>
 
@@ -795,13 +818,30 @@ onMounted(load);
         </div>
 
         <footer class="editor-foot">
-          <button class="btn btn--primary" :disabled="busy" @click="generate">{{ t('strategy.generate') }}</button>
-          <button class="btn" :disabled="busy" @click="save">{{ t('strategy.saveTemplate') }}</button>
-          <button class="btn" @click="copyResult">
-            <LucideIcon name="copy" :size="14" />
-            {{ t('strategy.copy') }}
+          <button class="btn btn--primary" :disabled="busy" @click="generate">
+            <LucideIcon name="refresh-cw" :size="14" />
+            {{ t('strategy.generate') }}
           </button>
-          <button class="btn" @click="download">{{ t('strategy.download') }}</button>
+          <el-dropdown trigger="click" @command="onExport">
+            <button class="btn">
+              <LucideIcon name="download" :size="14" />
+              {{ t('strategy.exportActions') }}
+              <LucideIcon name="chevron-down" :size="13" />
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="save" :disabled="busy">{{ t('strategy.saveTemplate') }}</el-dropdown-item>
+                <el-dropdown-item command="copy">
+                  <LucideIcon name="copy" :size="14" />
+                  {{ t('strategy.copy') }}
+                </el-dropdown-item>
+                <el-dropdown-item command="download">
+                  <LucideIcon name="download" :size="14" />
+                  {{ t('strategy.download') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </footer>
         </template>
       </div>

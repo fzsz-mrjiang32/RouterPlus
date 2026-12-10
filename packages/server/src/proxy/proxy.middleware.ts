@@ -546,12 +546,15 @@ export function createProxyMiddleware(app: INestApplication) {
         // ① 管理员豁免：任何黑名单/地域规则配置错误都拦不到控制台；同样记 wafHit 便于排查
         wafHit = JSON.stringify({ list: 'whitelist', kind: 'admin', ruleId: '', method: 'drop', action: 'allow' });
       } else {
-        // v0.11.8：没有地域规则时不再等 geo。
-        // 旧实现无条件 Promise.race(geo, 800ms)，geo 缓存未命中时每个新 IP 都被加最多 800ms，
-        // 而绝大多数部署根本没配地域规则 —— 这是纯白等的关键路径延迟。
+        // v0.11.8.1：没有地域规则时仍完全不等 geo（保留关键路径优化）。
+        // 但配了地域规则后必须等 geo 真正查完再判定：旧实现 race 800ms，缓存未命中的新 IP
+        // 属地查询（ip-geo.ts 双源串行，上限约 5s）还没回来就被判「属地未知」，
+        // 于是「仅允许中国」把本该放行的中国 IP 按 exclusive 误拦（落库时 await geoPromise
+        // 又拿到了 China，详情显示中国却被拦 —— 用户看到的「部分地区被拦截」）。
+        // 这里把上限提到覆盖远端查询上限，只在确实 hang 住时才兜底放行；无地域规则零等待不变。
         const needGeo = await wafAccess.hasGeoRules();
         const geoForWaf = needGeo
-          ? await Promise.race([geoPromise.then((g) => g ?? null).catch(() => null), sleep(800).then(() => null)])
+          ? await Promise.race([geoPromise.then((g) => g ?? null).catch(() => null), sleep(6000).then(() => null)])
           : null;
         const verdict = await wafAccess.evaluate(clientIp, geoForWaf);
         if (verdict.action === 'allow') {

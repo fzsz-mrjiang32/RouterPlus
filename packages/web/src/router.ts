@@ -22,12 +22,12 @@ export const router = createRouter({
       path: '/',
       component: () => import('./components/AppShell.vue'),
       children: [
-        { path: '', name: 'overview', component: () => import('./views/DashboardView.vue') },
-        // issue #1：概览页页签曾指向 /dashboard?tab=stats，但路由表没有 /dashboard，
-        // 兜底重定向会丢掉 query，导致统计页签点不进去、分享链接也回不到统计页。
-        // 这里补一条重定向并**保留 query**，历史链接与书签继续可用；
-        // 页签本身已改用规范路径 /?tab=stats（见 DashboardView 的 DASH_TABS）。
-        { path: 'dashboard', redirect: (to) => ({ path: '/', query: to.query }) },
+        // v0.11.8：`/` 改为欢迎主页（快捷入口 + 文档提示 + 一言问候）；概览下沉到 /overview
+        { path: '', name: 'home', component: () => import('./views/WelcomeView.vue') },
+        { path: 'overview', name: 'overview', component: () => import('./views/DashboardView.vue') },
+        // 历史链接兼容：/dashboard 与 /?tab= 都重定向到 /overview 并**保留 query**，
+        // 统计页签、旧书签继续可用（页签本身已改用规范路径 /overview?tab=stats）。
+        { path: 'dashboard', redirect: (to) => ({ path: '/overview', query: to.query }) },
         { path: 'traffic', name: 'traffic', component: () => import('./views/TrafficView.vue') },
 
         // 规则页：页内 Tab（规则 / 规则组 / WAF 访问控制）；规则组经 ?tab=groups 直达

@@ -8,7 +8,7 @@
     "type": "git",
     "url": "git+https://github.com/fzsz-mrjiang32/node-proxy-mitm.git"
   },
-  "description": "\u9636\u6bb5\u4e8c\uff1aNestJS \u89c4\u5219\u5f15\u64ce + \u53cd\u5411\u4ee3\u7406 + GraphQL \u63a7\u5236\u53f0",
+  "description": "阶段二：NestJS 规则引擎 + 反向代理 + GraphQL 控制台",
   "scripts": {
     "build": "node scripts/gen-build-version.mjs && nest build",
     "start": "node dist/main.js",
@@ -41,6 +41,7 @@
     "dotenv": "16.4.5",
     "express": "4.21.2",
     "graphql": "16.9.0",
+    "ip2region": "4.0.1",
     "js-yaml": "4.1.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.1"

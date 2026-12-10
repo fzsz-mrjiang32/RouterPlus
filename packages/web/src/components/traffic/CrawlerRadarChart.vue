@@ -114,7 +114,7 @@ const hitCount = computed(() => props.points.filter((p) => p.hit).length);
         :class="{ 'radar-vertex--hit': v.hit }"
         :cx="v.x"
         :cy="v.y"
-        r="3.4"
+        r="2.2"
       />
       <!-- 顶点维度名（短标签，i18n 成对） -->
       <text
@@ -181,7 +181,7 @@ figcaption {
 .radar-vertex {
   fill: var(--surface);
   stroke: var(--accent);
-  stroke-width: 1.6;
+  stroke-width: 1.3;
 }
 .radar-vertex--hit {
   fill: var(--bad);

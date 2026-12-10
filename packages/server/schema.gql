@@ -982,6 +982,7 @@ input TrafficFilterInput {
   clientIp: String
   deviceId: String
   deviceKey: String
+  deviceKeys: [String!]
   from: DateTime
   fuzzyFields: [String!]
   fuzzyText: String

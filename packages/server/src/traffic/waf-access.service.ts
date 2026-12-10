@@ -210,9 +210,17 @@ export class WafAccessService {
       // ①' v0.11.4：白名单「仅允许」语义——配了白名单但没命中，直接拦截。
       // 旧行为只做「豁免」，导致「只有中国白名单」时德国 IP 仍被放行（用户看到的就是白名单不生效）。
       // 私网 / 本机始终豁免：内网健康检查、反代回源不该被地域规则误伤。
+      //
+      // v0.11.8.1（中国部分地区被误拦修复）：仅当白名单里**有地域规则**且本次属地确实未知
+      // （geo 查询超时/失败）时，不能把「未知」当成「名单外」——否则属地一时没查到的中国 IP
+      // 会被 exclusive 误拦（而落库时 geo 又查到了 China，详情前后不一致）。此时按 fail-open
+      // 放行，与整个 evaluate 的异常放行口径一致（宁可放过，不可错杀）。
+      // 注意：纯 CIDR 白名单（无地域规则）不受影响，名单外公网 IP 照常 exclusive 拦截。
       const whitelistConfigured = snap.whitelist.cidrs.length > 0 || snap.whitelist.geoMap.size > 0;
       if (whitelistConfigured && this.mode() === 'only') {
-        if (!isPrivateIp(ip ?? '')) {
+        const geoRuleConfigured = snap.whitelist.geoMap.size > 0;
+        const geoUnknown = geoRuleConfigured && !geoKnown;
+        if (!isPrivateIp(ip ?? '') && !geoUnknown) {
           return {
             action: 'block',
             hit: { list: 'whitelist', kind: 'exclusive', ruleId: '', method: 'drop' },

@@ -3,7 +3,7 @@
 # cloudctl-lab OTA 更新脚本（在用户机器上由服务端 wrapper 执行）。
 #
 # 信任链（本脚本不自己做信任决策，只做完整性核对）：
-#   1. 服务端已用内嵌公钥验证 manifest.json 的 ed25519 签名；
+#   1. 服务端已从 GitHub / gh-proxy 权威源拉取 manifest（来源白名单校验，无签名验签）；
 #   2. 服务端已核对 update.sh 的 sha256 与 manifest 一致；
 #   3. 本脚本核对 project.b64 的 sha256（OTA_PROJECT_SHA256，来自同一 manifest）后才解包。
 #
@@ -54,7 +54,7 @@ log "=== OTA $(date) 目标版本=${OTA_EXPECTED_VERSION:-unknown} 部署目录=
 # 背景：GitHub Release 直连在国内经常超时，而 OTA 是一次性、不可中断的更新流程，
 # 下载失败就整轮回滚。这里提供三层：
 #   1. 自动镜像：直连失败（连不上 / 超时 / 5xx）自动换镜像重试，不改信任链——
-#      project.b64 的 sha256 来自已验签的 manifest，镜像只能让下载失败，无法让内容变假；
+#      project.b64 的 sha256 来自权威源的 manifest，镜像只能让下载失败，无法让内容变假；
 #   2. 交互式选择：有终端时先把可用源列出来让人挑（或输入自定义镜像）；
 #   3. 手动指定：OTA_DOWNLOAD_HOST / OTA_MIRROR 环境变量，供无人值守脚本使用。
 # =============================================================================
@@ -255,7 +255,7 @@ choose_download_host
 # ---- 0. 前置检查 ----
 # 兼容路径：v0.7.5 及更早的客户端 wrapper 不带 OTA_PROJECT_SHA256。
 # 此时回退为「自行拉取 manifest.json 并取其 sha」——完整性与防损坏仍有，
-# 但真实性依赖 v0.7.5 侧本身没有验签（与升级前安全水平一致）。升级到 v0.7.6 后走完整信任链。
+# 但真实性依赖旧版客户端本身（与升级前安全水平一致）。升级后走权威源 + sha256 信任链。
 if [ -z "${OTA_PROJECT_SHA256:-}" ]; then
   log "警告：未注入 OTA_PROJECT_SHA256（旧版客户端），回退为从 manifest.json 读取 sha256"
   MANIFEST_JSON="$(curl -fsSL --max-time 60 "$(wrap_url "$HOST_PREFIX" "$BASE/manifest.json")${QS}" 2>/dev/null || echo '')"
@@ -301,7 +301,7 @@ if ! echo "${OTA_PROJECT_SHA256}  $WORK/project.b64" | sha256sum -c - >/dev/null
     exit 1
   fi
   echo "${OTA_PROJECT_SHA256}  $WORK/project.b64" | sha256sum -c - >/dev/null || {
-    log "错误：project.b64 的 sha256 与已验签 manifest 不一致，拒绝解包（内容可能被替换或下载损坏）"
+    log "错误：project.b64 的 sha256 与 manifest 不一致，拒绝解包（内容可能被替换或下载损坏）"
     exit 1
   }
 fi
