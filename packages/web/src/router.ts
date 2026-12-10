@@ -23,6 +23,11 @@ export const router = createRouter({
       component: () => import('./components/AppShell.vue'),
       children: [
         { path: '', name: 'overview', component: () => import('./views/DashboardView.vue') },
+        // issue #1：概览页页签曾指向 /dashboard?tab=stats，但路由表没有 /dashboard，
+        // 兜底重定向会丢掉 query，导致统计页签点不进去、分享链接也回不到统计页。
+        // 这里补一条重定向并**保留 query**，历史链接与书签继续可用；
+        // 页签本身已改用规范路径 /?tab=stats（见 DashboardView 的 DASH_TABS）。
+        { path: 'dashboard', redirect: (to) => ({ path: '/', query: to.query }) },
         { path: 'traffic', name: 'traffic', component: () => import('./views/TrafficView.vue') },
 
         // 规则页：页内 Tab（规则 / 规则组 / WAF 访问控制）；规则组经 ?tab=groups 直达

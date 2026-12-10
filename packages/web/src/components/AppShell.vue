@@ -368,19 +368,25 @@ onUnmounted(() => observer?.disconnect());
           <span class="dock-label">{{ t(item.key) }}</span>
         </RouterLink>
 
-        <span class="dock-sep" aria-hidden="true"></span>
-
-        <button class="dock-item dock-item--theme" type="button" :title="t('ruleSearch.trigger')" @click="pickerOpen = true">
-          <LucideIcon name="search" :size="19" />
-          <span class="dock-label">{{ t('ruleSearch.short') }}</span>
-        </button>
-
-        <button class="dock-item dock-item--theme" type="button" :title="t('theme.toggle')" @click="theme.toggle()">
-          <LucideIcon :name="dark ? 'sun' : 'moon'" :size="19" />
-          <span class="dock-label">{{ dark ? t('theme.light') : t('theme.dark') }}</span>
-        </button>
       </nav>
     </div>
+
+    <!--
+      issue #2：窄屏底栏此前是 5 个主导航 + 搜索 + 主题 = 7 个等宽项，
+      320–380px 下每项只剩约 40px，标签被压扁、触控区域过小。
+      现在底栏固定 5 项（与 nav-ia 契约一致，不做「更多」弹层），
+      搜索改成**独立浮标**（不参与底栏宽度分配），主题切换回到「设置 → 外观」。
+    -->
+    <button
+      v-show="!dockHidden && !modalOpen"
+      class="dock-search"
+      type="button"
+      :aria-label="t('ruleSearch.trigger')"
+      :title="t('ruleSearch.trigger')"
+      @click="pickerOpen = true"
+    >
+      <LucideIcon name="search" :size="18" />
+    </button>
 
     <RulePicker v-model="pickerOpen" @pick="onPickRule" />
 
@@ -844,16 +850,48 @@ onUnmounted(() => observer?.disconnect());
   }
 }
 
-/* 极窄屏：压缩条目宽度，避免出现横向滚动条 */
+/* 极窄屏：5 项均分，标签不再被压到不可读 */
 @media (max-width: 380px) {
   .dock {
     padding: 5px 4px;
+    gap: 0;
   }
   .dock-item {
     min-width: 0;
+    height: 46px;
   }
   .dock-label {
-    font-size: 9px;
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+}
+
+/* 搜索浮标：只在移动端出现，浮在底栏右上方，不占底栏宽度 */
+.dock-search {
+  display: none;
+}
+@media (max-width: 899px) {
+  .dock-search {
+    display: grid;
+    place-items: center;
+    position: fixed;
+    right: 14px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    z-index: 29;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--dock-bg, rgba(255, 255, 255, 0.92));
+    backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    color: var(--ink-2);
+    box-shadow: 0 8px 22px -12px rgba(16, 24, 40, 0.45);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dock-search:active {
+    transform: scale(0.94);
   }
 }
 </style>

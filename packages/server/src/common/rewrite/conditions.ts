@@ -191,25 +191,48 @@ export function validateCondition(raw: unknown): { ok: true; node: CondNode } | 
 }
 
 /**
- * 读取期解析：空 / 非法 JSON / 超限一律返回 null（= 恒真）。
- * 这里不抛错，保证代理链路不会被一条坏配置打断。
+ * 条件 AST 解析缓存。
+ *
+ * v0.11.8：同一个请求里 parseCondition 会被调用 3–4 次（请求期过滤、rewrite 候选过滤、
+ * pickOverrideStatus、响应期再判），每次都是 JSON.parse + validateCondition。
+ * 条件文本在请求之间稳定（规则改动会 invalidate），按文本记忆即可。
+ *
+ * 上限 500 条；缓存的是已通过校验的只读 AST，求值过程不修改节点。
  */
+const COND_CACHE_MAX = 500;
+const condCache = new Map<string, CondNode | null>();
+
+/** 读取期解析：空 / 非法 JSON / 超限一律返回 null（= 恒真）。
+ * 这里不抛错，保证代理链路不会被一条坏配置打断。 */
 export function parseCondition(jsonText: string | null | undefined): CondNode | null {
   const text = typeof jsonText === 'string' ? jsonText.trim() : '';
   if (!text) return null;
+  if (condCache.has(text)) return condCache.get(text) ?? null;
+
+  let parsed: CondNode | null = null;
   let raw: unknown;
   try {
     raw = JSON.parse(text) as unknown;
   } catch {
     logger.warn('条件 JSON 解析失败，按恒真处理');
+    if (condCache.size >= COND_CACHE_MAX) condCache.clear();
+    condCache.set(text, null);
     return null;
   }
   const res = validateCondition(raw);
   if (!res.ok) {
     logger.warn(`条件配置非法，按恒真处理: ${res.error}`);
-    return null;
+  } else {
+    parsed = res.node;
   }
-  return res.node;
+  if (condCache.size >= COND_CACHE_MAX) condCache.clear();
+  condCache.set(text, parsed);
+  return parsed;
+}
+
+/** 清空条件解析缓存（单测隔离用） */
+export function clearConditionCache(): void {
+  condCache.clear();
 }
 
 /** body 类字段只扫前 8KB（按字节切，避免多字节截断成半个字符） */

@@ -31,9 +31,14 @@ const STATS_FIELDS = `
  * 状态走 ?tab=，与规则页同一套 useQueryTab，刷新/分享/前进后退都保持位置。
  */
 const pageTab = useQueryTab('tab', ['overview', 'stats'], 'overview');
+/**
+ * issue #1：页签必须指向**已注册**的路由。
+ * 概览页的真实路径是 `/`（`/dashboard` 只是兼容重定向），此前写死 `/dashboard?...`
+ * 会落进兜底重定向并丢掉 query，统计页签点不进去、刷新也回不到统计页。
+ */
 const DASH_TABS = [
-  { to: '/dashboard?tab=overview', key: 'dashboard.tabOverview' },
-  { to: '/dashboard?tab=stats', key: 'dashboard.tabStats' },
+  { to: '/?tab=overview', key: 'dashboard.tabOverview' },
+  { to: '/?tab=stats', key: 'dashboard.tabStats' },
 ];
 
 /** 关闭 SSE 时的兜底轮询间隔 */
@@ -392,7 +397,7 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <SectionTabs :items="DASH_TABS" :active="`/dashboard?tab=${pageTab}`" />
+    <SectionTabs :items="DASH_TABS" :active="`/?tab=${pageTab}`" />
 
     <PageHeader :title="t('dashboard.title')" :subtitle="pageTab === 'stats' ? t('dashboard.statsSubtitle') : t('dashboard.last24h')">
       <template #actions>

@@ -141,6 +141,23 @@ export class WafAccessService {
     }
   }
 
+  /**
+   * 是否存在地域类规则（v0.11.8）。
+   *
+   * 代理链路原本对**每个请求**都 `Promise.race([geoPromise, sleep(800)])`，
+   * 只为了给地域规则备好属地。绝大多数部署没配地域规则，却要为一次外部归属查询
+   * 付出最多 800ms 的关键路径等待。调用方先用本方法判一下，没有地域规则就不等。
+   * 读缓存失败返回 false（宁可少等，不能因为探测本身拖慢请求）。
+   */
+  async hasGeoRules(): Promise<boolean> {
+    try {
+      const snap = await this.loadSnapshot();
+      return snap.whitelist.geoMap.size > 0 || snap.blacklist.geoMap.size > 0;
+    } catch {
+      return false;
+    }
+  }
+
   /** 读取启用规则并按 list 分组（1.5s TTL；读路径零查库） */
   private async loadSnapshot(): Promise<WafSnapshot> {
     if (this.snapshot && Date.now() - this.snapshotAt < CACHE_TTL_MS) return this.snapshot;

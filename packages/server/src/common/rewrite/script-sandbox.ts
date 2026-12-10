@@ -29,18 +29,53 @@ export class RewriteScriptError extends Error {
   }
 }
 
+/** 脚本编译缓存上限：规则脚本在请求之间是同一份文本，编一次就够 */
+const SCRIPT_CACHE_MAX = 100;
+
+interface CompileResult {
+  script: Script | null;
+  error: string | null;
+}
+
+const compileCache = new Map<string, CompileResult>();
+
+/**
+ * 编译（带缓存）。
+ * v0.11.8：此前每个请求要编译两遍——`validateRewriteScript` 里 `new Script` 做语法检查，
+ * `runRewriteScript` 里再 `new Script` 执行。现在同一份代码只编译一次并复用。
+ */
+function compileCached(code: string): CompileResult {
+  const hit = compileCache.get(code);
+  if (hit) return hit;
+  let result: CompileResult;
+  try {
+    result = {
+      script: new Script(code, { filename: 'rewrite-script.js' }),
+      error: null,
+    };
+  } catch (e) {
+    result = {
+      script: null,
+      error: `脚本语法错误: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+  if (compileCache.size >= SCRIPT_CACHE_MAX) compileCache.clear();
+  compileCache.set(code, result);
+  return result;
+}
+
+/** 清空编译缓存（单测隔离用） */
+export function clearScriptCache(): void {
+  compileCache.clear();
+}
+
 /** 保存时试编译：体积上限 + 语法检查。返回 null 表示合法。 */
 export function validateRewriteScript(code: string): string | null {
   if (typeof code !== 'string' || !code.trim()) return null;
   if (Buffer.byteLength(code, 'utf8') > MAX_CODE_BYTES) {
     return `脚本超过 ${MAX_CODE_BYTES / 1024}KB 上限`;
   }
-  try {
-    new Script(code, { filename: 'rewrite-script.js' });
-  } catch (e) {
-    return `脚本语法错误: ${e instanceof Error ? e.message : String(e)}`;
-  }
-  return null;
+  return compileCached(code).error;
 }
 
 /** 深拷贝 + 冻结到指定深度，杜绝脚本反向修改宿主对象 */
@@ -81,7 +116,9 @@ function findKey(headers: Record<string, string>, name: string): string | null {
  */
 export function runRewriteScript(code: string, ctx: RewriteContext, ws: RewriteWorkspace): void {
   if (typeof code !== 'string' || !code.trim()) return;
-  if (validateRewriteScript(code)) return;
+  if (Buffer.byteLength(code, 'utf8') > MAX_CODE_BYTES) return;
+  const compiled = compileCached(code).script;
+  if (!compiled) return;
 
   // ctx 只读快照：脚本内 ctx.xxx = ... 不会污染宿主（frozen + 独立对象）
   const snapshot = Object.freeze({
@@ -136,7 +173,7 @@ export function runRewriteScript(code: string, ctx: RewriteContext, ws: RewriteW
     const context = createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     });
-    new Script(code, { filename: 'rewrite-script.js' }).runInContext(context, {
+    compiled.runInContext(context, {
       timeout: SCRIPT_TIMEOUT_MS,
       displayErrors: false,
     });

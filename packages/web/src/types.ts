@@ -65,6 +65,8 @@ export interface TrafficRow {
   deviceIds?: string | null;
   /** F10.15：入站 TLS 握手耗时（ms）；仅 HTTPS 且网关已打点时有值 */
   timingInboundTlsMs?: number | null;
+  /** v0.11.8：上游复用了 keep-alive 连接；为 true 时 dns/tcp/tls 三列为 0 不代表握手耗时 */
+  connectionReused?: boolean | null;
   /** F10.19：地址匹配到的规则 id 全集（JSON 数组文本）；执行子集见 matchedRules */
   hitRuleIds?: string | null;
   /** F10.22：WAF 访问控制命中说明（JSON 文本 {list,kind,ruleId,method,action,...}） */

@@ -1390,22 +1390,17 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
                 </div>
               </div>
 
-              <div class="net-item">
-                <el-switch v-model="siteForm.blockWebsocket" size="small" />
+              <!--
+                v0.11.8：HTTP/2 与 WebSocket 两个开关下架。
+                它们此前只是「存库 + 打一条 warn」——运行时既不协商 HTTP/2，也不代理 WS 升级，
+                却挂着「需重启生效」的标签，让人以为重启就有了。这比不提供更糟。
+                改成一行只读的能力说明，字段仍保留在 payload 里以兼容旧数据。
+              -->
+              <div class="net-item net-item--readonly">
+                <LucideIcon name="info" :size="15" />
                 <div class="net-text">
-                  <div class="net-name">{{ t('gateway.blockWebsocket') }}</div>
-                  <div class="hint">{{ t('gateway.blockWebsocketHint') }}</div>
-                </div>
-              </div>
-
-              <div class="net-item">
-                <el-switch v-model="siteForm.http2" size="small" />
-                <div class="net-text">
-                  <div class="net-name">
-                    {{ t('gateway.http2') }}
-                    <span class="mini-tag">{{ t('gateway.http2Restart') }}</span>
-                  </div>
-                  <div class="hint">{{ t('gateway.http2Hint') }}</div>
+                  <div class="net-name">{{ t('gateway.capabilityTitle') }}</div>
+                  <div class="hint">{{ t('gateway.capabilityHint') }}</div>
                 </div>
               </div>
 

@@ -373,6 +373,10 @@ model TrafficLog {
   deviceIds         String?
   // 客户端入站 TLS 握手耗时（毫秒，代理视角；明文入站/取值失败为 null，不伪造）
   timingInboundTlsMs Int?
+  /// v0.11.8：上游是否复用了 keep-alive 连接。
+  /// 复用时 timingDnsMs/timingTcpMs/timingTlsMs 恒为 0（不触发握手事件），
+  /// 前端据此显示「复用连接」而不是三个 0，避免把复用误读成「握手 0ms」。
+  connectionReused  Boolean?
   // 匹配且条件通过的规则 id（JSON 文本数组，上限 20 FIFO；查询用带引号 contains）
   hitRuleIds        String?
   // WAF 访问控制命中说明（JSON 文本 {list,kind,pattern?,country?,region?,ruleId,method,action}；F10.22）
@@ -383,6 +387,9 @@ model TrafficLog {
   @@index([kind, ts])
   @@index([siteId, ts])
   @@index([note, ts])
+  /// v0.11.8：默认视图是「全部时间 + 按 ts 倒序」，此前没有任何索引能服务这个排序，
+  /// 20 万行表上一次翻页就是全表扫描 + 排序。单列 ts 索引让首屏与翻页都能走索引。
+  @@index([ts])
 }
 
 model Session {

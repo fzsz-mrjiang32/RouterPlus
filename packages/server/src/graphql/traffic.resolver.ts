@@ -115,6 +115,7 @@ export function toTrafficModel(t: TrafficLog): TrafficLogModel {  return {
     note: t.note,
     deviceIds: t.deviceIds ?? null,
     timingInboundTlsMs: t.timingInboundTlsMs ?? null,
+    connectionReused: t.connectionReused ?? null,
     hitRuleIds: t.hitRuleIds ?? null,
     wafHit: t.wafHit ?? null,
     // 以下三项由 @ResolveField 实时覆盖；这里只是满足 GraphQL 非空契约的占位

@@ -111,6 +111,8 @@ export interface RecordInput {
   deviceIds?: readonly string[] | null;
   /** 客户端入站 TLS 握手耗时（ms；不可观测为 null，不伪造） */
   timingInboundTlsMs?: number | null;
+  /** 上游是否复用 keep-alive 连接（v0.11.8；复用时 dns/tcp/tls 三列为 0，不代表握手耗时） */
+  connectionReused?: boolean | null;
   /** 匹配且条件通过的规则 id（JSON 文本数组，上限 20；F10.19） */
   hitRuleIds?: readonly string[] | null;
   /** WAF 访问控制命中说明（JSON 文本；F10.22，白名单放行/管理员豁免/黑名单拦截都记录） */
@@ -650,6 +652,7 @@ export class TrafficService implements OnModuleInit {
           tokenHash: input.tokenHash ?? null,
           deviceIds: input.deviceIds && input.deviceIds.length > 0 ? toJsonText([...input.deviceIds]) : null,
           timingInboundTlsMs: input.timingInboundTlsMs ?? null,
+          connectionReused: input.connectionReused ?? null,
           hitRuleIds: input.hitRuleIds && input.hitRuleIds.length > 0 ? toJsonText([...input.hitRuleIds]) : null,
           wafHit: input.wafHit ?? null,
           kind: input.kind ?? null,
@@ -756,13 +759,41 @@ export class TrafficService implements OnModuleInit {
     return buildTrafficWhere(f);
   }
 
+  /**
+   * 总数短期缓存（v0.11.8）。
+   *
+   * 流量页每 10 秒发一次「探测」只为读 total，而每次探测都带一次 `count(*)`。
+   * 20 万行表上这就是每 10 秒一次全表扫描（开几个标签页就乘几倍）。
+   * 这里按 where 结构做 5 秒记忆：同一筛选条件下的连翻页 / 探测共用一次计数，
+   * 新增流量最多晚 5 秒反映到「共 N 条」，列表本身仍是实时的。
+   */
+  private readonly countCache = new Map<string, { total: number; at: number }>();
+  private static readonly COUNT_TTL_MS = 5_000;
+  private static readonly COUNT_CACHE_MAX = 64;
+
+  private async cachedCount(where: Prisma.TrafficLogWhereInput): Promise<number> {
+    let key: string;
+    try {
+      key = JSON.stringify(where);
+    } catch {
+      return this.prisma.trafficLog.count({ where });
+    }
+    const now = Date.now();
+    const hit = this.countCache.get(key);
+    if (hit && now - hit.at < TrafficService.COUNT_TTL_MS) return hit.total;
+    const total = await this.prisma.trafficLog.count({ where });
+    if (this.countCache.size >= TrafficService.COUNT_CACHE_MAX) this.countCache.clear();
+    this.countCache.set(key, { total, at: now });
+    return total;
+  }
+
   async query(f: TrafficFilter): Promise<{ items: TrafficLog[]; total: number; hasMore: boolean; matchMode: string | null }> {
     const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
     const offset = Math.max(f.offset ?? 0, 0);
     const where = this.buildWhere(f);
     const [items, total] = await Promise.all([
       this.prisma.trafficLog.findMany({ where, orderBy: { ts: 'desc' }, take: limit, skip: offset }),
-      this.prisma.trafficLog.count({ where }),
+      this.cachedCount(where),
     ]);
     return { items, total, hasMore: offset + items.length < total, matchMode: resolveMatchMode(f) };
   }

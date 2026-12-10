@@ -8,6 +8,8 @@
 
 ![概览](docs/screenshots/dashboard.png)
 
+> 截图采自 v0.7.3，侧栏当时是 12 项；v0.10.0 起已收敛为 5 项（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
+
 ## 特性
 
 **规则引擎**
@@ -35,10 +37,12 @@
 
 **流量观测**
 
-- 分阶段耗时：DNS 解析 / TCP 建连 / TLS 握手 / 等待响应（TTFB）/ 下载，对齐浏览器 DevTools 的 waterfall 语义
+- 分阶段耗时：DNS 解析 / TCP 建连 / TLS 握手 / 等待响应（TTFB）/ 下载，对齐浏览器 DevTools 的 waterfall 语义；上游连接复用 keep-alive，复用命中时标注「复用连接」而不是三个 0
+- **流式透传**：SSE、大文件、二进制响应边收边发，不再「先落盘再转发」；不占内存、不受 64MB 缓冲上限约束
 - 原文按字节还原（`/raw/:id`），二进制不落盘、base64 存库
 - 一键生成规则、复制 cURL、重放请求、查看同路径历史
-- 按路径 / 用户 / 设备 / 站点 / 状态码 / 类型筛选，SSE 实时推送
+- 按路径 / 用户 / 设备 / 站点 / 状态码 / 类型筛选
+- 概览页走 SSE 推送（`/events`，3s 一帧）；流量列表为「首屏拉取 + 滚动加载」，并每 10s 轻量探测是否有新流量（总数走 5s 缓存，不打满 SQLite）
 
 **策略编辑器**
 
@@ -84,6 +88,7 @@
 - 控制台 API 全字段 HMAC 签名（`METHOD\nPATH\nTS\nNONCE\nsha256(body)`，±300s 时钟容差，nonce 5 分钟防重放）；覆盖 `/graphql` `/replay` `/auth` `/tools` `/ota` `/rule-asset`。`/raw` 与 `/events` 因浏览器 `window.open` / `EventSource` 无法加自定义头，仅 JWT + 会话保护
 - OTA 信任链：更新源 manifest 用 ed25519 验签（公钥内嵌，`OTA_SIGN_PUBKEY` 可换），`update.sh` / `project.b64` 哈希与 manifest 逐一对齐，脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`
 - 出站 URL 强制同 origin + 同路径前缀，`../` 越界直接拒绝（SSRF）
+- 站点响应缓存**只服务匿名 GET**：带 `Authorization` / `Cookie`、响应带 `Vary`、请求声明 `no-store`/`no-cache` 的一律绕过（v0.11.8 修复跨用户串号）
 - 代理请求体默认 32MB、上游响应体默认 64MB 硬上限，超限即断，防内存打爆
 - 入库脱敏两个**独立开关**（设置 → 安全，默认都关）：请求体脱敏（`maskSensitiveBody`）、请求头脱敏（`maskSensitiveHeaders`）。关闭时 `authorization` / `cookie` 原文落库——这是按令牌追踪用户的前提；打开后一律替换为 `***`，同时令牌只存哈希，追踪能力不变
 - 活凭证只存进程内存（LRU，30 分钟 TTL），绝不落库；管理会话 signKey 由 `JWT_SECRET` + sid 运行时派生，不落库
@@ -136,7 +141,7 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `JWT_SECRET` | — | JWT 签名密钥，建议 32 字节随机串 |
 | `JWT_TTL` | `12h` | 登录有效期 |
 | `HTTP_PORT` | `8080` | 明文 HTTP 端口（平台注入的 `PORT` 优先） |
-| `HTTPS_PORT` | `443` | TLS 端口，`TLS_ENABLED=0` 时关闭 |
+| `HTTPS_PORT` | `8443` | TLS 端口，`TLS_ENABLED=0` 时关闭。**代码默认 8443**；`.env.example` 里写的是 443（绑定 443 需要 root，按部署方式自选） |
 | `TLS_ENABLED` | `1` | 是否启用 HTTPS 双栈 |
 | `BODY_LIMIT` | `2mb` | 请求体上限，超出部分截断 |
 | `CONSOLE_PATH` | `/_console` | 控制台挂载前缀，改后需重启 |
@@ -151,12 +156,12 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。**v0.7.7 起首选「设置 → 安全」页面开关**；这里仅作首次建库初值 |
 | `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。同上，设置页可改 |
 | `TRUSTED_PROXIES` | 空 | 逗号分隔 IP/CIDR；设置后仅列表内来源可信 `X-Forwarded-For`。同上，设置页可改 |
-
-> 这三项自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
 | `EVENTS_LOCAL_BYPASS` | `0` | 置 `1` 才允许本机免认证访问 `/events` 统计（默认关闭） |
 | `PROXY_MAX_REQ_BYTES` | 32MB | 代理请求体上限，超限回 413 |
-| `PROXY_MAX_RES_BYTES` | 64MB | 上游响应体上限，超限中断转发 |
+| `PROXY_MAX_RES_BYTES` | 64MB | 缓冲通路的上游响应体上限，超限中断转发（流式通路不受此限，见下） |
 | `GRAPHQL_INTROSPECTION` | `0` | 置 `1` 开启 GraphQL introspection |
+
+> `COOKIE_SECURE` / `CORS_ORIGINS` / `TRUSTED_PROXIES` 三项自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
 
 改 `AppConfig` 里的运行时配置（上游、封禁方式、错误率阈值、更新源等）不需要重启，在控制台设置页保存即生效。
 
@@ -258,7 +263,9 @@ flowchart LR
      → 站点解析（Host / 端口）
      → 规则匹配（method + path → 条件 DSL）
      → drop / redirect / block / mock 提前结束
-     → 改写请求 → SSRF 校验 → 上游请求（分阶段计时）→ 改写响应
+     → 改写请求 → SSRF 校验 → 上游请求（分阶段计时，keep-alive 复用）
+     → 需要读 body？── 是 → 缓冲 → 改写响应 → 回写
+                    └─ 否 → 流式 pipe（SSE / 大文件 / 二进制）
      → 脱敏 → 写 TrafficLog（含命中轨迹）
 ```
 
@@ -291,7 +298,7 @@ flowchart LR
 }
 ```
 
-`matchPath` 支持通配（`*`、`**`、`?`）。`priority` 越小越先执行。
+`matchPath` 支持通配：`*` 匹配任意长度（含 `/`，即跨路径段）、`?` 匹配单个字符，`**` 与 `*` 等价（保留写法兼容，不做段级区分）。`priority` 越小越先执行。
 
 改写规则可以叠加多条，按 `priority` 依次作用：
 
@@ -310,11 +317,11 @@ flowchart LR
 
 ```bash
 pnpm -r lint     # eslint + vue-tsc
-pnpm -r test     # 302 个用例 / 26 个文件
+pnpm -r test     # 992 个用例 / 83 个文件
 pnpm build       # web + server
 ```
 
-测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存、HMAC 鉴权、规则命中轨迹等纯逻辑模块，不依赖数据库与网络。
+测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹等模块，除少量本地 http server 外不依赖数据库与外网。
 
 改了 `prisma/schema.prisma` 之后要新建迁移：
 
@@ -353,6 +360,9 @@ cloudctl-lab/
 - **上游 502 是预期行为**：上游超时或不可达时返回 `{"status":502,"msg":"upstream_error"}`，如实反馈而非伪造成功。
 - **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。
 - **命中轨迹只对新记录生效**：升级前写入的历史流量没有 `matchedRules` 字段，面板会标注为「旧记录」。
+- **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。
+- **不做 WebSocket 代理**：升级请求一律断开，站点级「阻止 WebSocket」开关只影响日志。同理 HTTP/2 只存配置不下发（界面已改为只读的能力说明）。
+- **缓存只服务匿名 GET**：站点开启响应缓存后，带 `Authorization` / `Cookie` 的请求、响应带 `Vary` 的、请求声明 `no-store`/`no-cache` 的一律不进缓存。
 - **控制台 API 需要 HMAC 签名**：用 `curl` 直接调 `/graphql` 会返回 401。脚本化调用请参考 `src/auth/hmac.middleware.ts` 的签名协议，或临时设 `HMAC_ENFORCE=0` 排障。
 
 ## 许可

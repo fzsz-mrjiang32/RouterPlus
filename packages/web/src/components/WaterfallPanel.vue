@@ -100,6 +100,9 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
     <div class="wf-head">
       <span class="label">{{ side === 'origin' ? t('detail.timelineOrigin') : t('detail.timelineClient') }}</span>
       <span class="mono muted">{{ t('detail.total') }} {{ row.durationMs }}ms · {{ sizeText(row.respSize) }}</span>
+      <!-- v0.11.8：上游复用了 keep-alive 连接时 dns/tcp/tls 三列为 0（不触发握手事件）。
+           不标注的话，读者会把「三个 0」误读成「握手 0ms」。 -->
+      <span v-if="side === 'origin' && row.connectionReused" class="wf-badge">{{ t('detail.connReused') }}</span>
       <span class="grow"></span>
       <div class="seg">
         <button :class="{ on: scale === 'linear' }" @click="scale = 'linear'">{{ t('detail.linear') }}</button>
@@ -140,6 +143,16 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 12px 14px;
+}
+.wf-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .wf-head {
   display: flex;

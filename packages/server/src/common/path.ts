@@ -1,10 +1,33 @@
+/**
+ * 通配模式 → 正则的编译缓存。
+ *
+ * v0.11.8：此前每次规则匹配都 `new RegExp(...)`。`matchPath='*'` 的 WAF 规则会命中
+ * 每一个请求，100 条规则 × 1000 rps ≈ 每秒 10 万次正则构造，全部落在代理热路径上。
+ * 模式串在请求之间是稳定的（改动会 invalidate 规则缓存），所以这里按模式串记忆即可，
+ * 命中率接近 100%。上限 500 条防止用户反复编辑产生无限增长。
+ *
+ * 注意：缓存里的正则不带 g / y 标志，`.test()` 无 lastIndex 副作用，可安全共享。
+ */
+const GLOB_CACHE_MAX = 500;
+const globCache = new Map<string, RegExp>();
+
 /** 把规则里的 matchPath（支持 * 通配）编译成正则，用于匹配去掉前导 / 后的路径 */
 export function globToRegExp(pattern: string): RegExp {
+  const cached = globCache.get(pattern);
+  if (cached) return cached;
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`, 'i');
+  const compiled = new RegExp(`^${escaped}$`, 'i');
+  if (globCache.size >= GLOB_CACHE_MAX) globCache.clear();
+  globCache.set(pattern, compiled);
+  return compiled;
+}
+
+/** 清空编译缓存（单测隔离用） */
+export function clearGlobCache(): void {
+  globCache.clear();
 }
 
 /**

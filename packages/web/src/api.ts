@@ -620,7 +620,7 @@ const TRAFFIC_CORE_FIELDS = `id ts method path query status
   clientIp clientIpGeo upstreamIp upstreamPort listenIp listenPort egressIp egressIpGeo upstreamIpGeo httpVersion tlsVersion
   timingDnsMs timingTcpMs timingTlsMs timingTtfbMs timingDownloadMs
   reqContentType userName accountKey deviceKey tokenHash kind siteName siteId note
-  deviceIds timingInboundTlsMs hitRuleIds wafHit blockReason`;
+  deviceIds timingInboundTlsMs connectionReused hitRuleIds wafHit blockReason`;
 const TRAFFIC_CRAWLER_FIELDS = 'crawlerScore crawlerLabel crawlerHits crawlerManualFlag';
 const TRAFFIC_DETAIL_FIELDS = `${TRAFFIC_CORE_FIELDS} reqHeaders reqBody respHeaders respBody ${TRAFFIC_CRAWLER_FIELDS}`;
 

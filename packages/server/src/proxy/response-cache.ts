@@ -6,6 +6,15 @@
  *   保证不会把「带登录态」或「无限流」的响应错误地复用给别的客户端。
  * - 键 = 站点 id + method + 完整 URL，避免同名路径在不同站点间串味。
  * - 上限 200 条，超限淘汰最久未使用的条目（Map 迭代顺序即插入顺序）。
+ *
+ * v0.11.8 安全加固（分支 fix/safe-response-cache）：
+ * 旧实现只看「GET + 200 + 无 set-cookie」，漏掉三类会串号的场景：
+ *   1. 鉴权走 header 的接口（`Authorization: Bearer …`）上游不会回 set-cookie，
+ *      于是用户 A 的 200 JSON 会被缓存后发给用户 B —— 这是越权，不是命中率问题；
+ *   2. 响应带 `Vary`（Accept-Encoding / Accept-Language / X-Device …）时变体被忽略；
+ *   3. 请求侧 `Cache-Control: no-store / no-cache`、`Pragma: no-cache` 被无视，
+ *      用户强制刷新也拿到缓存。
+ * 现在三者都在入口拦掉：**带凭证的请求一律不进缓存**（读写都不进）。
  */
 
 /** 单个条目允许缓存的最大 body（512KB） */
@@ -39,7 +48,7 @@ export function buildCacheKey(siteId: string | null | undefined, method: string,
 }
 
 /** 大小写不敏感地取响应头（同名头取第一个） */
-function headerOf(headers: Record<string, unknown>, name: string): string | null {
+export function headerOf(headers: Record<string, unknown>, name: string): string | null {
   const target = name.toLowerCase();
   for (const [key, value] of Object.entries(headers ?? {})) {
     if (key.toLowerCase() !== target) continue;
@@ -50,20 +59,57 @@ function headerOf(headers: Record<string, unknown>, name: string): string | null
   return null;
 }
 
+/** 请求是否携带凭证（带凭证一律不进缓存：宁可少命中，不可串号） */
+export function hasCredentials(headers: Record<string, unknown>): boolean {
+  for (const name of ['authorization', 'cookie', 'proxy-authorization']) {
+    const value = headerOf(headers, name);
+    if (value !== null && value.trim() !== '') return true;
+  }
+  return false;
+}
+
+/** 请求是否显式要求不使用缓存（no-store / no-cache / Pragma: no-cache） */
+export function forbidsCache(headers: Record<string, unknown>): boolean {
+  const cacheControl = (headerOf(headers, 'cache-control') ?? '').toLowerCase();
+  if (/\bno-store\b/.test(cacheControl) || /\bno-cache\b/.test(cacheControl)) return true;
+  const pragma = (headerOf(headers, 'pragma') ?? '').toLowerCase();
+  return /\bno-cache\b/.test(pragma);
+}
+
+/** 响应是否声明了 Vary（除 Vary: * 外，任何变体都不能共用一份缓存） */
+export function hasVary(headers: Record<string, unknown>): boolean {
+  const vary = headerOf(headers, 'vary');
+  return vary !== null && vary.trim() !== '';
+}
+
 /**
  * 判断一次响应是否可缓存。
  *
  * @param method 请求方法（只有 GET 可缓存）
  * @param status 上游状态码（只有 200 可缓存）
- * @param headers 上游响应头（存在 set-cookie 即不缓存；流式 content-type 不缓存）
+ * @param headers 上游响应头（存在 set-cookie / Vary / 流式 content-type 即不缓存）
+ * @param reqHeaders 请求头（可选）：带 Authorization / Cookie，或显式 no-store 时不缓存。
+ *                   不传时退化为 v0.11.7 的行为，保持既有调用与单测兼容。
  */
-export function isCacheable(method: string, status: number, headers: Record<string, unknown>): boolean {
+export function isCacheable(
+  method: string,
+  status: number,
+  headers: Record<string, unknown>,
+  reqHeaders?: Record<string, unknown>,
+): boolean {
   if (String(method ?? '').toUpperCase() !== 'GET') return false;
   if (status !== 200) return false;
   const setCookie = headerOf(headers, 'set-cookie');
   if (setCookie !== null && setCookie !== '') return false;
   const contentType = headerOf(headers, 'content-type');
   if (contentType && STREAM_CONTENT_TYPE.test(contentType)) return false;
+  // 变体响应：无法安全复用（宁可回源）
+  if (hasVary(headers)) return false;
+  if (reqHeaders) {
+    // 带凭证的响应天然是「这个人」的，缓存给下一个人就是越权
+    if (hasCredentials(reqHeaders)) return false;
+    if (forbidsCache(reqHeaders)) return false;
+  }
   return true;
 }
 

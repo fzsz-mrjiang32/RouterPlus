@@ -40,15 +40,23 @@ import { sanitizeIdentityValue } from '../common/identity-sanitize';
 import { extractDeviceIdHints, isShortDeviceId, pickShortDeviceId } from '../gateway/device-id-hints';
 import { IdentityMergeService, type DeviceIdentityResolution } from '../traffic/identity-merge.service';
 import { readInboundTlsMs } from '../gateway/inbound-tls';
-import { requestUpstream } from './upstream-client';
+import { requestUpstreamStream } from './upstream-client';
 import { detectExploitProbe } from './exploit-guard';
-import { ResponseCache, buildCacheKey, isCacheable, isCacheableBody } from './response-cache';
+import {
+  ResponseCache,
+  buildCacheKey,
+  forbidsCache,
+  hasCredentials,
+  isCacheable,
+  isCacheableBody,
+} from './response-cache';
 import { SiteService, siteUpstreamBase, upstreamPathFor } from '../gateway/site.service';
 import { IdentityRunnerService } from '../gateway/identity-runner.service';
 import { IdentityModuleService } from '../gateway/identity-module.service';
 import { BannedIpService } from '../traffic/banned-ip.service';
 import { WafAccessService } from '../traffic/waf-access.service';
 import { UserGroupService } from '../traffic/user-group.service';
+import type { Readable } from 'node:stream';
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']);
 /** 控制台自己的路径前缀（不含 consolePath，后者运行时注入） */
@@ -65,6 +73,13 @@ export const RESERVED_PREFIXES = [
 const SKIP_REQUEST_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
 const SKIP_RESPONSE_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection']);
 const UPSTREAM_TIMEOUT_MS = 15_000;
+/** 流式传输的空闲超时：长时间没有新数据才断，大文件慢速下载不被总时长卡死 */
+const STREAM_IDLE_TIMEOUT_MS = 60_000;
+/** 缓冲通路的上游响应体上限（与 upstream-client 的默认值同源，可被环境变量覆盖） */
+const PROXY_RES_LIMIT = (() => {
+  const n = Number(process.env.PROXY_MAX_RES_BYTES);
+  return Number.isFinite(n) && n > 0 ? n : 64 * 1024 * 1024;
+})();
 /** redirect 动作只接受这四个状态码，其余一律落 302 */
 const REDIRECT_STATUSES = [301, 302, 307, 308];
 /** redirect 目标长度上限，防止塞超长 URL 进响应头 */
@@ -203,6 +218,35 @@ function classifyKind(pathOnly: string, authPatterns: RegExp[]): 'log' | 'auth' 
   return 'api';
 }
 
+/** 登录类路径特征（v0.11.8：提到模块级，避免每个请求 new 三个正则） */
+const AUTH_PATH_PATTERNS: readonly RegExp[] = [/Login/i, /login/, /qrCode/];
+
+/** 流式透传时逐块累积的预览上限（只用于流量详情展示，不参与转发） */
+const STREAM_PREVIEW_BYTES = 64 * 1024;
+
+/** 响应体可能被规则触碰 → 必须缓冲（不能流式） */
+function hasBodyAffectingRule(rules: Rule[]): boolean {
+  for (const rule of rules) {
+    if (rule.action !== 'rewrite') continue;
+    const caps = capabilitiesOf(rule.rewriteMode);
+    if (!caps.steps && !caps.legacyFields) continue;
+    // legacyFields（jsonPatch / rewritePatch）与步骤里的 jsonPath / script 都要读 body
+    if (caps.legacyFields) return true;
+    const steps = parseRewriteSteps(rule.rewriteSteps);
+    if (steps.some((s) => s.op === 'jsonPath' || s.op === 'script')) return true;
+  }
+  return false;
+}
+
+/** 条件是否引用了响应体（引用就必须缓冲） */
+function conditionReadsBody(rules: Rule[]): boolean {
+  for (const rule of rules) {
+    const node = parseCondition(rule.condition);
+    if (node && JSON.stringify(node).includes('"body"')) return true;
+  }
+  return false;
+}
+
 /**
  * 反向代理处理函数。
  *
@@ -214,6 +258,202 @@ export function createProxyMiddleware(app: INestApplication) {
   const logger = new Logger('Proxy');
   /** 站点级响应缓存（进程内 LRU，上限 200 条）；生命周期与中间件一致 */
   const responseCache = new ResponseCache();
+
+  /**
+   * 依赖在装配期解析一次（v0.11.8）。
+   *
+   * 旧实现在 handler 体内 `app.get(...)` 共 17 处，等于每个请求走 17 遍 Nest 容器查找；
+   * 且用 try/catch 探测「服务是否存在」，把测试夹具的裁剪需求泄漏到了生产热路径。
+   * 现在核心服务直接取（缺失即启动失败，早暴露），只有真正可选的两个走 resolveOptional。
+   */
+  const rulesService = app.get(RulesService);
+  const trafficService = app.get(TrafficService);
+  const configService = app.get(AppConfigService);
+  const protocol = app.get(ProtocolService);
+  const sessions = app.get(SessionsService);
+  const identity = app.get(IdentityService);
+  const bannedService = app.get(BannedService);
+  const siteService = app.get(SiteService);
+  const identityRunner = app.get(IdentityRunnerService);
+  const ruleStats = app.get(RuleStatsService);
+  const deviceIdentityService = app.get(DeviceIdentityService);
+  const identityModules = app.get(IdentityModuleService);
+  const assets = app.get(AssetService);
+  const userGroups = app.get(UserGroupService);
+
+  /** 可选依赖：测试夹具可能不提供；缺失时按「功能关闭」降级，绝不断流 */
+  const resolveOptional = <T>(token: new (...args: never[]) => T): T | null => {
+    try {
+      return app.get(token);
+    } catch {
+      return null;
+    }
+  };
+  const identityMerge = resolveOptional(IdentityMergeService);
+  const wafAccess = resolveOptional(WafAccessService);
+  const bannedIps = resolveOptional(BannedIpService);
+
+  /** 流式落库上下文（只带流式通路需要的字段，避免把整个 handler 的局部变量搬进来） */
+  interface StreamRecordCtx {
+    method: string;
+    pathOnly: string;
+    queryString: string;
+    incomingHeaders: Record<string, unknown>;
+    reqBodyBuf: Buffer;
+    reqContentType: string | null;
+    clientIp: string | null;
+    deviceIds: string[];
+    hitRuleIds: string[];
+    timingInboundTlsMs: number | null;
+    wafHit: string | null;
+    kind: string;
+    resolvedSite: Site | null;
+    known: {
+      userName: string | null;
+      accountKey: string | null;
+      deviceKey: string | null;
+    } | null;
+    accountKeyOut: string | null;
+    deviceKeyOut: string | null;
+    tokenHash: string | null;
+    matchedRuleId: string | null;
+    matchedRules: RuleTraceEntry[];
+    targetHref: string;
+    timingRuleMs: number;
+  }
+
+  /**
+   * 流式回写（v0.11.8）。
+   *
+   * 与缓冲通路的区别：
+   * - 不读 body、不改写、不解析，收到多少字节立刻写给客户端（SSE 的每一帧都能即时到达）；
+   * - content-length / content-encoding 原样透传，不重算（gzip 体直接搬，客户端自己解）；
+   * - 只保留前 64KB 作为流量详情预览，落库的 respSize 是真实总字节数；
+   * - 客户端中途断开时销毁上游流，落库标记 client_aborted。
+   */
+  const streamToClient = async (
+    up: Awaited<ReturnType<typeof requestUpstreamStream>>,
+    res: Response,
+    started: number,
+    t2: number,
+    ctx: StreamRecordCtx,
+  ): Promise<void> => {
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(up.headers)) {
+      const key = k.toLowerCase();
+      if (SKIP_RESPONSE_HEADERS.has(key) || key === 'set-cookie') continue;
+      if (v === undefined) continue;
+      const text = Array.isArray(v) ? v.join(', ') : String(v);
+      if (!isSafeHeaderValue(text)) continue;
+      headers[key] = text;
+    }
+
+    res.statusCode = up.status;
+    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+    const setCookies = up.headers['set-cookie'];
+    if (setCookies) res.setHeader('set-cookie', Array.isArray(setCookies) ? setCookies : [setCookies]);
+    // 便于排查「这条为什么没有详情」：流式记录不落完整 body
+    res.setHeader('x-proxy-mode', 'stream');
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+    // 手动管道而不是 stream.pipeline：预览与转发必须共用**同一个** data 监听器。
+    // 若先挂一个预览监听器（会把流切到 flowing 模式、同步吐出已缓冲的首块），
+    // 再交给 pipeline 挂第二个监听器，首块就被预览独吞了 —— 表现为
+    // 「SSE 首帧延迟到第二帧」「大文件正好少一个 chunk」。
+    const preview: Buffer[] = [];
+    let previewLen = 0;
+    let total = 0;
+    let streamError: unknown = null;
+    await new Promise<void>((resolve) => {
+      const onData = (chunk: Buffer): void => {
+        total += chunk.length;
+        if (previewLen < STREAM_PREVIEW_BYTES) {
+          const take = chunk.subarray(0, STREAM_PREVIEW_BYTES - previewLen);
+          preview.push(Buffer.from(take));
+          previewLen += take.length;
+        }
+        // 背压：客户端读得慢就暂停上游，避免在代理进程里无限堆积
+        if (!res.write(chunk)) {
+          up.stream.pause();
+          res.once('drain', () => up.stream.resume());
+        }
+      };
+      up.stream.on('data', onData);
+      up.stream.once('end', () => {
+        res.end();
+        resolve();
+      });
+      up.stream.once('error', (err) => {
+        streamError = err;
+        try {
+          res.destroy(err as Error);
+        } catch {
+          /* 已断开 */
+        }
+        resolve();
+      });
+      // 客户端断开：别再继续读上游
+      res.once('close', () => {
+        if (!res.writableEnded) up.stream.destroy();
+      });
+    });
+
+    const timing = await up.timing;
+    const clientGone = !res.writableEnded;
+    const errType = streamError ? (clientGone ? 'client_aborted' : classifyError(streamError).type) : null;
+    const respContentType = typeof up.headers['content-type'] === 'string' ? up.headers['content-type'] : null;
+
+    await trafficService
+      .record({
+        method: ctx.method,
+        path: ctx.pathOnly,
+        query: ctx.queryString || null,
+        reqHeaders: ctx.incomingHeaders,
+        reqBody: ctx.reqBodyBuf,
+        reqContentType: ctx.reqContentType,
+        status: up.status,
+        respHeaders: { ...headers, 'x-proxy-mode': 'stream' },
+        respBody: Buffer.concat(preview),
+        respContentType,
+        durationMs: Date.now() - started,
+        matchedRuleId: ctx.matchedRuleId,
+        matchedRules: ctx.matchedRules,
+        upstreamUrl: ctx.targetHref,
+        timingRuleMs: ctx.timingRuleMs,
+        timingUpstreamMs: timing.totalMs,
+        timingBodyMs: timing.downloadMs,
+        reqSize: ctx.reqBodyBuf?.length ?? 0,
+        respSize: total,
+        errorType: errType,
+        errorMessage: streamError instanceof Error ? streamError.message : null,
+        clientIp: ctx.clientIp,
+        upstreamIp: up.remoteIp,
+        upstreamPort: up.remotePort,
+        httpVersion: up.httpVersion,
+        tlsVersion: up.tlsVersion,
+        timingDnsMs: timing.dnsMs,
+        timingTcpMs: timing.tcpMs,
+        timingTlsMs: timing.tlsMs,
+        timingTtfbMs: timing.ttfbMs,
+        timingDownloadMs: timing.downloadMs,
+        connectionReused: up.reused,
+        userName: ctx.known?.userName ?? null,
+        accountKey: ctx.accountKeyOut,
+        deviceKey: ctx.deviceKeyOut,
+        tokenHash: ctx.tokenHash,
+        deviceIds: ctx.deviceIds,
+        hitRuleIds: ctx.hitRuleIds,
+        timingInboundTlsMs: ctx.timingInboundTlsMs,
+        wafHit: ctx.wafHit,
+        kind: ctx.kind,
+        siteId: ctx.resolvedSite?.id ?? null,
+        siteName: ctx.resolvedSite?.name ?? null,
+        note: 'stream',
+      })
+      .catch((e) => logger.warn(`流式记录失败: ${String(e)}`));
+
+    logger.debug(`${ctx.method} ${ctx.pathOnly} -> ${up.status} (stream, ${total}B, reused=${up.reused})`);
+  };
 
   return async function proxy(req: Request, res: Response, next: NextFunction): Promise<void> {
     void next;
@@ -252,25 +492,6 @@ export function createProxyMiddleware(app: INestApplication) {
       throw e;
     }
 
-    const rulesService = app.get(RulesService);
-    const trafficService = app.get(TrafficService);
-    const configService = app.get(AppConfigService);
-    const protocol = app.get(ProtocolService);
-    const sessions = app.get(SessionsService);
-    const identity = app.get(IdentityService);
-    const bannedService = app.get(BannedService);
-    const siteService = app.get(SiteService);
-    const identityRunner = app.get(IdentityRunnerService);
-    const ruleStats = app.get(RuleStatsService);
-    const deviceIdentityService = app.get(DeviceIdentityService);
-    // 测试夹具只提供其关心的 provider；身份归集缺失时降级为「待识别落库」，不断流
-    let identityMerge: IdentityMergeService | null = null;
-    try {
-      identityMerge = app.get(IdentityMergeService);
-    } catch {
-      /* 无身份归集服务：跳过反查，原请求照常落库 */
-    }
-
     const incomingHeaders = req.headers as Record<string, unknown>;
     const reqContentType = (req.headers['content-type'] as string | undefined) ?? null;
     const reqBodyText = reqBodyBuf.length > 0 ? reqBodyBuf.toString('utf8') : null;
@@ -307,15 +528,18 @@ export function createProxyMiddleware(app: INestApplication) {
     // geo 等待上限：race 800ms，超时按属地未知处理（geo 类规则不命中，fail-open 不误伤）。
     let wafHit: string | null = null;
     try {
-      const wafAccess = app.get(WafAccessService);
+      if (!wafAccess) throw new Error('WafAccessService 未装配');
       if (await wafAccess.isProtectedIp(clientIp)) {
         // ① 管理员豁免：任何黑名单/地域规则配置错误都拦不到控制台；同样记 wafHit 便于排查
         wafHit = JSON.stringify({ list: 'whitelist', kind: 'admin', ruleId: '', method: 'drop', action: 'allow' });
       } else {
-        const geoForWaf = await Promise.race([
-          geoPromise.then((g) => g ?? null).catch(() => null),
-          sleep(800).then(() => null),
-        ]);
+        // v0.11.8：没有地域规则时不再等 geo。
+        // 旧实现无条件 Promise.race(geo, 800ms)，geo 缓存未命中时每个新 IP 都被加最多 800ms，
+        // 而绝大多数部署根本没配地域规则 —— 这是纯白等的关键路径延迟。
+        const needGeo = await wafAccess.hasGeoRules();
+        const geoForWaf = needGeo
+          ? await Promise.race([geoPromise.then((g) => g ?? null).catch(() => null), sleep(800).then(() => null)])
+          : null;
         const verdict = await wafAccess.evaluate(clientIp, geoForWaf);
         if (verdict.action === 'allow') {
           // ② 白名单命中：放行进入既有链路（跳过黑名单与 IP 封禁判定）
@@ -378,8 +602,7 @@ export function createProxyMiddleware(app: INestApplication) {
     // 判定异常按放行处理，绝不因封禁表故障中断流量。
     // 封禁访问必须落库（note=ip_banned，带 clientIp + geo），流量页默认隐藏、可筛选。
     try {
-      const bannedIps = app.get(BannedIpService);
-      const ban = await bannedIps.banEntry(clientIp);
+      const ban = await bannedIps?.banEntry(clientIp);
       if (ban) {
         let status = 999;
         if (ban.method === 'status403') {
@@ -495,7 +718,6 @@ export function createProxyMiddleware(app: INestApplication) {
     }
 
     // 身份模块：站点绑定的模块 > 内置 boeyu 兼容模式
-    const identityModules = app.get(IdentityModuleService);
     const effectiveMod = await identityModules.forSite(resolvedSite?.identityModuleId ?? null);
 
     const ctx = {
@@ -507,7 +729,7 @@ export function createProxyMiddleware(app: INestApplication) {
       path: pathOnly,
     };
     const hint = identityRunner.inspect(effectiveMod, ctx);
-    const kind = classifyKind(pathOnly, [/Login/i, /login/, /qrCode/]);
+    const kind = classifyKind(pathOnly, [...AUTH_PATH_PATTERNS]);
 
     // v0.9.6：16 位 hex 设备号（boeyu_device_id）不是真人账号。
     // 请求侧字段（boeyu_device_id / boeyu_share_device_id / device_id / DEVICE_KEY）
@@ -608,14 +830,12 @@ export function createProxyMiddleware(app: INestApplication) {
     try {
       // 用户组归属来自 Session.userGroupId（短 TTL 缓存）；
       // 求组失败按未识别处理，不阻断规则匹配。
-      const userGroups = app.get(UserGroupService);
       const userGroupId = await userGroups.groupOfDevice(deviceKeyOut);
       matchedRules = await rulesService.matchAll(method, pathOnly, resolvedSite?.id ?? null, userGroupId);
     } catch (e) {
       logger.warn(`规则匹配失败，按透传处理: ${String(e)}`);
     }
     const t1 = Date.now();
-    const assets = app.get(AssetService);
 
     // ---------- 条件 DSL（请求期） ----------
     // 请求阶段拿不到 status / 响应头 / 响应体，引用这些字段的规则留到响应阶段再判。
@@ -1059,6 +1279,13 @@ export function createProxyMiddleware(app: INestApplication) {
       return;
     }
 
+    // ---------- 是否必须读响应体（决定压缩策略与流式通路） ----------
+    // 只要规则可能触碰 body，或站点开了缓存，就必须拿到解压后的原文：
+    // 此时强制 accept-encoding: identity（否则 gzip 体无法改写）。
+    // 纯透传请求则原样透传客户端的 Accept-Encoding，让上游压缩生效、字节直接流回客户端。
+    const bodyAffecting = hasBodyAffectingRule(rewriteCandidates) || conditionReadsBody(rewriteCandidates);
+    const mustReadBody = bodyAffecting || Boolean(resolvedSite?.cacheEnabled);
+
     // ---------- 请求头 ----------
     let fwdHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
@@ -1067,7 +1294,12 @@ export function createProxyMiddleware(app: INestApplication) {
       if (Array.isArray(v)) fwdHeaders[key] = v.join(', ');
       else if (typeof v === 'string') fwdHeaders[key] = v;
     }
-    fwdHeaders['accept-encoding'] = 'identity';
+    if (mustReadBody) {
+      fwdHeaders['accept-encoding'] = 'identity';
+    } else if (typeof req.headers['accept-encoding'] === 'string') {
+      // 不需要读 body：保留客户端的压缩偏好，上游可回 gzip，代理只搬字节
+      fwdHeaders['accept-encoding'] = req.headers['accept-encoding'];
+    }
 
     // 网关标准转发头
     if (clientIp) fwdHeaders['x-forwarded-for'] = clientIp;
@@ -1145,8 +1377,13 @@ export function createProxyMiddleware(app: INestApplication) {
 
     // ---------- 响应缓存（命中即回，不打上游） ----------
     // 键包含站点 id + method + 完整 URL；只有站点开启 cacheEnabled 时才查。
+    // v0.11.8 安全前置：带凭证（Authorization / Cookie）或显式 no-store 的请求一律不走缓存。
+    // 旧实现只判「GET + 200 + 无 set-cookie」，于是「令牌走 header」的接口
+    // 上游不会回 set-cookie，用户 A 的 200 JSON 会被缓存后发给用户 B —— 这是越权。
     const cacheKey = buildCacheKey(resolvedSite?.id ?? null, method, target.href);
-    if (resolvedSite?.cacheEnabled) {
+    const cacheAllowed =
+      Boolean(resolvedSite?.cacheEnabled) && !hasCredentials(incomingHeaders) && !forbidsCache(incomingHeaders);
+    if (cacheAllowed) {
       try {
         const hit = responseCache.get(cacheKey);
         if (hit) {
@@ -1188,8 +1425,8 @@ export function createProxyMiddleware(app: INestApplication) {
               deviceKey: deviceKeyOut,
               tokenHash,
               kind,
-              siteId: resolvedSite.id,
-              siteName: resolvedSite.name,
+              siteId: resolvedSite?.id ?? null,
+              siteName: resolvedSite?.name ?? null,
               note: 'cache_hit',
             })
             .catch((e) => logger.warn(`缓存命中记录失败: ${String(e)}`));
@@ -1202,20 +1439,31 @@ export function createProxyMiddleware(app: INestApplication) {
     }
 
     const t2 = Date.now();
-    let up: Awaited<ReturnType<typeof requestUpstream>>;
+    // 客户端断开即中断上游：别再为没人要的响应白跑一趟（审计 K4）
+    const abortCtl = new AbortController();
+    if (typeof res.on === 'function') {
+      res.on('close', () => {
+        if (!res.writableEnded) abortCtl.abort();
+      });
+    }
+    let up: Awaited<ReturnType<typeof requestUpstreamStream>>;
     try {
-      up = await requestUpstream(target, {
+      // 统一走流式接口（v0.11.8）：拿到 IncomingMessage 后再决定「缓冲」还是「直接 pipe」。
+      // 旧实现只能缓冲，SSE / 大文件 / 分块响应全部不可用。
+      up = await requestUpstreamStream(target, {
         method,
         headers: fwdHeaders,
         body: method === 'GET' || method === 'HEAD' ? null : (effectiveReqBody ?? null),
         timeoutMs: UPSTREAM_TIMEOUT_MS,
+        idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
         servername: resolvedSite?.preserveHost ? String(req.headers.host ?? '').split(':')[0] : undefined,
+        signal: abortCtl.signal,
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       const err = classifyError(e);
       logger.error(`上游请求失败 ${target.href}: ${msg}`);
-      sendJson(res, 502, { status: 502, msg: 'upstream_error', data: null });
+      if (!res.headersSent) sendJson(res, 502, { status: 502, msg: 'upstream_error', data: null });
       await trafficService.record({
         method,
         path: pathOnly,
@@ -1247,6 +1495,7 @@ export function createProxyMiddleware(app: INestApplication) {
         timingTlsMs: 0,
         timingTtfbMs: 0,
         timingDownloadMs: 0,
+        connectionReused: false,
         userName: known?.userName ?? null,
         accountKey: accountKeyOut,
         deviceKey: deviceKeyOut,
@@ -1259,8 +1508,98 @@ export function createProxyMiddleware(app: INestApplication) {
       return;
     }
 
-    const buf = up.body;
     const respContentType = typeof up.headers['content-type'] === 'string' ? up.headers['content-type'] : null;
+
+    // ---------- 流式通路（v0.11.8） ----------
+    // 判定：不需要读 body（无 body 规则、无缓存）+ 不是 JSON + 不是会话/状态端点。
+    // JSON 仍走缓冲：身份补全、登录落库、状态码改写都依赖解析后的对象，且 JSON 体通常很小。
+    // 其余（SSE / 文件下载 / 图片 / 视频 / octet-stream / 大 HTML）一律边收边发。
+    const identityNeedsJson =
+      protocol.isSessionEndpoint(pathOnly) ||
+      protocol.isStatusEndpoint(pathOnly) ||
+      (respContentType ?? '').toLowerCase().includes('json');
+    const canStreamClient =
+      typeof (res as { write?: unknown }).write === 'function' &&
+      typeof (res as { flushHeaders?: unknown }).flushHeaders === 'function';
+    const streamable = canStreamClient && !mustReadBody && !identityNeedsJson && !isJsonContentType(respContentType);
+
+    if (streamable) {
+      await streamToClient(up, res, started, t2, {
+        method,
+        pathOnly,
+        queryString,
+        incomingHeaders,
+        reqBodyBuf,
+        reqContentType,
+        clientIp,
+        deviceIds,
+        hitRuleIds,
+        timingInboundTlsMs,
+        wafHit,
+        kind,
+        resolvedSite,
+        known,
+        accountKeyOut,
+        deviceKeyOut,
+        tokenHash,
+        matchedRuleId: appliedRuleId(),
+        matchedRules: traceFor(),
+        targetHref: target.href,
+        timingRuleMs: t1 - started,
+      });
+      return;
+    }
+
+    // ---------- 缓冲通路：读完整 body 后继续走改写 / 身份补全 ----------
+    let buf: Buffer;
+    try {
+      buf = await collectStream(up.stream, PROXY_RES_LIMIT);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const err = classifyError(e);
+      logger.error(`上游响应体读取失败 ${target.href}: ${msg}`);
+      if (!res.headersSent) sendJson(res, 502, { status: 502, msg: 'upstream_error', data: null });
+      await trafficService
+        .record({
+          method,
+          path: pathOnly,
+          query: queryString || null,
+          reqHeaders: incomingHeaders,
+          reqBody: reqBodyBuf,
+          reqContentType,
+          status: 502,
+          respHeaders: {},
+          respBody: Buffer.from('{"status":502,"msg":"upstream_error"}'),
+          respContentType: 'application/json',
+          durationMs: Date.now() - started,
+          matchedRuleId: appliedRuleId(),
+          matchedRules: traceFor(),
+          upstreamUrl: target.href,
+          timingRuleMs: t1 - started,
+          timingUpstreamMs: Date.now() - t2,
+          reqSize: reqBodyBuf?.length ?? 0,
+          respSize: 0,
+          errorType: err.type,
+          errorMessage: msg,
+          clientIp,
+          deviceIds,
+          hitRuleIds,
+          timingInboundTlsMs,
+          wafHit,
+          connectionReused: up.reused,
+          userName: known?.userName ?? null,
+          accountKey: accountKeyOut,
+          deviceKey: deviceKeyOut,
+          tokenHash,
+          kind,
+          siteId: resolvedSite?.id ?? null,
+          siteName: resolvedSite?.name ?? null,
+          note: 'upstream_error',
+        })
+        .catch(() => undefined);
+      return;
+    }
+    const upTiming = await up.timing;
 
     // ---------- 响应期条件 ----------
     // 引用 status / 响应头 / 响应体的规则只有到这一步才有值可判；
@@ -1442,9 +1781,9 @@ export function createProxyMiddleware(app: INestApplication) {
 
     // ---------- 写响应缓存 ----------
     // 条件：站点开启缓存 + GET + 200 + 上游无 set-cookie + content-type 非流式 + body ≤ 512KB
-    if (resolvedSite?.cacheEnabled && isCacheable(method, outStatus, up.headers) && isCacheableBody(outBuf)) {
+    if (cacheAllowed && isCacheable(method, outStatus, up.headers, incomingHeaders) && isCacheableBody(outBuf)) {
       try {
-        const ttl = Math.max(1, resolvedSite.cacheTtl);
+        const ttl = Math.max(1, resolvedSite?.cacheTtl ?? 60);
         const now = Date.now();
         responseCache.set(
           {
@@ -1545,8 +1884,8 @@ export function createProxyMiddleware(app: INestApplication) {
       matchedRules: traceFor(),
       upstreamUrl: target.href,
       timingRuleMs: t1 - started,
-      timingUpstreamMs: up.timing.totalMs,
-      timingBodyMs: up.timing.downloadMs,
+      timingUpstreamMs: upTiming.totalMs,
+      timingBodyMs: upTiming.downloadMs,
       reqSize: reqBodyBuf?.length ?? 0,
       respSize: outBuf.length,
       clientIp,
@@ -1558,11 +1897,12 @@ export function createProxyMiddleware(app: INestApplication) {
       egressIp: await egressIpPromise,
       httpVersion: up.httpVersion,
       tlsVersion: up.tlsVersion,
-      timingDnsMs: up.timing.dnsMs,
-      timingTcpMs: up.timing.tcpMs,
-      timingTlsMs: up.timing.tlsMs,
-      timingTtfbMs: up.timing.ttfbMs,
-      timingDownloadMs: up.timing.downloadMs,
+      timingDnsMs: upTiming.dnsMs,
+      timingTcpMs: upTiming.tcpMs,
+      timingTlsMs: upTiming.tlsMs,
+      timingTtfbMs: upTiming.ttfbMs,
+      timingDownloadMs: upTiming.downloadMs,
+      connectionReused: up.reused,
       // 真人优先：设备号反查 > 响应补全 > uid 反查真人 > 裸设备号（前端标「待识别」）
       userName: effectiveUserName,
       accountKey: effectiveAccountKey,
@@ -1636,7 +1976,53 @@ function toHeaderMap(headers: Record<string, unknown>): Record<string, string> {
 function parseRewriteSteps(raw: string | null | undefined): RewriteStep[] {
   const parsed = fromJsonText<unknown>(raw, []);
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter((s): s is RewriteStep => !!s && typeof s === 'object' && typeof (s as { op?: unknown }).op === 'string');
+  return parsed.filter(
+    (s): s is RewriteStep => !!s && typeof s === 'object' && typeof (s as { op?: unknown }).op === 'string',
+  );
+}
+
+/**
+ * 把流收成 Buffer（缓冲通路用）。
+ * 超过上限立即销毁并抛 EUPSTREAM_TOO_LARGE，与旧 requestUpstream 的语义一致。
+ */
+function collectStream(stream: Readable, maxBytes: number): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let received = 0;
+    let done = false;
+    stream.on('data', (c: Buffer) => {
+      received += c.length;
+      if (received > maxBytes) {
+        done = true;
+        stream.destroy(
+          Object.assign(new Error(`upstream body exceeds ${maxBytes} bytes`), {
+            code: 'EUPSTREAM_TOO_LARGE',
+          }),
+        );
+        return;
+      }
+      chunks.push(c);
+    });
+    stream.on('end', () => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks));
+    });
+    stream.on('error', (e) => {
+      if (done) return;
+      done = true;
+      reject(e);
+    });
+    stream.on('close', () => {
+      if (done) return;
+      done = true;
+      reject(
+        Object.assign(new Error('upstream stream closed before end'), {
+          code: 'ECONNRESET',
+        }),
+      );
+    });
+  });
 }
 
 /** 原生 ServerResponse 没有 express 的 status/json，这里补一个 */

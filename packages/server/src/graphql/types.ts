@@ -176,6 +176,8 @@ export class TrafficLogModel {
   @Field(() => String, { nullable: true }) deviceIds?: string | null;
   /** 客户端入站 TLS 握手耗时（ms；明文入站/取值失败为 null） */
   @Field(() => Int, { nullable: true }) timingInboundTlsMs?: number | null;
+  /** 上游是否复用了 keep-alive 连接（v0.11.8；为 true 时 dns/tcp/tls 三列为 0 不代表握手耗时） */
+  @Field(() => Boolean, { nullable: true }) connectionReused?: boolean | null;
   /** 匹配且条件通过的规则 id（JSON 文本数组；历史记录为 null=未记录） */
   @Field(() => String, { nullable: true }) hitRuleIds?: string | null;
   /** WAF 访问控制命中说明（JSON 文本 {list,kind,ruleId,method,action,...}；F10.22） */

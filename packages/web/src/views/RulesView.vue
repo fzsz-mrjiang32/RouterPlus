@@ -1240,7 +1240,10 @@ onMounted(async () => {
               <div class="grid-2">
                 <div class="field">
                   <div class="label">{{ t('rules.action') }}</div>
-                <el-select v-model="form.action" :disabled="!!editingId">
+                <!-- v0.11.8：动作类型允许编辑后修改（此前 disabled，只能删了重建，
+                     连带丢掉命中统计与流量历史里的规则引用）。save() 的 payload 已按当前
+                     动作自动清空其余动作的专属字段，所以切换后保存即是干净的。 -->
+                <el-select v-model="form.action">
                   <el-option :label="t('rules.interceptAndReturn')" value="mock" />
                   <el-option :label="t('rules.rewrite')" value="rewrite" />
                   <el-option :label="t('rules.passthrough')" value="passthrough" />
@@ -1248,7 +1251,7 @@ onMounted(async () => {
                   <el-option :label="t('rules.actionRedirect')" value="redirect" />
                   <el-option :label="t('rules.actionBlock')" value="block" />
                 </el-select>
-                  <div v-if="editingId" class="hint">{{ t('wizard.typeLocked') }}</div>
+                  <div v-if="editingId" class="hint">{{ t('rules.actionSwitchHint') }}</div>
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.delay') }}</div>
