@@ -129,6 +129,148 @@ const HARD_FLOOR_SCORE = 65;
 const THRESHOLD_HIGH = 70;
 const THRESHOLD_MEDIUM = 40;
 
+/**
+ * v0.11.4：反爬参数（全部可调）。
+ *
+ * 为什么做成配置：不同站点「正常业务」的形态差别很大——静态站 404 遍地、
+ * API 站 401 常见，固定权重必然误判。这里把权重、阈值、状态码分值、
+ * 自动封禁参数全部外置，运营按自己的流量分布调。
+ */
+export interface CrawlerAutoBanOptions {
+  enabled: boolean;
+  /** 触发封禁的爬虫分（≥ 该值计一次） */
+  score: number;
+  /** 统计窗口（分钟） */
+  windowMin: number;
+  /** 窗口内达到分数的次数阈值 */
+  hits: number;
+  /** 封禁时长（小时，0=永久） */
+  ttlHours: number;
+  /** 网段聚合前缀长度（IPv4，0=不聚合） */
+  cidrPrefix: number;
+  /** 同一网段被封 IP 数达到该值则封整段 */
+  cidrMin: number;
+  /** 自动封禁处置方式：drop / status403 */
+  method: string;
+}
+
+export interface CrawlerOptions {
+  enabled: boolean;
+  highThreshold: number;
+  mediumThreshold: number;
+  /** 硬底分：命中反爬拦截码 / 挑战特征时的最低分 */
+  hardFloor: number;
+  weights: Record<keyof typeof CRAWLER_WEIGHTS, number>;
+  /** 状态码 → 加分。5xx 默认不配（服务端错误不算访客责任） */
+  statusPoints: Record<string, number>;
+  autoBan: CrawlerAutoBanOptions;
+}
+
+/** 默认状态码分值：4xx 非正常业务状态码加分；5xx 明确排除（521/530 为反爬拦截码例外） */
+export const DEFAULT_STATUS_POINTS: Record<string, number> = {
+  '400': 10,
+  '401': 15,
+  '403': 25,
+  '404': 15,
+  '405': 10,
+  '406': 10,
+  '410': 10,
+  '429': 25,
+  '999': 40,
+  '521': 40,
+  '530': 40,
+};
+
+export const DEFAULT_CRAWLER_OPTIONS: CrawlerOptions = {
+  enabled: true,
+  highThreshold: THRESHOLD_HIGH,
+  mediumThreshold: THRESHOLD_MEDIUM,
+  hardFloor: HARD_FLOOR_SCORE,
+  weights: { ...CRAWLER_WEIGHTS },
+  statusPoints: { ...DEFAULT_STATUS_POINTS },
+  autoBan: {
+    enabled: false,
+    score: 85,
+    windowMin: 10,
+    hits: 3,
+    ttlHours: 24,
+    cidrPrefix: 24,
+    cidrMin: 3,
+    method: 'drop',
+  },
+};
+
+/** 5xx 里允许加分的反爬拦截码（其余 5xx 一律不计分） */
+const ANTIBOT_5XX = new Set([521, 530]);
+
+function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = Math.round(Number(raw));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/**
+ * 解析 / 规范化 crawlerConfig JSON。
+ * 任何非法值回退默认；5xx（除 521/530）强制剔除，保证「500 不加分」这条硬规则。
+ */
+export function normalizeCrawlerOptions(raw: string | null | undefined): CrawlerOptions {
+  const base: CrawlerOptions = {
+    ...DEFAULT_CRAWLER_OPTIONS,
+    weights: { ...DEFAULT_CRAWLER_OPTIONS.weights },
+    statusPoints: { ...DEFAULT_CRAWLER_OPTIONS.statusPoints },
+    autoBan: { ...DEFAULT_CRAWLER_OPTIONS.autoBan },
+  };
+  if (!raw) return base;
+  let parsed: Record<string, unknown>;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return base;
+    parsed = value as Record<string, unknown>;
+  } catch {
+    return base;
+  }
+  if (typeof parsed.enabled === 'boolean') base.enabled = parsed.enabled;
+  base.highThreshold = clampInt(parsed.highThreshold, 1, 100, base.highThreshold);
+  base.mediumThreshold = clampInt(parsed.mediumThreshold, 1, 100, base.mediumThreshold);
+  if (base.mediumThreshold > base.highThreshold) base.mediumThreshold = base.highThreshold;
+  base.hardFloor = clampInt(parsed.hardFloor, 0, 100, base.hardFloor);
+
+  if (parsed.weights && typeof parsed.weights === 'object') {
+    const w = parsed.weights as Record<string, unknown>;
+    for (const key of Object.keys(base.weights) as Array<keyof typeof CRAWLER_WEIGHTS>) {
+      base.weights[key] = clampInt(w[key], 0, 100, base.weights[key]);
+    }
+  }
+
+  if (parsed.statusPoints && typeof parsed.statusPoints === 'object') {
+    const points: Record<string, number> = {};
+    for (const [code, value] of Object.entries(parsed.statusPoints as Record<string, unknown>)) {
+      const status = Number(code);
+      if (!Number.isInteger(status) || status < 100 || status > 999) continue;
+      // 硬规则：5xx 不计分，反爬拦截码除外
+      if (status >= 500 && status <= 599 && !ANTIBOT_5XX.has(status)) continue;
+      const score = clampInt(value, 0, 100, 0);
+      if (score > 0) points[String(status)] = score;
+    }
+    base.statusPoints = points;
+  }
+
+  if (parsed.autoBan && typeof parsed.autoBan === 'object') {
+    const a = parsed.autoBan as Record<string, unknown>;
+    base.autoBan = {
+      enabled: a.enabled === true,
+      score: clampInt(a.score, 1, 100, base.autoBan.score),
+      windowMin: clampInt(a.windowMin, 1, 1440, base.autoBan.windowMin),
+      hits: clampInt(a.hits, 1, 1000, base.autoBan.hits),
+      ttlHours: clampInt(a.ttlHours, 0, 8760, base.autoBan.ttlHours),
+      cidrPrefix: clampInt(a.cidrPrefix, 0, 32, base.autoBan.cidrPrefix),
+      cidrMin: clampInt(a.cidrMin, 1, 1000, base.autoBan.cidrMin),
+      method: a.method === 'status403' ? 'status403' : 'drop',
+    };
+  }
+  return base;
+}
+
 /** 内置爬虫/扫描路径（不带前导 /） */
 const BUILTIN_CRAWLER_PATHS: readonly string[] = [
   'wp-admin',
@@ -248,6 +390,7 @@ export function evaluateCrawler(
   input: CrawlerEvaluateInput,
   ctx: CrawlerContext = {},
   marks: readonly CrawlerMarkRow[] = [],
+  options: CrawlerOptions = DEFAULT_CRAWLER_OPTIONS,
 ): CrawlerEvaluation {
   const path = normalizeCrawlerPath(input.path ?? '');
   const headers = parseHeaders(input.reqHeaders);
@@ -292,18 +435,25 @@ export function evaluateCrawler(
 
   const legacyScore =
     (pathHit.hit ? 40 : 0) + (headerHit.hit ? 35 : 0) + (corsHit.hit ? 25 : 0);
-  const requestScore = Math.round((legacyScore / LEGACY_WEIGHT_TOTAL) * CRAWLER_WEIGHTS.request * 10) / 10;
+  const requestScore = Math.round((legacyScore / LEGACY_WEIGHT_TOTAL) * options.weights.request * 10) / 10;
 
   // ---- 维度 1：响应码 ----
   const status = typeof input.respStatus === 'number' ? input.respStatus : null;
   let responseHit: CrawlerDimensionHit = { hit: false, evidence: '响应码未见反爬拦截特征' };
   let responseScore = 0;
-  if (status !== null && ANTIBOT_HARD_STATUSES.includes(status)) {
-    responseHit = { hit: true, evidence: `响应侧：反爬响应码 ${status}` };
-    responseScore = CRAWLER_WEIGHTS.response;
-  } else if (status !== null && ANTIBOT_SOFT_STATUSES.includes(status)) {
-    responseHit = { hit: true, evidence: `响应侧：可疑响应码 ${status}` };
-    responseScore = Math.round(CRAWLER_WEIGHTS.response * 0.625); // 40 → 25
+  if (status !== null) {
+    // v0.11.4：分值来自配置（默认 4xx 加分、5xx 不计分，521/530/999 为反爬拦截码）
+    const points = options.statusPoints[String(status)] ?? 0;
+    if (points > 0) {
+      const hard = ANTIBOT_HARD_STATUSES.includes(status);
+      responseHit = {
+        hit: true,
+        evidence: hard
+          ? `响应侧：反爬响应码 ${status}（+${points}）`
+          : `响应侧：非正常业务状态码 ${status}（+${points}）`,
+      };
+      responseScore = Math.min(options.weights.response, points);
+    }
   }
 
   // ---- 维度 2：响应体关键词 ----
@@ -311,7 +461,7 @@ export function evaluateCrawler(
   const bodyHit: CrawlerDimensionHit = bodyToken
     ? { hit: true, evidence: `响应体命中反爬关键词：${bodyToken}` }
     : { hit: false, evidence: '响应体未见反爬特征词' };
-  const bodyScore = bodyToken ? CRAWLER_WEIGHTS.body : 0;
+  const bodyScore = bodyToken ? options.weights.body : 0;
 
   // ---- 维度 4：UA 信誉 ----
   // 请求头未采集（列表投影/无头有体）时跳过 UA 判定：不凭"缺头"误判为爬虫
@@ -322,14 +472,14 @@ export function evaluateCrawler(
     uaHit = { hit: false, evidence: '请求头未采集，跳过 UA 判定' };
   } else if (!ua) {
     uaHit = { hit: true, evidence: 'UA 缺失' };
-    uaScore = CRAWLER_WEIGHTS.ua;
+    uaScore = options.weights.ua;
   } else if (bot) {
     uaHit = { hit: true, evidence: `UA 命中爬虫库：${bot}` };
-    uaScore = CRAWLER_WEIGHTS.ua;
+    uaScore = options.weights.ua;
   } else if (isBrowserUa(ua) && !headers['accept-language'] && !hasSecFetchHeader(headers) && !headers['accept']) {
     // 声明浏览器却缺全部浏览器伴生头：UA 与请求头矛盾
     uaHit = { hit: true, evidence: 'UA 声明浏览器但请求头缺少 Accept/Accept-Language/Sec-Fetch 伴生头' };
-    uaScore = Math.round(CRAWLER_WEIGHTS.ua * 0.5); // 10 → 5
+    uaScore = Math.round(options.weights.ua * 0.5); // 10 → 5
   }
 
   // ---- 维度 5：行为（同 IP 频率/路径熵） ----
@@ -340,14 +490,14 @@ export function evaluateCrawler(
   if (stats) {
     if (stats.count >= BEHAVIOR_FREQ_MIN) {
       behaviorHit = { hit: true, evidence: `同 IP 10min 请求 ${stats.count} 次（≥${BEHAVIOR_FREQ_MIN}）` };
-      behaviorScore += Math.round(CRAWLER_WEIGHTS.behavior * 0.5); // 8 → 4
+      behaviorScore += Math.round(options.weights.behavior * 0.5); // 8 → 4
     }
     if (stats.count >= BEHAVIOR_ENTROPY_MIN_TOTAL && stats.distinctPaths / stats.count > BEHAVIOR_ENTROPY_RATIO) {
       behaviorHit = {
         hit: true,
         evidence: `同 IP 路径熵异常：${stats.distinctPaths}/${stats.count} 路径（扫目录式访问）`,
       };
-      behaviorScore += Math.round(CRAWLER_WEIGHTS.behavior * 0.5);
+      behaviorScore += Math.round(options.weights.behavior * 0.5);
     }
   }
 
@@ -355,7 +505,7 @@ export function evaluateCrawler(
   const ipRangeHit: CrawlerDimensionHit = isIdcIsp(input.ipIsp)
     ? { hit: true, evidence: `IP 归属 ISP 命中数据中心特征：${input.ipIsp}` }
     : { hit: false, evidence: input.ipIsp ? 'IP 归属 ISP 未见数据中心特征' : '数据源无 IDC 标记（geo 未透出 ISP 字段）' };
-  const ipRangeScore = isIdcIsp(input.ipIsp) ? CRAWLER_WEIGHTS.ipRange : 0;
+  const ipRangeScore = isIdcIsp(input.ipIsp) ? options.weights.ipRange : 0;
 
   // ---- 维度 7：地理偏离 ----
   const dominantGeo = ip ? ctx.geoNorm?.get(ip) : undefined;
@@ -364,7 +514,7 @@ export function evaluateCrawler(
   let geoScore = 0;
   if (dominantGeo && rowGeo && dominantGeo && rowGeo !== dominantGeo) {
     geoHit = { hit: true, evidence: `归属地偏离历史常态：本次 ${rowGeo} ≠ 常态 ${dominantGeo}` };
-    geoScore = CRAWLER_WEIGHTS.geo;
+    geoScore = options.weights.geo;
   }
 
   let score =
@@ -380,9 +530,10 @@ export function evaluateCrawler(
   // ---- 硬底规则：999/521/530 或 challenge 特征 → score = max(score, 65) ----
   const hardFloor =
     (status !== null && ANTIBOT_HARD_STATUSES.includes(status)) || bodyToken !== null;
-  if (hardFloor) score = Math.max(score, HARD_FLOOR_SCORE);
+  if (hardFloor) score = Math.max(score, options.hardFloor);
 
-  const label: CrawlerLabel = score >= THRESHOLD_HIGH ? 'high' : score >= THRESHOLD_MEDIUM ? 'medium' : 'low';
+  const label: CrawlerLabel =
+    score >= options.highThreshold ? 'high' : score >= options.mediumThreshold ? 'medium' : 'low';
   const hits: CrawlerHits = {
     response: responseHit,
     body: bodyHit,

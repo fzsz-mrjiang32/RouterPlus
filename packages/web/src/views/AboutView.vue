@@ -9,6 +9,9 @@ import { APP_VERSION } from '../version';
 import type { VersionInfo, LicenseInfo } from '../types';
 import { formatTime } from '../utils/time';
 
+/** v0.11.4：项目主页（关于页直接可点，方便查文档与提 issue） */
+const PROJECT_URL = 'https://github.com/fzsz-mrjiang32/node-proxy-mitm';
+
 const info = ref<VersionInfo | null>(null);
 const license = ref<LicenseInfo | null>(null);
 const loading = ref(false);
@@ -212,6 +215,16 @@ onMounted(() => {
         <p>{{ t('about.intro1') }}</p>
         <p>{{ t('about.intro2') }}</p>
         <div class="kv"><span class="label">{{ t('settingsExtra.aboutConsole') }}</span><span class="mono">{{ CONSOLE_BASE }}/</span></div>
+        <div class="kv">
+          <span class="label">{{ t('about.projectUrl') }}</span>
+          <a class="mono project-link" :href="PROJECT_URL" target="_blank" rel="noopener noreferrer">{{ PROJECT_URL }}</a>
+        </div>
+        <div class="actions">
+          <a class="btn btn--sm" :href="PROJECT_URL" target="_blank" rel="noopener noreferrer">
+            {{ t('about.openProject') }}
+          </a>
+          <router-link class="btn btn--sm" to="/settings?section=docs">{{ t('about.readDocs') }}</router-link>
+        </div>
       </section>
     </div>
   </div>
@@ -272,6 +285,14 @@ h2 {
   font-size: 11.5px;
   color: var(--muted);
   line-height: 1.6;
+}
+.project-link {
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-all;
+}
+.project-link:hover {
+  text-decoration: underline;
 }
 .hint-inline {
   font-size: 11.5px;

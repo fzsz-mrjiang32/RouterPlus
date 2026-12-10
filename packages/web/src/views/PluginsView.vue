@@ -5,7 +5,7 @@ import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { gql } from '../api';
 import { t } from '../i18n';
-import type { BannedIp, DnsAccount, PluginInfo } from '../types';
+import type { DnsAccount, PluginInfo } from '../types';
 
 const plugins = ref<PluginInfo[]>([]);
 const accounts = ref<DnsAccount[]>([]);
@@ -63,20 +63,14 @@ function openConfig(p: PluginInfo): void {
 const dnsOpen = ref(false);
 const dnsForm = reactive({ id: '', name: 'Cloudflare', apiToken: '', zoneId: '', autoDns: true, publicIp: '' });
 
-/** security.ipban 管理 */
-const bannedIps = ref<BannedIp[]>([]);
-const ipForm = reactive({ ip: '', reason: '', expiresAt: '' });
-
 async function load(): Promise<void> {
   loading.value = true;
   try {
-    const data = await gql<{ plugins: PluginInfo[]; dnsAccounts: DnsAccount[]; bannedIps: BannedIp[] }>(
-      `query { plugins { ${PLUGIN_FIELDS} } dnsAccounts { ${DNS_FIELDS} }
-        bannedIps { id ip reason createdAt expiresAt } }`,
+    const data = await gql<{ plugins: PluginInfo[]; dnsAccounts: DnsAccount[] }>(
+      `query { plugins { ${PLUGIN_FIELDS} } dnsAccounts { ${DNS_FIELDS} } }`,
     );
     plugins.value = data.plugins;
     accounts.value = data.dnsAccounts;
-    bannedIps.value = data.bannedIps ?? [];
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -124,41 +118,6 @@ async function saveConfig(): Promise<void> {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
     saving.value = false;
-  }
-}
-
-async function banIp(): Promise<void> {
-  const ip = ipForm.ip.trim();
-  if (!ip) {
-    ElMessage.warning(t('plugins.ipRequired'));
-    return;
-  }
-  try {
-    await gql(
-      `mutation($ip: String!, $reason: String, $expiresAt: DateTime) {
-        banIp(ip: $ip, reason: $reason, expiresAt: $expiresAt) { id }
-      }`,
-      {
-        ip,
-        reason: ipForm.reason || null,
-        expiresAt: ipForm.expiresAt ? new Date(ipForm.expiresAt).toISOString() : null,
-      },
-    );
-    ElMessage.success(t('common.saved'));
-    Object.assign(ipForm, { ip: '', reason: '', expiresAt: '' });
-    await load();
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
-  }
-}
-
-async function unbanIp(ip: string): Promise<void> {
-  try {
-    await gql(`mutation($ip: String!) { unbanIp(ip: $ip) }`, { ip });
-    ElMessage.success(t('common.saved'));
-    await load();
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   }
 }
 
@@ -253,32 +212,6 @@ onMounted(load);
           <el-button link type="primary" @click="openConfig(p)">{{ t('plugins.config') }}</el-button>
         </div>
       </div>
-    </div>
-
-    <!-- IP 封禁管理（security.ipban） -->
-    <div class="section-head">
-      <h3>{{ t('plugins.ipbanTitle') }}</h3>
-    </div>
-    <p class="hint">{{ t('plugins.ipbanHint') }}</p>
-    <div class="card ipban-card">
-      <div class="ip-form">
-        <el-input v-model="ipForm.ip" :placeholder="t('plugins.ipPlaceholder')" class="ip-input" />
-        <el-input v-model="ipForm.reason" :placeholder="t('plugins.ipReason')" class="ip-reason" />
-        <el-input v-model="ipForm.expiresAt" :placeholder="t('plugins.ipExpires')" class="ip-expire" />
-        <button class="btn btn--primary btn--sm" :disabled="!ipForm.ip.trim()" @click="banIp">
-          {{ t('plugins.banIp') }}
-        </button>
-      </div>
-      <el-table :data="bannedIps" size="small">
-        <el-table-column :label="t('plugins.ip')" min-width="150" prop="ip" />
-        <el-table-column :label="t('plugins.ipReason')" min-width="180" prop="reason" />
-        <el-table-column :label="t('plugins.ipExpires')" min-width="180" prop="expiresAt" />
-        <el-table-column :label="t('sessions.actions')" width="90">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="unbanIp(row.ip)">{{ t('plugins.unbanIp') }}</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
     </div>
 
     <div class="section-head">

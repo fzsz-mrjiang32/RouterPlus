@@ -29,12 +29,15 @@ const theme = useThemeStore();
  */
 const cat = useQueryTab(
   'section',
-  ['appearance', 'console', 'network', 'security', 'config', 'audit', 'stats', 'plugins', 'logs', 'about'],
+  ['appearance', 'console', 'network', 'security', 'apikey', 'ipban', 'config', 'audit', 'stats', 'plugins', 'docs', 'logs', 'about'],
   'appearance',
 );
 
 const StatsManageView = defineAsyncComponent(() => import('./StatsManageView.vue'));
 const PluginsView = defineAsyncComponent(() => import('./PluginsView.vue'));
+const DocsView = defineAsyncComponent(() => import('./DocsView.vue'));
+const IpBanPanel = defineAsyncComponent(() => import('../components/IpBanPanel.vue'));
+const CrawlerSettingsPanel = defineAsyncComponent(() => import('../components/CrawlerSettingsPanel.vue'));
 const LogsView = defineAsyncComponent(() => import('./LogsView.vue'));
 const AboutView = defineAsyncComponent(() => import('./AboutView.vue'));
 
@@ -142,11 +145,14 @@ const categories = computed<Array<{ id: string; label: string }>>(() => [
   { id: 'security', label: t('settingsExtra.catSecurity') },
   // v0.11.3：API 密钥独立入口（原先藏在「安全」页深处，运维找不到）
   { id: 'apikey', label: t('settingsExtra.catApiKey') },
+  // v0.11.4：IP 封禁列表独立入口（原先混在插件页）
+  { id: 'ipban', label: t('settingsExtra.catIpBan') },
   { id: 'config', label: t('config.title') },
   { id: 'audit', label: t('settingsExtra.catAudit') },
   // 原独立子页下沉为 section（F10.11 设置单层化）
   { id: 'stats', label: t('nav.stats') },
   { id: 'plugins', label: t('nav.plugins') },
+  { id: 'docs', label: t('settingsExtra.catDocs') },
   { id: 'logs', label: t('nav.logs') },
   { id: 'about', label: t('nav.about') },
 ]);
@@ -1120,6 +1126,23 @@ onMounted(() => {
           </div>
 
           <p class="foot-hint">{{ t('settingsExtra.apiKeySecurityHint') }}</p>
+        </section>
+
+        <!-- ============ IP 封禁（v0.11.4 独立入口） ============ -->
+        <section v-show="cat === 'ipban'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catIpBan') }}</h2>
+          <p class="foot-hint mt0">{{ t('ipBan.desc') }}</p>
+          <IpBanPanel />
+
+          <h3 class="sub-title">{{ t('antibot.sectionTitle') }}</h3>
+          <p class="foot-hint mt0">{{ t('antibot.sectionHint') }}</p>
+          <CrawlerSettingsPanel />
+        </section>
+
+        <!-- ============ 使用文档（v0.11.4） ============ -->
+        <section v-show="cat === 'docs'" class="pane">
+          <h2 class="pane-title">{{ t('settingsExtra.catDocs') }}</h2>
+          <DocsView />
         </section>
 
         <!-- ============ 配置加密导出 / 恢复 ============ -->

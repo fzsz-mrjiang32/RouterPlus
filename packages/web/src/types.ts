@@ -282,6 +282,10 @@ export interface Stats {
   p99: number;
   /** 平均吞吐（请求数 / 秒） */
   reqPerSec: number;
+  /** v0.11.4 流量消耗（字节）：请求体 / 响应体 / 合计 */
+  bytesIn: number;
+  bytesOut: number;
+  bytesTotal: number;
   statusBuckets: StatusBuckets;
   /** 请求方法分布（最多 8 项） */
   byMethod: Array<{ method: string; count: number }>;

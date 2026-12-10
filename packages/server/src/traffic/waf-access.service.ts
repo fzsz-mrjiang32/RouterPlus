@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../config/app-config.service';
 import { cidrMatch, cidrMatchAny, cidrToText, normalizeCidrText, parseCidr, type Cidr } from '../common/cidr';
 import { listLocalMachineIps, normalizeIp } from '../common/local-ip';
-import type { IpGeo } from '../common/ip-geo';
+import { isPrivateIp, type IpGeo } from '../common/ip-geo';
 
 /** 快照 TTL：与 BannedIpService 同档，热路径零查库 */
 const CACHE_TTL_MS = 1_500;
@@ -42,7 +42,8 @@ export interface WafSnapshot {
 
 export interface WafHit {
   list: 'whitelist' | 'blacklist';
-  kind: 'cidr' | 'geo';
+  /** exclusive = 仅允许模式下「未命中白名单」被拦截（v0.11.4） */
+  kind: 'cidr' | 'geo' | 'exclusive';
   pattern?: string;
   country?: string;
   region?: string;
@@ -55,9 +56,45 @@ export type WafVerdict =
   | { action: 'block'; hit: WafHit }
   | { action: 'none' };
 
-/** geoSet 键：`country|region` 小写化 */
+/**
+ * 国家名归一化表（v0.11.4）。
+ *
+ * 上游 ipwho.is / ip-api 返回的是**英文国家名**（China / Germany），
+ * 而运维在界面上可能填 ISO 码（CN）、中文名（中国）或别名（中国大陆）。
+ * 过去 geoKey 只做小写全等，填「CN」或「中国」的规则永远不会命中——
+ * 表现就是「明明配了国家白名单却不生效」。这里把常见写法统一到英文名。
+ */
+const COUNTRY_ALIASES: Record<string, string> = {
+  cn: 'china', chn: 'china', '中国': 'china', '中国大陆': 'china', '中华人民共和国': 'china',
+  hk: 'hong kong', hkg: 'hong kong', '中国香港': 'hong kong', '香港': 'hong kong',
+  tw: 'taiwan', twn: 'taiwan', '中国台湾': 'taiwan', '台湾': 'taiwan',
+  mo: 'macao', mac: 'macao', macau: 'macao', '中国澳门': 'macao', '澳门': 'macao',
+  us: 'united states', usa: 'united states', '美国': 'united states', america: 'united states',
+  jp: 'japan', jpn: 'japan', '日本': 'japan',
+  kr: 'south korea', kor: 'south korea', '韩国': 'south korea', '南韩': 'south korea', 'korea': 'south korea',
+  sg: 'singapore', sgp: 'singapore', '新加坡': 'singapore',
+  ru: 'russia', rus: 'russia', '俄罗斯': 'russia',
+  in: 'india', ind: 'india', '印度': 'india',
+  vn: 'vietnam', vnm: 'vietnam', '越南': 'vietnam',
+  th: 'thailand', tha: 'thailand', '泰国': 'thailand',
+  my: 'malaysia', mys: 'malaysia', '马来西亚': 'malaysia',
+  gb: 'united kingdom', uk: 'united kingdom', gbr: 'united kingdom', '英国': 'united kingdom',
+  de: 'germany', deu: 'germany', '德国': 'germany',
+  fr: 'france', fra: 'france', '法国': 'france',
+  au: 'australia', aus: 'australia', '澳大利亚': 'australia',
+  ca: 'canada', can: 'canada', '加拿大': 'canada',
+};
+
+/** 国家名归一化：别名 / ISO 码 / 中文名 → 小写英文名；未知值原样小写 */
+export function canonicalCountry(raw: string | null | undefined): string {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (!text) return '';
+  return COUNTRY_ALIASES[text] ?? text;
+}
+
+/** geoSet 键：`country|region` 小写化（国家先归一化） */
 function geoKey(country: string, region: string): string {
-  return `${(country ?? '').trim().toLowerCase()}|${(region ?? '').trim().toLowerCase()}`;
+  return `${canonicalCountry(country)}|${(region ?? '').trim().toLowerCase()}`;
 }
 
 /**
@@ -80,11 +117,35 @@ export class WafAccessService {
 
   invalidate(): void {
     this.snapshotAt = 0;
+    this.modeCache = null;
+  }
+
+  /**
+   * 白名单语义（v0.11.4）：only=仅允许（默认）/ exempt=只豁免。
+   * 读配置失败时按 only 处理（安全侧从严）；配置读不到时 AppConfig 自身有 env 兜底。
+   */
+  private modeCache: { value: 'only' | 'exempt'; at: number } | null = null;
+
+  private mode(): 'only' | 'exempt' {
+    // 纯读缓存：刷新在 loadSnapshot 的缓存未命中分支里 await 完成，热路径不查库
+    return this.modeCache?.value ?? 'only';
+  }
+
+  private async refreshMode(): Promise<void> {
+    try {
+      const cfg = await this.appConfig.get();
+      const value = cfg.wafWhitelistMode === 'exempt' ? 'exempt' : 'only';
+      this.modeCache = { value, at: Date.now() };
+    } catch {
+      this.modeCache = { value: 'only', at: Date.now() };
+    }
   }
 
   /** 读取启用规则并按 list 分组（1.5s TTL；读路径零查库） */
   private async loadSnapshot(): Promise<WafSnapshot> {
     if (this.snapshot && Date.now() - this.snapshotAt < CACHE_TTL_MS) return this.snapshot;
+    // 与规则快照同 TTL 刷新白名单语义（配置热生效，无需重启）
+    await this.refreshMode();
     const next: WafSnapshot = {
       whitelist: { cidrs: [], geoMap: new Map() },
       blacklist: { cidrs: [], geoMap: new Map() },
@@ -128,6 +189,18 @@ export class WafAccessService {
       const wlGeo = geoKnown ? this.firstGeoHit(snap.whitelist.geoMap, geo as IpGeo) : null;
       if (wlGeo) {
         return { action: 'allow', hit: { list: 'whitelist', kind: 'geo', country: wlGeo.country, region: wlGeo.region, ruleId: wlGeo.ruleId, method: wlGeo.method } };
+      }
+      // ①' v0.11.4：白名单「仅允许」语义——配了白名单但没命中，直接拦截。
+      // 旧行为只做「豁免」，导致「只有中国白名单」时德国 IP 仍被放行（用户看到的就是白名单不生效）。
+      // 私网 / 本机始终豁免：内网健康检查、反代回源不该被地域规则误伤。
+      const whitelistConfigured = snap.whitelist.cidrs.length > 0 || snap.whitelist.geoMap.size > 0;
+      if (whitelistConfigured && this.mode() === 'only') {
+        if (!isPrivateIp(ip ?? '')) {
+          return {
+            action: 'block',
+            hit: { list: 'whitelist', kind: 'exclusive', ruleId: '', method: 'drop' },
+          };
+        }
       }
       // ② 黑名单：CIDR 优先于 geo（同组内任一命中即拦截）
       const blCidr = this.firstCidrHit(ip, snap.blacklist.cidrs);

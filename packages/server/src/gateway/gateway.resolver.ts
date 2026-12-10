@@ -12,6 +12,7 @@ import { CloudflareService } from './cloudflare.service';
 import { IdentityModuleService } from './identity-module.service';
 import { ListenerManager } from './listener.manager';
 import { PluginService } from '../plugins/plugin.service';
+import { PluginKernelService } from '../plugins/kernel/plugin-kernel.service';
 import { SystemService } from './system.service';
 import { BannedIpService } from '../traffic/banned-ip.service';
 import { AppConfigService } from '../config/app-config.service';
@@ -92,6 +93,8 @@ export class GatewayResolver {
     private readonly system: SystemService,
     private readonly bannedIpService: BannedIpService,
     private readonly appConfig: AppConfigService,
+    // v0.11.4 插件内核：hook / event / UI binder 的可观测入口
+    private readonly pluginKernel: PluginKernelService,
   ) {}
 
   // ---------------- 站点 ----------------
@@ -676,6 +679,15 @@ export class GatewayResolver {
       capabilities: r.capabilities,
       description: r.description,
     }));
+  }
+
+  /**
+   * v0.11.4：插件内核快照（JSON 文本）。
+   * 返回切点挂载、事件订阅与最近事件，便于排障「某个 hook 到底有没有跑」。
+   */
+  @Query(() => String, { name: 'pluginKernel' })
+  kernelSnapshot(): string {
+    return JSON.stringify(this.pluginKernel.snapshot());
   }
 
   @Mutation(() => [PluginModel])

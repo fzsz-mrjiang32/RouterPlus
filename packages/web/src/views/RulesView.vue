@@ -837,6 +837,12 @@ function applyPrefill(): void {
     form.matchPath = ensurePathSlash(data.matchPath);
   }
   if (typeof data.note === 'string' && data.note.trim()) form.note = data.note.trim().slice(0, 500);
+  // v0.11.4：响应体 / 状态码预填（mock 规则的核心内容，缺了等于规则不可用）
+  if (data.action === 'mock') form.action = 'mock';
+  if (typeof data.mockStatus === 'number' && Number.isFinite(data.mockStatus)) {
+    form.mockStatus = Math.min(999, Math.max(100, Math.round(data.mockStatus)));
+  }
+  if (typeof data.mockBody === 'string' && data.mockBody.trim()) form.mockBody = data.mockBody;
   // 生成规则后清掉 query，刷新不会重复弹窗
   void router.replace({ path: '/rules' });
 }

@@ -249,6 +249,10 @@ export class ConfigModel {
   @Field() maskSensitiveHeaders!: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22）：逗号分隔 IP/CIDR，空串=无 */
   @Field() wafTrustedIps!: string;
+  /** v0.11.4 白名单语义：only=仅允许（默认）/ exempt=只豁免 */
+  @Field() wafWhitelistMode!: string;
+  /** v0.11.4 智能反爬参数（JSON 文本） */
+  @Field() crawlerConfig!: string;
   /** deviceId 反查总开关（F10.27）：false=前端入口置灰 */
   @Field() deviceLookupEnabled!: boolean;
   /** 反查查询端点（http/https 绝对地址）；空串=未配置 */
@@ -352,6 +356,10 @@ export class StatsModel {
   @Field(() => Float) p99!: number;
   /** 窗口内平均吞吐（请求数 / 秒） */
   @Field(() => Float) reqPerSec!: number;
+  /** v0.11.4 流量消耗（字节）：请求体 / 响应体 / 合计 */
+  @Field(() => Float) bytesIn!: number;
+  @Field(() => Float) bytesOut!: number;
+  @Field(() => Float) bytesTotal!: number;
   @Field(() => StatusBucketsModel) statusBuckets!: StatusBucketsModel;
   @Field(() => [StatsBucketModel]) series!: StatsBucketModel[];
   /** 按小时明细，最多 24 桶 */
@@ -677,6 +685,10 @@ export class UpdateConfigInput {
   @Field(() => Boolean, { nullable: true }) maskSensitiveHeaders?: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22）：逗号分隔 IP/CIDR，空串=无 */
   @Field(() => String, { nullable: true }) wafTrustedIps?: string;
+  /** v0.11.4 白名单语义：only | exempt；非法值回退 only */
+  @Field(() => String, { nullable: true }) wafWhitelistMode?: string;
+  /** v0.11.4 智能反爬参数（JSON 文本） */
+  @Field(() => String, { nullable: true }) crawlerConfig?: string;
   /** deviceId 反查总开关（F10.27）：false=前端入口置灰 */
   @Field(() => Boolean, { nullable: true }) deviceLookupEnabled?: boolean;
   /** 反查查询端点（http/https 绝对地址）；空串=未配置 */

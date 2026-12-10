@@ -61,6 +61,10 @@ export interface AppConfigView {
   maskSensitiveHeaders: boolean;
   /** WAF 持久受信管理 IP 列表（F10.22，逗号分隔 IP/CIDR，热生效） */
   wafTrustedIps: string;
+  /** v0.11.4 白名单语义：only=仅允许（名单外一律拦截，默认）/ exempt=只豁免 */
+  wafWhitelistMode: 'only' | 'exempt';
+  /** v0.11.4 智能反爬参数（JSON 文本）：权重/阈值/状态码分值/自动封禁，空串=默认 */
+  crawlerConfig: string;
   /** deviceId 反查总开关（F10.27）：false 时前端入口置灰 */
   deviceLookupEnabled: boolean;
   /** 反查查询端点（http/https 绝对地址）；仅 query 类，严禁登录 */
@@ -237,6 +241,19 @@ export function normalizeWafTrustedIps(raw: string | undefined | null): string {
 }
 
 /**
+ * 规范化 WAF 白名单语义（v0.11.4）。
+ *
+ * - only（默认）：白名单即「仅允许」，名单外一律拦截——符合「只允许中国访问」的直觉；
+ * - exempt：白名单只做豁免（命中者跳过后续拦截），未命中继续走黑名单 / 封禁 / 规则链，
+ *   即 v0.11.3 及以前的旧行为。
+ *
+ * 非法值一律回退 only：安全侧默认从严。
+ */
+export function normalizeWafWhitelistMode(raw: string | null | undefined): 'only' | 'exempt' {
+  return String(raw ?? '').trim().toLowerCase() === 'exempt' ? 'exempt' : 'only';
+}
+
+/**
  * 规范化 deviceId 反查端点（F10.27）：http/https 绝对地址 + 私网/本机段拦截（SSRF）。
  * 空串=未配置。复用透传 URL 的 validateExternalTargetUrl（协议白名单 + 私网拦截同款）。
  */
@@ -340,6 +357,8 @@ export class AppConfigService implements OnModuleInit {
       maskSensitiveHeaders: process.env.MASK_SENSITIVE_HEADERS === '1',
       // 反查接口（F10.27）默认关闭、默认模板；启用只能在设置页配置（避免 env 误开）
       wafTrustedIps: normalizeWafTrustedIps(process.env.WAF_TRUSTED_IPS ?? ''),
+      wafWhitelistMode: normalizeWafWhitelistMode(process.env.WAF_WHITELIST_MODE),
+      crawlerConfig: process.env.CRAWLER_CONFIG ?? '',
       deviceLookupEnabled: false,
       deviceLookupUrl: '',
       deviceLookupParamTemplate: 'deviceId={deviceId}',
@@ -377,6 +396,8 @@ export class AppConfigService implements OnModuleInit {
           trustedProxies: env.trustedProxies,
           maskSensitiveBody: env.maskSensitiveBody,
           wafTrustedIps: env.wafTrustedIps,
+          wafWhitelistMode: env.wafWhitelistMode,
+          crawlerConfig: env.crawlerConfig,
           deviceLookupEnabled: env.deviceLookupEnabled,
           deviceLookupUrl: env.deviceLookupUrl,
           deviceLookupParamTemplate: env.deviceLookupParamTemplate,
@@ -416,6 +437,8 @@ export class AppConfigService implements OnModuleInit {
           maskSensitiveBody: row.maskSensitiveBody ?? env.maskSensitiveBody,
           maskSensitiveHeaders: row.maskSensitiveHeaders ?? env.maskSensitiveHeaders,
           wafTrustedIps: row.wafTrustedIps ?? env.wafTrustedIps,
+          wafWhitelistMode: normalizeWafWhitelistMode(row.wafWhitelistMode ?? env.wafWhitelistMode),
+          crawlerConfig: row.crawlerConfig ?? env.crawlerConfig,
           deviceLookupEnabled: row.deviceLookupEnabled ?? env.deviceLookupEnabled,
           deviceLookupUrl: row.deviceLookupUrl ?? env.deviceLookupUrl,
           deviceLookupParamTemplate: row.deviceLookupParamTemplate ?? env.deviceLookupParamTemplate,
@@ -466,6 +489,11 @@ export class AppConfigService implements OnModuleInit {
       maskSensitiveHeaders:
         patch.maskSensitiveHeaders === undefined ? current.maskSensitiveHeaders : !!patch.maskSensitiveHeaders,
       wafTrustedIps: patch.wafTrustedIps === undefined ? current.wafTrustedIps : normalizeWafTrustedIps(patch.wafTrustedIps),
+      wafWhitelistMode:
+        patch.wafWhitelistMode === undefined
+          ? current.wafWhitelistMode
+          : normalizeWafWhitelistMode(patch.wafWhitelistMode),
+      crawlerConfig: patch.crawlerConfig === undefined ? current.crawlerConfig : String(patch.crawlerConfig ?? ''),
       deviceLookupEnabled: patch.deviceLookupEnabled === undefined ? current.deviceLookupEnabled : !!patch.deviceLookupEnabled,
       deviceLookupUrl:
         patch.deviceLookupUrl === undefined ? current.deviceLookupUrl : normalizeDeviceLookupUrl(patch.deviceLookupUrl),
@@ -508,6 +536,8 @@ export class AppConfigService implements OnModuleInit {
         maskSensitiveBody: next.maskSensitiveBody,
         maskSensitiveHeaders: next.maskSensitiveHeaders,
         wafTrustedIps: next.wafTrustedIps,
+        wafWhitelistMode: next.wafWhitelistMode,
+        crawlerConfig: next.crawlerConfig,
         deviceLookupEnabled: next.deviceLookupEnabled,
         deviceLookupUrl: next.deviceLookupUrl,
         deviceLookupParamTemplate: next.deviceLookupParamTemplate,

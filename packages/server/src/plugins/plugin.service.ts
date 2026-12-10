@@ -1,5 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { ALL_PLUGINS } from './builtin';
+import { PluginKernelService } from './kernel/plugin-kernel.service';
 
 export interface PluginFieldDef {
   key: string;
@@ -27,97 +29,30 @@ export interface PluginDef {
 }
 
 /**
- * 编译期插件清单。
- * 这里声明能力与默认配置，实际逻辑由对应 service 实现；
- * 运行期只控制"启用/禁用"，不做动态 require（保证 OTA 包可预测）。
+ * 插件清单由内核模块表生成（v0.11.4）。
+ *
+ * 过去这里是手写的 5 个对象，与 builtin 模块各维护一份，改字段容易漏。
+ * 现在唯一事实来源是 `plugins/builtin`：内嵌模块 + 外部协议插件。
  */
-export const PLUGIN_DEFS: PluginDef[] = [
-  {
-    id: 'identity.boeyu',
-    name: 'boeyu 协议解析',
-    version: '1.1.0',
-    description: '从登录 / 策略下发响应中解析用户名、deviceKey、token，建立身份映射',
-    capabilities: ['identity'],
-    defaultEnabled: true,
-    defaultConfig: { parseLogin: true, parseStrategy: true, ttlHours: 12 },
-    fields: [
-      { key: 'parseLogin', label: '解析登录响应', type: 'boolean', hint: '从登录接口响应中提取用户名 / deviceKey / token' },
-      { key: 'parseStrategy', label: '解析策略下发', type: 'boolean', hint: '策略接口返回的用户组信息也写入身份映射' },
-      { key: 'ttlHours', label: '身份缓存（小时）', type: 'number', min: 1, max: 168, hint: '超过该时长未再出现则视为离线' },
-    ],
-  },
-  {
-    id: 'dns.cloudflare',
-    name: 'Cloudflare DNS',
-    version: '1.0.0',
-    description: '管理域名 A 记录、为 ACME 写入 TXT 记录（Zone:Read + DNS:Edit）',
-    capabilities: ['dns'],
-    defaultEnabled: true,
-    defaultConfig: { defaultProxied: false, defaultTtl: 300 },
-    fields: [
-      { key: 'defaultProxied', label: '默认开启云代理', type: 'boolean', hint: '新建 A/AAAA/CNAME 记录时默认打开橙色云' },
-      {
-        key: 'defaultTtl',
-        label: '默认 TTL',
-        type: 'select',
-        options: [
-          { value: 60, label: '1 分钟' },
-          { value: 300, label: '5 分钟' },
-          { value: 3600, label: '1 小时' },
-          { value: 86400, label: '1 天' },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'cert.letsencrypt',
-    name: "Let's Encrypt 自动签发",
-    version: '1.0.0',
-    description: 'DNS-01 校验，支持通配符，30 天内自动续期',
-    capabilities: ['certificate'],
-    defaultEnabled: true,
-    defaultConfig: { directory: 'production', renewBeforeDays: 30 },
-    fields: [
-      {
-        key: 'directory',
-        label: 'ACME 环境',
-        type: 'select',
-        options: [
-          { value: 'production', label: '生产（正式证书）' },
-          { value: 'staging', label: '测试（不受信任）' },
-        ],
-        hint: '测试环境适合先验证 DNS/HTTP-01 链路，避免触发正式环境频率限制',
-      },
-      { key: 'renewBeforeDays', label: '提前续期（天）', type: 'number', min: 1, max: 90 },
-    ],
-  },
-  {
-    id: 'security.ipban',
-    name: 'IP 封禁',
-    version: '1.1.0',
-    description: '命中黑名单的客户端 IP 按方式处置（丢弃连接 999 / 返回 403），封禁访问记录在流量页（默认隐藏可筛选）。封禁始终生效，不受此开关影响',
-    capabilities: ['security'],
-    defaultEnabled: true,
-    defaultConfig: {},
-    fields: [],
-  },
-  {
-    id: 'gateway.multisite',
-    name: '多站点转发',
-    version: '1.0.0',
-    description: '按端口 + 域名分发到不同上游，支持 SNI 证书',
-    capabilities: ['proxy'],
-    defaultEnabled: true,
-    defaultConfig: {},
-    fields: [],
-  },
-];
+export const PLUGIN_DEFS: PluginDef[] = ALL_PLUGINS.map((mod) => ({
+  id: mod.id,
+  name: mod.name,
+  version: mod.version,
+  description: mod.description,
+  capabilities: mod.capabilities,
+  defaultEnabled: mod.defaultEnabled,
+  defaultConfig: mod.defaultConfig,
+  fields: mod.ui,
+}));
 
 @Injectable()
 export class PluginService implements OnModuleInit {
   private readonly logger = new Logger(PluginService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly kernel: PluginKernelService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     for (const def of PLUGIN_DEFS) {
@@ -134,7 +69,9 @@ export class PluginService implements OnModuleInit {
         },
       });
     }
-    this.logger.log(`插件清单已同步：${PLUGIN_DEFS.length} 个`);
+    this.logger.log(
+      `插件清单已同步：${PLUGIN_DEFS.length} 个（内嵌 ${this.kernel.builtinCount} + 外部 ${this.kernel.externalCount}）`,
+    );
   }
 
   def(id: string): PluginDef | undefined {
@@ -176,6 +113,8 @@ export class PluginService implements OnModuleInit {
         note: def.description,
       },
     });
+    // v0.11.4：插件启停通过事件总线广播，其他插件/内核可观测
+    void this.kernel.emit('plugin:toggled', { id, enabled });
     return this.list();
   }
 

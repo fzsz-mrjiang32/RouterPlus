@@ -1,8 +1,9 @@
-import { HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { HttpException, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminSessionService } from './admin-session.service';
+import { PluginKernelService } from '../plugins/kernel/plugin-kernel.service';
 
 interface IpState {
   windowStart: number;
@@ -40,6 +41,8 @@ export class AuthService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly adminSession: AdminSessionService,
+    /** v0.11.4 插件内核：登录成功触发 `identity:login`（Optional，单测与裁剪部署不受影响） */
+    @Optional() private readonly pluginKernel?: PluginKernelService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -119,6 +122,7 @@ export class AuthService implements OnModuleInit {
     // 单点登录：新建会话会顶掉其它所有未撤销会话
     const { sid, signKey } = await this.adminSession.create(ip, userAgent);
     const token = this.jwt.sign({ sub: 'admin', role: 'admin', sid });
+    void this.pluginKernel?.runHook('identity:login', { ip, userAgent: userAgent ?? null, sid });
     return { token, signKey, sid };
   }
 

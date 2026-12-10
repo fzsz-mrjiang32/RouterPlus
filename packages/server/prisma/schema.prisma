@@ -545,6 +545,10 @@ model AppConfig {
   maskSensitiveHeaders Boolean @default(false)
   /// WAF 持久受信管理 IP 列表（F10.22，逗号分隔 IP/CIDR，热生效）；管理员保护三源之一
   wafTrustedIps       String   @default("")
+  /// v0.11.4 白名单语义：only=仅允许（名单外一律拦截，默认）/ exempt=只豁免后续拦截
+  wafWhitelistMode    String   @default("only")
+  /// v0.11.4 智能反爬参数（JSON）：权重/阈值/状态码分值/自动封禁参数，空串=默认
+  crawlerConfig       String   @default("")
   /// deviceId 反查总开关（F10.27）：false 时前端入口置灰
   deviceLookupEnabled Boolean  @default(false)
   /// 反查查询端点（http/https 绝对地址，保存时过 SSRF 校验）；仅 query 类，严禁登录

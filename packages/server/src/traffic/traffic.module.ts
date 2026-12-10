@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ProtocolService } from '../protocol/protocol.service';
 import { CrawlerMarkCache, TrafficService } from './traffic.service';
 import { DeviceIdentityService } from './device-identity.service';
+import { CrawlerAutoBanService } from './crawler-autoban.service';
 
 /**
  * 流量落库共享模块。
@@ -11,7 +12,20 @@ import { DeviceIdentityService } from './device-identity.service';
  * DeviceIdentityService（v0.9.0）：deviceId 绑定与身份解析，一并导出供 AppModule 使用。
  */
 @Module({
-  providers: [ProtocolService, TrafficService, DeviceIdentityService, CrawlerMarkCache],
-  exports: [ProtocolService, TrafficService, DeviceIdentityService, CrawlerMarkCache],
+  providers: [
+    ProtocolService,
+    TrafficService,
+    DeviceIdentityService,
+    CrawlerMarkCache,
+    // v0.11.4 智能反爬自动封禁（直接写 BannedIp 表，避免与 AppModule 的 BannedIpService 双实例）
+    CrawlerAutoBanService,
+  ],
+  exports: [
+    ProtocolService,
+    TrafficService,
+    DeviceIdentityService,
+    CrawlerMarkCache,
+    CrawlerAutoBanService,
+  ],
 })
 export class TrafficModule {}

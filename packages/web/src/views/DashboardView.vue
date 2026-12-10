@@ -16,7 +16,7 @@ import type { Stats, StatusBuckets } from '../types';
 /** GraphQL 字段清单：SSE 推送的数据结构与之一致（同一个 trafficService.stats） */
 const STATS_FIELDS = `
   total matched avgDurationMs errorRate errorRateReady rangeHours
-  p50 p95 p99 reqPerSec
+  p50 p95 p99 reqPerSec bytesIn bytesOut bytesTotal
   statusBuckets { s2xx s3xx s4xx s5xx sBlocked }
   series { hour total matched }
   hourly { hour total matched p95 }
@@ -58,6 +58,51 @@ const hitRate = computed(() => {
 });
 
 const errorRatePct = computed(() => (stats.value ? Math.round(stats.value.errorRate * 1000) / 10 : 0));
+
+/**
+ * v0.11.4 流量消耗：单位可调，默认 MB。
+ * 字节基数用 1024（与系统其它体积口径一致），保留两位小数。
+ */
+type ByteUnit = 'B' | 'KB' | 'MB' | 'GB';
+const BYTE_UNITS: Array<{ id: ByteUnit; label: string }> = [
+  { id: 'B', label: 'B' },
+  { id: 'KB', label: 'KB' },
+  { id: 'MB', label: 'MB' },
+  { id: 'GB', label: 'GB' },
+];
+const BYTE_PREF_KEY = 'cc-traffic-unit';
+const byteUnit = ref<ByteUnit>(readByteUnit());
+
+function readByteUnit(): ByteUnit {
+  try {
+    const saved = localStorage.getItem(BYTE_PREF_KEY) as ByteUnit | null;
+    if (saved && BYTE_UNITS.some((u) => u.id === saved)) return saved;
+  } catch {
+    /* 忽略 */
+  }
+  return 'MB';
+}
+
+function setByteUnit(unit: ByteUnit): void {
+  byteUnit.value = unit;
+  try {
+    localStorage.setItem(BYTE_PREF_KEY, unit);
+  } catch {
+    /* 忽略 */
+  }
+}
+
+const BYTE_DIVISOR: Record<ByteUnit, number> = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };
+
+function formatBytes(bytes: number | undefined, unit: ByteUnit): string {
+  const value = Number(bytes ?? 0) / BYTE_DIVISOR[unit];
+  if (unit === 'B') return String(Math.round(value));
+  return value >= 100 ? value.toFixed(1) : value.toFixed(2);
+}
+
+const trafficTotal = computed(() => formatBytes(stats.value?.bytesTotal, byteUnit.value));
+const trafficIn = computed(() => formatBytes(stats.value?.bytesIn, byteUnit.value));
+const trafficOut = computed(() => formatBytes(stats.value?.bytesOut, byteUnit.value));
 
 const avgLatency = computed(() => (stats.value ? Math.round(stats.value.avgDurationMs) : 0));
 
@@ -308,6 +353,33 @@ onUnmounted(() => {
           </span>
         </div>
       </div>
+    </div>
+
+    <!-- v0.11.4：流量消耗（单位可调，默认 MB） -->
+    <div class="card card--pad traffic-card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">{{ t('dashboard.trafficVolume') }}</h2>
+          <div class="traffic-sub mono">
+            {{ t('dashboard.trafficIn') }} {{ trafficIn }} · {{ t('dashboard.trafficOut') }} {{ trafficOut }}
+          </div>
+        </div>
+        <div class="seg seg--unit">
+          <button
+            v-for="u in BYTE_UNITS"
+            :key="u.id"
+            type="button"
+            :class="{ on: byteUnit === u.id }"
+            @click="setByteUnit(u.id)"
+          >
+            {{ u.label }}
+          </button>
+        </div>
+      </div>
+      <div class="traffic-value">
+        {{ trafficTotal }}<small>{{ byteUnit }}</small>
+      </div>
+      <div class="traffic-foot mono">{{ t('dashboard.trafficRange').replace('{h}', String(stats?.rangeHours ?? 24)) }}</div>
     </div>
 
     <!-- 中部：时序图 -->

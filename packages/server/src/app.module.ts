@@ -54,6 +54,7 @@ import { ListenerManager } from './gateway/listener.manager';
 import { SystemService } from './gateway/system.service';
 import { GatewayResolver } from './gateway/gateway.resolver';
 import { PluginService } from './plugins/plugin.service';
+import { PluginsModule } from './plugins/plugins.module';
 import { RuleGroupService } from './rules/rule-group.service';
 import { AssetService } from './rules/asset.service';
 import { AssetController } from './rules/asset.controller';
@@ -95,6 +96,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     AppConfigModule,
     AuthModule,
     TrafficModule,
+    // v0.11.4 插件内核（@Global）：hook / event / UI binder，全进程单实例
+    PluginsModule,
   ],
   controllers: [
     // v0.11.1：机器接口（API 密钥鉴权，不走 JWT/HMAC）

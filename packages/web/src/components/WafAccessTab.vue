@@ -43,6 +43,14 @@ const protectedLoading = ref(false);
 const trustedIps = ref('');
 const trustedSaving = ref(false);
 
+/**
+ * v0.11.4：白名单语义。
+ * only=仅允许（名单外一律拦截，默认）；exempt=只豁免（旧行为）。
+ * 过去只有豁免语义，配了「只允许中国」德国 IP 照样放行，被当成白名单不生效。
+ */
+const whitelistMode = ref<'only' | 'exempt'>('only');
+const modeSaving = ref(false);
+
 const dialogOpen = ref(false);
 const editingId = ref<string | null>(null);
 
@@ -119,12 +127,32 @@ async function loadProtected(): Promise<void> {
 
 async function loadTrusted(): Promise<void> {
   try {
-    const data = await gql<{ config: { wafTrustedIps: string } }>(
-      `query { config { wafTrustedIps } }`,
+    const data = await gql<{ config: { wafTrustedIps: string; wafWhitelistMode: string } }>(
+      `query { config { wafTrustedIps wafWhitelistMode } }`,
     );
     trustedIps.value = data.config.wafTrustedIps ?? '';
+    whitelistMode.value = data.config.wafWhitelistMode === 'exempt' ? 'exempt' : 'only';
   } catch {
     /* 配置读取失败不打断页面 */
+  }
+}
+
+/** 切换白名单语义：保存后服务端 1.5s 内热生效 */
+async function saveWhitelistMode(next: 'only' | 'exempt'): Promise<void> {
+  const prev = whitelistMode.value;
+  whitelistMode.value = next;
+  modeSaving.value = true;
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { wafWhitelistMode } }`,
+      { input: { wafWhitelistMode: next } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    whitelistMode.value = prev;
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    modeSaving.value = false;
   }
 }
 
@@ -361,6 +389,33 @@ onMounted(() => {
       >
         {{ tabDef.label }}
       </button>
+    </div>
+
+    <!-- v0.11.4：白名单语义（仅允许 / 豁免） -->
+    <div class="card mode-card">
+      <div class="row">
+        <span class="label">{{ t('wafAccess.whitelistMode') }}</span>
+        <span class="grow"></span>
+        <div class="seg seg--mode">
+          <button
+            type="button"
+            :class="{ on: whitelistMode === 'only' }"
+            :disabled="modeSaving"
+            @click="saveWhitelistMode('only')"
+          >
+            {{ t('wafAccess.modeOnly') }}
+          </button>
+          <button
+            type="button"
+            :class="{ on: whitelistMode === 'exempt' }"
+            :disabled="modeSaving"
+            @click="saveWhitelistMode('exempt')"
+          >
+            {{ t('wafAccess.modeExempt') }}
+          </button>
+        </div>
+      </div>
+      <p class="hint">{{ whitelistMode === 'only' ? t('wafAccess.modeOnlyHint') : t('wafAccess.modeExemptHint') }}</p>
     </div>
 
     <!-- 规则列表 -->

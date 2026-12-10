@@ -89,12 +89,23 @@ const router = useRouter();
 function jumpToRulesPrefill(): void {
   const row = props.row;
   if (!row) return;
-  const payload = {
+  /**
+   * v0.11.4：把响应状态码与响应体一并预填。
+   * 过去只带匹配侧信息，用户点「生成规则」后还要手工去详情里复制响应体，
+   * 而 mock 规则的核心就是「原样返回这个响应」——不填等于规则不可用。
+   * 二进制体不做预填（base64 塞进 URL 既超长又无意义）。
+   */
+  const body = row.bodyIsBinary ? '' : prettyText(row.respBody);
+  // URL query 有长度上限：超过 60KB 就只预填匹配侧，避免整页跳转失败
+  const withBody = body.length > 0 && body.length <= 60_000;
+  const payload: Record<string, unknown> = {
     name: `${row.method} /${row.path}`.slice(0, 120),
     matchMethod: row.kind === 'auth' ? '*' : row.method,
     // v0.10.1：规则路径一律带前导斜杠（流量 path 本身不带，这里补上）
     matchPath: `/${String(row.path ?? '').replace(/^\/+/, '')}`,
     note: `由流量详情预填（${formatTime(row.ts)} · ${row.clientIp || '-'}）`.slice(0, 500),
+    // 有响应体时直接落到 mock 动作，用户保存即可用
+    ...(withBody ? { action: 'mock', mockStatus: row.status > 0 ? row.status : 200, mockBody: body } : {}),
   };
   void router.push({ path: '/rules', query: { prefill: JSON.stringify(payload) } });
   visible.value = false;
@@ -486,7 +497,7 @@ const upstreamHost = computed(() => {
 
       <!-- F10.4：左侧主机图标竖排 + 右侧详情（替代三个 Tab 按钮） -->
       <div class="hop-layout">
-        <HostRail v-model="activeTab" :has-upstream="hasUpstream" />
+        <HostRail v-model="activeTab" :has-upstream="hasUpstream" :headers="row.reqHeaders" />
 
         <div class="hop-pane">
       <!-- ------------------------------ 总览 ------------------------------ -->

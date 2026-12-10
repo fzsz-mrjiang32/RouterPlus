@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, type OnModuleInit } from '@nestjs/common';
 import type { Prisma, TrafficLog } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../config/app-config.service';
@@ -10,7 +10,9 @@ import { ProtocolService } from '../protocol/protocol.service';
 import { serializeTrace, type RuleTraceEntry } from '../rules/rule-trace';
 import { DeviceIdentityService } from './device-identity.service';
 import { persistableDeviceKey, sanitizeIdentityValue } from '../common/identity-sanitize';
-import { evaluateCrawler, type CrawlerContext } from './crawler.service';
+import { evaluateCrawler, normalizeCrawlerOptions, type CrawlerContext } from './crawler.service';
+import { CrawlerAutoBanService } from './crawler-autoban.service';
+import { PluginKernelService } from '../plugins/kernel/plugin-kernel.service';
 
 /**
  * 爬虫标记缓存（v0.10.3）。
@@ -238,6 +240,10 @@ export interface StatsSnapshot {
   p99: number;
   /** 窗口内平均吞吐（请求数 / 秒） */
   reqPerSec: number;
+  /** v0.11.4 流量消耗：请求体 / 响应体 / 合计字节数（窗口内） */
+  bytesIn: number;
+  bytesOut: number;
+  bytesTotal: number;
   statusBuckets: StatusBuckets;
   series: Array<{ hour: Date; total: number; matched: number }>;
   hourly: HourlyBucket[];
@@ -416,6 +422,17 @@ export class TrafficService implements OnModuleInit {
      * 标记表缓存 60s，避免每条流量一次全表查询。
      */
     private readonly crawlerMarks: CrawlerMarkCache,
+    /**
+     * v0.11.4 智能反爬自动封禁。
+     * 放在构造参数末尾并标记 Optional：既保持既有单测的按位构造兼容，
+     * 也让「没有内核/封禁服务的裁剪部署」仍能正常落库。
+     */
+    @Optional() private readonly crawlerAutoBan?: CrawlerAutoBanService,
+    /**
+     * v0.11.4 插件内核：落库后触发 `traffic:recorded` / `crawler:scored` 切点。
+     * 同样 Optional —— 单测按位构造与裁剪部署都不受影响。
+     */
+    @Optional() private readonly pluginKernel?: PluginKernelService,
   ) {}
 
   /** 流量保留 30 天 + 总行数上限；每小时检查一次，肉鸡高频扫射场景下防止日志写满硬盘 */
@@ -634,6 +651,37 @@ export class TrafficService implements OnModuleInit {
         },
       });
 
+      // v0.11.4：智能反爬自动封禁（fire-and-forget，失败绝不影响落库与转发）
+      if (crawler && this.crawlerAutoBan) {
+        void this.crawlerAutoBan
+          .observe({ ip: input.clientIp ?? null, score: crawler.score })
+          .catch(() => undefined);
+      }
+
+      // v0.11.4：插件内核切点（fire-and-forget）。插件只做增强与观测，
+      // 不参与转发决策，所以这里不 await —— 掉一个插件也不能拖慢一个请求。
+      if (this.pluginKernel) {
+        void this.pluginKernel.runHook('traffic:recorded', {
+          id: row.id,
+          method: input.method,
+          path: input.path,
+          status: input.status,
+          ip: input.clientIp ?? null,
+          durationMs: Math.round(input.durationMs),
+          siteName: input.siteName ?? null,
+          wafHit: input.wafHit ?? null,
+          crawlerLabel: crawler?.label ?? null,
+        });
+        if (crawler) {
+          void this.pluginKernel.runHook('crawler:scored', {
+            ip: input.clientIp ?? null,
+            path: input.path,
+            score: crawler.score,
+            label: crawler.label,
+          });
+        }
+      }
+
       if (input.note) this.logger.debug(`[${input.note}] ${input.method} ${input.path} -> ${input.status}`);
       return row;
     } catch (e) {
@@ -661,6 +709,10 @@ export class TrafficService implements OnModuleInit {
     try {
       const marks = await this.crawlerMarks.list();
       const ctx: CrawlerContext = {};
+      // v0.11.4：权重/阈值/状态码分值从配置读取（运营可调）
+      const cfg = await this.appConfig.get();
+      const options = normalizeCrawlerOptions(cfg.crawlerConfig);
+      if (!options.enabled) return null;
       const result = evaluateCrawler(
         {
           path: input.path,
@@ -675,6 +727,7 @@ export class TrafficService implements OnModuleInit {
         },
         ctx,
         marks,
+        options,
       );
       return { score: result.score, label: result.label, hitsText: result.hitsText };
     } catch (e) {
@@ -784,7 +837,7 @@ export class TrafficService implements OnModuleInit {
     const from = new Date(Date.now() - rangeHours * 3600 * 1000);
     const logs = await this.prisma.trafficLog.findMany({
       where: { ts: { gte: from } },
-      select: { ts: true, method: true, matchedRuleId: true, durationMs: true, status: true, path: true },
+      select: { ts: true, method: true, matchedRuleId: true, durationMs: true, status: true, path: true, reqSize: true, respSize: true },
       orderBy: { ts: 'asc' },
     });
 
@@ -796,6 +849,10 @@ export class TrafficService implements OnModuleInit {
     const withStatus = logs.filter((l) => l.status > 0 && l.status !== 999);
     const errors = withStatus.filter((l) => l.status >= 400).length;
     const avg = total ? logs.reduce((s, l) => s + l.durationMs, 0) / total : 0;
+
+    // ---- v0.11.4 流量消耗：请求体 + 响应体（字节）----
+    const bytesIn = logs.reduce((s, l) => s + (l.reqSize ?? 0), 0);
+    const bytesOut = logs.reduce((s, l) => s + (l.respSize ?? 0), 0);
 
     // ---- 延迟分位：一次排序复用三个分位，O(n log n) ----
     const durations = logs.map((l) => l.durationMs).sort((a, b) => a - b);
@@ -817,6 +874,7 @@ export class TrafficService implements OnModuleInit {
     // ---- 吞吐：窗口内平均每秒请求数 ----
     const seconds = Math.max(1, rangeHours * 3600);
     const reqPerSec = Math.round((total / seconds) * 1000) / 1000;
+
 
     // ---- 按小时分桶（内存聚合，数据量受 rangeHours 限制，够用且简单） ----
     const buckets = new Map<number, { hour: Date; total: number; matched: number; durations: number[] }>();
@@ -903,6 +961,9 @@ export class TrafficService implements OnModuleInit {
       p95,
       p99,
       reqPerSec,
+      bytesIn,
+      bytesOut,
+      bytesTotal: bytesIn + bytesOut,
       statusBuckets,
       series,
       hourly,

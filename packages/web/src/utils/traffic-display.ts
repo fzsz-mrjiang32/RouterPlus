@@ -66,6 +66,19 @@ export function headerValue(pairs: readonly HeaderPair[], name: string): string 
  * 客户端设备类型（D1 主机图标语义）：从请求头 UA 判断手机 / 电脑。
  * 只在拿不到 UA 时回退电脑——入站请求绝大多数来自桌面端或客户端 App。
  */
+/**
+ * v0.11.4：流量详情图标单一来源。
+ *
+ * 同一实体在「左侧 rail（tabber）」和「概览节点卡（按钮）」两处出现，
+ * 过去各写一套（rail 用 monitor-smartphone / hard-drive，卡片用 route / database），
+ * 同一个「源站」两处图标不一样，看起来像两个功能。这里统一到一处定义。
+ */
+export const TRAFFIC_NODE_ICONS = {
+  overview: 'layout-dashboard',
+  proxy: 'route',
+  origin: 'database',
+} as const;
+
 export function clientIconOf(reqHeaders: string | null | undefined): 'smartphone' | 'monitor' {
   const ua = headerValue(parseHeaderPairs(reqHeaders), 'user-agent');
   return /android|iphone|ipod|ipad|mobile|windows phone|harmonyos/i.test(ua) ? 'smartphone' : 'monitor';

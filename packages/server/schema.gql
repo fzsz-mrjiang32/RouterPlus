@@ -144,6 +144,7 @@ type Config {
   consolePort: Int!
   cookieSecure: Boolean!
   corsOrigins: String!
+  crawlerConfig: String!
   defaultProxy: Boolean!
   deviceLookupEnabled: Boolean!
   deviceLookupParamTemplate: String!
@@ -164,6 +165,7 @@ type Config {
   trustedProxies: String!
   upstreamBase: String!
   wafTrustedIps: String!
+  wafWhitelistMode: String!
 }
 
 type ConfigDiff {
@@ -636,6 +638,7 @@ type Query {
   localMachineIps: [String!]!
   lookupStrategyOwner(input: StrategyLookupInput): StrategyLookupResult!
   parseStrategy(raw: String!): StrategyParseResult!
+  pluginKernel: String!
   plugins: [Plugin!]!
   ports: [PortStatus!]!
   previewBackup(passphrase: String!, payload: String!): BackupPreview!
@@ -847,6 +850,9 @@ type Stats {
   avgDurationMs: Float!
   byMethod: [MethodCount!]!
   byStatus: [StatusCount!]!
+  bytesIn: Float!
+  bytesOut: Float!
+  bytesTotal: Float!
   errorRate: Float!
   errorRateReady: Boolean!
   hourly: [HourlyBucket!]!
@@ -1058,6 +1064,7 @@ input UpdateConfigInput {
   bannedDefaultMethod: String
   cookieSecure: Boolean
   corsOrigins: String
+  crawlerConfig: String
   deviceLookupEnabled: Boolean
   deviceLookupParamTemplate: String
   deviceLookupProtocol: String
@@ -1075,6 +1082,7 @@ input UpdateConfigInput {
   trustedProxies: String
   upstreamBase: String
   wafTrustedIps: String
+  wafWhitelistMode: String
 }
 
 input UpdateRuleInput {

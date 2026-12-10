@@ -1,7 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import type { BannedIp } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { isLocalMachineIp, listLocalMachineIps, normalizeIp } from '../common/local-ip';
+import { cidrMatch, normalizeCidrText, parseCidr, type Cidr } from '../common/cidr';
+import { PluginKernelService } from '../plugins/kernel/plugin-kernel.service';
 
 /** 整表快照缓存 TTL：与设备封禁同档 */
 const CACHE_TTL_MS = 1_500;
@@ -20,11 +22,17 @@ interface SnapshotEntry {
 export class BannedIpService {
   private readonly logger = new Logger(BannedIpService.name);
   private cache = new Map<string, SnapshotEntry>();
+  /** v0.11.4：CIDR 封禁项（智能反爬网段封禁 / 手工封段），与精确 IP 同表同快照 */
+  private cidrCache: Array<{ cidr: Cidr; text: string; entry: SnapshotEntry }> = [];
   private cachedAt = 0;
   /** 白名单快照：与封禁表同 TTL 一起刷新，命中者直接放行 */
   private whitelist = new Set<string>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** v0.11.4 插件内核：封禁落地后触发 `ban:applied`（Optional，裁剪部署/单测不受影响） */
+    @Optional() private readonly pluginKernel?: PluginKernelService,
+  ) {}
 
   invalidate(): void {
     this.cachedAt = 0;
@@ -33,12 +41,26 @@ export class BannedIpService {
   private async snapshot(): Promise<Map<string, SnapshotEntry>> {
     if (Date.now() - this.cachedAt < CACHE_TTL_MS) return this.cache;
     const rows = await this.prisma.bannedIp.findMany({ select: { ip: true, expiresAt: true, method: true } });
-    this.cache = new Map(
-      rows.map((r) => [
-        r.ip.trim(),
-        { expiresAt: r.expiresAt ? r.expiresAt.getTime() : null, method: r.method === 'status403' ? 'status403' : 'drop' },
-      ]),
-    );
+    const exact = new Map<string, SnapshotEntry>();
+    const cidrs: Array<{ cidr: Cidr; text: string; entry: SnapshotEntry }> = [];
+    for (const r of rows) {
+      const text = r.ip.trim();
+      const entry: SnapshotEntry = {
+        expiresAt: r.expiresAt ? r.expiresAt.getTime() : null,
+        method: r.method === 'status403' ? 'status403' : 'drop',
+      };
+      // 带 / 的条目按 CIDR 处理；解析失败的按精确 IP 存（不至于整表失效）
+      if (text.includes('/')) {
+        const cidr = parseCidr(text);
+        if (cidr) {
+          cidrs.push({ cidr, text, entry });
+          continue;
+        }
+      }
+      exact.set(text, entry);
+    }
+    this.cache = exact;
+    this.cidrCache = cidrs;
     // 白名单与封禁表共用一次快照刷新；老库尚无 IpMeta 表时降级为空集合，
     // 不影响既有封禁判定（也让只 mock 了 bannedIp 的单测继续通过）。
     try {
@@ -59,13 +81,23 @@ export class BannedIpService {
     const key = typeof ip === 'string' ? ip.trim().replace(/^::ffff:/i, '') : '';
     if (!key) return null;
     try {
-      const entry = (await this.snapshot()).get(key) ?? null;
+      const snap = await this.snapshot();
+      let entry = snap.get(key) ?? null;
+      if (!entry) {
+        // v0.11.4：精确未命中时按 CIDR 兜底（网段封禁）
+        for (const item of this.cidrCache) {
+          if (cidrMatch(key, item.cidr)) {
+            entry = item.entry;
+            break;
+          }
+        }
+      }
       if (!entry) return null;
       // 可信 IP 放行：即使仍在封禁表中也不拦截（白名单优先于封禁）
       if (this.whitelist.has(key)) return null;
       if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
         void this.prisma.bannedIp
-          .deleteMany({ where: { ip: key, expiresAt: { lt: new Date() } } })
+          .deleteMany({ where: { expiresAt: { lt: new Date() } } })
           .then(() => this.invalidate())
           .catch(() => undefined);
         return null;
@@ -116,11 +148,14 @@ export class BannedIpService {
     protectedIps?: string[],
     method?: string,
   ): Promise<BannedIp> {
-    const key = normalizeIp(ip);
-    if (!key) throw new BadRequestException({ status: 400, msg: 'ip 不能为空', data: null });
+    const raw = String(ip ?? '').trim();
+    // v0.11.4：允许封禁 CIDR 网段（智能反爬聚合 / 手工封段）；普通 IP 走原归一化
+    const isCidrInput = raw.includes('/');
+    const key = isCidrInput ? normalizeCidrText(raw) : normalizeIp(raw);
+    if (!key) throw new BadRequestException({ status: 400, msg: 'ip 不能为空或格式非法', data: null });
     // 硬性保护：访问控制台的机器（含当前请求来源）与服务端自身地址，封了等于把自己锁死。
     // 纯字符串 message：GraphQL 会把异常 message 直接透传给前端展示。
-    if (isLocalMachineIp(key) || (protectedIps ?? []).includes(key)) {
+    if (!isCidrInput && (isLocalMachineIp(key) || (protectedIps ?? []).includes(key))) {
       throw new BadRequestException('这是访问控制台的机器的 IP，封禁后你自己也会被挡在控制台外，已拒绝');
     }
     const m = method === 'status403' ? 'status403' : 'drop';
@@ -131,6 +166,10 @@ export class BannedIpService {
     });
     this.invalidate();
     this.logger.warn(`IP 已封禁: ${key}（${m === 'status403' ? '403' : '丢弃连接'}）${expiresAt ? ` 至 ${expiresAt.toISOString()}` : ''}`);
+    // 插件内核切点：手工封禁与自动封禁走同一条路径，插件不必区分来源
+    if (this.pluginKernel) {
+      void this.pluginKernel.runHook('ban:applied', { ip: key, method: m, reason: reason?.trim() || null, expiresAt: expiresAt?.toISOString() ?? null });
+    }
     return row;
   }
 

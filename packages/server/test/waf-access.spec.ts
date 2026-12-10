@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WafAccessService } from '../src/traffic/waf-access.service';
 
 /** 构造 fake prisma / appConfig，驱动 WafAccessService 判定链单测（A.18-6 清单） */
-function makeService(rules: Array<Record<string, unknown>>, trustedIps = ''): WafAccessService {
+function makeService(
+  rules: Array<Record<string, unknown>>,
+  trustedIps = '',
+  whitelistMode: 'only' | 'exempt' = 'only',
+): WafAccessService {
   const prisma = {
     wafAccessRule: {
       // 仿 prisma 行为：where.enabled 过滤（禁用规则不进快照）
@@ -18,7 +22,7 @@ function makeService(rules: Array<Record<string, unknown>>, trustedIps = ''): Wa
       findMany: vi.fn().mockResolvedValue([] as Array<{ ip: string | null }>),
     },
   };
-  const appConfig = { get: vi.fn().mockResolvedValue({ wafTrustedIps: trustedIps }) };
+  const appConfig = { get: vi.fn().mockResolvedValue({ wafTrustedIps: trustedIps, wafWhitelistMode: whitelistMode }) };
   return new WafAccessService(prisma as never, appConfig as never);
 }
 
@@ -48,14 +52,48 @@ describe('WafAccessService.evaluate：白名单优先铁律', () => {
     expect(verdict.action === 'block' && verdict.hit.method).toBe('status403');
   });
 
-  it('白名单命中不进黑名单；黑名单命中才 block；未命中 none', async () => {
-    const svc = makeService([
-      { id: 'w1', list: 'whitelist', kind: 'cidr', pattern: '10.0.0.0/8', method: 'drop', enabled: true },
-      { id: 'b1', list: 'blacklist', kind: 'cidr', pattern: '11.0.0.0/8', method: 'drop', enabled: true },
-    ]);
+  it('豁免模式：白名单命中不进黑名单；黑名单命中才 block；未命中 none', async () => {
+    const svc = makeService(
+      [
+        { id: 'w1', list: 'whitelist', kind: 'cidr', pattern: '10.0.0.0/8', method: 'drop', enabled: true },
+        { id: 'b1', list: 'blacklist', kind: 'cidr', pattern: '11.0.0.0/8', method: 'drop', enabled: true },
+      ],
+      '',
+      'exempt',
+    );
     expect((await svc.evaluate('10.1.1.1', null)).action).toBe('allow');
     expect((await svc.evaluate('11.1.1.1', null)).action).toBe('block');
     expect((await svc.evaluate('12.1.1.1', null)).action).toBe('none');
+  });
+
+  it('仅允许模式（默认）：名单外一律拦截，私网豁免', async () => {
+    const svc = makeService([
+      { id: 'w1', list: 'whitelist', kind: 'cidr', pattern: '10.0.0.0/8', method: 'drop', enabled: true },
+    ]);
+    expect((await svc.evaluate('10.1.1.1', null)).action).toBe('allow');
+    // 名单外公网 IP：过去是 none（放行），现在是 block —— 这就是「白名单不生效」的修复
+    const blocked = await svc.evaluate('12.1.1.1', null);
+    expect(blocked.action).toBe('block');
+    expect(blocked.action === 'block' && blocked.hit.kind).toBe('exclusive');
+    // 私网 / 本机永不因白名单被拦（内网健康检查、反代回源）
+    expect((await svc.evaluate('192.168.1.9', null)).action).toBe('none');
+  });
+
+  it('仅允许模式：只有中国白名单时德国 IP 被拦截', async () => {
+    const svc = makeService([
+      { id: 'g1', list: 'whitelist', kind: 'geo', country: '中国', region: '', method: 'drop', enabled: true },
+    ]);
+    expect((await svc.evaluate('1.2.3.4', GEO_CN)).action).toBe('allow');
+    expect((await svc.evaluate('5.6.7.8', GEO_US)).action).toBe('block');
+  });
+
+  it('国家名归一化：CN / 中国 / China 视为同一国家', async () => {
+    for (const country of ['CN', '中国', 'China', 'cn']) {
+      const svc = makeService([
+        { id: 'g1', list: 'whitelist', kind: 'geo', country, region: '', method: 'drop', enabled: true },
+      ]);
+      expect((await svc.evaluate('1.2.3.4', GEO_CN)).action, country).toBe('allow');
+    }
   });
 
   it('禁用规则不参与判定', async () => {

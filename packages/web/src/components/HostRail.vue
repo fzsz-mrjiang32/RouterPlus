@@ -9,12 +9,15 @@
 import { computed } from 'vue';
 import LucideIcon from './LucideIcon.vue';
 import { t } from '../i18n';
+import { TRAFFIC_NODE_ICONS, clientIconOf } from '../utils/traffic-display';
 
 const props = defineProps<{
   /** 当前选中主体 */
   modelValue: 'overview' | 'client' | 'origin';
   /** 是否有源站（false 时源站图标不渲染） */
   hasUpstream: boolean;
+  /** 请求头：用于按 UA 选手机/电脑图标，与概览节点卡保持同一图标 */
+  headers?: string | null;
 }>();
 
 const emit = defineEmits<{ 'update:modelValue': ['overview' | 'client' | 'origin'] }>();
@@ -27,13 +30,13 @@ interface RailItem {
 
 /** 图标名为 LucideIcon 字典里的 lucide 图标名 */
 const items = computed<RailItem[]>(() => {
+  // v0.11.4：图标全部取自 TRAFFIC_NODE_ICONS / clientIconOf，与概览节点卡一致
   const base: RailItem[] = [
-    { key: 'overview', icon: 'layout-dashboard', label: t('detail.tabOverview') },
-    { key: 'client', icon: 'monitor-smartphone', label: t('detail.client') },
+    { key: 'overview', icon: TRAFFIC_NODE_ICONS.overview, label: t('detail.tabOverview') },
+    { key: 'client', icon: clientIconOf(props.headers), label: t('detail.client') },
   ];
   if (props.hasUpstream) {
-    // v0.10.4：源站图标由 server（两层机架，18px 下糊成一团）换成 hard-drive
-    base.push({ key: 'origin', icon: 'hard-drive', label: t('detail.upstream') });
+    base.push({ key: 'origin', icon: TRAFFIC_NODE_ICONS.origin, label: t('overview.origin') });
   }
   return base;
 });

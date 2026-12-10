@@ -7,7 +7,7 @@ import RuleTrace from '../RuleTrace.vue';
 import { t } from '../../i18n';
 import { formatMs } from '../../utils/time';
 import { isPendingDeviceIdentity } from '../../utils/identity-display';
-import { clientIconOf, geoText, sizeText, statusText } from '../../utils/traffic-display';
+import { TRAFFIC_NODE_ICONS, clientIconOf, geoText, sizeText, statusText } from '../../utils/traffic-display';
 import {
   egressGeoOf,
   egressIpOf,
@@ -80,8 +80,8 @@ const nodes = computed<NodeView[]>(() => {
     {
       // 代理（出口）：实际出口 IP + 属地 + 监听端口 + 上游域名 + 延迟/响应码/用户
       key: 'proxy',
-      // D1：代理（出口）用 route，表示请求经过的转发链路
-      icon: 'route',
+      // D1：代理（出口）用 route，表示请求经过的转发链路（与左侧 rail 同一来源）
+      icon: TRAFFIC_NODE_ICONS.proxy,
       titleKey: 'overview.proxy',
       rows: [
         { label: t('overview.egressIp'), text: egressIpOf(row) || dash },
@@ -98,8 +98,8 @@ const nodes = computed<NodeView[]>(() => {
     list.push({
       // 源站：上游完整域名 + 解析 IP（不回退域名）+ 端口 + IP 属地（取 upstreamIpGeo）
       key: 'origin',
-      // D1：源站用 database（上游数据源），不再是 cloud
-      icon: 'database',
+      // D1：源站用 database（上游数据源），与左侧 rail 同一来源
+      icon: TRAFFIC_NODE_ICONS.origin,
       titleKey: 'overview.origin',
       rows: [
         { label: t('overview.upstreamDomain'), text: originHostOf(row) || dash },
