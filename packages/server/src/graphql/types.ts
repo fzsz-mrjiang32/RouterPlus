@@ -339,6 +339,9 @@ export class HourlyBucketModel {
   @Field(() => Int) total!: number;
   @Field(() => Int) matched!: number;
   @Field(() => Float) p95!: number;
+  /** 按小时流量消耗（字节）：请求体 / 响应体 */
+  @Field(() => Float) bytesIn!: number;
+  @Field(() => Float) bytesOut!: number;
 }
 
 @ObjectType('Stats')
@@ -936,6 +939,8 @@ export class ApiScopeInfoModel {
   @Field() id!: string;
   @Field() label!: string;
   @Field() hint!: string;
+  /** v0.11.6 分组：前端按组渲染权限矩阵 */
+  @Field() group!: string;
 }
 
 @ObjectType('CreatedApiKey')

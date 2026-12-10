@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { ApiKeyService, type ApiKeyView } from './api-key.service';
+import { ApiKeyService, scopeAllows, type ApiKeyView } from './api-key.service';
 
 const SCOPES_KEY = 'api-key-scopes';
 
@@ -63,7 +63,8 @@ export class ApiKeyGuard implements CanActivate {
     const required =
       this.reflector.getAllAndOverride<string[]>(SCOPES_KEY, [context.getHandler(), context.getClass()]) ?? [];
     if (required.length > 0) {
-      const missing = required.filter((scope) => !key.scopes.includes(scope));
+      // v0.11.6：支持 `*` / `traffic:*` 通配，避免为每个动作单独发一把钥匙
+      const missing = required.filter((scope) => !scopeAllows(key.scopes, scope));
       if (missing.length > 0) {
         throw new ForbiddenException({
           status: 403,

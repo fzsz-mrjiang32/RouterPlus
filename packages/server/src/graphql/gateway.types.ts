@@ -135,6 +135,12 @@ export class PluginModel {
   /** 插件声明的能力，前端据此决定展示哪个配置面板 */
   @Field(() => [String]) capabilities!: string[];
   @Field(() => String, { nullable: true }) description?: string | null;
+  /** v0.11.6：true=内嵌实现随包分发；false=外部协议插件（当前仅 boeyu） */
+  @Field() builtin!: boolean;
+  /** v0.11.6：该插件注册的内核切点 */
+  @Field(() => [String]) hooks!: string[];
+  /** v0.11.6：该插件订阅的事件 */
+  @Field(() => [String]) listens!: string[];
 }
 
 @ObjectType('GatewayPort')

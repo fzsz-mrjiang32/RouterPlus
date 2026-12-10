@@ -1,17 +1,15 @@
 <script setup lang="ts">
 /**
- * 流量筛选条（v0.10.1 简化）
+ * 流量筛选条（v0.11.6：弹窗化）
  *
- * 设计口径：**不再平铺一堆控件**。整条只有三样东西——
- *   1. 一个搜索框（默认搜路径，可直接敲关键字回车查询）
- *   2. 一个「添加筛选器」按钮（弹出字段菜单，选字段 → 选值 → 变成胶囊）
- *   3. 一个「查询」按钮
- * 已添加的条件全部以胶囊形式横向排列，胶囊点主体可改值、点 ✕ 删除。
+ * 旧实现把「字段菜单 → 取值面板」放在按钮下方的绝对定位弹层里，
+ * 窄屏（手机 / 分屏）时弹层会顶出视口，用户看不到也点不到。
+ * 现在整条只留：搜索框 + 「筛选(N)」按钮 + 查询 + 重置，
+ * 条件的新增 / 编辑 / 删除全部在居中弹窗里完成（宽度自适应，窄屏可用）。
  *
- * 桌面与手机共用同一份组件与同一份条件模型，不再维护两套 UI（这正是之前
- * 两端行为漂移的根因）。
+ * 条件模型不变：仍是一组 { field, value } 胶囊，由父组件持有并落库查询。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import LucideIcon from '../LucideIcon.vue';
 import { t } from '../../i18n';
 
@@ -77,19 +75,20 @@ const FIELD_LABELS: Record<FilterField, string> = {
 };
 const ALL_FIELDS = Object.keys(FIELD_LABELS) as FilterField[];
 
-/** 弹层状态：menu=选字段，value=选值 */
-const open = ref(false);
-const stage = ref<'menu' | 'value'>('menu');
-const picking = ref<FilterField>('status');
-const draftValue = ref('');
-const draftMulti = ref<string[]>([]);
-const root = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const valueInput = ref<HTMLInputElement | null>(null);
 
-/** 已用过的字段不再重复出现在菜单里（同字段多值走 userNames 之外的单一值模型） */
-const usedFields = computed(() => new Set(props.conds.map((c) => c.field)));
-const availableFields = computed(() => ALL_FIELDS.filter((f) => !usedFields.value.has(f)));
+/** 弹窗开关 */
+const dialogOpen = ref(false);
+/** 弹窗内的草稿条件：点「应用」才回写父组件，取消不影响列表 */
+const draft = ref<FilterCond[]>([]);
+/** 正在编辑的字段（null = 还没选字段，显示字段网格） */
+const picking = ref<FilterField | null>(null);
+const draftValue = ref('');
+const draftMulti = ref<string[]>([]);
+
+/** 已用过的字段不再出现在可选网格里（同一字段只保留一个条件） */
+const usedFields = computed(() => new Set(draft.value.map((c) => c.field)));
 
 function fieldLabel(f: FilterField): string {
   return t(FIELD_LABELS[f]);
@@ -102,78 +101,71 @@ function condText(c: FilterCond): string {
   return c.value;
 }
 
-function openMenu(): void {
-  if (open.value) {
-    open.value = false;
-    return;
-  }
-  stage.value = 'menu';
-  open.value = true;
+function isText(f: FilterField): boolean {
+  return f === 'path' || f === 'status' || f === 'deviceId';
+}
+
+function openDialog(): void {
+  draft.value = props.conds.map((c) => ({ ...c }));
+  picking.value = null;
+  draftValue.value = '';
+  draftMulti.value = [];
+  dialogOpen.value = true;
 }
 
 function chooseField(f: FilterField): void {
+  if (usedFields.value.has(f)) return;
   picking.value = f;
-  stage.value = 'value';
   draftValue.value = '';
   draftMulti.value = [];
   if (f === 'userName') emit('search-users', '');
   nextTick(() => valueInput.value?.focus());
 }
 
-/** 字段是否走自由文本输入（其余为枚举选择） */
-function isText(f: FilterField): boolean {
-  return f === 'path' || f === 'status' || f === 'deviceId';
-}
-
-function commit(): void {
-  const f = picking.value;
-  const values = f === 'userName' ? draftMulti.value : [draftValue.value.trim()].filter(Boolean);
-  if (values.length === 0) {
-    open.value = false;
-    return;
-  }
-  const next = props.conds.filter((c) => c.field !== f);
-  for (const v of values) next.push({ field: f, value: v });
-  emit('update:conds', next);
-  open.value = false;
-  emit('search');
-}
-
-function removeCond(idx: number): void {
-  const next = props.conds.slice();
-  next.splice(idx, 1);
-  emit('update:conds', next);
-  emit('search');
-}
-
-/** 点胶囊主体：重新编辑该字段 */
-function editCond(idx: number): void {
-  const c = props.conds[idx];
-  if (!c) return;
+/** 点已有条件 → 回到该字段的编辑态（先移除旧值，确认时再写回） */
+function editCond(c: FilterCond): void {
   picking.value = c.field;
-  stage.value = 'value';
-  draftValue.value = c.value;
+  draftValue.value = c.field === 'userName' ? '' : c.value;
   draftMulti.value = c.field === 'userName' ? [c.value] : [];
-  open.value = true;
+  draft.value = draft.value.filter((x) => x.field !== c.field);
   nextTick(() => valueInput.value?.focus());
 }
 
-function onDocClick(e: MouseEvent): void {
-  if (!open.value) return;
-  const el = e.target as Node;
-  if (root.value && !root.value.contains(el)) open.value = false;
+function commitPicking(): void {
+  const f = picking.value;
+  if (!f) return;
+  const values = f === 'userName' ? draftMulti.value : [draftValue.value.trim()].filter(Boolean);
+  if (values.length === 0) return;
+  draft.value = draft.value.filter((c) => c.field !== f);
+  for (const v of values) draft.value.push({ field: f, value: v });
+  picking.value = null;
+  draftValue.value = '';
+  draftMulti.value = [];
 }
-function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && open.value) open.value = false;
+
+function removeDraft(idx: number): void {
+  draft.value.splice(idx, 1);
 }
-onMounted(() => {
-  document.addEventListener('click', onDocClick, true);
-  document.addEventListener('keydown', onKey);
-});
-onBeforeUnmount(() => {
-  document.removeEventListener('click', onDocClick, true);
-  document.removeEventListener('keydown', onKey);
-});
+
+function clearDraft(): void {
+  draft.value = [];
+  picking.value = null;
+}
+
+function apply(): void {
+  emit('update:conds', draft.value.map((c) => ({ ...c })));
+  dialogOpen.value = false;
+  emit('search');
+}
+
+function cancel(): void {
+  dialogOpen.value = false;
+}
+
+function resetAll(): void {
+  dialogOpen.value = false;
+  emit('reset');
+}
 
 defineExpose({
   focusSearch: () => searchInput.value?.focus(),
@@ -181,8 +173,8 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="root" class="fbar">
-    <!-- 第一行：搜索框 + 添加筛选器 + 查询 -->
+  <div class="fbar">
+    <!-- 第一行：搜索框 + 筛选（弹窗）+ 查询 -->
     <div class="fbar-main">
       <div class="fbar-search">
         <LucideIcon name="search" :size="15" class="fbar-search-ico" />
@@ -195,148 +187,40 @@ defineExpose({
           @input="emit('update:keyword', ($event.target as HTMLInputElement).value)"
           @keyup.enter="emit('search')"
         />
-        <button v-if="keyword" class="fbar-clear" type="button" :title="t('common.reset')" @click="emit('update:keyword', ''); emit('search')">
+        <button
+          v-if="keyword"
+          class="fbar-clear"
+          type="button"
+          :title="t('common.reset')"
+          @click="emit('update:keyword', ''); emit('search')"
+        >
           <LucideIcon name="x" :size="13" />
         </button>
       </div>
 
-      <div class="fbar-add-wrap">
-        <button
-          class="btn fbar-add"
-          type="button"
-          :class="{ on: open }"
-          :disabled="availableFields.length === 0 && !open"
-          @click.stop="openMenu"
-        >
-          <LucideIcon name="plus" :size="14" />
-          <span class="fbar-add-text">{{ t('traffic.addFilter') }}</span>
-          <span v-if="conds.length" class="fbar-count">{{ conds.length }}</span>
-        </button>
-
-        <!-- 字段菜单 / 取值面板 -->
-        <div v-if="open" class="fbar-pop" @click.stop>
-          <template v-if="stage === 'menu'">
-            <div class="fbar-pop-head">{{ t('traffic.chooseField') }}</div>
-            <div class="fbar-menu">
-              <button v-for="f in availableFields" :key="f" class="fbar-menu-item" type="button" @click="chooseField(f)">
-                <span>{{ fieldLabel(f) }}</span>
-                <LucideIcon name="chevron-right" :size="13" class="muted" />
-              </button>
-              <div v-if="availableFields.length === 0" class="fbar-menu-empty">{{ t('traffic.allFieldsUsed') }}</div>
-            </div>
-          </template>
-
-          <template v-else>
-            <div class="fbar-pop-head">
-              <button class="fbar-back" type="button" @click="stage = 'menu'">
-                <LucideIcon name="chevron-left" :size="13" />
-              </button>
-              {{ fieldLabel(picking) }}
-            </div>
-
-            <!-- 自由文本字段 -->
-            <div v-if="isText(picking)" class="fbar-pop-body">
-              <input
-                ref="valueInput"
-                v-model="draftValue"
-                class="fbar-value-input"
-                :placeholder="picking === 'path' ? t('traffic.pathContains') : picking === 'status' ? t('traffic.statusHint') : t('traffic.fieldDevice')"
-                @keyup.enter="commit"
-              />
-              <div v-if="picking === 'status'" class="fbar-pop-hint">{{ t('traffic.statusHint') }}</div>
-              <button class="btn btn--primary fbar-confirm" type="button" @click="commit">{{ t('common.confirm') }}</button>
-            </div>
-
-            <!-- 枚举字段 -->
-            <div v-else-if="picking === 'method' || picking === 'kind' || picking === 'banned'" class="fbar-pop-body">
-              <div class="fbar-choices">
-                <button
-                  v-for="m in picking === 'method' ? METHODS : []"
-                  :key="m"
-                  class="fbar-choice"
-                  :class="{ on: draftValue === m }"
-                  type="button"
-                  @click="draftValue = m"
-                >
-                  {{ m }}
-                </button>
-                <button
-                  v-for="k in picking === 'kind' ? KINDS : picking === 'banned' ? BANNED : []"
-                  :key="k.value"
-                  class="fbar-choice"
-                  :class="{ on: draftValue === k.value }"
-                  type="button"
-                  @click="draftValue = k.value"
-                >
-                  {{ t(k.labelKey) }}
-                </button>
-              </div>
-              <button class="btn btn--primary fbar-confirm" type="button" :disabled="!draftValue" @click="commit">
-                {{ t('common.confirm') }}
-              </button>
-            </div>
-
-            <!-- 规则：可搜索列表 -->
-            <div v-else-if="picking === 'hitRuleId'" class="fbar-pop-body">
-              <input ref="valueInput" v-model="draftValue" class="fbar-value-input" :placeholder="t('traffic.filterByRule')" />
-              <div class="fbar-choices fbar-choices--list">
-                <button
-                  v-for="r in ruleOptions.filter((r) => !draftValue || r.name.toLowerCase().includes(draftValue.toLowerCase()))"
-                  :key="r.id"
-                  class="fbar-choice fbar-choice--wide"
-                  :class="{ on: draftValue === r.id }"
-                  type="button"
-                  @click="draftValue = r.id"
-                >
-                  <span class="ellipsis">{{ r.name }}</span>
-                </button>
-              </div>
-              <button class="btn btn--primary fbar-confirm" type="button" :disabled="!draftValue" @click="commit">
-                {{ t('common.confirm') }}
-              </button>
-            </div>
-
-            <!-- 用户：远程搜索多选 -->
-            <div v-else class="fbar-pop-body">
-              <input
-                ref="valueInput"
-                v-model="draftValue"
-                class="fbar-value-input"
-                :placeholder="t('traffic.filterUser')"
-                @input="emit('search-users', draftValue)"
-              />
-              <div class="fbar-choices fbar-choices--list">
-                <span v-if="loadingUsers" class="muted fbar-pop-hint">{{ t('common.loading') }}</span>
-                <button
-                  v-for="u in userOptions"
-                  :key="u"
-                  class="fbar-choice fbar-choice--wide"
-                  :class="{ on: draftMulti.includes(u) }"
-                  type="button"
-                  @click="draftMulti.includes(u) ? draftMulti = draftMulti.filter((x) => x !== u) : draftMulti.push(u)"
-                >
-                  <span class="ellipsis">{{ u }}</span>
-                </button>
-              </div>
-              <button class="btn btn--primary fbar-confirm" type="button" :disabled="draftMulti.length === 0" @click="commit">
-                {{ t('common.confirm') }}
-              </button>
-            </div>
-          </template>
-        </div>
-      </div>
+      <button class="btn fbar-add" type="button" :class="{ on: conds.length > 0 }" @click="openDialog">
+        <LucideIcon name="filter" :size="14" />
+        <span class="fbar-add-text">{{ t('traffic.filters') }}</span>
+        <span v-if="conds.length" class="fbar-count">{{ conds.length }}</span>
+      </button>
 
       <button class="btn btn--primary fbar-go" type="button" @click="emit('search')">
         <LucideIcon name="search" :size="14" />
         <span>{{ t('traffic.query') }}</span>
       </button>
 
-      <button v-if="conds.length || keyword" class="btn fbar-reset" type="button" :title="t('common.reset')" @click="emit('reset')">
+      <button
+        v-if="conds.length || keyword"
+        class="btn fbar-reset"
+        type="button"
+        :title="t('common.reset')"
+        @click="resetAll"
+      >
         <LucideIcon name="rotate-ccw" :size="14" />
       </button>
     </div>
 
-    <!-- 第二行：条件胶囊 -->
+    <!-- 第二行：已生效条件胶囊（点击进弹窗改） -->
     <div v-if="conds.length" class="fbar-chips">
       <button
         v-for="(c, i) in conds"
@@ -344,15 +228,186 @@ defineExpose({
         class="fchip"
         type="button"
         :title="t('traffic.editFilter')"
-        @click="editCond(i)"
+        @click="openDialog"
       >
         <span class="fchip-label">{{ fieldLabel(c.field) }}</span>
         <span class="fchip-value">{{ condText(c) }}</span>
-        <span class="fchip-x" role="button" :aria-label="t('common.delete')" @click.stop="removeCond(i)">
+        <span
+          class="fchip-x"
+          role="button"
+          :aria-label="t('common.delete')"
+          @click.stop="emit('update:conds', conds.filter((_, idx) => idx !== i)); emit('search')"
+        >
           <LucideIcon name="x" :size="11" />
         </span>
       </button>
     </div>
+
+    <!-- 筛选弹窗：窄屏也完整可见 -->
+    <el-dialog
+      v-model="dialogOpen"
+      :title="t('traffic.filterTitle')"
+      width="560px"
+      class="filter-dialog"
+      append-to-body
+      :close-on-click-modal="true"
+      @closed="picking = null"
+    >
+      <div class="fdlg">
+        <!-- 已添加条件 -->
+        <div class="fdlg-block">
+          <div class="fdlg-head">
+            <span class="fdlg-title">{{ t('traffic.filterApplied') }}</span>
+            <button v-if="draft.length" class="fdlg-clear" type="button" @click="clearDraft">
+              {{ t('common.clear') }}
+            </button>
+          </div>
+          <p v-if="draft.length === 0" class="fdlg-empty">{{ t('traffic.noConditions') }}</p>
+          <div v-else class="fdlg-conds">
+            <span v-for="(c, i) in draft" :key="`${c.field}-${c.value}-${i}`" class="fchip fchip--draft">
+              <button class="fchip-main" type="button" :title="t('traffic.editFilter')" @click="editCond(c)">
+                <span class="fchip-label">{{ fieldLabel(c.field) }}</span>
+                <span class="fchip-value">{{ condText(c) }}</span>
+              </button>
+              <span class="fchip-x" role="button" :aria-label="t('common.delete')" @click="removeDraft(i)">
+                <LucideIcon name="x" :size="11" />
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 字段选择 -->
+        <div class="fdlg-block">
+          <div class="fdlg-head">
+            <span class="fdlg-title">{{ t('traffic.addFilter') }}</span>
+          </div>
+          <div class="fdlg-fields">
+            <button
+              v-for="f in ALL_FIELDS"
+              :key="f"
+              class="fdlg-field"
+              type="button"
+              :class="{ on: picking === f, used: usedFields.has(f) }"
+              :disabled="usedFields.has(f)"
+              @click="chooseField(f)"
+            >
+              {{ fieldLabel(f) }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 取值编辑 -->
+        <div v-if="picking" class="fdlg-block fdlg-value">
+          <div class="fdlg-head">
+            <span class="fdlg-title">{{ fieldLabel(picking) }}</span>
+          </div>
+
+          <!-- 自由文本 -->
+          <div v-if="isText(picking)" class="fdlg-text">
+            <input
+              ref="valueInput"
+              v-model="draftValue"
+              class="fdlg-input"
+              :placeholder="
+                picking === 'path'
+                  ? t('traffic.pathContains')
+                  : picking === 'status'
+                    ? t('traffic.statusHint')
+                    : t('traffic.fieldDevice')
+              "
+              @keyup.enter="commitPicking"
+            />
+            <button class="btn btn--primary" type="button" :disabled="!draftValue.trim()" @click="commitPicking">
+              {{ t('common.add') }}
+            </button>
+          </div>
+
+          <!-- 枚举 -->
+          <div v-else-if="picking === 'method' || picking === 'kind' || picking === 'banned'" class="fdlg-enums">
+            <button
+              v-for="m in picking === 'method' ? METHODS : []"
+              :key="m"
+              class="fdlg-enum"
+              :class="{ on: draftValue === m }"
+              type="button"
+              @click="draftValue = m"
+            >
+              {{ m }}
+            </button>
+            <button
+              v-for="k in picking === 'kind' ? KINDS : picking === 'banned' ? BANNED : []"
+              :key="k.value"
+              class="fdlg-enum"
+              :class="{ on: draftValue === k.value }"
+              type="button"
+              @click="draftValue = k.value"
+            >
+              {{ t(k.labelKey) }}
+            </button>
+            <button class="btn btn--primary fdlg-enum-add" type="button" :disabled="!draftValue" @click="commitPicking">
+              {{ t('common.add') }}
+            </button>
+          </div>
+
+          <!-- 规则 -->
+          <div v-else-if="picking === 'hitRuleId'" class="fdlg-list-wrap">
+            <input ref="valueInput" v-model="draftValue" class="fdlg-input" :placeholder="t('traffic.filterByRule')" />
+            <div class="fdlg-list">
+              <button
+                v-for="r in ruleOptions.filter((r) => !draftValue || r.name.toLowerCase().includes(draftValue.toLowerCase()))"
+                :key="r.id"
+                class="fdlg-item"
+                :class="{ on: draftValue === r.id }"
+                type="button"
+                @click="draftValue = r.id"
+              >
+                <span class="ellipsis">{{ r.name }}</span>
+              </button>
+            </div>
+            <button class="btn btn--primary" type="button" :disabled="!draftValue" @click="commitPicking">
+              {{ t('common.add') }}
+            </button>
+          </div>
+
+          <!-- 用户（远程搜索多选） -->
+          <div v-else class="fdlg-list-wrap">
+            <input
+              ref="valueInput"
+              v-model="draftValue"
+              class="fdlg-input"
+              :placeholder="t('traffic.filterUser')"
+              @input="emit('search-users', draftValue)"
+            />
+            <div class="fdlg-list">
+              <span v-if="loadingUsers" class="muted fdlg-hint">{{ t('common.loading') }}</span>
+              <button
+                v-for="u in userOptions"
+                :key="u"
+                class="fdlg-item"
+                :class="{ on: draftMulti.includes(u) }"
+                type="button"
+                @click="draftMulti.includes(u) ? (draftMulti = draftMulti.filter((x) => x !== u)) : draftMulti.push(u)"
+              >
+                <span class="ellipsis">{{ u }}</span>
+              </button>
+            </div>
+            <button class="btn btn--primary" type="button" :disabled="draftMulti.length === 0" @click="commitPicking">
+              {{ t('common.add') }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="fdlg-footer">
+          <button class="btn" type="button" @click="resetAll">{{ t('common.reset') }}</button>
+          <div class="fdlg-footer-right">
+            <button class="btn" type="button" @click="cancel">{{ t('common.cancel') }}</button>
+            <button class="btn btn--primary" type="button" @click="apply">{{ t('common.apply') }}</button>
+          </div>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -375,7 +430,7 @@ defineExpose({
   align-items: center;
   flex: 1 1 260px;
   min-width: 0;
-  height: 36px;
+  height: 38px;
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -383,7 +438,7 @@ defineExpose({
   transition: border-color 0.18s;
 }
 .fbar-search:focus-within {
-  border-color: var(--accent, #409eff);
+  border-color: var(--accent);
 }
 .fbar-search-ico {
   flex: none;
@@ -398,7 +453,7 @@ defineExpose({
   background: transparent;
   font-family: inherit;
   font-size: 13px;
-  color: var(--text-1);
+  color: var(--ink);
 }
 .fbar-input::placeholder {
   color: var(--muted);
@@ -423,163 +478,30 @@ defineExpose({
   background: var(--muted);
   color: #fff;
 }
-
-.fbar-add-wrap {
-  position: relative;
+.fbar-add {
   flex: none;
 }
 .fbar-add.on {
-  border-color: var(--accent, #409eff);
-  color: var(--accent, #409eff);
+  border-color: var(--accent-24);
+  color: var(--accent);
+  background: var(--accent-8);
 }
 .fbar-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 17px;
+  height: 17px;
   padding: 0 4px;
-  margin-left: 2px;
   border-radius: 999px;
-  background: var(--accent, #409eff);
+  background: var(--accent);
   color: #fff;
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
 }
-
-.fbar-go {
+.fbar-go,
+.fbar-reset {
   flex: none;
-}
-
-.fbar-pop {
-  position: absolute;
-  z-index: 60;
-  top: calc(100% + 6px);
-  left: 0;
-  width: 268px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 14%);
-}
-.fbar-pop-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.fbar-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.fbar-back:hover {
-  background: var(--line);
-}
-.fbar-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-.fbar-menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--text-1);
-  text-align: left;
-  cursor: pointer;
-}
-.fbar-menu-item:hover {
-  background: var(--hover, rgb(64 158 255 / 8%));
-}
-.fbar-menu-empty {
-  padding: 10px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.fbar-pop-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 2px 4px 4px;
-}
-.fbar-value-input {
-  width: 100%;
-  height: 32px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-  font-family: inherit;
-  font-size: 13px;
-  color: var(--text-1);
-  outline: 0;
-}
-.fbar-value-input:focus {
-  border-color: var(--accent, #409eff);
-}
-.fbar-pop-hint {
-  font-size: 11px;
-  color: var(--muted);
-}
-.fbar-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.fbar-choices--list {
-  flex-direction: column;
-  gap: 1px;
-  max-height: 190px;
-  overflow-y: auto;
-}
-.fbar-choice {
-  padding: 5px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--text-1);
-  cursor: pointer;
-}
-.fbar-choice:hover {
-  border-color: var(--accent, #409eff);
-}
-.fbar-choice.on {
-  border-color: var(--accent, #409eff);
-  background: var(--accent, #409eff);
-  color: #fff;
-}
-.fbar-choice--wide {
-  width: 100%;
-  border-radius: 7px;
-  text-align: left;
-}
-.fbar-confirm {
-  width: 100%;
 }
 
 .fbar-chips {
@@ -591,71 +513,272 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 100%;
-  padding: 4px 4px 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent, #409eff) 40%, var(--line));
+  height: 28px;
+  padding: 0 6px 0 9px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent, #409eff) 10%, var(--surface));
+  background: var(--surface);
   font-family: inherit;
   font-size: 12px;
-  color: var(--text-1);
+  color: var(--ink-2);
   cursor: pointer;
+  max-width: 100%;
 }
 .fchip:hover {
-  border-color: var(--accent, #409eff);
+  border-color: var(--hover-line-strong);
+  background: var(--hover-bg);
 }
 .fchip-label {
   color: var(--muted);
   font-size: 11px;
 }
 .fchip-value {
-  max-width: 200px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
 }
 .fchip-x {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  color: var(--ink-2);
+  color: var(--muted);
 }
 .fchip-x:hover {
-  background: color-mix(in srgb, var(--accent, #409eff) 26%, transparent);
-  color: var(--text-1);
+  background: var(--line);
+  color: var(--ink);
 }
 
-@media (max-width: 767px) {
-  .fbar-main {
-    gap: 6px;
-  }
-  .fbar-search {
-    flex: 1 1 100%;
-    order: 0;
-  }
-  .fbar-add-wrap {
-    order: 1;
-  }
+/* ---------------- 弹窗内容 ---------------- */
+.fdlg {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.fdlg-block {
+  min-width: 0;
+}
+.fdlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.fdlg-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.fdlg-clear {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+}
+.fdlg-empty {
+  margin: 0;
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.fdlg-conds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fchip--draft {
+  cursor: default;
+  padding-left: 4px;
+}
+.fchip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0 0 0 5px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.fdlg-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fdlg-field {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.fdlg-field:hover:not(:disabled) {
+  border-color: var(--accent-24);
+  color: var(--accent);
+}
+.fdlg-field.on {
+  border-color: var(--accent);
+  background: var(--accent-8);
+  color: var(--accent);
+  font-weight: 600;
+}
+.fdlg-field.used,
+.fdlg-field:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.fdlg-value {
+  padding: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  background: var(--field);
+}
+.fdlg-text {
+  display: flex;
+  gap: 8px;
+}
+.fdlg-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  outline: 0;
+}
+.fdlg-input:focus {
+  border-color: var(--accent);
+}
+.fdlg-enums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fdlg-enum {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.fdlg-enum.on {
+  border-color: var(--accent);
+  background: var(--accent-8);
+  color: var(--accent);
+  font-weight: 600;
+}
+.fdlg-enum-add {
+  height: 30px;
+  margin-left: auto;
+}
+.fdlg-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fdlg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 4px;
+}
+.fdlg-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+.fdlg-item:hover {
+  background: var(--hover-bg);
+}
+.fdlg-item.on {
+  background: var(--accent-8);
+  color: var(--accent);
+  font-weight: 600;
+}
+.fdlg-hint {
+  padding: 8px;
+  font-size: 12px;
+}
+.fdlg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fdlg-footer-right {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .fbar-go span,
   .fbar-add-text {
     display: none;
   }
-  .fbar-go {
-    order: 2;
+  .fbar-go,
+  .fbar-add {
+    width: 38px;
+    padding: 0;
   }
-  .fbar-reset {
-    order: 3;
+  .fdlg-text {
+    flex-direction: column;
   }
-  .fbar-pop {
-    left: auto;
-    right: 0;
-    width: min(300px, calc(100vw - 48px));
+  .fdlg-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
   }
-  .fchip-value {
-    max-width: 130px;
+  .fdlg-footer-right {
+    justify-content: flex-end;
   }
+}
+</style>
+
+<style>
+/* 弹窗本体：窄屏留边，避免 560px 固定宽在手机上溢出 */
+.filter-dialog {
+  max-width: 94vw;
+}
+.filter-dialog .el-dialog__body {
+  padding-top: 8px;
 }
 </style>

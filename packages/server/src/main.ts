@@ -169,6 +169,9 @@ async function bootstrap(): Promise<void> {
       '/events',
       '/managed-files',
       '/rule-asset',
+      // v0.11.6 修复：机器接口 /api/v1 的 GET（/traffic、/stats、/system…）以前不在白名单里，
+      // 会被 SPA 回退吞掉、返回 index.html —— 调用方拿到 200 + 一堆 HTML，还以为接口通了。
+      '/api/v1',
     ];
     app.use(consolePath, (req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();

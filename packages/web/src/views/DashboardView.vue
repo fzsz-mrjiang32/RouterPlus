@@ -19,7 +19,7 @@ const STATS_FIELDS = `
   p50 p95 p99 reqPerSec bytesIn bytesOut bytesTotal
   statusBuckets { s2xx s3xx s4xx s5xx sBlocked }
   series { hour total matched }
-  hourly { hour total matched p95 }
+  hourly { hour total matched p95 bytesIn bytesOut }
   topPaths { path count }
   byMethod { method count }
   byStatus { status count }
@@ -103,6 +103,52 @@ function formatBytes(bytes: number | undefined, unit: ByteUnit): string {
 const trafficTotal = computed(() => formatBytes(stats.value?.bytesTotal, byteUnit.value));
 const trafficIn = computed(() => formatBytes(stats.value?.bytesIn, byteUnit.value));
 const trafficOut = computed(() => formatBytes(stats.value?.bytesOut, byteUnit.value));
+
+/**
+ * v0.11.6 概览流量条形图：按小时堆叠（下行=响应体 / 上行=请求体）。
+ * 高度按窗口内「单小时最大字节数」归一化，空小时留 0 高度占位，
+ * 这样 24 根柱子等宽排列，时间轴不会因为空桶而错位。
+ */
+interface TrafficBar {
+  hour: string;
+  label: string;
+  bytesIn: number;
+  bytesOut: number;
+  /** 堆叠总高度百分比（0~100） */
+  height: number;
+  /** 段高百分比：in / out 各占总量多少 */
+  inPct: number;
+  outPct: number;
+  title: string;
+}
+
+const trafficBars = computed<TrafficBar[]>(() => {
+  const rows = stats.value?.hourly ?? [];
+  if (rows.length === 0) return [];
+  const peak = Math.max(1, ...rows.map((r) => (r.bytesIn ?? 0) + (r.bytesOut ?? 0)));
+  return rows.map((r) => {
+    const bytesIn = r.bytesIn ?? 0;
+    const bytesOut = r.bytesOut ?? 0;
+    const total = bytesIn + bytesOut;
+    const d = new Date(r.hour);
+    const label = `${String(d.getHours()).padStart(2, '0')}:00`;
+    return {
+      hour: r.hour,
+      label,
+      bytesIn,
+      bytesOut,
+      height: total > 0 ? Math.max(3, (total / peak) * 100) : 0,
+      inPct: total > 0 ? (bytesIn / total) * 100 : 0,
+      outPct: total > 0 ? (bytesOut / total) * 100 : 0,
+      title: `${label} · ${t('dashboard.trafficIn')} ${formatBytes(bytesIn, byteUnit.value)}${byteUnit.value} · ${t('dashboard.trafficOut')} ${formatBytes(bytesOut, byteUnit.value)}${byteUnit.value}`,
+    };
+  });
+});
+
+/** 横轴每 4 小时标一次，避免 24 个标签挤在一起 */
+const trafficBarLabels = computed(() =>
+  trafficBars.value.map((b, i) => ({ ...b, showLabel: i % 4 === 0 })),
+);
 
 const avgLatency = computed(() => (stats.value ? Math.round(stats.value.avgDurationMs) : 0));
 
@@ -355,31 +401,51 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- v0.11.4：流量消耗（单位可调，默认 MB） -->
+    <!-- v0.11.4：流量消耗（单位可调，默认 MB）；v0.11.6：按小时条形图 -->
     <div class="card card--pad traffic-card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">{{ t('dashboard.trafficVolume') }}</h2>
-          <div class="traffic-sub mono">
-            {{ t('dashboard.trafficIn') }} {{ trafficIn }} · {{ t('dashboard.trafficOut') }} {{ trafficOut }}
+      <div class="traffic-side">
+        <div class="card-head traffic-head">
+          <div>
+            <h2 class="card-title">{{ t('dashboard.trafficVolume') }}</h2>
+            <div class="traffic-foot mono">{{ t('dashboard.trafficRange').replace('{h}', String(stats?.rangeHours ?? 24)) }}</div>
+          </div>
+          <div class="seg seg--unit">
+            <button
+              v-for="u in BYTE_UNITS"
+              :key="u.id"
+              type="button"
+              :class="{ on: byteUnit === u.id }"
+              @click="setByteUnit(u.id)"
+            >
+              {{ u.label }}
+            </button>
           </div>
         </div>
-        <div class="seg seg--unit">
-          <button
-            v-for="u in BYTE_UNITS"
-            :key="u.id"
-            type="button"
-            :class="{ on: byteUnit === u.id }"
-            @click="setByteUnit(u.id)"
-          >
-            {{ u.label }}
-          </button>
+        <div class="traffic-value">
+          {{ trafficTotal }}<small>{{ byteUnit }}</small>
+        </div>
+        <div class="traffic-legend">
+          <span class="tlegend"><i class="tlegend-dot tlegend-dot--out"></i>{{ t('dashboard.trafficOut') }} <b class="mono">{{ trafficOut }}</b></span>
+          <span class="tlegend"><i class="tlegend-dot tlegend-dot--in"></i>{{ t('dashboard.trafficIn') }} <b class="mono">{{ trafficIn }}</b></span>
         </div>
       </div>
-      <div class="traffic-value">
-        {{ trafficTotal }}<small>{{ byteUnit }}</small>
+
+      <div class="traffic-chart">
+        <div v-if="trafficBars.length === 0 || !stats?.bytesTotal" class="empty traffic-empty">
+          {{ t('dashboard.noData') }}
+        </div>
+        <div v-else class="tbars" role="img" :aria-label="t('dashboard.trafficVolume')">
+          <div v-for="b in trafficBarLabels" :key="b.hour" class="tbar" :title="b.title">
+            <div class="tbar-track">
+              <div class="tbar-stack" :style="{ height: `${b.height}%` }">
+                <div class="tbar-seg tbar-seg--in" :style="{ height: `${b.inPct}%` }"></div>
+                <div class="tbar-seg tbar-seg--out" :style="{ height: `${b.outPct}%` }"></div>
+              </div>
+            </div>
+            <span class="tbar-x mono">{{ b.showLabel ? b.label : '' }}</span>
+          </div>
+        </div>
       </div>
-      <div class="traffic-foot mono">{{ t('dashboard.trafficRange').replace('{h}', String(stats?.rangeHours ?? 24)) }}</div>
     </div>
 
     <!-- 中部：时序图 -->
@@ -849,10 +915,176 @@ onUnmounted(() => {
   margin-top: 2px;
 }
 
+/* ---------------- v0.11.6 流量消耗卡（数值 + 按小时条形图） ---------------- */
+.traffic-card {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+.traffic-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-right: 1px solid var(--line-soft);
+  padding-right: 18px;
+}
+.traffic-head {
+  align-items: flex-start;
+  margin-bottom: 2px;
+}
+.traffic-head .card-title {
+  margin-bottom: 2px;
+}
+.seg--unit {
+  flex: none;
+}
+.seg--unit > button {
+  min-width: 40px;
+  font-size: 11.5px;
+}
+.traffic-value {
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+  margin: 6px 0 2px;
+}
+.traffic-value small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 5px;
+  letter-spacing: 0;
+}
+.traffic-foot {
+  font-size: 11px;
+  color: var(--muted);
+}
+.traffic-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.tlegend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tlegend b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.tlegend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  flex: none;
+}
+.tlegend-dot--in {
+  background: var(--accent);
+}
+.tlegend-dot--out {
+  background: var(--ok);
+}
+.traffic-chart {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.traffic-empty {
+  display: grid;
+  place-items: center;
+  min-height: 132px;
+}
+.tbars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 148px;
+  padding-top: 6px;
+}
+.tbar {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 100%;
+}
+.tbar-track {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  border-radius: 4px;
+  background: linear-gradient(to top, var(--line-soft), transparent 70%);
+  overflow: hidden;
+}
+.tbar-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 4px 4px 2px 2px;
+  overflow: hidden;
+  transition: height 0.35s ease;
+}
+.tbar-seg {
+  width: 100%;
+  transition: height 0.35s ease;
+}
+.tbar-seg--in {
+  background: var(--accent);
+  opacity: 0.55;
+}
+.tbar-seg--out {
+  background: var(--ok);
+  opacity: 0.85;
+}
+.tbar:hover .tbar-seg--in {
+  opacity: 0.85;
+}
+.tbar:hover .tbar-seg--out {
+  opacity: 1;
+}
+.tbar-x {
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 @media (max-width: 899px) {
   .grid-2 {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+  .traffic-card {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .traffic-side {
+    border-right: 0;
+    padding-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+    padding-bottom: 12px;
+  }
+  .traffic-legend {
+    margin-top: 8px;
+    padding-top: 0;
+  }
+  .tbars {
+    height: 120px;
+    gap: 2px;
   }
 }
 </style>

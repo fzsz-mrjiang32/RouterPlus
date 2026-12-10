@@ -6,6 +6,11 @@ import { gql } from '../api';
 import { t } from '../i18n';
 import { formatTime } from '../utils/time';
 
+/**
+ * v0.11.6：内嵌在「设置」里时由外层页头负责标题，避免出现两个页头。
+ */
+defineProps<{ embedded?: boolean }>();
+
 interface LogRow {
   seq: number;
   ts: string;
@@ -87,7 +92,7 @@ watch(level, () => void load());
 
 <template>
   <div>
-    <PageHeader :title="t('logs.title')" :subtitle="t('logs.subtitle')">
+    <PageHeader v-if="!embedded" :title="t('logs.title')" :subtitle="t('logs.subtitle')">
       <template #actions>
         <el-button :loading="loading" @click="load"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</el-button>
       </template>
@@ -99,6 +104,9 @@ watch(level, () => void load());
       </el-select>
       <span class="tag">{{ filteredLabel }}</span>
       <span class="grow"></span>
+      <el-button v-if="embedded" size="small" :loading="loading" @click="load">
+        <span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}
+      </el-button>
       <label class="sw">
         <el-switch v-model="auto" size="small" />
         <span>{{ t('logs.autoRefresh') }}</span>

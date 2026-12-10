@@ -250,13 +250,19 @@
   font-size: 13px;
   font-weight: 600;
 }
+/* v0.11.6：与自研 .btn 的 hover 反馈对齐。
+   以前这里把 hover 写回 surface，等于「悬浮无反馈」，两套按钮手感不一致。 */
 .el-button:hover,
 .el-button:focus {
-  border-color: var(--line);
-  background: var(--surface);
+  border-color: var(--hover-line-strong);
+  background: var(--hover-bg);
   color: var(--ink);
 }
+/* 主按钮与 .btn--primary 同尺寸，避免同屏两种主按钮高低不一 */
 .el-button--primary {
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
   border-color: var(--accent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #ffffff), var(--accent));
   color: #fff;
@@ -282,6 +288,11 @@
   padding: 0 10px;
   border-radius: 8px;
   font-size: 12px;
+}
+.el-button--primary.el-button--small {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
 }
 .el-button.is-text,
 .el-button.is-link {

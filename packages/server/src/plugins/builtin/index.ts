@@ -154,6 +154,7 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginModule[] = [
 export const EXTERNAL_PLUGINS: readonly BuiltinPluginModule[] = [
   {
     id: 'identity.boeyu',
+    external: true,
     name: 'boeyu 协议解析',
     version: '1.2.0',
     description: '从登录 / 策略下发响应中解析用户名、deviceKey、token，建立身份映射（外部协议插件）',

@@ -9,6 +9,11 @@ import { APP_VERSION } from '../version';
 import type { VersionInfo, LicenseInfo } from '../types';
 import { formatTime } from '../utils/time';
 
+/**
+ * v0.11.6：内嵌在「设置」里时由外层页头负责标题，避免出现两个页头。
+ */
+defineProps<{ embedded?: boolean }>();
+
 /** v0.11.4：项目主页（关于页直接可点，方便查文档与提 issue） */
 const PROJECT_URL = 'https://github.com/fzsz-mrjiang32/node-proxy-mitm';
 
@@ -128,7 +133,7 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader :title="t('about.title')" :subtitle="t('about.subtitle')" />
+    <PageHeader v-if="!embedded" :title="t('about.title')" :subtitle="t('about.subtitle')" />
 
     <div class="about-grid">
       <section class="card">

@@ -35,7 +35,7 @@ export class ApiKeyResolver {
   /** 权限清单：前端渲染勾选框用，避免前后端各写一份 */
   @Query(() => [ApiScopeInfoModel])
   apiScopes(): ApiScopeInfoModel[] {
-    return API_SCOPES.map((s) => ({ id: s.id, label: s.label, hint: s.hint }));
+    return API_SCOPES.map((s) => ({ id: s.id, label: s.label, hint: s.hint, group: s.group }));
   }
 
   @Mutation(() => CreatedApiKeyModel)
@@ -60,6 +60,15 @@ export class ApiKeyResolver {
     @Args('enabled') enabled: boolean,
   ): Promise<ApiKeyModel> {
     return (await this.keys.setEnabled(id, enabled)) as unknown as ApiKeyModel;
+  }
+
+  /** v0.11.6：改已有密钥的权限（以前只能删了重建） */
+  @Mutation(() => ApiKeyModel)
+  async setApiKeyScopes(
+    @Args('id', { type: () => ID }) id: string,
+    @Args('scopes', { type: () => [String] }) scopes: string[],
+  ): Promise<ApiKeyModel> {
+    return (await this.keys.setScopes(id, scopes)) as unknown as ApiKeyModel;
   }
 
   // ---------------------------------------------------------------- 用户策略

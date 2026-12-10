@@ -16,6 +16,7 @@ type ApiKey {
 }
 
 type ApiScopeInfo {
+  group: String!
   hint: String!
   id: String!
   label: String!
@@ -378,6 +379,8 @@ input HostHtmlInput {
 }
 
 type HourlyBucket {
+  bytesIn: Float!
+  bytesOut: Float!
   hour: String!
   matched: Int!
   p95: Float!
@@ -552,6 +555,7 @@ type Mutation {
   saveRuntimeConfig(defaultProxy: Boolean, theme: String, upstreamBase: String): String!
   saveUserPolicy(input: SaveUserPolicyInput!): UserPolicy!
   setApiKeyEnabled(enabled: Boolean!, id: ID!): ApiKey!
+  setApiKeyScopes(id: ID!, scopes: [String!]!): ApiKey!
   setGroupRulesEnabled(enabled: Boolean!, groupId: ID!): BatchResult!
   setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
   setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
@@ -584,12 +588,15 @@ type PathCount {
 }
 
 type Plugin {
+  builtin: Boolean!
   capabilities: [String!]!
   config: String!
   configSchema: String!
   description: String
   enabled: Boolean!
+  hooks: [String!]!
   id: ID!
+  listens: [String!]!
   name: String!
   note: String
   version: String!

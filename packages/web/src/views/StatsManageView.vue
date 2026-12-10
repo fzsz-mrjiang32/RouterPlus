@@ -11,6 +11,11 @@ import { clearAllStats, clearTrafficResponses, countTrafficToClear, fetchDatabas
 import { t } from '../i18n';
 import type { ClearTrafficInput, DbSizeInfo } from '../types';
 
+/**
+ * v0.11.6：内嵌在「设置」里时由外层页头负责标题，避免出现两个页头。
+ */
+defineProps<{ embedded?: boolean }>();
+
 type RangeKind = '1d' | '7d' | 'custom' | 'all';
 
 const RANGES: Array<{ value: RangeKind; labelKey: string }> = [
@@ -212,7 +217,7 @@ async function clearEverything(): Promise<void> {
 
 <template>
   <div>
-    <PageHeader :title="t('stats.title')" :subtitle="t('stats.subtitle')" />
+    <PageHeader v-if="!embedded" :title="t('stats.title')" :subtitle="t('stats.subtitle')" />
 
     <div class="card panel">
       <h2 class="panel-title">{{ t('stats.clearTitle') }}</h2>

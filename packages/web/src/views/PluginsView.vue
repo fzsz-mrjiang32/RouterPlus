@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { gql } from '../api';
 import { t } from '../i18n';
-import type { DnsAccount, PluginInfo } from '../types';
+import type { DnsAccount, PluginInfo, PluginKernelSnapshot } from '../types';
+
+/**
+ * v0.11.6：内嵌在「设置」里时由外层页头负责标题，避免出现两个页头。
+ */
+defineProps<{ embedded?: boolean }>();
 
 const plugins = ref<PluginInfo[]>([]);
 const accounts = ref<DnsAccount[]>([]);
@@ -13,7 +18,7 @@ const loading = ref(false);
 const saving = ref(false);
 const busy = ref<string | null>(null);
 
-const PLUGIN_FIELDS = `id name version enabled config configSchema note capabilities description`;
+const PLUGIN_FIELDS = `id name version enabled config configSchema note capabilities description builtin hooks listens`;
 const DNS_FIELDS = `id name provider apiTokenMasked zoneId autoDns publicIp note createdAt`;
 
 const configOpen = ref(false);
@@ -63,6 +68,28 @@ function openConfig(p: PluginInfo): void {
 const dnsOpen = ref(false);
 const dnsForm = reactive({ id: '', name: 'Cloudflare', apiToken: '', zoneId: '', autoDns: true, publicIp: '' });
 
+/** 内核快照：切点挂载 / 事件订阅 / 打点 / 最近事件 */
+const kernel = ref<PluginKernelSnapshot | null>(null);
+const kernelError = ref(false);
+
+async function loadKernel(): Promise<void> {
+  try {
+    const data = await gql<{ pluginKernel: string }>(`query { pluginKernel }`);
+    kernel.value = JSON.parse(data.pluginKernel) as PluginKernelSnapshot;
+    kernelError.value = false;
+  } catch {
+    kernel.value = null;
+    kernelError.value = true;
+  }
+}
+
+/** 打点按「触发次数」倒序，最吵的排前面 */
+const kernelMetrics = computed(() =>
+  Object.entries(kernel.value?.metrics ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12),
+);
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
@@ -76,6 +103,7 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+  await loadKernel();
 }
 
 async function toggle(p: PluginInfo): Promise<void> {
@@ -188,28 +216,87 @@ async function removeDns(a: DnsAccount): Promise<void> {
   await load();
 }
 
+/** 内核事件时间戳 → HH:mm:ss */
+function formatClock(at: number): string {
+  const d = new Date(at);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
 onMounted(load);
 </script>
 
 <template>
   <div>
-    <PageHeader :title="t('plugins.title')" :subtitle="t('plugins.subtitle')" />
+    <PageHeader v-if="!embedded" :title="t('plugins.title')" :subtitle="t('plugins.subtitle')" />
 
     <div class="grid" v-loading="loading">
       <div v-for="p in plugins" :key="p.id" class="card" :class="{ off: !p.enabled }">
         <div class="head">
           <div>
-            <div class="name">{{ p.name }}</div>
-            <div class="ver mono">v{{ p.version }}</div>
+            <div class="name">
+              {{ p.name }}
+              <span class="badge" :class="p.builtin ? 'badge--in' : 'badge--ext'">
+                {{ p.builtin ? t('plugins.builtin') : t('plugins.external') }}
+              </span>
+            </div>
+            <div class="ver mono">{{ p.id }} · v{{ p.version }}</div>
           </div>
           <el-switch :model-value="p.enabled" @change="toggle(p)" />
         </div>
         <p class="desc">{{ p.description }}</p>
         <div class="caps">
           <span v-for="c in p.capabilities" :key="c" class="tag">{{ c }}</span>
+          <span v-for="h in p.hooks" :key="`h-${h}`" class="tag tag--hook mono" :title="t('plugins.hookTip')">{{ h }}</span>
+          <span v-for="e in p.listens" :key="`e-${e}`" class="tag tag--event mono" :title="t('plugins.eventTip')">{{ e }}</span>
         </div>
         <div class="foot">
           <el-button link type="primary" @click="openConfig(p)">{{ t('plugins.config') }}</el-button>
+        </div>
+      </div>
+    </div>
+
+    <!-- v0.11.6：内核可观测面板——插件到底跑没跑，看打点就知道 -->
+    <div class="section-head">
+      <h3>{{ t('plugins.kernelTitle') }}</h3>
+      <el-button size="small" @click="loadKernel">
+        <span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}
+      </el-button>
+    </div>
+    <p class="hint">{{ t('plugins.kernelHint') }}</p>
+
+    <div v-if="kernelError" class="kernel card">
+      <p class="hint">{{ t('plugins.kernelUnavailable') }}</p>
+    </div>
+    <div v-else-if="kernel" class="kernel card">
+      <div class="kernel-row">
+        <span class="tag">{{ t('plugins.builtin') }} {{ kernel.builtin }}</span>
+        <span class="tag">{{ t('plugins.external') }} {{ kernel.external }}</span>
+        <span class="tag" :class="kernel.ready ? 'tag--ok' : ''">{{ kernel.ready ? t('plugins.kernelReady') : t('plugins.kernelNotReady') }}</span>
+      </div>
+
+      <div class="kernel-grid">
+        <div class="kernel-col">
+          <div class="kernel-title">{{ t('plugins.kernelHooks') }}</div>
+          <div v-for="h in kernel.hooks" :key="h.point" class="kernel-line">
+            <span class="mono">{{ h.point }}</span>
+            <span class="muted">{{ h.plugins.length ? h.plugins.join(', ') : '—' }}</span>
+          </div>
+        </div>
+        <div class="kernel-col">
+          <div class="kernel-title">{{ t('plugins.kernelMetrics') }}</div>
+          <div v-if="kernelMetrics.length === 0" class="kernel-line muted">{{ t('plugins.kernelNoMetrics') }}</div>
+          <div v-for="[k, v] in kernelMetrics" :key="k" class="kernel-line">
+            <span class="mono">{{ k }}</span>
+            <span class="mono">{{ v }}</span>
+          </div>
+        </div>
+        <div class="kernel-col">
+          <div class="kernel-title">{{ t('plugins.kernelEvents') }}</div>
+          <div v-if="kernel.recent.length === 0" class="kernel-line muted">{{ t('plugins.kernelNoEvents') }}</div>
+          <div v-for="(ev, i) in kernel.recent.slice(0, 8)" :key="`${ev.name}-${ev.at}-${i}`" class="kernel-line">
+            <span class="mono">{{ ev.name }}</span>
+            <span class="muted">{{ formatClock(ev.at) }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -372,6 +459,69 @@ onMounted(load);
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+.badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.badge--in {
+  background: var(--accent-8);
+  color: var(--accent);
+}
+.badge--ext {
+  background: var(--field);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.tag--hook {
+  border-style: dashed;
+  color: var(--accent);
+}
+.tag--event {
+  color: var(--muted);
+}
+.tag--ok {
+  color: var(--ok);
+}
+.kernel {
+  padding: 14px 16px;
+  margin-bottom: 26px;
+}
+.kernel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.kernel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+.kernel-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.kernel-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  border-bottom: 1px dashed var(--line-soft);
+}
+.kernel-line .muted {
+  color: var(--muted);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tag {
   display: inline-block;

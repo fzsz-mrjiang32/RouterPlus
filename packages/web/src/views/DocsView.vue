@@ -18,13 +18,15 @@ function pick(id: string): void {
   activeId.value = id;
 }
 
-/** 行内 `code` → <code>，其余转义，避免把文档内容当 HTML 执行 */
+/** 行内 `code` → <code>、`**粗体**` → <strong>；其余转义，避免把文档内容当 HTML 执行 */
 function renderInline(text: string): string {
   const escaped = text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-  return escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+  return escaped
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 }
 </script>
 
@@ -103,6 +105,11 @@ function renderInline(text: string): string {
 }
 .docs-body {
   min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-soft);
+  padding: 18px 20px 6px;
 }
 .doc-section {
   margin-bottom: 26px;
@@ -134,7 +141,10 @@ function renderInline(text: string): string {
   color: var(--ink-2);
 }
 .doc-table {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
   border-collapse: collapse;
   margin: 0 0 12px;
   font-size: 12px;
@@ -147,7 +157,12 @@ function renderInline(text: string): string {
 }
 .doc-key {
   width: 40%;
-  color: var(--ink-1);
+  color: var(--ink);
+  font-weight: 600;
+}
+.doc-p :deep(strong),
+.doc-steps :deep(strong) {
+  color: var(--ink);
   font-weight: 600;
 }
 .doc-code {
@@ -169,6 +184,9 @@ function renderInline(text: string): string {
   .docs {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+  .docs-body {
+    padding: 14px 14px 4px;
   }
   .docs-nav {
     position: static;

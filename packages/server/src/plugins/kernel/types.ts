@@ -70,6 +70,11 @@ export interface UiField {
 export interface BuiltinPluginModule {
   id: string;
   name: string;
+  /**
+   * 是否为外部协议插件（不内嵌实现）。
+   * 目前只有 identity.boeyu：它绑定特定客户端报文结构，随客户端演进单独维护。
+   */
+  external?: boolean;
   version: string;
   description: string;
   capabilities: string[];

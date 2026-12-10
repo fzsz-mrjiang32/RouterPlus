@@ -29,7 +29,7 @@ const theme = useThemeStore();
  */
 const cat = useQueryTab(
   'section',
-  ['appearance', 'console', 'network', 'security', 'apikey', 'ipban', 'config', 'audit', 'stats', 'plugins', 'docs', 'logs', 'about'],
+  ['appearance', 'console', 'network', 'security', 'apikey', 'ipban', 'antibot', 'config', 'audit', 'stats', 'plugins', 'docs', 'logs', 'about'],
   'appearance',
 );
 
@@ -147,6 +147,8 @@ const categories = computed<Array<{ id: string; label: string }>>(() => [
   { id: 'apikey', label: t('settingsExtra.catApiKey') },
   // v0.11.4：IP 封禁列表独立入口（原先混在插件页）
   { id: 'ipban', label: t('settingsExtra.catIpBan') },
+  // v0.11.6：智能反爬从「IP 封禁」页拆出来独立成项（封禁是结果，反爬是策略）
+  { id: 'antibot', label: t('settingsExtra.catAntibot') },
   { id: 'config', label: t('config.title') },
   { id: 'audit', label: t('settingsExtra.catAudit') },
   // 原独立子页下沉为 section（F10.11 设置单层化）
@@ -570,6 +572,7 @@ interface ApiScopeRow {
   id: string;
   label: string;
   hint: string;
+  group: string;
 }
 
 const apiKeys = ref<ApiKeyRow[]>([]);
@@ -580,14 +583,74 @@ const keyBusy = ref(false);
 /** 新建后完整密钥只显示一次 */
 const createdKey = ref('');
 const newKey = reactive({ name: '', scopes: [] as string[], days: 0 });
+/** v0.11.6：null=新建；否则为正在改权限的密钥 id */
+const editingKeyId = ref<string | null>(null);
+/** 勾选框里没有的通配权限（`traffic:*` / `*`），手工添加 */
+const customScope = ref('');
+
+/** 已在勾选清单之外、只能靠手工填的权限位 */
+const WILDCARD_RE = /^(\*|[a-z][a-z0-9]*:\*)$/;
+const wildcardScopes = computed(() => newKey.scopes.filter((id) => WILDCARD_RE.test(id)));
+const catalogIds = computed(() => new Set(apiScopes.value.map((s) => s.id)));
+const extraScopes = computed(() => newKey.scopes.filter((id) => !catalogIds.value.has(id) && !WILDCARD_RE.test(id)));
+
+function addCustomScope(): void {
+  const v = customScope.value.trim();
+  if (!v) return;
+  if (!newKey.scopes.includes(v)) newKey.scopes = [...newKey.scopes, v];
+  customScope.value = '';
+}
+function removeCustomScope(id: string): void {
+  newKey.scopes = newKey.scopes.filter((s) => s !== id);
+}
 
 const API_KEY_FIELDS = `id name prefix scopes enabled note lastUsedAt expiresAt createdAt expired`;
+
+/**
+ * 权限按组渲染成矩阵：19 个权限位平铺成一列勾选框没法看，
+ * 按资源分组后每组一行，组内可整组勾选。
+ */
+const SCOPE_GROUP_ORDER = ['sessions', 'traffic', 'rules', 'security', 'gateway', 'system', 'policy'];
+
+const scopeGroups = computed(() => {
+  const map = new Map<string, ApiScopeRow[]>();
+  for (const sc of apiScopes.value) {
+    const list = map.get(sc.group) ?? [];
+    list.push(sc);
+    map.set(sc.group, list);
+  }
+  const ordered = SCOPE_GROUP_ORDER.filter((g) => map.has(g)).map((g) => [g, map.get(g)!] as const);
+  const rest = [...map.entries()].filter(([g]) => !SCOPE_GROUP_ORDER.includes(g));
+  return [...ordered, ...rest].map(([group, items]) => ({
+    group,
+    label: t(`settingsExtra.scopeGroup_${group}`),
+    items,
+    ids: items.map((i) => i.id),
+  }));
+});
+
+/** 某组是否全选 / 半选，用于组标题上的「全选」勾选框 */
+function groupChecked(ids: string[]): boolean {
+  return ids.length > 0 && ids.every((id) => newKey.scopes.includes(id));
+}
+function groupIndeterminate(ids: string[]): boolean {
+  const hit = ids.filter((id) => newKey.scopes.includes(id)).length;
+  return hit > 0 && hit < ids.length;
+}
+function toggleGroup(ids: string[], on: boolean): void {
+  const set = new Set(newKey.scopes);
+  for (const id of ids) {
+    if (on) set.add(id);
+    else set.delete(id);
+  }
+  newKey.scopes = [...set];
+}
 
 async function loadApiKeys(): Promise<void> {
   apiKeyLoading.value = true;
   try {
     const data = await gql<{ apiKeys: ApiKeyRow[]; apiScopes: ApiScopeRow[] }>(
-      `query { apiKeys { ${API_KEY_FIELDS} } apiScopes { id label hint } }`,
+      `query { apiKeys { ${API_KEY_FIELDS} } apiScopes { id label hint group } }`,
     );
     apiKeys.value = data.apiKeys ?? [];
     apiScopes.value = data.apiScopes ?? [];
@@ -599,8 +662,19 @@ async function loadApiKeys(): Promise<void> {
 }
 
 function openKeyDialog(): void {
+  editingKeyId.value = null;
   newKey.name = '';
   newKey.scopes = ['sessions:read'];
+  newKey.days = 0;
+  createdKey.value = '';
+  keyDialog.value = true;
+}
+
+/** v0.11.6：改已有密钥的权限（以前只能删了重建，调用方要换钥匙） */
+function openScopesDialog(row: ApiKeyRow): void {
+  editingKeyId.value = row.id;
+  newKey.name = row.name;
+  newKey.scopes = [...row.scopes];
   newKey.days = 0;
   createdKey.value = '';
   keyDialog.value = true;
@@ -628,6 +702,28 @@ async function createKey(): Promise<void> {
       },
     );
     createdKey.value = data.createApiKey.key;
+    await loadApiKeys();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    keyBusy.value = false;
+  }
+}
+
+async function saveScopes(): Promise<void> {
+  if (!editingKeyId.value) return;
+  if (newKey.scopes.length === 0) {
+    ElMessage.warning('至少选择一个权限');
+    return;
+  }
+  keyBusy.value = true;
+  try {
+    await gql(
+      `mutation($id: ID!, $scopes: [String!]!) { setApiKeyScopes(id: $id, scopes: $scopes) { id scopes } }`,
+      { id: editingKeyId.value, scopes: newKey.scopes },
+    );
+    ElMessage.success(t('common.saved'));
+    keyDialog.value = false;
     await loadApiKeys();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
@@ -677,6 +773,15 @@ async function revokeKey(row: ApiKeyRow): Promise<void> {
 
 function scopeLabel(id: string): string {
   return apiScopes.value.find((s) => s.id === id)?.label ?? id;
+}
+
+/**
+ * 列表里的权限摘要：19 个权限位全列出来会把行撑成三行，
+ * 这里只列前 4 个标签，剩下的折叠成「+N」。
+ */
+function scopeSummary(scopes: string[]): string {
+  const shown = scopes.slice(0, 4).map(scopeLabel).join(' / ');
+  return scopes.length > 4 ? `${shown} +${scopes.length - 4}` : shown;
 }
 
 onMounted(() => {
@@ -1113,14 +1218,15 @@ onMounted(() => {
                 </div>
                 <div class="row-hint mono">
                   {{ k.prefix }}…
-                  <template v-if="k.scopes.length"> · {{ k.scopes.map(scopeLabel).join(' / ') }}</template>
+                  <template v-if="k.scopes.length"> · {{ scopeSummary(k.scopes) }}</template>
                   <template v-if="k.lastUsedAt"> · {{ t('settingsExtra.apiKeyLastUsed') }} {{ formatTime(k.lastUsedAt) }}</template>
                   <template v-if="k.expiresAt"> · {{ t('settingsExtra.apiKeyExpires') }} {{ formatTime(k.expiresAt) }}</template>
                 </div>
               </div>
               <div class="api-key-actions">
                 <el-switch :model-value="k.enabled" @change="toggleKey(k, Boolean($event))" />
-                <button class="btn btn--danger" @click="revokeKey(k)">{{ t('common.delete') }}</button>
+                <button class="btn btn--sm" @click="openScopesDialog(k)">{{ t('settingsExtra.apiKeyEditScopes') }}</button>
+                <button class="btn btn--sm btn--danger" @click="revokeKey(k)">{{ t('common.delete') }}</button>
               </div>
             </div>
           </div>
@@ -1133,8 +1239,12 @@ onMounted(() => {
           <h2 class="pane-title">{{ t('settingsExtra.catIpBan') }}</h2>
           <p class="foot-hint mt0">{{ t('ipBan.desc') }}</p>
           <IpBanPanel />
+          <p class="foot-hint">{{ t('ipBan.antibotLinkHint') }}</p>
+        </section>
 
-          <h3 class="sub-title">{{ t('antibot.sectionTitle') }}</h3>
+        <!-- ============ 智能反爬（v0.11.6 独立入口） ============ -->
+        <section v-show="cat === 'antibot'" class="pane">
+          <h2 class="pane-title">{{ t('antibot.sectionTitle') }}</h2>
           <p class="foot-hint mt0">{{ t('antibot.sectionHint') }}</p>
           <CrawlerSettingsPanel />
         </section>
@@ -1256,44 +1366,79 @@ onMounted(() => {
 
         <!-- ============ 统计（原 /stats 独立页下沉，F10.11） ============ -->
         <section v-if="cat === 'stats'" class="pane">
-          <StatsManageView />
+          <StatsManageView :embedded="true" />
         </section>
 
         <!-- ============ 插件（原 /plugins 独立页下沉） ============ -->
         <section v-if="cat === 'plugins'" class="pane">
-          <PluginsView />
+          <PluginsView :embedded="true" />
         </section>
 
         <!-- ============ 日志（原 /settings/logs、/logs 独立页下沉） ============ -->
         <section v-if="cat === 'logs'" class="pane">
-          <LogsView />
+          <LogsView :embedded="true" />
         </section>
 
         <!-- ============ 关于（原 /about 独立页下沉） ============ -->
         <section v-if="cat === 'about'" class="pane">
-          <AboutView />
+          <AboutView :embedded="true" />
         </section>
       </div>
     </div>
 
     <ConfigImportDialog v-model="importOpen" @imported="onConfigImported" />
   </div>
-  <!-- v0.11.1：新建 API 密钥（明文只显示一次） -->
-  <el-dialog v-model="keyDialog" title="新建 API 密钥" width="520px">
+  <!-- v0.11.1：新建 API 密钥（明文只显示一次）；v0.11.6：同一弹窗兼作改权限 -->
+  <el-dialog
+    v-model="keyDialog"
+    :title="editingKeyId ? t('settingsExtra.apiKeyScopesTitle') : t('settingsExtra.apiKeyCreate')"
+    width="640px"
+    class="key-dialog"
+  >
     <div v-if="!createdKey">
       <el-form label-position="top">
-        <el-form-item label="名称">
+        <el-form-item v-if="!editingKeyId" :label="t('settingsExtra.apiKeyName')">
           <el-input v-model="newKey.name" placeholder="如 ygk-query / 运维脚本" />
         </el-form-item>
-        <el-form-item label="权限">
-          <el-checkbox-group v-model="newKey.scopes">
-            <el-checkbox v-for="sc in apiScopes" :key="sc.id" :label="sc.id">
-              <span class="scope-label">{{ sc.label }}</span>
-              <span class="scope-hint">{{ sc.hint }}</span>
-            </el-checkbox>
-          </el-checkbox-group>
+        <el-form-item :label="t('settingsExtra.apiKeyScopes')">
+          <div class="scope-matrix">
+            <div v-for="g in scopeGroups" :key="g.group" class="scope-group">
+              <label class="scope-group-head">
+                <el-checkbox
+                  :model-value="groupChecked(g.ids)"
+                  :indeterminate="groupIndeterminate(g.ids)"
+                  @change="toggleGroup(g.ids, Boolean($event))"
+                />
+                <span class="scope-group-name">{{ g.label }}</span>
+                <span class="scope-group-count mono">{{ g.ids.filter((id) => newKey.scopes.includes(id)).length }}/{{ g.ids.length }}</span>
+              </label>
+              <el-checkbox-group v-model="newKey.scopes" class="scope-items">
+                <el-checkbox v-for="sc in g.items" :key="sc.id" :label="sc.id">
+                  <span class="scope-label">{{ sc.label }}</span>
+                  <span class="scope-id mono">{{ sc.id }}</span>
+                  <span class="scope-hint">{{ sc.hint }}</span>
+                </el-checkbox>
+              </el-checkbox-group>
+            </div>
+          </div>
+          <div class="scope-custom">
+            <el-input
+              v-model="customScope"
+              size="small"
+              placeholder="traffic:*  或  *"
+              @keyup.enter="addCustomScope"
+            />
+            <button class="btn btn--sm" type="button" @click="addCustomScope">{{ t('common.add') }}</button>
+          </div>
+          <div v-if="wildcardScopes.length" class="scope-wildcards">
+            <span v-for="w in wildcardScopes" :key="w" class="pill pill--muted mono">
+              {{ w }}
+              <button type="button" class="pill-x" @click="removeCustomScope(w)">×</button>
+            </span>
+          </div>
+          <p class="foot-hint">{{ t('settingsExtra.apiKeyWildcardHint') }}</p>
         </el-form-item>
-        <el-form-item label="有效期（天，0 = 永久）">
+        <el-form-item v-if="!editingKeyId" :label="t('settingsExtra.apiKeyDays')">
           <el-input-number v-model="newKey.days" :min="0" :max="3650" />
         </el-form-item>
       </el-form>
@@ -1304,9 +1449,14 @@ onMounted(() => {
       <button class="btn" @click="copyCreatedKey">复制</button>
     </div>
     <template #footer>
-      <button class="btn" @click="keyDialog = false">{{ createdKey ? '关闭' : '取消' }}</button>
-      <button v-if="!createdKey" class="btn btn--primary" :disabled="keyBusy" @click="createKey">
-        {{ keyBusy ? '创建中…' : '创建' }}
+      <button class="btn" @click="keyDialog = false">{{ createdKey ? '关闭' : t('common.cancel') }}</button>
+      <button
+        v-if="!createdKey"
+        class="btn btn--primary"
+        :disabled="keyBusy"
+        @click="editingKeyId ? saveScopes() : createKey()"
+      >
+        {{ keyBusy ? t('common.loading') : editingKeyId ? t('common.save') : t('common.create') }}
       </button>
     </template>
   </el-dialog>
@@ -1411,60 +1561,6 @@ onMounted(() => {
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.group {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 0 16px;
-  box-shadow: var(--shadow-soft);
-}
-.row-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 13px 0;
-  border-bottom: 1px solid var(--line-soft);
-  min-height: 44px;
-}
-.row-item:last-child {
-  border-bottom: 0;
-}
-.row-item--stack {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-}
-.row-main {
-  min-width: 0;
-}
-.row-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.4;
-}
-.row-hint {
-  margin-top: 3px;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-.val {
-  font-size: 12px;
-  color: var(--ink-2);
-  word-break: break-all;
-  text-align: right;
-}
-.ctl {
-  flex: none;
-}
-.ctl--md {
-  width: 210px;
-}
-.ctl--sm {
-  width: 110px;
-}
 .ota-row {
   display: flex;
   align-items: center;
@@ -1475,18 +1571,6 @@ onMounted(() => {
 .ota-row :deep(.el-input) {
   flex: 1;
   min-width: 0;
-}
-.foot-hint {
-  margin: 10px 2px 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--muted);
-}
-.foot-hint.mt0 {
-  margin-top: 0;
-}
-.foot-hint.warn {
-  color: var(--warn);
 }
 .security-group {
   margin-top: 16px;
@@ -1515,22 +1599,6 @@ onMounted(() => {
 }.waf-group {
   margin-top: 16px;
   padding-top: 4px;
-}
-.waf-head {
-  padding: 12px 0 6px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.waf-head .row-hint {
-  margin-top: 4px;
-}
-.waf-side {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: none;
-}
-.pane-actions {
-  margin-top: 14px;
 }
 .swatches {
   display: flex;
@@ -1655,8 +1723,86 @@ onMounted(() => {
 .pill--muted {
   opacity: 0.6;
 }
+/* v0.11.6：权限分组矩阵 */
+.scope-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.scope-group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px 10px;
+  background: var(--surface);
+}
+.scope-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+}
+.scope-group-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.scope-group-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.scope-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scope-items :deep(.el-checkbox) {
+  height: auto;
+  margin-right: 0;
+  padding: 3px 0;
+}
+.scope-items :deep(.el-checkbox__label) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.scope-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  width: 100%;
+  max-width: 320px;
+}
+.scope-wildcards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pill-x {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0 0 4px;
+  font-size: 12px;
+  line-height: 1;
+}
 .scope-label {
   font-weight: 500;
+}
+.scope-id {
+  font-size: 10.5px;
+  color: var(--muted);
 }
 .scope-hint {
   margin-left: 8px;

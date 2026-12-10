@@ -266,6 +266,9 @@ export interface HourlyBucket {
   total: number;
   matched: number;
   p95: number;
+  /** v0.11.6 按小时流量消耗（字节）：请求体 / 响应体 */
+  bytesIn: number;
+  bytesOut: number;
 }
 
 export interface Stats {
@@ -513,6 +516,24 @@ export interface PluginInfo {
   note: string | null;
   capabilities: string[];
   description: string | null;
+  /** v0.11.6：true=内嵌实现随包分发；false=外部协议插件（当前仅 boeyu） */
+  builtin: boolean;
+  /** v0.11.6：该插件注册的内核切点 */
+  hooks: string[];
+  /** v0.11.6：该插件订阅的事件 */
+  listens: string[];
+}
+
+/** v0.11.6：插件内核可观测快照（pluginKernel 查询返回的 JSON） */
+export interface PluginKernelSnapshot {
+  ready: boolean;
+  builtin: number;
+  external: number;
+  hookPoints: string[];
+  hooks: Array<{ point: string; plugins: string[] }>;
+  events: Array<{ event: string; subscribers: string[] }>;
+  recent: Array<{ name: string; payload: Record<string, unknown>; at: number }>;
+  metrics: Record<string, number>;
 }
 
 /** 端口管理一行（声明 + 运行时状态） */

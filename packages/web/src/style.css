@@ -210,6 +210,113 @@ a {
 }
 
 /* ==========================================================================
+   面板原语（设置页 / 子组件共用）
+   —— 以前这些类只在 SettingsView 的 scoped 样式里，子组件（IP 封禁、反爬参数）
+      拿不到，渲染出来是裸文本；提到全局后所有面板同一套骨架。
+   ========================================================================== */
+.group {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 0 16px;
+  box-shadow: var(--shadow-soft);
+}
+.group + .group {
+  margin-top: 14px;
+}
+.row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line-soft);
+  min-height: 44px;
+}
+.row-item:last-child {
+  border-bottom: 0;
+}
+.row-item--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.row-main {
+  min-width: 0;
+}
+.row-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.row-hint {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.val {
+  font-size: 12px;
+  color: var(--ink-2);
+  word-break: break-all;
+  text-align: right;
+}
+.ctl {
+  flex: none;
+}
+.ctl--md {
+  width: 210px;
+}
+.ctl--sm {
+  width: 110px;
+}
+.waf-head {
+  padding: 12px 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.waf-head .row-hint {
+  margin-top: 4px;
+}
+.waf-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+.foot-hint {
+  margin: 10px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.foot-hint.mt0 {
+  margin-top: 0;
+}
+.foot-hint.warn {
+  color: var(--warn);
+}
+.pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (max-width: 560px) {
+  .row-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .ctl,
+  .ctl--md,
+  .ctl--sm {
+    width: 100%;
+  }
+}
+
+/* ==========================================================================
    页面骨架
    ========================================================================== */
 .page-head {

@@ -26,6 +26,12 @@ export interface PluginDef {
   defaultConfig: Record<string, unknown>;
   /** 配置表单字段（UI 渲染依据，避免让用户手写 JSON） */
   fields: PluginFieldDef[];
+  /** v0.11.6：内嵌（随包分发）还是外部协议插件；前端据此打标 */
+  builtin: boolean;
+  /** v0.11.6：该插件注册了哪些切点（内核快照里也能看到，前端直接展示更直观） */
+  hooks: string[];
+  /** v0.11.6：该插件关心的事件 */
+  listens: string[];
 }
 
 /**
@@ -43,6 +49,9 @@ export const PLUGIN_DEFS: PluginDef[] = ALL_PLUGINS.map((mod) => ({
   defaultEnabled: mod.defaultEnabled,
   defaultConfig: mod.defaultConfig,
   fields: mod.ui,
+  builtin: !mod.external,
+  hooks: Object.keys(mod.hooks ?? {}),
+  listens: [...(mod.listens ?? [])],
 }));
 
 @Injectable()

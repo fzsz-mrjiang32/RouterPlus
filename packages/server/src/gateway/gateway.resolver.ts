@@ -678,6 +678,9 @@ export class GatewayResolver {
       note: r.note,
       capabilities: r.capabilities,
       description: r.description,
+      builtin: r.builtin,
+      hooks: r.hooks,
+      listens: r.listens,
     }));
   }
 
@@ -706,6 +709,9 @@ export class GatewayResolver {
       note: r.note,
       capabilities: r.capabilities,
       description: r.description,
+      builtin: r.builtin,
+      hooks: r.hooks,
+      listens: r.listens,
     }));
   }
 
@@ -725,6 +731,9 @@ export class GatewayResolver {
       note: r.note,
       capabilities: r.capabilities,
       description: r.description,
+      builtin: r.builtin,
+      hooks: r.hooks,
+      listens: r.listens,
     }));
   }
 

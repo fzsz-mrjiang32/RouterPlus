@@ -187,6 +187,9 @@ export interface HourlyBucket {
   total: number;
   matched: number;
   p95: number;
+  /** v0.11.6：按小时流量消耗（字节），概览流量卡的条形图用 */
+  bytesIn: number;
+  bytesOut: number;
 }
 
 /** 清空历史响应命令（与 GraphQL ClearTrafficInput 结构一致） */
@@ -877,11 +880,11 @@ export class TrafficService implements OnModuleInit {
 
 
     // ---- 按小时分桶（内存聚合，数据量受 rangeHours 限制，够用且简单） ----
-    const buckets = new Map<number, { hour: Date; total: number; matched: number; durations: number[] }>();
+    const buckets = new Map<number, { hour: Date; total: number; matched: number; durations: number[]; bytesIn: number; bytesOut: number }>();
     for (let i = rangeHours - 1; i >= 0; i--) {
       const d = new Date(Date.now() - i * 3600 * 1000);
       d.setMinutes(0, 0, 0);
-      buckets.set(d.getTime(), { hour: d, total: 0, matched: 0, durations: [] });
+      buckets.set(d.getTime(), { hour: d, total: 0, matched: 0, durations: [], bytesIn: 0, bytesOut: 0 });
     }
     for (const l of logs) {
       const d = new Date(l.ts);
@@ -891,6 +894,8 @@ export class TrafficService implements OnModuleInit {
         b.total += 1;
         if (l.matchedRuleId) b.matched += 1;
         b.durations.push(l.durationMs);
+        b.bytesIn += l.reqSize ?? 0;
+        b.bytesOut += l.respSize ?? 0;
       }
     }
 
@@ -905,6 +910,8 @@ export class TrafficService implements OnModuleInit {
           total: b.total,
           matched: b.matched,
           p95: round2(quantile(sorted, 0.95)),
+          bytesIn: b.bytesIn,
+          bytesOut: b.bytesOut,
         };
       });
 
