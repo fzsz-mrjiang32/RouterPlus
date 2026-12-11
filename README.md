@@ -1,28 +1,38 @@
 # RouterPlus++ (RP++)
 
-一个自托管的**流量改写网关**：把反向代理、可编排的规则引擎和实时流量观测放进一个进程，单文件 SQLite 落库，不依赖任何外部服务。
+**RouterPlus++（RP++）** 是一个自托管的**流量改写网关**与**可编程边缘运行时**：把反向代理、可编排规则引擎、静态页面（Pages）、轻量脚本运行时（Workers）和实时流量观测放进一个进程，单文件 SQLite 落库，不依赖任何外部服务。
 
-用它可以做到：把某个接口的响应换成你想要的、在请求到达上游前改写它、按条件拦截或跳转、看清每一个请求在 DNS / TCP / TLS / 响应各阶段花了多少时间。规则匹配了什么、实际执行了什么，都逐条记录。
+用它可以做到：把某个接口的响应换成你想要的、在请求到达上游前改写它、按条件拦截或跳转、把托管文件夹当作静态站点挂到路由上、用一段 JS 在请求链里做自定义处理，并看清每一个请求在 DNS / TCP / TLS / 响应各阶段花了多少时间。规则匹配了什么、实际执行了什么，都逐条记录。
 
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
+- 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
+- 当前版本：**v1.0.0**（品牌统一后的首个正式版本）
+- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
+
 ![概览](docs/screenshots/dashboard.png)
 
-> 截图采自 v0.7.3，侧栏当时是 12 项；v0.10.0 起已收敛为 5 项（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
+> 截图来自运行时界面。手机底栏与电脑侧栏共用同一份 5 项导航（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
+
+## 目录
+
+- [特性](#特性)
+- [快速开始](#快速开始)
+- [配置](#配置)
+- [部署](#部署)
+- [架构](#架构)
+- [规则引擎](#规则引擎)
+- [Pages（静态页面）](#pages静态页面)
+- [Workers（脚本运行时）](#workers脚本运行时)
+- [资源占用](#资源占用)
+- [开发](#开发)
+- [目录结构](#目录结构)
+- [已知限制](#已知限制)
+- [许可](#许可)
 
 ## 特性
 
-> **RP++（RouterPlus++）** 在原流量改写网关之上新增：
->
-> - **Pages（页面）**：把托管文件夹声明为一个静态页面，与规则一起并入路由；站点上游可直接指向某个 Page 或文件夹。
-> - **Workers**：自托管的轻量 JS 脚本运行时（类 Cloudflare Workers 心智模型），挂载到路径即可在请求链里执行，带 `KV` 与 `console`。
-> - **CPU / 内存占用**：侧栏常驻显示，设置更含负载与运行时间；Workers 页顶部有完整资源条。
-> - **默认上游文件夹化**：弃用 `UPSTREAM_BASE` 环境变量作为运行期默认上游，改由「设置 → 网络 → 默认上游文件夹」承载；未命中站点的处理改为可在「设置 → 网络 → 未匹配站点规则」编辑的 JSON 规则。
-> - **首页按浏览频率排序 + 仓库动态**：快捷入口按 localStorage 记录的访问频率排序；桌面右侧 / 手机底部展示 GitHub Release 与 Commit 动态。
-> - **导航统一**：手机底栏与电脑侧栏使用同一份 5 项清单；策略编辑器 / 会话归入 boeyu 模块，关闭插件即从入口消失。
-> - **品牌统一**：全仓库（含仓库名、部署脚本、OTA 信任源、关于页）统一为 RouterPlus++ / RP++，仓库 slug 为 `fzsz-mrjiang32/RouterPlus`。
-
-**规则引擎**
+### 规则引擎
 
 - 六种动作：`mock`（直接回包）、`rewrite`（改写请求/响应）、`block`（403）、`redirect`（跳转）、`drop`（断连）、`passthrough`（透传）
 - 按 `priority` 排序，首条命中即生效；同一请求可叠加多条 `rewrite`
@@ -30,8 +40,9 @@
 - 改写步骤可编排：JSON Patch、正则替换、请求体置空、响应头增删、模板变量（`{{query.foo}}`、`{{user.accountKey}}`）
 - mock 可返回内联文本或上传的响应文件（自动嗅探 content-type，二进制原样回）
 - WAF 预设一键展开成普通 `block` 规则，之后仍可逐条微调
+- 规则改动 1.5 秒内生效（缓存 TTL），写操作会立即失效缓存
 
-**命中可见**
+### 命中可见
 
 流量面板不笼统显示"已匹配"，而是列出**匹配到的全部规则**和**每条的执行状态**：
 
@@ -45,7 +56,7 @@
 
 ![详情](docs/screenshots/detail-drawer.png)
 
-**流量观测**
+### 流量观测
 
 - 分阶段耗时：DNS 解析 / TCP 建连 / TLS 握手 / 等待响应（TTFB）/ 下载，对齐浏览器 DevTools 的 waterfall 语义；上游连接复用 keep-alive，复用命中时标注「复用连接」而不是三个 0
 - **流式透传**：SSE、大文件、二进制响应边收边发，不再「先落盘再转发」；不占内存、不受 64MB 缓冲上限约束
@@ -53,8 +64,31 @@
 - 一键生成规则、复制 cURL、重放请求、查看同路径历史
 - 按路径 / 用户 / 设备 / 站点 / 状态码 / 类型筛选
 - 概览页走 SSE 推送（`/events`，3s 一帧）；流量列表为「首屏拉取 + 滚动加载」，并每 10s 轻量探测是否有新流量（总数走 5s 缓存，不打满 SQLite）
+- 桌面端表格紧凑排版免横向滑动；空路径统一归显示为 `/`；路径 / IP / 站点补 tooltip
 
-**策略编辑器**
+### Pages（静态页面）
+
+- 把文件管理中的任意文件夹声明为一个 Page（指定 `routePrefix` 与 `indexFile`），作为静态站点并入路由，与规则一起参与匹配
+- 站点上游可直接指向「已有 Page」或「文件夹」，不再只能填 URL
+- 严格路径防逃逸校验（`..`、绝对路径、反斜杠一律拒绝），按扩展名嗅探 content-type
+
+### Workers（脚本运行时）
+
+- 自托管的轻量 JS 脚本运行时，类 Cloudflare Workers 心智模型：可挂载到站点路径，在请求链里执行，也可在控制台手动试运行
+- 注入 `request` / `env` / `KV` / `console` / `Response`，脚本 `return` 的值即为输出；带执行次数与最近运行时间统计
+- VM 沙箱 + 200ms 硬超时 + 128KB 脚本上限；详见 [Workers](#workers脚本运行时)
+
+### 资源占用
+
+- 侧栏常驻显示 CPU / 内存占用（每 5s 刷新）；Workers 页顶部提供含负载、运行时间、平台与 Node 版本的完整资源条
+
+### 首页与导航
+
+- 首页快捷入口按**浏览频率**排序（localStorage 记录，点得越多排得越靠前）
+- 首页展示**仓库动态**：GitHub Release 与 Commit（桌面端在页面列表右侧、手机端在页面最下方；离线自动降级）
+- 手机底栏与电脑侧栏同源同一份 5 项清单；策略编辑器与会话归入 boeyu 模块，关闭 `identity.boeyu` 插件后入口与路由一并消失
+
+### 策略编辑器（boeyu 模块）
 
 把客户端 `getUserStrategy` 下发的那份 JSON 变成可读可改可回溯的东西：
 
@@ -68,37 +102,35 @@
 - 生成时自动换 `randomNum`（不换设备不会重新应用）、补 `networkMode` 缺省、去重组件、重排桌面图标 `order`
 - 差异视图只列真正变化的字段；问题面板分 `ERR` / `WARN` 两档
 
-字段依据见 [docs/strategy-schema.md](docs/strategy-schema.md)；v0.9.8 的四处逆向纠正与改动清单见 [docs/strategy-v0.9.8.md](docs/strategy-v0.9.8.md)。
+字段依据见 [docs/strategy-schema.md](docs/strategy-schema.md)；历史逆向纠正与改动清单见 [docs/strategy-v0.9.8.md](docs/strategy-v0.9.8.md)。历史策略排查（只读）：`pnpm --filter server audit:strategy`，重点找 `state=1` 却带 `componentCode` 的记录。
 
-历史策略排查（只读）：`pnpm --filter server audit:strategy`，重点找 `state=1` 却带 `componentCode` 的记录。
+> 策略编辑器与会话页属于 **boeyu 模块**。在「设置 → 插件」关闭 `identity.boeyu` 后，二者从导航与路由中一并消失。
 
-**网关**
+### 网关
 
-- 多站点：按 `Host` 与端口分发，每站点可绑定独立上游、身份模块与证书
+- 多站点：按 `Host` 与端口分发，每站点可绑定独立上游（URL / Page / 文件夹）、身份模块与证书
 - 证书：自签（首次启动自动生成）、ACME HTTP-01 自动签发与续期、Cloudflare DNS-01
 - IP 身份聚合、设备与会话追踪、IP / 设备封禁
 - 身份口径：**用户名是唯一主键**，`uid` 与 16 位 hex 设备号作辅助线索，加密 `deviceKey`（RSA 密文）一律不落库
 - 按 `Authorization` 令牌追踪：登录响应里的 `userToken` 落到会话，之后任何带同一令牌的请求都能把会话续上，直到 `getUserStatus` 回 `101` 才置空
 - 用户策略中心：按用户名存一份策略 JSON，控制台、API 密钥、ygk-query 三条写入路径共用，`updatedBy` 记来源
 
-**对外接口（API 密钥）**
+### 对外接口（API 密钥）
 
 - `npk_` 前缀密钥 + 5 个权限位（`sessions:read/write`、`traffic:read`、`policy:read/write`），库里只存哈希
 - `/api/v1` 一套 REST：会话查询与封禁、流量查询、用户策略读写
 - 详情见 [docs/api-keys.md](docs/api-keys.md)
 
-**客户端协议**
+### 客户端协议
 
-把 launcher 的接口协议单独整理成文档：登录三种姿势、`getUserStatus` 的 `101` 语义、RSA 分块容器格式、`UserInfo` / 策略字段表。
+把 launcher 的接口协议单独整理成文档：登录三种姿势、`getUserStatus` 的 `101` 语义、RSA 分块容器格式、`UserInfo` / 策略字段表。见 [docs/client-protocol.md](docs/client-protocol.md)。
 
-见 [docs/client-protocol.md](docs/client-protocol.md)。
-
-**安全**
+### 安全
 
 - 控制台 API 全字段 HMAC 签名（`METHOD\nPATH\nTS\nNONCE\nsha256(body)`，±300s 时钟容差，nonce 5 分钟防重放）；覆盖 `/graphql` `/replay` `/auth` `/tools` `/ota` `/rule-asset`。`/raw` 与 `/events` 因浏览器 `window.open` / `EventSource` 无法加自定义头，仅 JWT + 会话保护
-- OTA 信任链（v0.11.8.1 起）：更新源必须落在 GitHub / gh-proxy 等权威域名（`isTrustedOtaSource`），`update.sh` / `project.b64` 的 sha256 与 manifest 逐一对齐；脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`。**已不再使用 manifest 签名**——历史私钥在多变环境里不可用，改为权威源白名单 + 哈希一致性
+- OTA 信任链：更新源必须落在 GitHub / gh-proxy 等权威域名（`isTrustedOtaSource`，权威 slug `fzsz-mrjiang32/RouterPlus`），`update.sh` / `project.b64` 的 sha256 与 manifest 逐一对齐；脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`。**已不再使用 manifest 签名**——历史私钥在多变环境里不可用，改为权威源白名单 + 哈希一致性
 - 出站 URL 强制同 origin + 同路径前缀，`../` 越界直接拒绝（SSRF）
-- 站点响应缓存**只服务匿名 GET**：带 `Authorization` / `Cookie`、响应带 `Vary`、请求声明 `no-store`/`no-cache` 的一律绕过（v0.11.8 修复跨用户串号）
+- 站点响应缓存**只服务匿名 GET**：带 `Authorization` / `Cookie`、响应带 `Vary`、请求声明 `no-store`/`no-cache` 的一律绕过（修复跨用户串号）
 - 代理请求体默认 32MB、上游响应体默认 64MB 硬上限，超限即断，防内存打爆
 - 入库脱敏两个**独立开关**（设置 → 安全，默认都关）：请求体脱敏（`maskSensitiveBody`）、请求头脱敏（`maskSensitiveHeaders`）。关闭时 `authorization` / `cookie` 原文落库——这是按令牌追踪用户的前提；打开后一律替换为 `***`，同时令牌只存哈希，追踪能力不变
 - 活凭证只存进程内存（LRU，30 分钟 TTL），绝不落库；管理会话 signKey 由 `JWT_SECRET` + sid 运行时派生，不落库
@@ -114,13 +146,14 @@ pnpm install
 cp .env.example .env
 ```
 
-编辑 `.env`，至少改这三项：
+编辑 `.env`，至少改这两项：
 
 ```ini
 ADMIN_PASSWORD="换成一个强密码"
 JWT_SECRET="换成一个 32 字节随机串"
-UPSTREAM_BASE="https://你的上游地址"
 ```
+
+> **默认上游的变化（RP++）**：运行期默认上游不再由 `UPSTREAM_BASE` 环境变量决定，改由「设置 → 网络 → 默认上游文件夹」承载——把文件管理里的某个文件夹设为默认上游，未命中站点的请求会先从这个文件夹回源。`UPSTREAM_BASE` 仅作为首次建库的初值与最终兜底地址。未命中站点时的回包规则可在「设置 → 网络 → 未匹配站点规则」以 JSON 编辑。
 
 然后：
 
@@ -141,17 +174,19 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 
 ## 配置
 
-`.env` 统一放在仓库根目录（`src/env.ts` 会依次尝试 `./.env` 与 `../../.env`）。
+`.env` 统一放在仓库根目录（`src/env.ts` 会依次尝试 `./.env` 与 `../../.env`）。除特别说明外，下列值都只在**数据库首次初始化**时作为初值写入，之后以库为准，在控制台对应设置页热改生效、无需重启。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `DATABASE_URL` | `file:./data/rpplus.db` | SQLite 路径，相对 `packages/server/prisma` |
-| `UPSTREAM_BASE` | `https://s.boeyu.com` | 默认上游，仅首次建库写入，之后以库为准 |
 | `ADMIN_PASSWORD` | — | 仅用于首次初始化管理员哈希，之后改这里不生效 |
 | `JWT_SECRET` | — | JWT 签名密钥，建议 32 字节随机串 |
 | `JWT_TTL` | `12h` | 登录有效期 |
-| `HTTP_PORT` | `8080` | 明文 HTTP 端口（平台注入的 `PORT` 优先） |
-| `HTTPS_PORT` | `8443` | TLS 端口，`TLS_ENABLED=0` 时关闭。**代码默认 8443**；`.env.example` 里写的是 443（绑定 443 需要 root，按部署方式自选） |
+| `UPSTREAM_BASE` | `https://s.boeyu.com` | 首次建库兜底上游地址；**运行期默认上游请改用「设置 → 网络 → 默认上游文件夹」** |
+| `DEFAULT_UPSTREAM_FOLDER` | 空 | RP++ 默认上游文件夹名（对应文件管理里的文件夹），仅首次建库初值；运行期在「设置 → 网络」改 |
+| `UNMATCHED_SITE_RULE` | 空 | RP++ 未匹配站点规则 JSON，仅首次建库初值；运行期在「设置 → 网络」改 |
+| `HTTP_PORT` | `8080` | 明文 HTTP 端口（平台注入的 `PORT` 优先；`.env.example` 里为 80） |
+| `HTTPS_PORT` | `8443` | TLS 端口，`TLS_ENABLED=0` 时关闭。代码默认 8443；`.env.example` 里写的是 443（绑定 443 需要 root，按部署方式自选） |
 | `TLS_ENABLED` | `1` | 是否启用 HTTPS 双栈 |
 | `BODY_LIMIT` | `2mb` | 请求体上限，超出部分截断 |
 | `CONSOLE_PATH` | `/_console` | 控制台挂载前缀，改后需重启 |
@@ -163,17 +198,19 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `OTA_ALLOW_ANY_SOURCE` | `0` | 置 `1` 允许任意域名的更新源（自建内网镜像应急用）；默认只认 GitHub / gh-proxy 权威域名 |
 | `OTA_TRUSTED_REPOS` | `fzsz-mrjiang32/RouterPlus` | 权威源里允许的仓库 slug（逗号分隔）；fork 自建发布时改成自己的 |
 | `OTA_ALLOW_HTTP` | `0` | 置 `1` 允许 http 更新源（默认拒绝，防中间人换脚本） |
-| `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。**v0.7.7 起首选「设置 → 安全」页面开关**；这里仅作首次建库初值 |
-| `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。同上，设置页可改 |
-| `TRUSTED_PROXIES` | 空 | 逗号分隔 IP/CIDR；设置后仅列表内来源可信 `X-Forwarded-For`。同上，设置页可改 |
+| `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。首选「设置 → 安全」页面开关 |
+| `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。设置页可改 |
+| `TRUSTED_PROXIES` | 空 | 逗号分隔 IP/CIDR；设置后仅列表内来源可信 `X-Forwarded-For`。设置页可改 |
+| `MASK_SENSITIVE_BODY` | `0` | 落库前是否给请求体脱敏；设置页可改 |
+| `MASK_SENSITIVE_HEADERS` | `0` | 落库前是否给请求头（`authorization`/`cookie`）脱敏；设置页可改 |
 | `EVENTS_LOCAL_BYPASS` | `0` | 置 `1` 才允许本机免认证访问 `/events` 统计（默认关闭） |
-| `PROXY_MAX_REQ_BYTES` | 32MB | 代理请求体上限，超限回 413 |
-| `PROXY_MAX_RES_BYTES` | 64MB | 缓冲通路的上游响应体上限，超限中断转发（流式通路不受此限，见下） |
+| `PROXY_MAX_REQ_BYTES` | 33554432 | 代理请求体上限（32MB），超限回 413 |
+| `PROXY_MAX_RES_BYTES` | 67108864 | 缓冲通路的上游响应体上限（64MB），超限中断转发（流式通路不受此限） |
 | `GRAPHQL_INTROSPECTION` | `0` | 置 `1` 开启 GraphQL introspection |
 
-> `COOKIE_SECURE` / `CORS_ORIGINS` / `TRUSTED_PROXIES` 三项自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
+> `COOKIE_SECURE` / `CORS_ORIGINS` / `TRUSTED_PROXIES` / `MASK_SENSITIVE_*` 等自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
 
-改 `AppConfig` 里的运行时配置（上游、封禁方式、错误率阈值、更新源等）不需要重启，在控制台设置页保存即生效。
+改 `AppConfig` 里的运行时配置（上游、默认上游文件夹、未匹配规则、封禁方式、错误率阈值、更新源等）不需要重启，在控制台设置页保存即生效。
 
 ## 部署
 
@@ -192,7 +229,7 @@ systemd：
 
 ```ini
 [Unit]
-Description=routerplus
+Description=RouterPlus++ (RP++) gateway
 After=network.target
 
 [Service]
@@ -216,8 +253,7 @@ WantedBy=multi-user.target
 pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
 ```
 
-产物三件套：`project.b64`（源码 + dist 的 tar.gz base64）、`update.sh`、`manifest.json`（`version` + 两个文件的 sha256，**无签名**）。
-放到更新源根目录即可，**注意脚本要另存一份名为 `update-script`**（运行端拉的是这个路径，WAF 对 `.sh` 后缀不友好）：
+产物三件套：`project.b64`（源码 + dist 的 tar.gz base64）、`update.sh`、`manifest.json`（`version` + 两个文件的 sha256，**无签名**）。放到更新源根目录即可，**注意脚本要另存一份名为 `update-script`**（运行端拉的是这个路径，WAF 对 `.sh` 后缀不友好）：
 
 ```
 <更新源>/
@@ -226,17 +262,17 @@ pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
   project.b64
 ```
 
-v0.11.8.1 起发布不再需要任何私钥（历史上要 `~/.rpplus/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
+发布不再需要任何私钥（历史上要 `~/.rpplus/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
 
 `update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `prisma/data`）→ 装依赖 → 迁移 → 重启 → 健康检查，任一步失败自动回滚。
 
-#### 下载源与镜像（v0.9.9）
+#### 下载源与镜像
 
 GitHub Release 直连在国内经常超时，而 OTA 一旦下载失败就整轮回滚，所以下载环节做了三层：
 
 | 方式 | 用法 | 说明 |
 | --- | --- | --- |
-| 交互选择 | 终端里直接 `bash deploy.sh`，或 `curl … | bash` | 列出「直连 / 各镜像 / 自定义」让你选；没有终端就跳过提问 |
+| 交互选择 | 终端里直接 `bash deploy.sh`，或 `curl … \| bash` | 列出「直连 / 各镜像 / 自定义」让你选；没有终端就跳过提问 |
 | 自动切换 | 默认开启 | 直连失败（连不上/超时/5xx）依次换镜像重试 |
 | 强制指定 | `OTA_DOWNLOAD_HOST=https://gh-proxy.com` | 跳过提问，直接用该主机；自动镜像仍作兜底 |
 | 调整镜像表 | `OTA_MIRROR='https://gh-proxy.com/,https://ghfast.top/'` | 逗号分隔；`off` 关闭自动切换 |
@@ -250,9 +286,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
-镜像**不改变信任链**：`project.b64` 用 manifest 里的 sha256 校验，而 manifest 本身只从权威域名取；
-镜像返回错误页（HTTP 200 的 HTML）会因 sha256 不符被拦下并自动换源。镜像地址进 `curl` 前过白名单
-（只允许 `http(s)://` + 字母数字与 `. _ ~ : / -`），不允许 shell 元字符。
+镜像**不改变信任链**：`project.b64` 用 manifest 里的 sha256 校验，而 manifest 本身只从权威域名取；镜像返回错误页（HTTP 200 的 HTML）会因 sha256 不符被拦下并自动换源。镜像地址进 `curl` 前过白名单（只允许 `http(s)://` + 字母数字与 `. _ ~ : / -`），不允许 shell 元字符。
 
 ## 架构
 
@@ -261,8 +295,9 @@ flowchart LR
   CLIENT[客户端 / 设备] -->|HTTP| GW[NestJS 网关<br/>规则引擎 + 反向代理]
   WEB[Vue 3 控制台] -->|GraphQL + HMAC| GW
   GW -->|命中 mock/rewrite| CLIENT
+  GW -->|Pages/Workers/未匹配规则<br/>本地处理| CLIENT
   GW -->|未命中或透传<br/>正常 TLS 校验| UP[上游服务]
-  GW --> DB[(SQLite<br/>规则 / 流量 / 会话)]
+  GW --> DB[(SQLite<br/>规则 / 流量 / 会话<br/>Pages / Workers)]
 ```
 
 请求处理顺序：
@@ -270,8 +305,11 @@ flowchart LR
 ```
 请求 → 保留前缀检查(/_console /health /raw)
      → 站点解析（Host / 端口）
+     → Workers 挂载路径执行（可提前 return 结束）
      → 规则匹配（method + path → 条件 DSL）
      → drop / redirect / block / mock 提前结束
+     → 站点上游若是 Page/文件夹 → 本地静态文件回源
+     → 未命中站点 → Pages → 默认上游文件夹 → 未匹配站点规则 → 404/兜底
      → 改写请求 → SSRF 校验 → 上游请求（分阶段计时，keep-alive 复用）
      → 需要读 body？── 是 → 缓冲 → 改写响应 → 回写
                     └─ 否 → 流式 pipe（SSE / 大文件 / 二进制）
@@ -320,17 +358,61 @@ flowchart LR
 }
 ```
 
-规则改动 1.5 秒内生效（缓存 TTL），写操作会立即失效缓存。
+## Pages（静态页面）
+
+Page 把一个托管文件夹声明为静态站点根，与规则一起并入路由。在「页面」管理中新建 Page：
+
+| 字段 | 说明 |
+| --- | --- |
+| `name` | 页面名称（唯一） |
+| `folderName` | 绑定的文件管理文件夹名 |
+| `routePrefix` | 路由前缀，如 `/docs`；留空作为根页面 |
+| `indexFile` | 目录入口文件名，默认 `index.html` |
+| `enabled` | 是否启用 |
+
+命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先尝试各 Page 的 `routePrefix`，再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探。
+
+## Workers（脚本运行时）
+
+Worker 是一段可挂载到站点路径的 JS 脚本，类 Cloudflare Workers 心智模型。注入的全局：
+
+| 全局 | 说明 |
+| --- | --- |
+| `request` | 试运行时的输入（对象或文本） |
+| `env` | 只读配置快照（`Object.freeze`） |
+| `KV` | `get(key)` / `put(key, value)` / `delete(key)`，进程内、字符串值 |
+| `console` | `log` / `info` / `warn` / `error`，收集到试运行的「日志」 |
+| `Response` | 轻量响应载体（非标准 Fetch Response），`new Response(body, { status, headers })` |
+
+示例（返回一段 JSON）：
+
+```js
+const u = request && request.path ? request.path : '/';
+console.log('hit', u);
+return new Response(JSON.stringify({ ok: true, path: u }), {
+  status: 200,
+  headers: { 'content-type': 'application/json' },
+});
+```
+
+脚本 `return` 的值会统一序列化为文本展示；也可在 Worker 列表里点「试运行」查看输出、日志、耗时与错误。每个 Worker 记录 `execCount` 与 `lastRunAt`。
+
+**执行边界**：`node:vm` 沙箱，不注入 `require` / `process` / `Buffer`；`codeGeneration` 关闭（`eval` / `new Function` 不可用）；200ms 硬超时中断同步死循环；脚本上限 128KB，KV 上限 200 键。这套沙箱**面向管理员自写脚本，只防手滑、不防恶意**——不要运行来源不可信的脚本。详见[已知限制](#已知限制)。
+
+## 资源占用
+
+- 侧栏底部常驻 CPU / MEM 两条进度条，每 5s 刷新；Workers 页顶部有完整资源条（CPU、内存、负载、运行时间、平台、Node 版本）。
+- CPU 用两次 `os.cpus()` 累计时间差在短窗口内的增量计算；内存用 `os.totalmem` / `os.freemem` 的系统口径。数值为**整机近似值**，详见[已知限制](#已知限制)。
 
 ## 开发
 
 ```bash
 pnpm -r lint     # eslint + vue-tsc
-pnpm -r test     # 992 个用例 / 83 个文件
+pnpm -r test     # 1019 个用例通过 / 1 跳过，86 个文件（含 RP++ 特性用例）
 pnpm build       # web + server
 ```
 
-测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹等模块，除少量本地 http server 外不依赖数据库与外网。
+测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹、Pages 路径防逃逸、Workers 沙箱与超时、资源占用等模块，除少量本地 http server 外不依赖数据库与外网。
 
 改了 `prisma/schema.prisma` 之后要新建迁移：
 
@@ -340,40 +422,52 @@ pnpm --filter server exec prisma migrate dev --name <名字>
 
 `prisma migrate deploy` 只应用已有迁移，不会生成新的——生产与 `start.sh` 走的是这条路径。
 
-## 目录
+## 目录结构
 
 ```
-routerplus/
+RouterPlus/
 ├─ packages/cli/             设备协议 CLI（登录 / 保活 / 踢线）
 ├─ packages/server/
 │  ├─ config/protocol.yaml   协议单一事实源（路径、字段、信封）
 │  ├─ prisma/                schema + 迁移 + seed
 │  └─ src/
-│     ├─ proxy/              规则引擎 + 反向代理 + 上游客户端
-│     ├─ rules/              规则匹配、命中轨迹、响应文件、WAF 预设
-│     ├─ traffic/            流量记录、脱敏、会话、封禁
+│     ├─ proxy/              规则引擎 + 反向代理 + 上游客户端 + Pages/Workers 钩子
+│     ├─ rules/              规则匹配、命中轨迹、响应文件、WAF 预设、Page 服务
+│     ├─ traffic/            流量记录、脱敏、会话、封禁、Worker 运行时
 │     ├─ api-keys/           密钥 + 权限位 + /api/v1
 │     ├─ user-policy/        用户策略存储（控制台 / API / ygk 共用）
 │     ├─ plugins/boeyu/      客户端专属逻辑（字段表、状态码、身份解析）
-│     ├─ gateway/            站点、证书、ACME、监听端口
+│     ├─ gateway/            站点、证书、ACME、监听端口、资源占用
 │     ├─ auth/               bcrypt + JWT + HMAC 验签
-│     └─ graphql/            code-first schema
+│     └─ graphql/            code-first schema（含 Pages/Workers/resolver）
 ├─ packages/web/             Vue 3 + Element Plus + Monaco
-├─ docs/                     客户端协议、API 密钥、策略字段说明
+│  └─ src/
+│     ├─ views/              各功能页（含 WorkersView / WelcomeView）
+│     ├─ stores/             Pinia（主题 / 插件状态等）
+│     └─ composables/        仓库动态 / 浏览频率等
+├─ docs/                     客户端协议、API 密钥、策略字段、部署说明
 └─ scripts/start.sh          单进程启动（迁移 + 服务）
 ```
 
 ## 已知限制
 
+以下限制是当前版本的真实边界，其中 RP++ 新增部分已按实现如实说明：
+
 - **明文 HTTP 是设计前提**：客户端只在服务器地址不是 `https://` 时才跳过证书校验，所以中间层必须是明文。这也是它不适合长期暴露公网的原因。
 - **上游 502 是预期行为**：上游超时或不可达时返回 `{"status":502,"msg":"upstream_error"}`，如实反馈而非伪造成功。
-- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。
+- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Workers 的 KV 同样是进程内状态，多副本之间不共享。
 - **命中轨迹只对新记录生效**：升级前写入的历史流量没有 `matchedRules` 字段，面板会标注为「旧记录」。
 - **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。
 - **不做 WebSocket 代理**：升级请求一律断开，站点级「阻止 WebSocket」开关只影响日志。同理 HTTP/2 只存配置不下发（界面已改为只读的能力说明）。
 - **缓存只服务匿名 GET**：站点开启响应缓存后，带 `Authorization` / `Cookie` 的请求、响应带 `Vary` 的、请求声明 `no-store`/`no-cache` 的一律不进缓存。
 - **控制台 API 需要 HMAC 签名**：用 `curl` 直接调 `/graphql` 会返回 401。脚本化调用请参考 `src/auth/hmac.middleware.ts` 的签名协议，或临时设 `HMAC_ENFORCE=0` 排障。
+- **Workers 是轻量同步脚本，不是完整运行时**：脚本必须同步返回（200ms 硬超时只中断同步执行）；没有 `fetch` / 定时器 / 文件系统 / `require` / `process`；`Response` 是精简数据载体而非标准 Fetch 响应；沙箱只防手滑、不防恶意，请只运行自己写的脚本。
+- **Workers 的 KV 非持久**：进程内 Map，服务重启即清空，上限 200 键、仅存字符串；不适合做缓存持久化或跨实例共享（与 Cloudflare Workers KV 的持久语义不同）。
+- **Pages 仅做静态文件**：不提供 SSR、目录浏览或模板渲染；入口文件由 `indexFile` 指定；asset 平铺在 `data/rule-assets`，按 `folderName` + 文件名两级查找；大文件会整体读入内存后返回，超大静态文件请优先考虑流式路径。
+- **未匹配站点规则目前只支持 mock 式回包**：该 JSON 规则使用 `mockStatus` / `mockBody` / `contentType` 直接回包，暂不执行规则引擎的 `action` / 条件 DSL；解析失败会记录警告并继续走默认兜底。
+- **首页仓库动态依赖外网**：通过 GitHub 公开 API 拉取 Release / Commit，未配置网络或触发限流时该面板自动降级为空态，不影响其他功能；不涉及任何 token。
+- **资源占用为整机近似值**：CPU 是短窗口采样增量，内存是系统（`os.*`）口径而非进程 cgroup；在容器 / 虚拟机里显示的是宿主或容器分配的整机数值，仅供趋势参考，不作为精确计量。
 
 ## 许可
 
-GPL 3 License 
+GPL 3 License
