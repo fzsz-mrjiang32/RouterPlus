@@ -650,11 +650,14 @@ SCHEMA=packages/server/prisma/schema.prisma
 PRISMA_BIN=""
 if [ -x node_modules/.bin/prisma ]; then
   PRISMA_BIN=node_modules/.bin/prisma
-  SCHEMA_ARG="$SCHEMA"
 else
   PRISMA_BIN=packages/server/node_modules/.bin/prisma
-  SCHEMA_ARG=../../"$SCHEMA"
 fi
+# --schema 是相对**当前目录**（= 部署根目录）解析的，不是相对 prisma 可执行文件。
+# 这里曾经写成 ../../packages/...（误以为相对 bin 目录），结果只有 server 包内
+# 装了 prisma 的机器（pnpm 布局下很常见）会报
+#   Could not load `--schema` from provided path ../../packages/server/prisma/schema.prisma
+SCHEMA_ARG="$SCHEMA"
 
 run_migrate() {
   "$PRISMA_BIN" migrate deploy --schema "$SCHEMA_ARG" 2>"$WORK/migrate.err"

@@ -67,7 +67,7 @@ function startStaticServer(dir: string): { port: number; stop: () => void } {
  * @param opts.version 假版本号（/health 会原样上报，update.sh 拿它做重启校验）
  * @param opts.prismaExit prisma 的退出码（模拟迁移失败）
  */
-function makeRelease(opts: { version: string; prismaExit?: number }): string {
+function makeRelease(opts: { version: string; prismaExit?: number; binLayout?: 'root' | 'server' }): string {
   const work = mkdtempSync(path.join(tmpdir(), 'rp-rel-'));
   const tree = path.join(work, 'routerplus');
   mkdirSync(path.join(tree, 'packages/web/dist'), { recursive: true });
@@ -75,7 +75,10 @@ function makeRelease(opts: { version: string; prismaExit?: number }): string {
   mkdirSync(path.join(tree, 'packages/server/prisma'), { recursive: true });
   mkdirSync(path.join(tree, 'packages/server/prisma/data'), { recursive: true });
   mkdirSync(path.join(tree, 'scripts/lib'), { recursive: true });
-  mkdirSync(path.join(tree, 'node_modules/.bin'), { recursive: true });
+  // pnpm 布局下 prisma 常只装在 server 包里（根 node_modules/.bin 没有它）
+  const binDir =
+    opts.binLayout === 'server' ? 'packages/server/node_modules/.bin' : 'node_modules/.bin';
+  mkdirSync(path.join(tree, binDir), { recursive: true });
 
   writeFileSync(path.join(tree, 'package.json'), '{"name":"routerplus","private":true}\n');
   writeFileSync(path.join(tree, 'packages/web/dist/index.html'), '<!doctype html><title>rp</title>\n');
@@ -103,13 +106,13 @@ http.createServer((req, res) => {
 
   // 假 prisma：把参数和 DATABASE_URL 记到文件里，供断言
   writeFileSync(
-    path.join(tree, 'node_modules/.bin/prisma'),
+    path.join(tree, binDir, 'prisma'),
     `#!/usr/bin/env bash
 printf 'ARGS=%s\\nDATABASE_URL=%s\\n' "$*" "\${DATABASE_URL:-<未设置>}" >> "\${RP_PRISMA_LOG:?}"
 exit ${opts.prismaExit ?? 0}
 `,
   );
-  chmodSync(path.join(tree, 'node_modules/.bin/prisma'), 0o755);
+  chmodSync(path.join(tree, binDir, 'prisma'), 0o755);
 
   const tarball = path.join(work, 'project.tar.gz');
   const r = spawnSync('tar', ['-czf', tarball, '-C', work, 'routerplus']);
@@ -228,6 +231,27 @@ describe('update.sh 端到端（假 release）', () => {
       expect(readFileSync(path.join(install, 'packages/server/data/keep.txt'), 'utf8')).toBe('upload');
       // 新代码没留下（package.json 仍是旧品牌那个）
       expect(readFileSync(path.join(install, 'package.json'), 'utf8')).toContain('cloudctl-lab');
+    } finally {
+      killApp();
+      rmSync(rel, { recursive: true, force: true });
+      rmSync(install, { recursive: true, force: true });
+    }
+  });
+
+  it('prisma 只装在 packages/server 里时，--schema 仍能解析（相对部署根目录）', () => {
+    const port = freePort();
+    const rel = makeRelease({ version: '9.9.9', binLayout: 'server' });
+    const install = makeLegacyInstall(port);
+    const prismaLog = path.join(rel, 'prisma.log');
+    writeFileSync(prismaLog, '');
+    try {
+      const r = runUpdate(rel, install, prismaLog);
+      expect(r.status, r.out).toBe(0);
+      // 曾经写成 ../../packages/...（误以为相对 bin 目录），只有 server 包内装了 prisma
+      // 的机器会报 "Could not load `--schema` from provided path"
+      const log = readFileSync(prismaLog, 'utf8');
+      expect(log).toContain('--schema packages/server/prisma/schema.prisma');
+      expect(log).not.toContain('../../packages/server/prisma/schema.prisma');
     } finally {
       killApp();
       rmSync(rel, { recursive: true, force: true });
