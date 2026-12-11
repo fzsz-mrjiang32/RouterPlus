@@ -153,6 +153,51 @@ v1.0.0 的 release 资产名是 `update.sh`，而旧 `deploy.sh` 写死请求 `u
 DEPLOY_DRY_RUN=1 OTA_VERSION=v1.0.0 bash scripts/deploy.sh
 ```
 
+#### 升级卡在「应用数据库迁移」怎么办
+
+v1.0.1 的现场：日志跑到 `[ota-update] 应用数据库迁移 …` 后报
+
+```
+Error: Prisma schema validation - (get-config wasm)
+Error code: P1012
+error: Environment variable not found: DATABASE_URL.
+```
+
+不是网络问题、也不是库坏了。原因是迁移步骤原来只做 `set -a; . ./.env; set +a`，
+而老 cloudctl-lab 装机常把 `DATABASE_URL` 写在 systemd 单元里
+（`Environment=` / `EnvironmentFile=`），`.env` 里根本没有这一行，Prisma 就取不到。
+
+v1.0.2 起解析顺序固定为：
+
+```
+.env → packages/server(.prisma)/.env → systemd 单元 → 目录里实际存在的 .db → 默认 file:./data/rpplus.db
+```
+
+解析结果会打进日志（`DATABASE_URL=...`），并**写回 `.env`**（原文件备份在
+`<安装目录>/.ota-backup/env-*.bak`），避免下次 systemd 没注入时又读不到同一个库。
+
+排障一条命令（不下载、不落盘、不重启，只看它解析出什么）：
+
+```bash
+cd /opt/routerplus && bash scripts/ota/update.sh --print-db-url
+# 或：bash scripts/start.sh --print-db-url
+```
+
+另外 v1.0.2 起**迁移失败会自动回滚**到升级前的版本（代码 + 数据一起还原），
+不再留下「新代码 + 旧 schema」的半升级状态；旧代码目录保留到重启验证通过才删。
+
+已经卡住的机器（v1.0.1 升到一半）这样救：
+
+```bash
+cd /opt/<你的安装目录>
+# 1) 先看它认为库在哪
+bash scripts/ota/update.sh --print-db-url 2>/dev/null || grep -n DATABASE_URL .env
+# 2) 手工补迁移（把 URL 换成上一步打印的值）
+DATABASE_URL='file:./data/cloudctl.db' node_modules/.bin/prisma migrate deploy --schema packages/server/prisma/schema.prisma
+# 3) 重启，然后再跑一次 deploy.sh 升到 v1.0.2
+systemctl restart <单元名>
+```
+
 ## 4. 关键配置
 
 | 项 | 默认值 | 说明 |

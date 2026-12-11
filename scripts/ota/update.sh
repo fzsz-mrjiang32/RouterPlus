@@ -43,6 +43,115 @@ fi
 OLD_DIR=""          # 原目录 mv 后的暂存路径（回滚用）
 SWAPPED=0           # 1=已完成目录切换，失败时必须回滚
 
+# =============================================================================
+# DATABASE_URL 解析（rp-dburl 区块）
+#
+# 下面这段是 scripts/lib/env.sh 的**逐字内联副本**：本脚本是「下载后单独执行」的
+# 资产，执行时目标目录里可能还是旧版本的 lib（没有这些函数），所以不能 source。
+# test/db-url.spec.ts 会断言两份内容完全一致 —— 改一处必须改另一处。
+#
+# 为什么需要它（v1.0.1 事故）：迁移步骤原来只做 `set -a; . ./.env; set +a`，
+# 老 cloudctl-lab 装机把 DATABASE_URL 写在 systemd 单元里，.env 里根本没有这一行，
+# Prisma 于是报 P1012 Environment variable not found，升级卡在迁移一步。
+# =============================================================================
+# >>> rp-dburl >>>
+# rp_env_get <file> <KEY>：从 dotenv 文件里取一个键（容错，取最后一次出现）
+# 不 source 文件，所以值里的 $ ` & 空格都不会被 shell 解释，也不会因为某一行
+# 语法怪（BOM、CRLF、export 前缀）整份失败。
+rp_env_get() {
+  local file="$1" key="$2"
+  [ -f "$file" ] || return 0
+  tr -d '\r' < "$file" \
+    | sed '1s/^\xEF\xBB\xBF//' \
+    | sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\?${key}[[:space:]]*=[[:space:]]*//p" \
+    | tail -1 \
+    | sed -e 's/[[:space:]]*$//' \
+          -e 's/^"\(.*\)"$/\1/' \
+          -e "s/^'\(.*\)'$/\1/"
+}
+
+# rp_env_has <file> <KEY>：文件里是否有这个键（含被注释掉的不算）
+rp_env_has() {
+  [ -f "$1" ] || return 1
+  tr -d '\r' < "$1" | sed '1s/^\xEF\xBB\xBF//' \
+    | grep -qE "^[[:space:]]*(export[[:space:]][[:space:]]*)?$2[[:space:]]*="
+}
+
+# rp_units_for <dir>：找 WorkingDirectory 指向该目录的 systemd 单元
+# RP_UNIT_DIRS 可覆盖搜索目录（测试用）
+rp_units_for() {
+  local dir="$1" d
+  for d in ${RP_UNIT_DIRS:-/etc/systemd/system /lib/systemd/system /usr/lib/systemd/system}; do
+    [ -d "$d" ] || continue
+    grep -lsE "^[[:space:]]*WorkingDirectory=[\"']?${dir}/?[\"']?[[:space:]]*$" "$d"/*.service 2>/dev/null || true
+  done | sort -u
+}
+
+# rp_db_from_unit <dir>：从 systemd 单元里捞 DATABASE_URL
+rp_db_from_unit() {
+  local dir="$1" unit ef val wd
+  while IFS= read -r unit; do
+    [ -n "$unit" ] || continue
+    wd="$(sed -n "s/^[[:space:]]*WorkingDirectory=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1/p" "$unit" | tail -1)"
+    [ -n "$wd" ] || wd="$dir"
+    # EnvironmentFile=（可带 - 前缀表示文件缺失不报错）
+    while IFS= read -r ef; do
+      [ -n "$ef" ] || continue
+      case "$ef" in
+        /*) : ;;
+        *) ef="$wd/$ef" ;;
+      esac
+      val="$(rp_env_get "$ef" DATABASE_URL)"
+      if [ -n "$val" ]; then printf '%s' "$val"; return 0; fi
+    done < <(sed -n "s/^[[:space:]]*EnvironmentFile=-*[[:space:]]*\(.*\)$/\1/p" "$unit")
+    # Environment= 里直接写的情况（可能一行多个 key）
+    val="$(sed -n "s/^[[:space:]]*Environment=.*DATABASE_URL=\([^[:space:]\"']*\).*/\1/p" "$unit" | tail -1)"
+    if [ -n "$val" ]; then printf '%s' "$val"; return 0; fi
+  done < <(rp_units_for "$dir")
+}
+
+# rp_db_from_file <dir>：目录里实际存在的 .db 推一个 URL（老机器库名可能不是 rpplus.db）
+rp_db_from_file() {
+  local dir="$1" f cand
+  for f in "$dir/packages/server/prisma/data/rpplus.db" \
+           "$dir/packages/server/prisma/data/cloudctl.db" \
+           "$dir/packages/server/prisma/data/node-proxy.db" \
+           "$dir/packages/server/data/rpplus.db" \
+           "$dir/rpplus.db" "$dir/cloudctl.db" "$dir/node-proxy.db"; do
+    if [ -f "$f" ]; then cand="$f"; break; fi
+  done
+  # 兜底：任意 *.db，取最近修改的那个（活跃库通常最新）
+  [ -n "${cand:-}" ] || cand="$(ls -1t "$dir"/packages/server/prisma/data/*.db \
+                                     "$dir"/packages/server/data/*.db \
+                                     "$dir"/*.db 2>/dev/null | head -1 || true)"
+  [ -n "${cand:-}" ] || return 0
+  case "$cand" in
+    # prisma/data 下的库用相对写法，跟 .env.example 一致（可随目录整体搬家）
+    "$dir"/packages/server/prisma/data/*) printf 'file:./data/%s' "$(basename "$cand")" ;;
+    *) printf 'file:%s' "$cand" ;;
+  esac
+}
+
+# rp_resolve_db_url <dir>：按可信度解析 DATABASE_URL，解析不到输出空
+rp_resolve_db_url() {
+  local dir="$1" url=""
+  url="$(rp_env_get "$dir/.env" DATABASE_URL)"
+  [ -n "$url" ] || url="$(rp_env_get "$dir/packages/server/.env" DATABASE_URL)"
+  [ -n "$url" ] || url="$(rp_env_get "$dir/packages/server/prisma/.env" DATABASE_URL)"
+  [ -n "$url" ] || url="$(rp_db_from_unit "$dir")"
+  [ -n "$url" ] || url="$(rp_db_from_file "$dir")"
+  printf '%s' "$url"
+}
+# <<< rp-dburl <<<
+
+# 排障开关：只打印解析到的 DATABASE_URL（不下载、不落盘、不重启）
+#   ROUTERPLUS_DIR=/opt/xxx bash update.sh --print-db-url
+if [ "${1:-}" = "--print-db-url" ]; then
+  rp_resolve_db_url "$INSTALL_DIR"
+  echo
+  exit 0
+fi
+
 QS="${OTA_SHARE_CODE:+?sharecode=${OTA_SHARE_CODE}}"
 BASE="${OTA_SOURCE_URL%/}"
 
@@ -354,6 +463,7 @@ rollback() {
       for rel in "${KEEP_ITEMS[@]}"; do
         if [ -e "$INSTALL_DIR/$rel" ] && [ ! -e "$OLD_DIR/$rel" ]; then
           mkdir -p "$(dirname "$OLD_DIR/$rel")"
+          [ -d "$OLD_DIR/$rel" ] && rmdir "$OLD_DIR/$rel" 2>/dev/null || true
           mv "$INSTALL_DIR/$rel" "$OLD_DIR/$rel" 2>/dev/null || true
         fi
       done
@@ -435,13 +545,16 @@ log "新目录已就位，mv 回依赖与数据（瞬时）…"
 for rel in "${KEEP_ITEMS[@]}"; do
   if [ -e "$OLD_DIR/$rel" ]; then
     mkdir -p "$(dirname "$INSTALL_DIR/$rel")"
+    # 新包里若自带同名空目录（如 prisma/data），mv 会把源"塞进"它 → data/data，
+    # 库文件看起来就"丢了"。先摘掉空目录，再让 mv 落到正确路径。
+    [ -d "$INSTALL_DIR/$rel" ] && rmdir "$INSTALL_DIR/$rel" 2>/dev/null || true
     mv "$OLD_DIR/$rel" "$INSTALL_DIR/$rel"
     log "  ↳ $rel"
   fi
 done
-log "删除原代码目录（保留数据已迁回）…"
-rm -rf "$OLD_DIR"
-SWAPPED=0
+# 旧代码目录先留着：迁移失败时能连代码一起瞬时回滚（v1.0.1 事故——迁移失败时旧目录
+# 已经删了、服务又没重启，机器卡在「新代码 + 旧 schema」的半升级状态，只能人工救）。
+log "旧代码目录暂留（$(basename "$OLD_DIR")），更新成功后自动删除 …"
 DATA_DIR="$INSTALL_DIR/packages/server/data"
 
 # ---- 4.5 上传目录完整性校验（F10.26）：不一致立即中止（trap 会回滚） ----
@@ -512,8 +625,26 @@ fi
 
 # ---- 6. 数据库迁移（幂等，含 P3005 基线化兜底） ----
 log "应用数据库迁移 …"
+# .env 仍然 source（HTTP_PORT 等键服务进程要用），但单行语法怪不该让整轮升级失败
 if [ -f .env ]; then
-  set -a; . ./.env; set +a
+  set -a
+  . ./.env 2>/dev/null || log "警告：.env 有无法解析的行，已忽略（其余键照常生效）"
+  set +a
+fi
+# DATABASE_URL 不假设 .env 里有：依次查 .env → systemd 单元 → 目录里实际的 .db
+DB_URL="$(rp_resolve_db_url "$INSTALL_DIR")"
+if [ -z "$DB_URL" ]; then
+  DB_URL="file:./data/rpplus.db"
+  log "⚠️ 没找到任何数据库配置（.env / systemd 单元 / 目录里的 .db），按默认 $DB_URL 处理（全新安装可忽略）"
+fi
+export DATABASE_URL="$DB_URL"
+log "DATABASE_URL=$DATABASE_URL"
+# 补写回 .env：否则下次服务进程（systemd 没注入时）自己也会读不到同一个库
+if [ -f "$INSTALL_DIR/.env" ] && ! rp_env_has "$INSTALL_DIR/.env" DATABASE_URL; then
+  mkdir -p "$BACKUP_DIR"
+  cp -a "$INSTALL_DIR/.env" "$BACKUP_DIR/env-$(date +%s).bak" 2>/dev/null || true
+  printf 'DATABASE_URL="%s"\n' "$DB_URL" >> "$INSTALL_DIR/.env"
+  log "已把解析到的 DATABASE_URL 写回 .env（原文件备份在 $BACKUP_DIR）"
 fi
 SCHEMA=packages/server/prisma/schema.prisma
 PRISMA_BIN=""
@@ -561,10 +692,18 @@ else
     fi
   else
     cat "$WORK/migrate.err" || true
-    log "错误：迁移失败（退出码 $RC）"
-    exit 1
+    log "错误：迁移失败（退出码 $RC，DATABASE_URL=$DATABASE_URL）"
+    log "   常见原因：库文件不可写 / 老库结构与新迁移不兼容 / 磁盘满。"
+    log "   手工重试：cd $INSTALL_DIR && DATABASE_URL='$DATABASE_URL' \\"
+    log "     node_modules/.bin/prisma migrate deploy --schema packages/server/prisma/schema.prisma"
+    log "   本轮将回滚到升级前的版本（代码与数据一起还原），不留在半升级状态。"
+    rollback
   fi
 fi
+
+# 迁移已成功：此后不再自动回滚代码（服务即将切到新版本，回滚会让进程与目录不一致）。
+# 旧代码目录仍保留到重启验证通过，失败时可供人工还原。
+SWAPPED=0
 
 # ---- 7. 重启服务（硬性验证：进程 PID 必须变化 + /health 上报版本必须等于目标版本；失败 pkill -9 兜底拉起） ----
 # 背景（v0.9.3 事故）：仅解包成功不足以判定更新完成——旧进程若未被真正重启，
@@ -572,7 +711,8 @@ fi
 PORT="$(grep -oE 'HTTP_PORT="?[0-9]+' "$INSTALL_DIR/.env" 2>/dev/null | grep -oE '[0-9]+' || true)"
 PORT="${PORT:-8080}"
 TARGET_VER="${OTA_EXPECTED_VERSION:-}"
-pids_of() { pgrep -f 'dist/main.js' 2>/dev/null | sort | tr '\n' ' '; }
+# 服务没在跑时 pgrep 返回 1，配合 set -o pipefail 会让整个赋值失败并触发 ERR 回滚
+pids_of() { (pgrep -f 'dist/main.js' 2>/dev/null || true) | sort | tr '\n' ' '; }
 health_ver() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" 2>/dev/null || true; }
 health_ok() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
 verify_restart() {
@@ -625,8 +765,14 @@ if [ "$RESTART_OK" != 1 ]; then
 fi
 if [ "$RESTART_OK" = 1 ]; then
   log "重启验证通过：运行版本 $(health_ver)（目标 ${TARGET_VER:-未知}）"
+  if [ -n "$OLD_DIR" ] && [ -d "$OLD_DIR" ]; then
+    log "清理旧代码目录（$(basename "$OLD_DIR")）…"
+    rm -rf "$OLD_DIR" || log "警告：旧目录删除失败，可手工 rm -rf $OLD_DIR"
+  fi
 else
   log "错误：重启验证失败——/health 未就绪或版本不匹配（预期 ${TARGET_VER:-未知}）。请检查端口 $PORT 进程与日志后手工重启。"
+  log "   升级前的代码仍在 $OLD_DIR（含 node_modules 之外的全部文件），需要还原可执行："
+  log "     systemctl stop <单元> && rm -rf $INSTALL_DIR && mv $OLD_DIR $INSTALL_DIR && systemctl start <单元>"
   exit 1
 fi
 
