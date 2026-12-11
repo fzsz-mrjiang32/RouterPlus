@@ -188,6 +188,17 @@ describe('抽检 2b：数据中心 IP 特征补全', () => {
     expect(isIdcIsp(null)).toBe(false);
   });
 
+  // v0.11.8.1：属地改 ip2region 本地库后，isp 字段变成中文（阿里 / 腾讯 / 华为…），
+  // 上面那批英文厂商名一个都命中不了 —— 国内机房 IP 的 IDC 维度会恒为 0。
+  it('中文厂商名也算数据中心（ip2region 的 isp 是中文）', () => {
+    for (const isp of ['阿里', '腾讯', '华为云', '百度智能云', '金山云', '京东云', '火山引擎', '青云', '世纪互联', '网宿']) {
+      expect(matchIdcNetwork({ isp, org: isp, asn: null }).hit).toBe(true);
+    }
+    // 对照：真实运营商不该被判成机房（否则普通用户 IP 全被抬高爬虫分）
+    expect(matchIdcNetwork({ isp: '中国移动', org: '中国移动', asn: 'AS9808' }).hit).toBe(false);
+    expect(matchIdcNetwork({ isp: '中国电信', org: '中国电信', asn: null }).hit).toBe(false);
+  });
+
   it('评分里 ipRange 维度因 org 命中而得分', () => {
     const base = evaluateCrawler({ path: '/api/x', reqHeaders: BROWSER_HEADERS, ipIsp: 'China Telecom' });
     const idc = evaluateCrawler({

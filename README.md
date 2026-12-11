@@ -86,7 +86,7 @@
 **安全**
 
 - 控制台 API 全字段 HMAC 签名（`METHOD\nPATH\nTS\nNONCE\nsha256(body)`，±300s 时钟容差，nonce 5 分钟防重放）；覆盖 `/graphql` `/replay` `/auth` `/tools` `/ota` `/rule-asset`。`/raw` 与 `/events` 因浏览器 `window.open` / `EventSource` 无法加自定义头，仅 JWT + 会话保护
-- OTA 信任链：更新源 manifest 用 ed25519 验签（公钥内嵌，`OTA_SIGN_PUBKEY` 可换），`update.sh` / `project.b64` 哈希与 manifest 逐一对齐，脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`
+- OTA 信任链（v0.11.8.1 起）：更新源必须落在 GitHub / gh-proxy 等权威域名（`isTrustedOtaSource`），`update.sh` / `project.b64` 的 sha256 与 manifest 逐一对齐；脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`。**已不再使用 manifest 签名**——历史私钥在多变环境里不可用，改为权威源白名单 + 哈希一致性
 - 出站 URL 强制同 origin + 同路径前缀，`../` 越界直接拒绝（SSRF）
 - 站点响应缓存**只服务匿名 GET**：带 `Authorization` / `Cookie`、响应带 `Vary`、请求声明 `no-store`/`no-cache` 的一律绕过（v0.11.8 修复跨用户串号）
 - 代理请求体默认 32MB、上游响应体默认 64MB 硬上限，超限即断，防内存打爆
@@ -150,8 +150,8 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `LOGIN_EXPIRED_STATUS` | 空 | 上游"登录失效"判定码，留空不改写 |
 | `OTA_BASE_URL` | 空 | OTA 更新源，留空关闭在线更新；也可在设置页改 |
 | `OTA_SHARE_CODE` | 空 | OTA 更新源分享码 |
-| `OTA_ENFORCE_SIGNATURE` | `1` | OTA manifest 强制 ed25519 验签；置 `0` 跳过（仅排障用） |
-| `OTA_SIGN_PUBKEY` | 空 | 自定义验签公钥（PEM 或 base64 SPKI）；默认用代码内嵌公钥 |
+| `OTA_ALLOW_ANY_SOURCE` | `0` | 置 `1` 允许任意域名的更新源（自建内网镜像应急用）；默认只认 GitHub / gh-proxy 权威域名 |
+| `OTA_TRUSTED_REPOS` | `fzsz-mrjiang32/node-proxy-mitm` | 权威源里允许的仓库 slug（逗号分隔）；fork 自建发布时改成自己的 |
 | `OTA_ALLOW_HTTP` | `0` | 置 `1` 允许 http 更新源（默认拒绝，防中间人换脚本） |
 | `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。**v0.7.7 起首选「设置 → 安全」页面开关**；这里仅作首次建库初值 |
 | `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。同上，设置页可改 |
@@ -200,13 +200,13 @@ WantedBy=multi-user.target
 
 > **不要把明文端口长期暴露到公网**。中间层需要明文 HTTP 才能让客户端跳过证书校验，因此 8080 应只对内网或 VPN 开放；确需公网访问时至少保留控制台密码并限制来源 IP。
 
-### 发布签名 OTA
+### 发布 OTA
 
 ```bash
 pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
 ```
 
-产物三件套：`project.b64`（源码 + dist 的 tar.gz base64）、`update.sh`、`manifest.json`（ed25519 签名）。
+产物三件套：`project.b64`（源码 + dist 的 tar.gz base64）、`update.sh`、`manifest.json`（`version` + 两个文件的 sha256，**无签名**）。
 放到更新源根目录即可，**注意脚本要另存一份名为 `update-script`**（运行端拉的是这个路径，WAF 对 `.sh` 后缀不友好）：
 
 ```
@@ -216,8 +216,7 @@ pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
   project.b64
 ```
 
-私钥默认取 `~/.cloudctl/ota-sign-key.pem`，不存在会自动生成（生成后会提示把公钥配到实例的 `OTA_SIGN_PUBKEY`）。
-`OTA_SIGN_PUBKEY` 支持逗号分隔多把公钥，换密钥期间新旧都能验签。v0.11.1 预发布的公钥已并入内嵌密钥环，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
+v0.11.8.1 起发布不再需要任何私钥（历史上要 `~/.cloudctl/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
 
 `update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `prisma/data`）→ 装依赖 → 迁移 → 重启 → 健康检查，任一步失败自动回滚。
 
@@ -241,7 +240,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
-镜像**不改变信任链**：manifest 用内嵌公钥环验签，`project.b64` 用已验签 manifest 里的 sha256 校验；
+镜像**不改变信任链**：`project.b64` 用 manifest 里的 sha256 校验，而 manifest 本身只从权威域名取；
 镜像返回错误页（HTTP 200 的 HTML）会因 sha256 不符被拦下并自动换源。镜像地址进 `curl` 前过白名单
 （只允许 `http(s)://` + 字母数字与 `. _ ~ : / -`），不允许 shell 元字符。
 

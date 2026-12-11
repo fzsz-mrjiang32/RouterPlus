@@ -39,8 +39,8 @@ function makeWaf(rules: Array<Record<string, unknown>>, mode: 'only' | 'exempt' 
 describe('抽检 1：WAF 国家白名单（only 模式）', () => {
   // 国家规则在表里是 kind='geo' + country/region（前端国家选择器写入的也是这两个字段）
   const whitelistCN = [{ id: 'w1', list: 'whitelist', kind: 'geo', country: 'CN', region: '', method: 'drop', enabled: true }];
-  const geoDE = { country: 'Germany', region: '', city: 'Frankfurt', isp: '', source: 'remote' as const };
-  const geoCN = { country: 'China', region: 'Heilongjiang', city: 'Harbin', isp: '', source: 'remote' as const };
+  const geoDE = { country: 'Germany', region: '', city: 'Frankfurt', isp: '', org: '', asn: '', source: 'remote' as const };
+  const geoCN = { country: 'China', region: 'Heilongjiang', city: 'Harbin', isp: '', org: '', asn: '', source: 'remote' as const };
 
   it('名单外国家（德国 IP）→ 拦截，而不是放行', async () => {
     const verdict = await makeWaf(whitelistCN).evaluate('5.9.1.2', geoDE);

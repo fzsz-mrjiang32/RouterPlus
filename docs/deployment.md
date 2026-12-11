@@ -27,7 +27,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
   | OTA_VERSION=v0.11.2-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
-脚本会：选版本 → 拉 `manifest.json` 用内嵌公钥环验签 → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `prisma/data` → 迁移 → 重启 systemd。任何一步失败会瞬时空洞回滚。
+脚本会：选版本 → 从权威源拉 `manifest.json` → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `prisma/data` → 迁移 → 重启 systemd。任何一步失败会瞬时空洞回滚。
 
 可用环境变量：
 
@@ -101,8 +101,8 @@ WantedBy=multi-user.target
 https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 ```
 
-- **新装/重装**：直接按第 2 节跑 `deploy.sh`，公钥环已随脚本更新。
-- **应用内 OTA**：控制台「设置 → 网络与 HTTPS → 更新源地址」填下面的完整 URL，再到「关于 → 检查更新 / 立即更新」。服务端验签 `manifest.json` → 核对 `update.sh` sha256 → `update.sh` 再核对 `project.b64` sha256。
+- **新装/重装**：直接按第 2 节跑 `deploy.sh`。
+- **应用内 OTA**：控制台「设置 → 网络与 HTTPS → 更新源地址」填下面的完整 URL，再到「关于 → 检查更新 / 立即更新」。服务端先校验更新源是权威域名（GitHub / gh-proxy）→ 拉 `manifest.json` → 核对 `update.sh` sha256 → `update.sh` 再核对 `project.b64` sha256。v0.11.8.1 起 manifest 不再签名，信任来自「权威源 + 哈希一致」。
 
 ### 应用内 OTA 更新地址怎么填
 
@@ -122,13 +122,9 @@ https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 - **不要指向单个文件**：地址是"目录前缀"，运行端会在后面拼 `/manifest.json`、`/update-script`。填成 `…/manifest.json` 会导致请求 `…/manifest.json/manifest.json` 而 404。
 
 保存后到「关于」页点检查更新；未配置时该页会提示"未配置更新源"。更新默认后台执行约 1–3 分钟，失败自动回滚，日志见 `/var/log/cloudctl-ota.log`。
-- **从 ≤ v0.11.0 的实例做应用内 OTA**：旧实例的内嵌公钥环里没有 v0.11.1 的新公钥，需先在服务环境变量里配置一次，并重启服务：
-
-  ```bash
-  OTA_SIGN_PUBKEY=MCowBQYDK2VwAyEAbY+WNAzNS/2TNFQnIDw7coo5wK59WZzZYsPErsLxLfI=
-  ```
-
-  或者直接用 `deploy.sh` 升级（脚本自带新公钥，无需配环境变量）。
+- **fork / 自建发布**：权威源判定 = 域名在白名单内 **且** 路径带官方仓库 slug（`fzsz-mrjiang32/node-proxy-mitm`）。用 fork 发版时把 `OTA_TRUSTED_REPOS` 改成自己的 slug 即可，不必关掉整层校验。
+- **自建离线源（v0.11.8.1 起需要显式放行）**：更新源白名单默认只认 GitHub / gh-proxy 等权威域名，指向内网镜像会被拒绝并报 `ota_source_untrusted`。确需自建源时在服务环境变量里加 `OTA_ALLOW_ANY_SOURCE=1` 并重启；此时只剩 sha256 一致性校验，**源本身的安全性由你自己保证**。
+- **从 ≤ v0.11.0 的实例做应用内 OTA**：老实例仍走 ed25519 验签，升级到 v0.11.8.1 时用 `deploy.sh` 最省事（脚本不再依赖公钥环）。
 
 离线自建更新源时，把 Release 的三个文件放到同一目录，其中脚本要**另存一份叫 `update-script`**（运行端拉这个路径，`.sh` 后缀容易被 WAF 拦）：
 

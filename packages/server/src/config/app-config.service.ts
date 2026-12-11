@@ -191,15 +191,43 @@ const OTA_TRUSTED_HOSTS: readonly string[] = [
   'github.moeyy.xyz',
 ];
 
-/** 权威源判定：精确域名或一级子域（如 *.githubusercontent.com） */
-export function isTrustedOtaSource(url: string): boolean {
+/**
+ * 官方仓库 slug（可逗号分隔多个，fork 用 OTA_TRUSTED_REPOS 覆盖）。
+ *
+ * 只校验域名是不够的：`github.com` 下有无数仓库，任何人都能建一个
+ * `github.com/<任意账号>/<任意仓库>/releases/download/v1` 放自己的 manifest。
+ * 所以域名过了之后还要认路径里的仓库 slug——与 `scripts/deploy.sh` 的 `REPO_SLUG` 同口径。
+ */
+function trustedRepos(): string[] {
+  return (process.env.OTA_TRUSTED_REPOS || 'fzsz-mrjiang32/node-proxy-mitm')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * 权威源判定：域名在权威列表内（含一级子域）**且**路径指向官方仓库。
+ *
+ * @param repos 允许的仓库 slug，默认取 `OTA_TRUSTED_REPOS` 或官方 slug（测试可直接注入）
+ */
+export function isTrustedOtaSource(url: string, repos: readonly string[] = trustedRepos()): boolean {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
     const host = u.hostname.toLowerCase().replace(/^www\./, '');
-    if (OTA_TRUSTED_HOSTS.includes(host)) return true;
-    // 允许权威域名的一级子域（如 cdn.gh-proxy.com、raw.githubusercontent.com）
-    return OTA_TRUSTED_HOSTS.some((base) => host.endsWith(`.${base}`));
+    const hostOk =
+      OTA_TRUSTED_HOSTS.includes(host) ||
+      // 允许权威域名的一级子域（如 cdn.gh-proxy.com、raw.githubusercontent.com）
+      OTA_TRUSTED_HOSTS.some((base) => host.endsWith(`.${base}`));
+    if (!hostOk) return false;
+    // 路径必须带官方仓库 slug；gh-proxy 镜像的路径形如 /https://github.com/<slug>/releases/…
+    let path = u.pathname.toLowerCase();
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      /* 非法百分号编码：按原样比对 */
+    }
+    return repos.some((slug) => new RegExp(`(^|/)${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|$)`).test(path));
   } catch {
     return false;
   }

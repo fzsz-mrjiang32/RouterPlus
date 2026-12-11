@@ -82,17 +82,40 @@ describe('normalizeOtaShareCode', () => {
 });
 
 describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
+  const SLUG = 'fzsz-mrjiang32/node-proxy-mitm';
+
   it('GitHub / GitHubusercontent / gh-proxy 权威域名放行', () => {
     for (const url of [
       'https://github.com/fzsz-mrjiang32/node-proxy-mitm',
       'https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main',
-      'https://api.github.com/repos/x/y/releases',
-      'https://gh-proxy.com/https://github.com/x/y',
-      'https://cdn.gh-proxy.com/dist',
-      'https://ghfast.top/https://github.com/x/y',
+      'https://api.github.com/repos/fzsz-mrjiang32/node-proxy-mitm/releases',
+      'https://gh-proxy.com/https://github.com/fzsz-mrjiang32/node-proxy-mitm',
+      'https://cdn.gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main',
+      'https://ghfast.top/https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.8-rc1',
+      'https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/latest/download',
     ]) {
       expect(isTrustedOtaSource(url), url).toBe(true);
     }
+  });
+
+  // 域名白名单只挡「别的网站」，挡不住「同一个 GitHub 上的别的仓库」——
+  // 任何人都能建一个 releases 放自己的 manifest，所以路径必须带官方 slug。
+  it('同域名下的其它仓库不放行（否则任意 GitHub 仓库都能当更新源）', () => {
+    for (const url of [
+      'https://github.com/some-attacker/evil-repo/releases/download/v1',
+      'https://raw.githubusercontent.com/some-attacker/evil/main/ota',
+      'https://gh-proxy.com/https://github.com/some-attacker/evil/releases/download/v1',
+      'https://github.com/fzsz-mrjiang32/node-proxy-mitm-evil/releases/download/v1',
+    ]) {
+      expect(isTrustedOtaSource(url), url).toBe(false);
+    }
+  });
+
+  it('fork 可通过 OTA_TRUSTED_REPOS / 显式入参换 slug', () => {
+    const fork = 'myorg/my-fork';
+    expect(isTrustedOtaSource('https://github.com/myorg/my-fork/releases/download/v1', [fork])).toBe(true);
+    expect(isTrustedOtaSource('https://github.com/myorg/my-fork/releases/download/v1')).toBe(false);
+    expect(isTrustedOtaSource('https://github.com/fzsz-mrjiang32/node-proxy-mitm', [SLUG])).toBe(true);
   });
 
   it('第三方域名一律拒绝（不可cfg任意源下发脚本）', () => {
@@ -101,7 +124,7 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
       'https://github.com.evil.com/dist',
       'https://notgithub.com/dist',
       'https://gh-proxy.com.evil.com/x',
-      'ftp://github.com/x',
+      'ftp://github.com/fzsz-mrjiang32/node-proxy-mitm',
       'not a url',
     ]) {
       expect(isTrustedOtaSource(url), url).toBe(false);
@@ -109,8 +132,8 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
   });
 
   it('www 前缀被归一化，不影响判定', () => {
-    expect(isTrustedOtaSource('https://www.github.com/x')).toBe(true);
-    expect(isTrustedOtaSource('https://www.gh-proxy.com/x')).toBe(true);
+    expect(isTrustedOtaSource('https://www.github.com/fzsz-mrjiang32/node-proxy-mitm')).toBe(true);
+    expect(isTrustedOtaSource('https://www.gh-proxy.com/https://github.com/fzsz-mrjiang32/node-proxy-mitm')).toBe(true);
   });
 });
 
