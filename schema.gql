@@ -1273,6 +1273,7 @@ type Worker {
   note: String
   route: String!
   script: String!
+  timeoutMs: Int!
   updatedAt: DateTime!
 }
 
@@ -1283,11 +1284,13 @@ input WorkerInput {
   note: String
   route: String
   script: String!
+  timeoutMs: Int
 }
 
 type WorkerRunResult {
   durationMs: Int!
   error: String
+  flowJson: String
   logs: [String!]!
   ok: Boolean!
   result: String!

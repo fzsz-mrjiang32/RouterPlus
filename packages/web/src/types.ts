@@ -879,6 +879,8 @@ export interface Worker {
   enabled: boolean;
   execCount: number;
   lastRunAt: string | null;
+  /** 脚本超时（毫秒），0=全局默认 */
+  timeoutMs: number;
   note: string | null;
   createdAt: string;
   updatedAt: string;
@@ -890,6 +892,8 @@ export interface WorkerRunResult {
   logs: string[];
   error?: string | null;
   durationMs: number;
+  /** mitmproxy 风格 flow 快照 JSON */
+  flowJson?: string | null;
 }
 
 export interface ResourceUsage {

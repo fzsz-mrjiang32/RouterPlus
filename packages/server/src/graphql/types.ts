@@ -1042,6 +1042,8 @@ export class WorkerModel {
   @Field() enabled!: boolean;
   @Field(() => Int) execCount!: number;
   @Field(() => Date, { nullable: true }) lastRunAt?: Date | null;
+  /** 脚本超时（毫秒）；0=用全局默认 */
+  @Field(() => Int) timeoutMs!: number;
   @Field(() => String, { nullable: true }) note?: string | null;
   @Field() createdAt!: Date;
   @Field() updatedAt!: Date;
@@ -1054,6 +1056,7 @@ export class WorkerInput {
   @Field() script!: string;
   @Field(() => String, { nullable: true }) route?: string;
   @Field(() => Boolean, { nullable: true }) enabled?: boolean;
+  @Field(() => Int, { nullable: true }) timeoutMs?: number;
   @Field(() => String, { nullable: true }) note?: string;
 }
 
@@ -1068,6 +1071,8 @@ export class WorkerRunResultModel {
   @Field(() => String, { nullable: true }) error?: string;
   /** 执行耗时（毫秒） */
   @Field(() => Int) durationMs!: number;
+  /** mitmproxy 风格 flow 快照（JSON 字符串：request/response/killed），供试运行查看改写结果 */
+  @Field(() => String, { nullable: true }) flowJson?: string;
 }
 
 @ObjectType('ResourceUsage')

@@ -1,15 +1,24 @@
 /**
- * 客户端 IP 归属查询（v0.11.8.1：本地离线库版）。
+ * 客户端 IP 归属查询（RP++：本地库优先 + 云端兜底 + 网段缓存）。
  *
- * 历史：公网 IP 走 ipwho.is / ip-api.com 联网查询，超时 800ms 会把属地判成「未知」，
- * 「仅允许中国」白名单因此把中国 IP 误拦（落库时又查到 China，前后台显示不一致）。
- * 现在改为 ip2region 本地库：查询微秒级、无需联网、无外部依赖，从根上消除超时误判。
+ * 查询链（按开销从低到高）：
+ *   ① 私网 → 直接「内网」
+ *   ② 单 IP 缓存（24h / 失败 10min，LRU 5000）
+ *   ③ ip2region 本地库（微秒级、离线）——覆盖绝大多数 IP
+ *   ④ /24 网段缓存——本地库查不到的新 IP，若同段曾云端命中则复用（避免重复外呼）
+ *   ⑤ 云端查询（ipwho.is，免费 HTTPS、无需 key，失败静默）——仅对本地库盲区兜底
  *
- * 口径一致性（关键）：ip2region 对中国返回中文（中国 / 广东省 / 深圳市），对其他国家
- * 返回英文（United States / California），而 WAF 地域规则与前端候选表统一用英文标准名
- * （China / Guangdong）。这里把本地结果归一化到前端同口径，避免「配了规则却不命中」。
+ * 历史：早期纯云端查询因 800ms 超时把中国 IP 误判「未知」，导致「仅允许中国」白名单误拦。
+ * 现在本地库为第一优先，超时不再影响判定；云端只在本地盲区触发，且结果归一化到同一口径，
+ * 不会出现「落库 China、面板未知」的前后不一致。
  *
- * 私网直接判定为「内网」，不查库。模块级缓存 24h / 上限 5000 条。
+ * 口径一致性（关键）：ip2region 对中国返回中文（中国 / 广东省 / 深圳市），云端返回英文
+ * （China / Guangdong），而 WAF 地域规则与前端候选表统一用英文标准名。两者都归一化到同口径。
+ *
+ * 网段缓存针对「IP 段」：ip2region 按段收录，新分配的段可能整段缺失；同 /24 段归属高度一致，
+ * 把云端结果按 /24 复用，既补齐盲区又把外部请求压到最低。
+ *
+ * 开关：IP_GEO_ENABLED=0 关闭全部查询；IP_GEO_REMOTE=0 只关云端兜底（保留本地库）。
  */
 
 /**
@@ -197,9 +206,94 @@ function remember(ip: string, value: IpGeo | null): void {
 
 const cache = new Map<string, CacheEntry>();
 
+/**
+ * /24 网段缓存（IP 段）：本地库查不到时，先按网段复用云端结果。
+ * key = 前三段（如 "1.2.3"），value 同 IpGeo/null。上限独立、TTL 与主缓存一致。
+ */
+const netCache = new Map<string, CacheEntry>();
+const MAX_NET_ENTRIES = 2000;
+
+/** 取 IPv4 的 /24 网段 key（"a.b.c"），非 IPv4 返回 null */
+function ipv4NetKey(ip: string): string | null {
+  const value = ipv4ToInt(ip);
+  if (value === null) return null;
+  return `${(value >>> 24) & 255}.${(value >>> 16) & 255}.${(value >>> 8) & 255}`;
+}
+
+/** 通用 LRU 取缓存（含 TTL，失败短 TTL） */
+function cachedFrom(store: Map<string, CacheEntry>, key: string): IpGeo | null | undefined {
+  const entry = store.get(key);
+  if (!entry) return undefined;
+  const ttl = entry.value === null ? FAIL_TTL_MS : TTL_MS;
+  if (Date.now() - entry.at > ttl) {
+    store.delete(key);
+    return undefined;
+  }
+  store.delete(key);
+  store.set(key, entry);
+  return entry.value;
+}
+
+/** 通用 LRU 写缓存 */
+function rememberInto(store: Map<string, CacheEntry>, key: string, value: IpGeo | null, max: number): void {
+  store.delete(key);
+  store.set(key, { value, at: Date.now() });
+  while (store.size > max) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
+}
+
 /** 安全取字符串字段（非 string 或空串 → ''） */
 function str(v: unknown): string {
   return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
+}
+
+/** 远程查询并发去重：同一 IP 的并发请求共用一个 Promise */
+const inflight = new Map<string, Promise<IpGeo | null>>();
+
+/** 归一化远程 API 响应到 IpGeo（ipwho.is 结构）；失败返回 null */
+async function lookupRemote(ip: string): Promise<IpGeo | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  try {
+    const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json', 'User-Agent': 'RouterPlus-IPGeo/1.0' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Record<string, unknown>;
+    if (data.success === false) return null;
+    const country = normalizeCountry(str(data.country), str(data.country_code));
+    if (!country) return null;
+    const region = normalizeRegion(country, str(data.region));
+    const conn = (data.connection ?? {}) as Record<string, unknown>;
+    const isp = str(conn.isp);
+    const asnNum = conn.asn;
+    return {
+      country,
+      region,
+      city: str(data.city),
+      isp,
+      org: str(conn.org) || isp,
+      asn: typeof asnNum === 'number' && asnNum > 0 ? `AS${asnNum}` : '',
+      source: 'remote',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 带并发去重的远程查询：同一 IP 只发一次外呼 */
+function lookupRemoteDedup(ip: string): Promise<IpGeo | null> {
+  const running = inflight.get(ip);
+  if (running) return running;
+  const task = lookupRemote(ip).finally(() => inflight.delete(ip));
+  inflight.set(ip, task);
+  return task;
 }
 
 /** 本地库查询 → 归一化 IpGeo；未命中/异常返回 null，绝不向上抛 */
@@ -228,10 +322,12 @@ async function lookupLocal(ip: string): Promise<IpGeo | null> {
 }
 
 /**
- * 查 IP 归属。
+ * 查 IP 归属（本地优先、云端兜底、网段缓存）。
  * - 私网 → 立即返回「内网」（source=private），不查库
- * - IP_GEO_ENABLED=0 → 公网返回 null（禁用查询）
- * - 公网 → 查缓存 / 本地库（ip2region，离线、微秒级）；失败返回 null
+ * - IP_GEO_ENABLED=0 → 公网返回 null（禁用全部查询）
+ * - IP_GEO_REMOTE=0 → 本地库查不到时不走云端
+ * - 公网 → 单 IP 缓存 → 本地库 → /24 网段缓存 → 云端（ipwho.is）→ 回写两层缓存
+ * - 任何失败都静默降级返回 null，绝不向上抛、不阻塞流量落库
  */
 export async function lookupGeo(ip: string): Promise<IpGeo | null> {
   if (typeof ip !== 'string' || ip.trim() === '') return null;
@@ -243,7 +339,38 @@ export async function lookupGeo(ip: string): Promise<IpGeo | null> {
   if (hit !== undefined) return hit;
   if (process.env.IP_GEO_ENABLED === '0') return null;
 
-  const value = await lookupLocal(clean);
-  remember(clean, value);
-  return value;
+  // ① 本地库（离线、微秒级）——覆盖绝大多数 IP
+  const localValue = await lookupLocal(clean);
+  if (localValue) {
+    remember(clean, localValue);
+    return localValue;
+  }
+
+  // ② 本地库盲区：先按 /24 网段复用历史云端结果（针对 IP 段）
+  const netKey = ipv4NetKey(clean);
+  if (netKey) {
+    const netHit = cachedFrom(netCache, netKey);
+    if (netHit !== undefined) {
+      remember(clean, netHit);
+      return netHit;
+    }
+  }
+
+  // ③ 云端兜底（可关闭）：仅对本地库盲区触发，失败静默
+  if (process.env.IP_GEO_REMOTE === '0') {
+    remember(clean, null); // 短缓存失败，10min 后允许重试
+    return null;
+  }
+  const remote = await lookupRemoteDedup(clean);
+  remember(clean, remote);
+  if (netKey) rememberInto(netCache, netKey, remote, MAX_NET_ENTRIES);
+  return remote;
 }
+
+/** 供测试/排障：清空所有缓存与在途请求 */
+export function clearGeoCache(): void {
+  cache.clear();
+  netCache.clear();
+  inflight.clear();
+}
+

@@ -611,11 +611,26 @@ model Worker {
   /// 累计执行次数
   execCount  Int       @default(0)
   lastRunAt  DateTime?
+  /// 脚本执行超时（毫秒）；0=用全局默认（WORKER_TIMEOUT_MS，默认 2000）
+  timeoutMs  Int       @default(0)
   note       String?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
   @@index([enabled])
+}
+
+/// RP++ Worker KV：持久化键值（对齐 Cloudflare Workers KV 语义，替代旧进程内 Map）
+model WorkerKv {
+  id         String   @id @default(cuid())
+  /// 所属 Worker 名（按 name 隔离，worker 改名即新命名空间）
+  workerName String
+  key        String
+  value      String
+  updatedAt  DateTime @updatedAt
+
+  @@unique([workerName, key])
+  @@index([workerName])
 }
 
 /// WAF 访问控制黑白名单（F10.22）：合并单表，白名单 > 黑名单 > 其他 WAF 规则（铁律）

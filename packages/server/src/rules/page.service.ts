@@ -102,8 +102,8 @@ export class PageService {
     return { page: best.page, relativePath: relative };
   }
 
-  /** 按页面 + 相对路径安全读取文件；相对路径为空时用 indexFile */
-  resolveFile(page: Page, relativePath: string): PageFile | null {
+  /** 安全解析页面文件磁盘路径（防逃逸）；相对路径为空时用 indexFile */
+  private resolvePath(page: Page, relativePath: string): string | null {
     const rel = String(relativePath ?? '').replace(/^\/+/, '');
     const target = rel || page.indexFile;
     // 防逃逸：禁止 ..、绝对路径、反斜杠
@@ -121,14 +121,37 @@ export class PageService {
       if (!resolved.startsWith(base + path.sep)) continue; // 防逃逸
       if (!existsSync(resolved)) continue;
       try {
-        if (!statSync(resolved).isFile()) continue;
-        const body = readFileSync(resolved);
-        return { body, contentType: inferContentType(resolved) };
+        if (statSync(resolved).isFile()) return resolved;
       } catch {
         continue;
       }
     }
     return null;
+  }
+
+  /** 按页面 + 相对路径安全读取文件（整体读入，适合小文件） */
+  resolveFile(page: Page, relativePath: string): PageFile | null {
+    const resolved = this.resolvePath(page, relativePath);
+    if (!resolved) return null;
+    try {
+      return { body: readFileSync(resolved), contentType: inferContentType(resolved) };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 大文件流式回源：返回磁盘路径与元信息，调用方用 createReadStream().pipe(res)，
+   * 不把整个文件读进内存。返回 null 表示未命中。
+   */
+  resolveFileMeta(page: Page, relativePath: string): { filePath: string; contentType: string; size: number } | null {
+    const resolved = this.resolvePath(page, relativePath);
+    if (!resolved) return null;
+    try {
+      return { filePath: resolved, contentType: inferContentType(resolved), size: statSync(resolved).size };
+    } catch {
+      return null;
+    }
   }
 
   /** 默认上游文件夹（供 proxy fallback 使用） */

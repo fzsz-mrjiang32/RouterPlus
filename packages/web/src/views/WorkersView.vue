@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * RP++ Workers 管理页：类 Cloudflare Workers 的自托管脚本运行时。
- * - 列表 / 新建 / 编辑（Monaco 脚本编辑）/ 启停 / 删除；
- * - 试运行：输入 JSON 或文本，展示返回值、console 日志、耗时；
+ * RP++ Workers 管理页：对齐 mitmproxy addon 心智模型的自托管脚本运行时。
+ * - 列表 / 新建 / 编辑（Monaco 脚本编辑）/ 启停 / 删除 / 可配超时；
+ * - 试运行：输入 flow.request，展示返回值、console 日志、耗时、flow 快照；
  * - 顶部资源占用条：CPU / 内存 / 负载 / 运行时间。
  */
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
@@ -16,7 +16,7 @@ import type { ResourceUsage, Worker, WorkerRunResult } from '../types';
 
 const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'));
 
-const WORKER_FIELDS = 'id name script route enabled execCount lastRunAt note createdAt updatedAt';
+const WORKER_FIELDS = 'id name script route enabled execCount lastRunAt timeoutMs note createdAt updatedAt';
 
 const workers = ref<Worker[]>([]);
 const loading = ref(false);
@@ -24,7 +24,7 @@ const dialogOpen = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
 
-const form = ref({ name: '', script: '', route: '', enabled: true, note: '' });
+const form = ref({ name: '', script: '', route: '', enabled: true, timeoutMs: 0, note: '' });
 const runOpen = ref(false);
 const running = ref(false);
 const runInput = ref('');
@@ -33,14 +33,19 @@ const runTargetId = ref<string | null>(null);
 
 const resource = ref<ResourceUsage | null>(null);
 
-const DEFAULT_SCRIPT = `// request / env / KV / console 可用
-console.log('收到请求', request.path);
-return {
-  __respond: true,
-  status: 200,
-  contentType: 'application/json; charset=utf-8',
-  body: JSON.stringify({ ok: true, path: request.path })
-};
+const DEFAULT_SCRIPT = `// mitmproxy 风格：注册 request / response 钩子，操作 flow
+addEventListener('request', (flow) => {
+  console.log('请求', flow.request.method, flow.request.path);
+  // flow.request.headers.set('x-rp', '1');
+  // 短路回包：flow.response = new Response(JSON.stringify({ ok: true }), {
+  //   status: 200, headers: { 'content-type': 'application/json' }
+  // });
+  // 阻断：flow.kill();
+});
+
+// 也可用经典具名钩子：
+// function request(flow) { console.log(flow.request.url); }
+// function response(flow) { console.log(flow.response.status_code); }
 `;
 
 async function load(): Promise<void> {
@@ -68,13 +73,13 @@ async function loadResource(): Promise<void> {
 
 function openCreate(): void {
   editingId.value = null;
-  form.value = { name: '', script: DEFAULT_SCRIPT, route: '', enabled: true, note: '' };
+  form.value = { name: '', script: DEFAULT_SCRIPT, route: '', enabled: true, timeoutMs: 0, note: '' };
   dialogOpen.value = true;
 }
 
 function openEdit(w: Worker): void {
   editingId.value = w.id;
-  form.value = { name: w.name, script: w.script, route: w.route, enabled: w.enabled, note: w.note ?? '' };
+  form.value = { name: w.name, script: w.script, route: w.route, enabled: w.enabled, timeoutMs: w.timeoutMs ?? 0, note: w.note ?? '' };
   dialogOpen.value = true;
 }
 
@@ -90,6 +95,7 @@ async function save(): Promise<void> {
           script: form.value.script,
           route: form.value.route,
           enabled: form.value.enabled,
+          timeoutMs: form.value.timeoutMs,
           note: form.value.note,
         },
       },
@@ -145,7 +151,7 @@ async function doRun(): Promise<void> {
   try {
     const data = await gql<{ runWorker: WorkerRunResult }>(
       `mutation($id: ID, $script: String, $input: String) {
-        runWorker(id: $id, script: $script, input: $input) { ok result logs error durationMs }
+        runWorker(id: $id, script: $script, input: $input) { ok result logs error durationMs flowJson }
       }`,
       { id: runTargetId.value, script: runTargetId.value ? null : form.value.script, input: runInput.value },
     );
@@ -157,6 +163,14 @@ async function doRun(): Promise<void> {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
     running.value = false;
+  }
+}
+
+function formatFlow(json: string): string {
+  try {
+    return JSON.stringify(JSON.parse(json), null, 2);
+  } catch {
+    return json;
   }
 }
 
@@ -239,6 +253,11 @@ onMounted(() => {
       <div class="form-field inline">
         <el-switch v-model="form.enabled" /> <span>{{ t('rp.workers.enabled') }}</span>
       </div>
+      <div class="form-field">
+        <label>{{ t('rp.workers.timeoutMs') }}</label>
+        <el-input-number v-model="form.timeoutMs" :min="0" :max="30000" :step="500" />
+        <span class="hint">{{ t('rp.workers.timeoutHint') }}</span>
+      </div>
       <template #footer>
         <button class="btn" type="button" @click="dialogOpen = false">{{ t('common.cancel') }}</button>
         <button class="btn btn--sm btn--primary" type="button" :disabled="saving || !form.name.trim()" @click="save">
@@ -264,6 +283,10 @@ onMounted(() => {
         <div v-if="runResult.logs.length" class="form-field">
           <label>{{ t('rp.workers.runLogs') }}</label>
           <pre class="result mono">{{ runResult.logs.join('\n') }}</pre>
+        </div>
+        <div v-if="runResult.flowJson" class="form-field">
+          <label>flow（mitmproxy 快照）</label>
+          <pre class="result mono">{{ formatFlow(runResult.flowJson) }}</pre>
         </div>
         <div class="run-duration mono">{{ runResult.durationMs }} ms</div>
       </template>

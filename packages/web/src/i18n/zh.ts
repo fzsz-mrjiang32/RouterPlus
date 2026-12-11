@@ -2031,7 +2031,9 @@ export default {
       testFailed: '运行失败',
       execCount: '执行次数',
       lastRun: '最近运行',
-      codeHint: '可用全局：request / env / KV / console。脚本需返回一个 Response 或对象。',
+      codeHint: '对齐 mitmproxy：用 addEventListener("request"/"response", fn) 或具名函数 request(flow)/response(flow) 操作 flow.request / flow.response；KV 持久化、支持 async 与 fetch、标准 Response。',
+      timeoutMs: '执行超时（毫秒）',
+      timeoutHint: '0=用全局默认（2000ms）；脚本含 await 时该时间包含异步等待。',
       runtimeUsage: '运行时占用',
     },
     // 资源占用

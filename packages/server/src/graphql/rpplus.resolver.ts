@@ -84,16 +84,18 @@ export class RpplusResolver {
         parsedInput = input;
       }
     }
-    let worker: { name: string; script: string };
+    let worker: { name: string; script: string; timeoutMs?: number };
     if (id) {
       const row = await this.workerSvc.findById(id);
       if (!row) throw new Error('Worker 不存在');
-      worker = { name: row.name, script: row.script };
+      worker = { name: row.name, script: row.script, timeoutMs: row.timeoutMs };
       await this.workerSvc.recordRun(id);
     } else {
       worker = { name: 'scratch', script: script ?? '' };
     }
-    return this.workerSvc.run(worker, parsedInput);
+    // 试运行：执行 request + response 两个钩子，展示完整 flow 快照
+    const result = await this.workerSvc.run(worker, parsedInput, {}, { hooks: ['request', 'response'] });
+    return { ...result, flowJson: result.flow ? JSON.stringify(result.flow) : null };
   }
 
   /* ---------------- 资源占用 ---------------- */

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { createReadStream } from 'node:fs';
 import { Logger, type INestApplication } from '@nestjs/common';
 import type { Rule, Site } from '@prisma/client';
 import { AppConfigService } from '../config/app-config.service';
@@ -241,6 +242,41 @@ function hasBodyAffectingRule(rules: Rule[]): boolean {
 }
 
 /** 条件是否引用了响应体（引用就必须缓冲） */
+/**
+ * 回源 Page 的静态文件到响应：小文件整体读（快），>=1MB 走流式（不占内存）。
+ * 返回 true 表示已处理并结束响应。
+ */
+function servePageFile(
+  res: Response,
+  pageService: PageService,
+  page: Parameters<PageService['resolveFileMeta']>[0],
+  relativePath: string,
+  logger: Logger,
+): boolean {
+  const meta = pageService.resolveFileMeta(page, relativePath);
+  if (!meta) return false;
+  const STREAM_THRESHOLD = 1024 * 1024; // 1MB
+  res.statusCode = 200;
+  res.setHeader('content-type', meta.contentType);
+  if (meta.size >= STREAM_THRESHOLD) {
+    // 大文件流式回源
+    res.setHeader('content-length', String(meta.size));
+    const stream = createReadStream(meta.filePath);
+    stream.on('error', (e) => {
+      logger.warn(`Page 流式回源失败: ${String(e)}`);
+      if (!res.headersSent) { res.statusCode = 500; res.end('page read error'); }
+      else res.end();
+    });
+    stream.pipe(res);
+  } else {
+    const file = pageService.resolveFile(page, relativePath);
+    if (!file) return false;
+    res.setHeader('content-length', String(file.body.length));
+    res.end(file.body);
+  }
+  return true;
+}
+
 function conditionReadsBody(rules: Rule[]): boolean {
   for (const rule of rules) {
     const node = parseCondition(rule.condition);
@@ -673,35 +709,39 @@ export function createProxyMiddleware(app: INestApplication) {
       logger.warn(`IP 封禁判定失败，按放行处理: ${String(e)}`);
     }
 
-    // ---------- RP++ Workers：命中挂载路径的脚本先执行，可短路请求 ----------
-    // 失败一律降级放行（worker 不是单点故障）。脚本返回对象含 __respond 时直接回包。
+    // ---------- RP++ Workers：命中挂载路径的脚本先执行（mitmproxy 风格 flow） ----------
+    // 失败一律降级放行（worker 不是单点故障）。
+    // 脚本可通过 flow.kill() 断开、flow.response = new Response(...) 短路回包、
+    // 或修改 flow.request.headers 影响后续规则/上游；旧的 __respond 顶层返回仍兼容。
     if (workerService) {
       try {
         const worker = await workerService.matchRoute(pathOnly);
         if (worker) {
-          const result = workerService.run(
-            { name: worker.name, script: worker.script },
-            { method, path: pathOnly, query: queryParams, headers: incomingHeaders },
+          const result = await workerService.run(
+            { name: worker.name, script: worker.script, timeoutMs: worker.timeoutMs },
+            { method, url: rawUrl, path: pathOnly, query: queryParams, headers: incomingHeaders, content: '' },
+            {},
+            { hooks: ['request'] },
           );
           void workerService.recordRun(worker.id);
+          const flow = result.flow;
           if (!result.ok) {
             logger.warn(`Worker ${worker.name} 运行失败: ${result.error}`);
-          } else if (result.result) {
-            let out: unknown;
-            try {
-              out = JSON.parse(result.result);
-            } catch {
-              out = result.result;
-            }
-            const obj = out && typeof out === 'object' && !Array.isArray(out) ? (out as Record<string, unknown>) : null;
-            if (obj && obj.__respond === true) {
-              const body = String(obj.body ?? '');
-              res.statusCode = typeof obj.status === 'number' ? obj.status : 200;
-              const ct = String(obj.contentType ?? 'application/json; charset=utf-8');
-              res.setHeader('content-type', ct);
-              res.end(body);
-              return;
-            }
+          } else if (flow?.killed) {
+            res.statusCode = 403;
+            res.setHeader('content-type', 'text/plain; charset=utf-8');
+            res.end('blocked by worker');
+            return;
+          } else if (flow?.response) {
+            const resp = flow.response;
+            res.statusCode = resp.statusCode;
+            const ct = String(resp.headers['content-type'] ?? 'application/json; charset=utf-8');
+            res.setHeader('content-type', ct);
+            res.end(resp.body);
+            return;
+          } else if (flow) {
+            // 把脚本对 flow.request.headers 的改写写回，供后续规则匹配与上游转发使用
+            for (const [k, v] of Object.entries(flow.request.headers)) incomingHeaders[k] = v;
           }
         }
       } catch (e) {
@@ -734,16 +774,7 @@ export function createProxyMiddleware(app: INestApplication) {
       if (pageService) {
         try {
           const match = await pageService.matchRoute(pathOnly);
-          if (match) {
-            const file = pageService.resolveFile(match.page, match.relativePath);
-            if (file) {
-              res.statusCode = 200;
-              res.setHeader('content-type', file.contentType);
-              res.setHeader('content-length', String(file.body.length));
-              res.end(file.body);
-              return;
-            }
-          }
+          if (match && servePageFile(res, pageService, match.page, match.relativePath, logger)) return;
         } catch (e) {
           logger.warn(`Page 路由处理失败，继续兜底: ${String(e)}`);
         }
@@ -763,29 +794,70 @@ export function createProxyMiddleware(app: INestApplication) {
             createdAt: new Date(),
             updatedAt: new Date(),
           };
-          const file = pageService.resolveFile(pseudo, pathOnly);
-          if (file) {
-            res.statusCode = 200;
-            res.setHeader('content-type', file.contentType);
-            res.setHeader('content-length', String(file.body.length));
-            res.end(file.body);
-            return;
-          }
+          if (servePageFile(res, pageService, pseudo, pathOnly, logger)) return;
         } catch (e) {
           logger.warn(`默认上游文件夹处理失败，继续兜底: ${String(e)}`);
         }
       }
-      // (3) 未匹配站点规则
+      // (3) 未匹配站点规则（RP++：支持 action + 条件 DSL，兼容旧 mock 字段）
+      // 支持 action: mock(默认) / block / redirect / passthrough(不拦截，继续后续逻辑)
       const ruleRaw = cfg.unmatchedSiteRule;
       if (ruleRaw && ruleRaw.trim()) {
         try {
           const rule = JSON.parse(ruleRaw) as Record<string, unknown>;
-          const status = typeof rule.mockStatus === 'number' ? rule.mockStatus : 200;
-          const body = String(rule.mockBody ?? '');
-          res.statusCode = status;
-          res.setHeader('content-type', String(rule.contentType ?? 'application/json; charset=utf-8'));
-          res.end(body);
-          return;
+          // 条件求值（可选）：condition 为 JSON 字符串或对象；不满足则跳过本规则
+          const condRaw = typeof rule.condition === 'string'
+            ? rule.condition
+            : rule.condition ? JSON.stringify(rule.condition) : null;
+          const node = parseCondition(condRaw);
+          let conditionPass = true;
+          if (node) {
+            const subject: CondSubject = {
+              status: 0,
+              method,
+              path: pathOnly,
+              query: queryParams,
+              reqHeaders: toHeaderMap(incomingHeaders as Record<string, unknown>),
+              resHeaders: {},
+              resBody: '',
+              reqBody: '',
+              user: null,
+              clientIp,
+              vars: {},
+            };
+            conditionPass = evalCondition(node, subject);
+            if (!conditionPass) logger.debug(`未匹配站点规则条件未满足，跳过: ${pathOnly}`);
+          }
+          const action = conditionPass ? (String(rule.action ?? 'mock').toLowerCase() || 'mock') : 'passthrough';
+          if (action !== 'passthrough') {
+            if (action === 'block') {
+              res.statusCode = typeof rule.status === 'number' ? rule.status : 403;
+              res.setHeader('content-type', String(rule.contentType ?? 'text/plain; charset=utf-8'));
+              res.end(String(rule.body ?? rule.mockBody ?? 'Blocked'));
+              return;
+            }
+            if (action === 'redirect') {
+              const location = String(rule.location ?? rule.url ?? '');
+              if (location) {
+                res.statusCode = typeof rule.status === 'number' ? rule.status : 302;
+                res.setHeader('location', location);
+                res.end('');
+                return;
+              }
+            }
+            // mock（默认，兼容旧 mockStatus/mockBody）
+            const status = typeof rule.status === 'number'
+              ? rule.status
+              : typeof rule.mockStatus === 'number' ? rule.mockStatus : 200;
+            const body = String(rule.body ?? rule.mockBody ?? '');
+            res.statusCode = status;
+            res.setHeader('content-type', String(rule.contentType ?? 'application/json; charset=utf-8'));
+            const headers = rule.headers && typeof rule.headers === 'object'
+              ? (rule.headers as Record<string, string>) : null;
+            if (headers) for (const [k, v] of Object.entries(headers)) res.setHeader(k, String(v));
+            res.end(body);
+            return;
+          }
         } catch (e) {
           logger.warn(`未匹配站点规则解析失败，继续兜底: ${String(e)}`);
         }
@@ -1380,27 +1452,13 @@ export function createProxyMiddleware(app: INestApplication) {
             // 去掉 page 的 routePrefix 后剩余路径
             const prefix = String(page.routePrefix ?? '').replace(/^\/+|\/+$/g, '');
             const rel = prefix && pathOnly.startsWith(prefix) ? pathOnly.slice(prefix.length).replace(/^\/+/, '') : pathOnly;
-            const file = pageService.resolveFile({ ...page, folderName, indexFile }, rel);
-            if (file) {
-              res.statusCode = 200;
-              res.setHeader('content-type', file.contentType);
-              res.setHeader('content-length', String(file.body.length));
-              res.end(file.body);
-              return;
-            }
+            if (servePageFile(res, pageService, { ...page, folderName, indexFile }, rel, logger)) return;
           } else {
             const pseudo = {
               id: 'folder', name: '__folder__', folderName: ref, routePrefix: '', indexFile,
               enabled: true, note: null, createdAt: new Date(), updatedAt: new Date(),
             };
-            const file = pageService.resolveFile(pseudo, pathOnly);
-            if (file) {
-              res.statusCode = 200;
-              res.setHeader('content-type', file.contentType);
-              res.setHeader('content-length', String(file.body.length));
-              res.end(file.body);
-              return;
-            }
+            if (servePageFile(res, pageService, pseudo, pathOnly, logger)) return;
           }
           // 命中 page/folder 但文件不存在：回 404，不走默认上游（避免泄露上游内容）
           res.statusCode = 404;

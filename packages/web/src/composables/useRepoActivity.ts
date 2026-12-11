@@ -5,7 +5,8 @@ import { onMounted, ref } from 'vue';
  *
  * - 拉取最新 3 条 release + 最新 5 条 commit；
  * - 浏览器直连 api.github.com（公开接口，匿名 60 次/小时足够）；
- * - 完全离线 / 网络失败时静默降级为空，界面显示「暂无动态」，绝不影响首页其它功能；
+ * - 完全离线 / 网络失败时回退到 localStorage 里上次成功的结果（RP++ 缓存兜底），
+ *   连缓存也没有才显示「暂无动态」，绝不影响首页其它功能；
  * - 仓库地址集中在此，避免硬编码散落。
  */
 export const REPO_OWNER = 'fzsz-mrjiang32';
@@ -35,6 +36,35 @@ export type RepoActivityItem = ReleaseItem | CommitItem;
 
 const RELEASES_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=3`;
 const COMMITS_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits?per_page=5`;
+
+/** 本地缓存：网络失败时兜底展示上次成功结果（含时间戳，24h 有效） */
+const CACHE_KEY = 'rpplus.repo-activity.v1';
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface CachedActivity {
+  at: number;
+  items: RepoActivityItem[];
+}
+
+function readCache(): RepoActivityItem[] {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CachedActivity;
+    if (!parsed || !Array.isArray(parsed.items) || Date.now() - parsed.at > CACHE_TTL_MS) return [];
+    return parsed.items;
+  } catch {
+    return [];
+  }
+}
+
+function writeCache(items: RepoActivityItem[]): void {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), items } satisfies CachedActivity));
+  } catch {
+    /* localStorage 不可用时忽略 */
+  }
+}
 
 async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
   const res = await fetch(url, {
@@ -97,10 +127,29 @@ export function useRepoActivity() {
         : [];
 
       items.value = [...releases, ...commits];
-      if (items.value.length === 0) error.value = true;
+      if (items.value.length > 0) {
+        writeCache(items.value); // 成功拉取即更新本地缓存
+        error.value = false;
+      } else {
+        // 拉取成功但内容为空：也尝试用缓存兜底
+        const cached = readCache();
+        if (cached.length > 0) {
+          items.value = cached;
+          error.value = false;
+        } else {
+          error.value = true;
+        }
+      }
     } catch {
-      error.value = true;
-      items.value = [];
+      // 网络失败：回退到上次成功的缓存（RP++ 缓存兜底）
+      const cached = readCache();
+      if (cached.length > 0) {
+        items.value = cached;
+        error.value = false;
+      } else {
+        error.value = true;
+        items.value = [];
+      }
     } finally {
       window.clearTimeout(timer);
       loading.value = false;

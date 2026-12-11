@@ -10,9 +10,11 @@
 - 当前版本：**v1.0.0**（品牌统一后的首个正式版本）
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
-![概览](docs/screenshots/dashboard.png)
+![首页](docs/screenshots/welcome.png)
 
-> 截图来自运行时界面。手机底栏与电脑侧栏共用同一份 5 项导航（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
+> 以下截图均采自 RP++ v1.0.0 运行时真机界面（1600×1000）。手机底栏与电脑侧栏共用同一份 5 项导航（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
+
+![概览](docs/screenshots/dashboard.png)
 
 ## 目录
 
@@ -71,12 +73,15 @@
 - 把文件管理中的任意文件夹声明为一个 Page（指定 `routePrefix` 与 `indexFile`），作为静态站点并入路由，与规则一起参与匹配
 - 站点上游可直接指向「已有 Page」或「文件夹」，不再只能填 URL
 - 严格路径防逃逸校验（`..`、绝对路径、反斜杠一律拒绝），按扩展名嗅探 content-type
+- **大文件（≥1MB）走流式回源**（`createReadStream().pipe`），不整体读入内存
 
 ### Workers（脚本运行时）
 
-- 自托管的轻量 JS 脚本运行时，类 Cloudflare Workers 心智模型：可挂载到站点路径，在请求链里执行，也可在控制台手动试运行
-- 注入 `request` / `env` / `KV` / `console` / `Response`，脚本 `return` 的值即为输出；带执行次数与最近运行时间统计
-- VM 沙箱 + 200ms 硬超时 + 128KB 脚本上限；详见 [Workers](#workers脚本运行时)
+- 自托管的轻量 JS 脚本运行时，**脚本 API 对齐 mitmproxy addon 心智模型**：注入 `flow`（`flow.request` / `flow.response` / `flow.kill()`），用 `addEventListener('request'|'response', fn)` 或具名 `request(flow)` / `response(flow)` 写钩子
+- 修复早期限制：**KV 持久化**（SQLite，重启不丢）、**支持 async 与受控 fetch**、**标准 Response**、**可配超时**；仍兼容旧的顶层 `return` / `__respond` 写法
+- 可挂载到站点路径，在请求链里执行，也可在控制台手动试运行并查看 flow 快照；带执行次数与最近运行时间统计
+
+![Workers](docs/screenshots/workers.png)
 
 ### 资源占用
 
@@ -207,6 +212,8 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `PROXY_MAX_REQ_BYTES` | 33554432 | 代理请求体上限（32MB），超限回 413 |
 | `PROXY_MAX_RES_BYTES` | 67108864 | 缓冲通路的上游响应体上限（64MB），超限中断转发（流式通路不受此限） |
 | `GRAPHQL_INTROSPECTION` | `0` | 置 `1` 开启 GraphQL introspection |
+| `IP_GEO_ENABLED` | `1` | IP 归属查询总开关，置 `0` 关闭（私网仍判「内网」） |
+| `IP_GEO_REMOTE` | `1` | 本地 ip2region 库查不到时，是否走云端（ipwho.is）兜底；结果按 /24 网段缓存；置 `0` 只保留本地库 |
 
 > `COOKIE_SECURE` / `CORS_ORIGINS` / `TRUSTED_PROXIES` / `MASK_SENSITIVE_*` 等自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
 
@@ -305,7 +312,7 @@ flowchart LR
 ```
 请求 → 保留前缀检查(/_console /health /raw)
      → 站点解析（Host / 端口）
-     → Workers 挂载路径执行（可提前 return 结束）
+     → Workers 挂载路径执行（flow 钩子：kill 断开 / response 短路 / request.headers 改写）
      → 规则匹配（method + path → 条件 DSL）
      → drop / redirect / block / mock 提前结束
      → 站点上游若是 Page/文件夹 → 本地静态文件回源
@@ -370,45 +377,51 @@ Page 把一个托管文件夹声明为静态站点根，与规则一起并入路
 | `indexFile` | 目录入口文件名，默认 `index.html` |
 | `enabled` | 是否启用 |
 
-命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先尝试各 Page 的 `routePrefix`，再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探。
+命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先尝试各 Page 的 `routePrefix`，再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探；≥1MB 的文件走流式回源（`createReadStream().pipe`），不整体占用内存。
 
 ## Workers（脚本运行时）
 
-Worker 是一段可挂载到站点路径的 JS 脚本，类 Cloudflare Workers 心智模型。注入的全局：
+Worker 是一段可挂载到站点路径的 JS 脚本。**脚本 API 对齐 mitmproxy addon 心智模型**（`flow` 对象 + `request`/`response` 钩子）；同时兼容 Cloudflare Workers 风格的顶层 `return`。注入的全局：
 
 | 全局 | 说明 |
 | --- | --- |
-| `request` | 试运行时的输入（对象或文本） |
+| `flow` | 本次请求流：`flow.request`（`method` / `url` / `path` / `headers` / `content` / `text`）、`flow.response`（未产生时为 `null`）、`flow.metadata`、`flow.kill()` |
+| `flow.request.headers` | 大小写不敏感的 Headers 对象：`get/set/has/delete/entries/toObject` |
+| `addEventListener('request'\|'response', fn)` | 注册钩子（也可用 `addListener`），`fn(flow)` 可同步或 async |
+| `function request(flow)` / `function response(flow)` | mitmproxy 经典具名钩子写法（顶层声明即自动注册） |
 | `env` | 只读配置快照（`Object.freeze`） |
-| `KV` | `get(key)` / `put(key, value)` / `delete(key)`，进程内、字符串值 |
-| `console` | `log` / `info` / `warn` / `error`，收集到试运行的「日志」 |
-| `Response` | 轻量响应载体（非标准 Fetch Response），`new Response(body, { status, headers })` |
+| `KV` | `get(key)` / `put(key, value)` / `delete(key)`，**SQLite 持久化**（重启不丢，上限 200 键、字符串值） |
+| `console` | `log` / `info` / `warn` / `error` / `debug`，收集到试运行的「日志」 |
+| `Response` | 标准对象：`status` / `headers` / `text()` / `json()` / `arrayBuffer()`，`Response.json(data)` |
+| `fetch(url, init)` | 受控出站请求：仅 http(s)、禁私网/回环、3s 超时、512KB 上限（防 SSRF） |
 
-示例（返回一段 JSON）：
+示例（mitmproxy 风格，改写请求头 + 短路回包）：
 
 ```js
-const u = request && request.path ? request.path : '/';
-console.log('hit', u);
-return new Response(JSON.stringify({ ok: true, path: u }), {
-  status: 200,
-  headers: { 'content-type': 'application/json' },
+addEventListener('request', async (flow) => {
+  console.log('命中', flow.request.method, flow.request.path);
+  flow.request.headers.set('x-rp', '1');
+  if (flow.request.path === '/healthz') {
+    flow.response = Response.json({ ok: true, from: 'worker' });
+  }
+  // 也可 flow.kill() 直接断开；或用 await fetch(...) 拉取外部数据
 });
 ```
 
-脚本 `return` 的值会统一序列化为文本展示；也可在 Worker 列表里点「试运行」查看输出、日志、耗时与错误。每个 Worker 记录 `execCount` 与 `lastRunAt`。
+被 `mount` 到路径的 Worker 在请求链中执行：`flow.kill()` 断开、`flow.response` 短路回包、对 `flow.request.headers` 的改写会带入后续规则与上游。在列表里点「试运行」可查看返回值、日志、耗时与完整 flow 快照。每个 Worker 记录 `execCount`、`lastRunAt`，超时毫秒数可在编辑页配置（0=全局默认 2000ms）。
 
-**执行边界**：`node:vm` 沙箱，不注入 `require` / `process` / `Buffer`；`codeGeneration` 关闭（`eval` / `new Function` 不可用）；200ms 硬超时中断同步死循环；脚本上限 128KB，KV 上限 200 键。这套沙箱**面向管理员自写脚本，只防手滑、不防恶意**——不要运行来源不可信的脚本。详见[已知限制](#已知限制)。
+**执行边界**：`node:vm` 沙箱，不注入 `require` / `process` / `Buffer`；`codeGeneration` 关闭（`eval` / `new Function` 不可用）；总超时（默认 2s，可配）覆盖同步死循环与 async 等待；脚本上限 256KB。这套沙箱**面向管理员自写脚本，只防手滑、不防恶意**——不要运行来源不可信的脚本。详见[已知限制](#已知限制)。
 
 ## 资源占用
 
 - 侧栏底部常驻 CPU / MEM 两条进度条，每 5s 刷新；Workers 页顶部有完整资源条（CPU、内存、负载、运行时间、平台、Node 版本）。
-- CPU 用两次 `os.cpus()` 累计时间差在短窗口内的增量计算；内存用 `os.totalmem` / `os.freemem` 的系统口径。数值为**整机近似值**，详见[已知限制](#已知限制)。
+- CPU 用两次 `os.cpus()` 累计时间差在短窗口内的增量计算；内存优先读 cgroup 限额（容器内显示容器配额，平台标注 `cgroup`），否则回落 `os.totalmem` / `os.freemem` 系统口径。数值供趋势参考，详见[已知限制](#已知限制)。
 
 ## 开发
 
 ```bash
 pnpm -r lint     # eslint + vue-tsc
-pnpm -r test     # 1019 个用例通过 / 1 跳过，86 个文件（含 RP++ 特性用例）
+pnpm -r test     # 1030 个用例通过 / 1 跳过，87 个文件（含 RP++ 沙箱/IP 等用例）
 pnpm build       # web + server
 ```
 
@@ -451,22 +464,28 @@ RouterPlus/
 
 ## 已知限制
 
-以下限制是当前版本的真实边界，其中 RP++ 新增部分已按实现如实说明：
+以下为当前版本仍存在的真实边界。**架构级约束**（明文 HTTP / 单进程单库 / 不做 WebSocket）由底层形态决定，无法在应用层消除；其余曾列出的限制已在 RP++ 中逐条修复，此处仅保留修复后仍需注意的部分。
+
+**架构约束（无法在应用层消除）**
 
 - **明文 HTTP 是设计前提**：客户端只在服务器地址不是 `https://` 时才跳过证书校验，所以中间层必须是明文。这也是它不适合长期暴露公网的原因。
-- **上游 502 是预期行为**：上游超时或不可达时返回 `{"status":502,"msg":"upstream_error"}`，如实反馈而非伪造成功。
-- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Workers 的 KV 同样是进程内状态，多副本之间不共享。
-- **命中轨迹只对新记录生效**：升级前写入的历史流量没有 `matchedRules` 字段，面板会标注为「旧记录」。
-- **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。
+- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Worker 的 KV 虽已持久化到 SQLite，但仍绑定单库、不跨实例共享。
 - **不做 WebSocket 代理**：升级请求一律断开，站点级「阻止 WebSocket」开关只影响日志。同理 HTTP/2 只存配置不下发（界面已改为只读的能力说明）。
+
+**仍需注意的行为边界**
+
+- **上游 502 是预期行为**：上游超时或不可达时返回 `{"status":502,"msg":"upstream_error"}`，如实反馈而非伪造成功。
+- **命中轨迹只对新记录生效**：升级前写入的历史流量没有 `matchedRules` 字段，面板会标注为「旧记录」。
+- **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。Pages 的静态文件不受此限（≥1MB 走流式）。
 - **缓存只服务匿名 GET**：站点开启响应缓存后，带 `Authorization` / `Cookie` 的请求、响应带 `Vary` 的、请求声明 `no-store`/`no-cache` 的一律不进缓存。
 - **控制台 API 需要 HMAC 签名**：用 `curl` 直接调 `/graphql` 会返回 401。脚本化调用请参考 `src/auth/hmac.middleware.ts` 的签名协议，或临时设 `HMAC_ENFORCE=0` 排障。
-- **Workers 是轻量同步脚本，不是完整运行时**：脚本必须同步返回（200ms 硬超时只中断同步执行）；没有 `fetch` / 定时器 / 文件系统 / `require` / `process`；`Response` 是精简数据载体而非标准 Fetch 响应；沙箱只防手滑、不防恶意，请只运行自己写的脚本。
-- **Workers 的 KV 非持久**：进程内 Map，服务重启即清空，上限 200 键、仅存字符串；不适合做缓存持久化或跨实例共享（与 Cloudflare Workers KV 的持久语义不同）。
-- **Pages 仅做静态文件**：不提供 SSR、目录浏览或模板渲染；入口文件由 `indexFile` 指定；asset 平铺在 `data/rule-assets`，按 `folderName` + 文件名两级查找；大文件会整体读入内存后返回，超大静态文件请优先考虑流式路径。
-- **未匹配站点规则目前只支持 mock 式回包**：该 JSON 规则使用 `mockStatus` / `mockBody` / `contentType` 直接回包，暂不执行规则引擎的 `action` / 条件 DSL；解析失败会记录警告并继续走默认兜底。
-- **首页仓库动态依赖外网**：通过 GitHub 公开 API 拉取 Release / Commit，未配置网络或触发限流时该面板自动降级为空态，不影响其他功能；不涉及任何 token。
-- **资源占用为整机近似值**：CPU 是短窗口采样增量，内存是系统（`os.*`）口径而非进程 cgroup；在容器 / 虚拟机里显示的是宿主或容器分配的整机数值，仅供趋势参考，不作为精确计量。
+- **Workers 沙箱只防手滑、不防恶意**：`node:vm` 不注入 `require` / `process` / `Buffer`，`codeGeneration` 关闭，总超时可配（默认 2s）。支持 async 与受控 `fetch`（禁私网、3s、512KB），但没有定时器/文件系统，也不是完整 Node 运行时——请只运行自己写的脚本。
+- **Workers 无跨实例共享**：KV 已持久化（单库内重启不丢，上限 200 键、字符串值），但多副本部署时不共享；`fetch` 与钩子均受超时约束。
+- **Pages 仅做静态文件**：不提供 SSR、目录浏览或模板渲染；入口文件由 `indexFile` 指定；asset 平铺在 `data/rule-assets`，按 `folderName` + 文件名两级查找。大文件（≥1MB）已改为流式回源，不整体读入内存。
+- **未匹配站点规则支持独立 action + 条件 DSL**：可使用 `action`（`mock` / `block` / `redirect` / `passthrough`）、`condition`（与规则引擎同款条件 DSL）、`status` / `body` / `headers`；**但不执行 rewrite 步骤链**（那类改写请用正式规则）。解析失败会记录警告并继续走默认兜底。
+- **首页仓库动态依赖外网（已加本地缓存兜底）**：通过 GitHub 公开 API 拉取 Release / Commit，离线或限流时回退到 localStorage 中上次成功的结果（24h 有效），连缓存也没有才显示空态；不涉及任何 token。
+- **IP 归属：本地库盲区走云端（已修复）**：优先 ip2region 本地库，盲区按 /24 网段复用或走 ipwho.is 云端查询，失败静默降级为 `null`（属地显示为空），不会阻塞流量落库；可用 `IP_GEO_REMOTE=0` 只保留本地库。
+- **资源占用为近似值（已加容器感知）**：CPU 为短窗口采样增量；内存优先读 cgroup 限额（容器内显示容器配额），否则用系统口径。数值仅供趋势参考，不作为精确计量。
 
 ## 许可
 
