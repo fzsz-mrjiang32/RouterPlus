@@ -67,7 +67,13 @@ function startStaticServer(dir: string): { port: number; stop: () => void } {
  * @param opts.version 假版本号（/health 会原样上报，update.sh 拿它做重启校验）
  * @param opts.prismaExit prisma 的退出码（模拟迁移失败）
  */
-function makeRelease(opts: { version: string; prismaExit?: number; binLayout?: 'root' | 'server' }): string {
+function makeRelease(opts: {
+  version: string;
+  prismaExit?: number;
+  binLayout?: 'root' | 'server';
+  /** 写进包内 .env.example 的端口（.env 丢失时生成新配置会用到） */
+  port?: number;
+}): string {
   const work = mkdtempSync(path.join(tmpdir(), 'rp-rel-'));
   const tree = path.join(work, 'routerplus');
   mkdirSync(path.join(tree, 'packages/web/dist'), { recursive: true });
@@ -81,6 +87,10 @@ function makeRelease(opts: { version: string; prismaExit?: number; binLayout?: '
   mkdirSync(path.join(tree, binDir), { recursive: true });
 
   writeFileSync(path.join(tree, 'package.json'), '{"name":"routerplus","private":true}\n');
+  writeFileSync(
+    path.join(tree, '.env.example'),
+    `DATABASE_URL="file:./data/rpplus.db"\nHTTP_PORT="${opts.port ?? 8080}"\nADMIN_PASSWORD="change-me-please"\nJWT_SECRET="please-generate-a-32-byte-random-secret"\n`,
+  );
   writeFileSync(path.join(tree, 'packages/web/dist/index.html'), '<!doctype html><title>rp</title>\n');
   writeFileSync(
     path.join(tree, 'packages/server/prisma/schema.prisma'),
@@ -252,6 +262,38 @@ describe('update.sh 端到端（假 release）', () => {
       const log = readFileSync(prismaLog, 'utf8');
       expect(log).toContain('--schema packages/server/prisma/schema.prisma');
       expect(log).not.toContain('../../packages/server/prisma/schema.prisma');
+    } finally {
+      killApp();
+      rmSync(rel, { recursive: true, force: true });
+      rmSync(install, { recursive: true, force: true });
+    }
+  });
+
+  it('升级后发现 .env 丢了：从快照/模板恢复，服务照常起来', () => {
+    const port = freePort();
+    const rel = makeRelease({ version: '9.9.9', port });
+    const install = makeLegacyInstall(port);
+    const prismaLog = path.join(rel, 'prisma.log');
+    writeFileSync(prismaLog, '');
+    // 模拟 v1.0.2 现场：升级后 .env 不见了（连快照都没留下）
+    rmSync(path.join(install, '.env'), { force: true });
+    try {
+      const r = runUpdate(rel, install, prismaLog);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain('.env 缺失');
+      const env = readFileSync(path.join(install, '.env'), 'utf8');
+      // 库地址按目录里实际的 .db 推出来，密钥/密码换成真随机值（不留模板占位）
+      expect(env).toContain('DATABASE_URL="file:./data/cloudctl.db"');
+      expect(env).not.toContain('please-generate-a-32-byte-random-secret');
+      expect(env).not.toContain('change-me-please');
+      expect(env).toMatch(/^JWT_SECRET="[0-9a-f]{64}"$/m);
+      expect(env).toMatch(/^ADMIN_PASSWORD="[A-Za-z0-9]{16}"$/m);
+      // 端口沿用包内 .env.example（测试里设成同一个端口），健康检查才可能通过
+      expect(env).toContain(`HTTP_PORT="${port}"`);
+      const health = spawnSync('bash', ['-c', `curl -s --max-time 3 http://127.0.0.1:${port}/health`], {
+        encoding: 'utf8',
+      });
+      expect(health.stdout).toContain('9.9.9');
     } finally {
       killApp();
       rmSync(rel, { recursive: true, force: true });

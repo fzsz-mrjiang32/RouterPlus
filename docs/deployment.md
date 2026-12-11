@@ -198,6 +198,34 @@ DATABASE_URL='file:./data/cloudctl.db' node_modules/.bin/prisma migrate deploy -
 systemctl restart <单元名>
 ```
 
+#### 升级后 `.env` 不见了怎么办
+
+`.env` 存着 `DATABASE_URL` / `ADMIN_PASSWORD` / `JWT_SECRET` / `HTTP_PORT` / 上游地址，
+丢了就等于「找不到库 + 起不来 + 密码没了」。v1.0.3 起升级脚本自带保命逻辑
+（缺失先找快照、再按实际库生成），另外可以手动跑抢救脚本：
+
+```bash
+# 先看它要做什么（不写任何文件）
+curl -fsSL -o /tmp/repair-env.sh https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/repair-env.sh
+sudo bash /tmp/repair-env.sh --dir /opt/cloudctl-lab
+
+# 指定控制台密码 / 写完后直接重启
+sudo ADMIN_PASSWORD='你的新密码' bash /tmp/repair-env.sh --dir /opt/cloudctl-lab --restart
+```
+
+它按 **先找回、再重造** 的顺序处理：
+
+| 顺序 | 来源 | 结果 |
+|---|---|---|
+| 1 | `.env` 还在 | 不动，直接退出（`--force` 才重写，且先备份） |
+| 2 | `.ota-backup/snapshot-*/.env`（升级前的硬链接快照） | 原样找回，密码/密钥/端口全在 |
+| 3 | `.ota-backup/env-*.bak`、`<目录>.ota-old-*/.env`、`/tmp/rpplus-backup/.env.*` | 同上 |
+| 4 | 都没有 | 以 `.env.example` 为模板生成：`DATABASE_URL` 指向目录里**实际存在**的 `.db`（老机器叫 `cloudctl.db`）、`HTTP_PORT` 沿用 systemd 单元里的值、`JWT_SECRET` 随机 64 位、`ADMIN_PASSWORD` 随机 16 位并打印 |
+
+> `ADMIN_PASSWORD` 只在**首次建库**时生效（写成 bcrypt 哈希进库）。库还在的话密码以库为准，
+> 所以「`.env` 丢了但库没丢」通常还能用原密码登录；只有库也重建了才需要新密码。
+> 换 `JWT_SECRET` 会让已登录会话失效，重新登录即可。
+
 ## 4. 关键配置
 
 | 项 | 默认值 | 说明 |

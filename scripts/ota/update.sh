@@ -557,6 +557,52 @@ done
 log "旧代码目录暂留（$(basename "$OLD_DIR")），更新成功后自动删除 …"
 DATA_DIR="$INSTALL_DIR/packages/server/data"
 
+# ---- 4.1 .env 保命：升级绝不能把用户配置弄丢 ----
+# v1.0.2 现场：升级跑完 .env 不见了——没有 DATABASE_URL 找不到库，没有 ADMIN_PASSWORD
+# 首次建库直接抛错，控制台密码也跟着没了。这里兜一层：先找快照，再退回生成。
+if [ ! -s "$INSTALL_DIR/.env" ]; then
+  log "⚠️ 升级后发现 .env 缺失或为空，开始抢救 …"
+  if [ -s "$SNAP/.env" ]; then
+    cp -a "$SNAP/.env" "$INSTALL_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env" 2>/dev/null || true
+    log "✅ 已从升级前快照恢复 .env（$SNAP/.env）"
+  else
+    # 连快照都没有：铺一份能启动的最小配置，值尽量按本机实际情况推
+    # 先按目录里实际的 .db 定库地址，再铺模板——顺序反了会把模板里的默认库名当线索
+    DB_GUESS="$(rp_db_from_file "$INSTALL_DIR")"
+    [ -n "$DB_GUESS" ] || DB_GUESS="file:./data/rpplus.db"
+    if [ -f "$INSTALL_DIR/.env.example" ]; then
+      cp -a "$INSTALL_DIR/.env.example" "$INSTALL_DIR/.env"
+      log "以 .env.example 为模板生成 .env"
+    else
+      : > "$INSTALL_DIR/.env"
+    fi
+    sed -i "/^[[:space:]]*DATABASE_URL=/d" "$INSTALL_DIR/.env" 2>/dev/null || true
+    printf 'DATABASE_URL="%s"\n' "$DB_GUESS" >> "$INSTALL_DIR/.env"
+    # 端口：systemd 单元的 EnvironmentFile 里若写着就用它，否则留模板默认值
+    PORT_GUESS=""
+    while IFS= read -r _unit; do
+      [ -n "$_unit" ] || continue
+      _ef="$(sed -n 's/^[[:space:]]*EnvironmentFile=-*[[:space:]]*\(.*\)$/\1/p' "$_unit" | head -1)"
+      [ -n "$_ef" ] || continue
+      [ -f "$_ef" ] || _ef="$INSTALL_DIR/$(basename "$_ef")"
+      PORT_GUESS="$(rp_env_get "$_ef" HTTP_PORT)"
+      [ -n "$PORT_GUESS" ] && break
+    done < <(rp_units_for "$INSTALL_DIR" 2>/dev/null || true)
+    if [ -n "$PORT_GUESS" ]; then
+      sed -i "s|^[[:space:]]*HTTP_PORT=.*|HTTP_PORT=\"$PORT_GUESS\"|" "$INSTALL_DIR/.env"
+    fi
+    sed -i "/^[[:space:]]*JWT_SECRET=/d" "$INSTALL_DIR/.env" 2>/dev/null || true
+    printf 'JWT_SECRET="%s"\n' "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" >> "$INSTALL_DIR/.env"
+    _pwd_new="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 16 || true)"
+    sed -i "/^[[:space:]]*ADMIN_PASSWORD=/d" "$INSTALL_DIR/.env" 2>/dev/null || true
+    printf 'ADMIN_PASSWORD="%s"\n' "$_pwd_new" >> "$INSTALL_DIR/.env"
+    chmod 600 "$INSTALL_DIR/.env" 2>/dev/null || true
+    log "⚠️ 没有可用备份，已生成新的 .env：ADMIN_PASSWORD=$_pwd_new（仅首次建库生效，库已存在则密码以库为准）"
+    log "   端口${PORT_GUESS:+ $PORT_GUESS}、JWT_SECRET 已重置（旧会话失效）；请核对上游/端口后重启"
+  fi
+fi
+
 # ---- 4.5 上传目录完整性校验（F10.26）：不一致立即中止（trap 会回滚） ----
 if [ -f "$WORK/assets-before.txt" ]; then
   if [ -d "$DATA_DIR" ]; then

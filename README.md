@@ -7,7 +7,7 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v1.0.2**（v1.0.1 的修复版：OTA 下载资产名对齐 `update.sh`、升级时 `DATABASE_URL` 不再假设写在 `.env`、迁移失败自动回滚、旧品牌 `/opt/cloudctl-lab` 迁移脚本；界面同 v1.0.1）
+- 当前版本：**v1.0.3**（v1.0.1 的修复版：OTA 下载资产名对齐 `update.sh`、`DATABASE_URL` 不再假设写在 `.env`、迁移失败自动回滚、`.env` 丢失自愈 + `repair-env.sh` 抢救、旧品牌 `/opt/cloudctl-lab` 迁移脚本；界面同 v1.0.1）
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
 ![首页](docs/screenshots/welcome.png)
