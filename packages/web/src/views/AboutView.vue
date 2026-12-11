@@ -15,7 +15,7 @@ import { formatTime } from '../utils/time';
 defineProps<{ embedded?: boolean }>();
 
 /** v0.11.4：项目主页（关于页直接可点，方便查文档与提 issue） */
-const PROJECT_URL = 'https://github.com/fzsz-mrjiang32/node-proxy-mitm';
+const PROJECT_URL = 'https://github.com/fzsz-mrjiang32/RouterPlus';
 
 const info = ref<VersionInfo | null>(null);
 const license = ref<LicenseInfo | null>(null);
@@ -192,7 +192,7 @@ onMounted(() => {
         </div>
         <div class="kv">
           <span class="label">{{ t('about.licenseCopyright') }}</span>
-          <span class="mono">{{ license?.copyright ?? 'Copyright (C) 2026 cloudctl-lab contributors' }}</span>
+          <span class="mono">{{ license?.copyright ?? 'Copyright (C) 2026 RouterPlus++ contributors' }}</span>
         </div>
         <p class="hint">{{ t('about.licenseHint') }}</p>
         <div class="actions">

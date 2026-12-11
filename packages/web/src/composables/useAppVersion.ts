@@ -9,7 +9,7 @@ import { APP_VERSION } from '../version';
  * - localStorage 缓存：首屏先用缓存值，避免闪烁；后台再校验更新；
  * - 拉取失败回退到 version.ts 的兜底常量。
  */
-const CACHE_KEY = 'cloudctl.appVersion';
+const CACHE_KEY = 'rpplus.appVersion';
 const display = ref<string>(readCache() || APP_VERSION);
 let fetched = false;
 

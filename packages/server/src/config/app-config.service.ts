@@ -79,6 +79,10 @@ export interface AppConfigView {
   maxUploadBytes: number;
   /** 移动端长按拖拽门限（v0.10.4，毫秒；默认 120，设置-外观 可调 40–600） */
   dragPressMs: number;
+  /** RP++ 默认上游文件夹：未命中任何站点时作为上游；空串=回退内置默认地址 */
+  defaultUpstreamFolder: string;
+  /** RP++ 未匹配站点规则（JSON 文本）；空串=默认转发 */
+  unmatchedSiteRule: string;
 }
 
 /** 上传大小上限的硬天花板：同时决定 managed-files 解析层天花板是否够用（base64 约膨胀 1.37 倍） */
@@ -199,7 +203,7 @@ const OTA_TRUSTED_HOSTS: readonly string[] = [
  * 所以域名过了之后还要认路径里的仓库 slug——与 `scripts/deploy.sh` 的 `REPO_SLUG` 同口径。
  */
 function trustedRepos(): string[] {
-  return (process.env.OTA_TRUSTED_REPOS || 'fzsz-mrjiang32/node-proxy-mitm')
+  return (process.env.OTA_TRUSTED_REPOS || 'fzsz-mrjiang32/RouterPlus')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -227,7 +231,13 @@ export function isTrustedOtaSource(url: string, repos: readonly string[] = trust
     } catch {
       /* 非法百分号编码：按原样比对 */
     }
-    return repos.some((slug) => new RegExp(`(^|/)${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|$)`).test(path));
+    // RP++：slug 大小写不敏感——path 已 toLowerCase，这里也要把入参 slug 归一，
+    // 否则 'fzsz-mrjiang32/RouterPlus' 匹配不到路径里的 '.../routerplus'。
+    return repos.some((slug) => {
+      const normalized = String(slug).trim().toLowerCase();
+      if (!normalized) return false;
+      return new RegExp(`(^|/)${normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|$)`).test(path);
+    });
   } catch {
     return false;
   }
@@ -431,6 +441,9 @@ export class AppConfigService implements OnModuleInit {
       maxUploadBytes: normalizeMaxUploadBytes(process.env.MAX_UPLOAD_BYTES ?? ''),
       // 长按拖拽门限（v0.10.4）：同上，env 仅作首次建库初值
       dragPressMs: normalizeDragPressMs(process.env.DRAG_PRESS_MS ?? ''),
+      // RP++：默认上游文件夹 / 未匹配站点规则，env 仅作首次建库初值
+      defaultUpstreamFolder: process.env.DEFAULT_UPSTREAM_FOLDER ?? '',
+      unmatchedSiteRule: process.env.UNMATCHED_SITE_RULE ?? '',
     };
   }
 
@@ -467,6 +480,8 @@ export class AppConfigService implements OnModuleInit {
           deviceLookupProtocol: env.deviceLookupProtocol,
           deviceLookupUserFields: env.deviceLookupUserFields,
           maxUploadBytes: env.maxUploadBytes,
+          defaultUpstreamFolder: env.defaultUpstreamFolder,
+          unmatchedSiteRule: env.unmatchedSiteRule,
         },
       });
       this.logger.log(`初始化 AppConfig: upstream=${env.upstreamBase} console=${env.consolePath}`);
@@ -509,6 +524,8 @@ export class AppConfigService implements OnModuleInit {
           deviceLookupUserFields: row.deviceLookupUserFields ?? env.deviceLookupUserFields,
           maxUploadBytes: row.maxUploadBytes ?? env.maxUploadBytes,
           dragPressMs: normalizeDragPressMs(row.dragPressMs ?? env.dragPressMs),
+          defaultUpstreamFolder: row.defaultUpstreamFolder ?? env.defaultUpstreamFolder,
+          unmatchedSiteRule: row.unmatchedSiteRule ?? env.unmatchedSiteRule,
         }
       : env;
     this.cachedAt = now;
@@ -576,6 +593,12 @@ export class AppConfigService implements OnModuleInit {
         patch.maxUploadBytes === undefined ? current.maxUploadBytes : normalizeMaxUploadBytes(patch.maxUploadBytes),
       dragPressMs:
         patch.dragPressMs === undefined ? current.dragPressMs : normalizeDragPressMs(patch.dragPressMs),
+      defaultUpstreamFolder:
+        patch.defaultUpstreamFolder === undefined
+          ? current.defaultUpstreamFolder
+          : String(patch.defaultUpstreamFolder ?? '').trim(),
+      unmatchedSiteRule:
+        patch.unmatchedSiteRule === undefined ? current.unmatchedSiteRule : String(patch.unmatchedSiteRule ?? ''),
     };
     await this.prisma.appConfig.update({
       where: { id: 'singleton' },
@@ -608,6 +631,8 @@ export class AppConfigService implements OnModuleInit {
         deviceLookupUserFields: next.deviceLookupUserFields,
         maxUploadBytes: next.maxUploadBytes,
         dragPressMs: next.dragPressMs,
+        defaultUpstreamFolder: next.defaultUpstreamFolder,
+        unmatchedSiteRule: next.unmatchedSiteRule,
       },
     });
     this.cache = next;

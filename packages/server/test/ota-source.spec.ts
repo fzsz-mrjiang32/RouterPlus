@@ -82,17 +82,17 @@ describe('normalizeOtaShareCode', () => {
 });
 
 describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
-  const SLUG = 'fzsz-mrjiang32/node-proxy-mitm';
+  const SLUG = 'fzsz-mrjiang32/RouterPlus';
 
   it('GitHub / GitHubusercontent / gh-proxy 权威域名放行', () => {
     for (const url of [
-      'https://github.com/fzsz-mrjiang32/node-proxy-mitm',
-      'https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main',
-      'https://api.github.com/repos/fzsz-mrjiang32/node-proxy-mitm/releases',
-      'https://gh-proxy.com/https://github.com/fzsz-mrjiang32/node-proxy-mitm',
-      'https://cdn.gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main',
-      'https://ghfast.top/https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.8-rc1',
-      'https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/latest/download',
+      'https://github.com/fzsz-mrjiang32/RouterPlus',
+      'https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main',
+      'https://api.github.com/repos/fzsz-mrjiang32/RouterPlus/releases',
+      'https://gh-proxy.com/https://github.com/fzsz-mrjiang32/RouterPlus',
+      'https://cdn.gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main',
+      'https://ghfast.top/https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.11.8-rc1',
+      'https://github.com/fzsz-mrjiang32/RouterPlus/releases/latest/download',
     ]) {
       expect(isTrustedOtaSource(url), url).toBe(true);
     }
@@ -105,7 +105,7 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
       'https://github.com/some-attacker/evil-repo/releases/download/v1',
       'https://raw.githubusercontent.com/some-attacker/evil/main/ota',
       'https://gh-proxy.com/https://github.com/some-attacker/evil/releases/download/v1',
-      'https://github.com/fzsz-mrjiang32/node-proxy-mitm-evil/releases/download/v1',
+      'https://github.com/fzsz-mrjiang32/RouterPlus-evil/releases/download/v1',
     ]) {
       expect(isTrustedOtaSource(url), url).toBe(false);
     }
@@ -115,7 +115,7 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
     const fork = 'myorg/my-fork';
     expect(isTrustedOtaSource('https://github.com/myorg/my-fork/releases/download/v1', [fork])).toBe(true);
     expect(isTrustedOtaSource('https://github.com/myorg/my-fork/releases/download/v1')).toBe(false);
-    expect(isTrustedOtaSource('https://github.com/fzsz-mrjiang32/node-proxy-mitm', [SLUG])).toBe(true);
+    expect(isTrustedOtaSource('https://github.com/fzsz-mrjiang32/RouterPlus', [SLUG])).toBe(true);
   });
 
   it('第三方域名一律拒绝（不可cfg任意源下发脚本）', () => {
@@ -124,7 +124,7 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
       'https://github.com.evil.com/dist',
       'https://notgithub.com/dist',
       'https://gh-proxy.com.evil.com/x',
-      'ftp://github.com/fzsz-mrjiang32/node-proxy-mitm',
+      'ftp://github.com/fzsz-mrjiang32/RouterPlus',
       'not a url',
     ]) {
       expect(isTrustedOtaSource(url), url).toBe(false);
@@ -132,8 +132,8 @@ describe('v0.11.8.1：OTA 权威源白名单（替代签名验签）', () => {
   });
 
   it('www 前缀被归一化，不影响判定', () => {
-    expect(isTrustedOtaSource('https://www.github.com/fzsz-mrjiang32/node-proxy-mitm')).toBe(true);
-    expect(isTrustedOtaSource('https://www.gh-proxy.com/https://github.com/fzsz-mrjiang32/node-proxy-mitm')).toBe(true);
+    expect(isTrustedOtaSource('https://www.github.com/fzsz-mrjiang32/RouterPlus')).toBe(true);
+    expect(isTrustedOtaSource('https://www.gh-proxy.com/https://github.com/fzsz-mrjiang32/RouterPlus')).toBe(true);
   });
 });
 
@@ -144,9 +144,9 @@ describe('buildOtaWrapperScript', () => {
   };
 
   it('包装脚本：project sha 与版本通过环境变量传给 update.sh，update.sh 不需要可执行位', () => {
-    const script = buildOtaWrapperScript('/data/ota/update-1.sh', '/var/log/cloudctl-ota.log', files['project.b64'], '0.11.8-rc1');
+    const script = buildOtaWrapperScript('/data/ota/update-1.sh', '/var/log/rpplus-ota.log', files['project.b64'], '0.11.8-rc1');
     expect(script).toContain('set -euo pipefail');
-    expect(script).toContain('/var/log/cloudctl-ota.log');
+    expect(script).toContain('/var/log/rpplus-ota.log');
     expect(script).toContain(`OTA_PROJECT_SHA256='${files['project.b64']}'`);
     expect(script).toContain(`bash '/data/ota/update-1.sh'`);
     expect(script).not.toContain('/tmp/');

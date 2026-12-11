@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 
 /** 配置文件信封格式（明文 JSON 仅元信息， payload 密文不可读） */
-export const CONFIG_ENVELOPE_FORMAT = 'cloudctl-config';
+export const CONFIG_ENVELOPE_FORMAT = 'rpplus-config';
 /** 配置 schema 版本；不兼容版本一律 BAD_REQUEST */
 export const CONFIG_SCHEMA_VERSION = 1;
 
@@ -92,7 +92,7 @@ export class ConfigCryptoService {
       bad('配置文件格式错误');
     }
     if (!envelope || typeof envelope !== 'object') bad('配置文件格式错误');
-    if (envelope.format !== CONFIG_ENVELOPE_FORMAT) bad('不是 cloudctl 配置文件');
+    if (envelope.format !== CONFIG_ENVELOPE_FORMAT) bad('不是 rpplus 配置文件');
     if (envelope.version !== CONFIG_SCHEMA_VERSION) bad('配置版本不兼容');
     if (!envelope.kdf || !envelope.cipher) bad('配置文件结构损坏');
     if (envelope.cipher.alg !== 'aes-256-gcm' || envelope.kdf.name !== 'scrypt') bad('不支持的加密算法');

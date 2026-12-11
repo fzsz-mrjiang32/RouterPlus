@@ -1,38 +1,50 @@
 <script setup lang="ts">
 /**
- * v0.11.8：欢迎主页。
+ * RP++ 欢迎主页。
  *
- * - 常用页面快捷链接（路由卡）；
- * - 文档提示（指向设置页的内置文档 section）；
- * - 一言问候语：客户端直接请求公共一言 API（hitokoto），失败自动 fallback
- *   到本地按语言预置的问候语，绝不因为外网不可达而留白或报错。
+ * - 常用页面快捷入口：按浏览频率（localStorage）排序，点得越多越靠前；
+ * - 仓库动态：GitHub 公开 API 拉 Release + Commit，桌面在快捷列表右侧、手机在页面最下方；
+ * - 一言问候语：浏览器直接请求 hitokoto，失败回退本地预置，绝不因外网不可达留白；
+ * - boeyu 模块门控：策略编辑器 / 会话入口随 identity.boeyu 插件关闭而消失。
  */
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import LucideIcon from '../components/LucideIcon.vue';
 import { locale, t } from '../i18n';
+import { usePluginsStore } from '../stores/plugins';
+import { usePageFrequency } from '../composables/usePageFrequency';
+import { useRepoActivity, type RepoActivityItem } from '../composables/useRepoActivity';
+import { formatTime } from '../utils/time';
 
 interface QuickLink {
   path: string;
   icon: string;
   titleKey: string;
   descKey: string;
+  /** 属于 boeyu 模块：插件关闭后隐藏 */
+  boeyu?: boolean;
 }
+
+const plugins = usePluginsStore();
+const { bump, sortByFrequency, totalVisits } = usePageFrequency();
+const { items: repoItems, loading: repoLoading, error: repoError, repoUrl } = useRepoActivity();
 
 const quickLinks: QuickLink[] = [
   { path: '/overview', icon: 'layout-dashboard', titleKey: 'nav.overview', descKey: 'welcome.descOverview' },
   { path: '/traffic', icon: 'activity', titleKey: 'nav.traffic', descKey: 'welcome.descTraffic' },
   { path: '/rules', icon: 'filter', titleKey: 'nav.rules', descKey: 'welcome.descRules' },
-  { path: '/sessions', icon: 'users', titleKey: 'nav.sessions', descKey: 'welcome.descSessions' },
+  { path: '/sessions', icon: 'users', titleKey: 'nav.sessions', descKey: 'welcome.descSessions', boeyu: true },
   { path: '/gateway', icon: 'globe', titleKey: 'nav.gatewaySites', descKey: 'welcome.descGateway' },
-  { path: '/rules?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy' },
+  { path: '/rules?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy', boeyu: true },
+  { path: '/workers', icon: 'braces', titleKey: 'rp.workers.title', descKey: 'rp.workers.subtitle' },
   { path: '/settings', icon: 'settings', titleKey: 'nav.settings', descKey: 'welcome.descSettings' },
 ];
 
-/** 一言：加载中 / 成功文本 / 失败回退 */
-const hitokoto = ref<string>('');
-const hitokotoFromApi = ref(false);
-const loading = ref(true);
+/** 按 boeyu 门控过滤后再按频率排序 */
+const visibleLinks = computed(() => {
+  const allowed = quickLinks.filter((l) => !l.boeyu || plugins.boeyuEnabled);
+  return sortByFrequency(allowed);
+});
 
 const FALLBACKS: Record<'zh' | 'en', string[]> = {
   zh: [
@@ -49,13 +61,17 @@ const FALLBACKS: Record<'zh' | 'en', string[]> = {
   ],
 };
 
+/** 一言：加载中 / 成功文本 / 失败回退 */
+const hitokoto = ref<string>('');
+const hitokotoFromApi = ref(false);
+const loading = ref(true);
+
 function fallbackQuote(): string {
   const list = FALLBACKS[locale.value === 'en' ? 'en' : 'zh'];
   return list[Math.floor(Math.random() * list.length)] ?? list[0];
 }
 
 onMounted(async () => {
-  // 客户端公共 API：一言（hitokoto）——仅在浏览器侧请求，服务端渲染/离线自动 fallback
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 4000);
   try {
@@ -77,13 +93,21 @@ onMounted(async () => {
   }
 });
 
+function onVisit(link: QuickLink): void {
+  bump(link.path);
+}
+
+function activityTime(item: RepoActivityItem): string {
+  return item.at ? formatTime(item.at) : '';
+}
+
 const greeting = computed(() => t('welcome.greeting'));
 </script>
 
 <template>
   <div class="welcome">
     <section class="hero">
-      <div class="hero-badge mono">cloudctl</div>
+      <div class="hero-badge mono">RP++</div>
       <h1>{{ greeting }}</h1>
       <p class="hero-sub">{{ t('welcome.subtitle') }}</p>
       <blockquote class="quote" :class="{ 'quote--api': hitokotoFromApi }">
@@ -92,28 +116,70 @@ const greeting = computed(() => t('welcome.greeting'));
       </blockquote>
     </section>
 
-    <section class="section">
-      <h2 class="section-title">{{ t('welcome.quickTitle') }}</h2>
-      <div class="quick-grid">
-        <RouterLink v-for="link in quickLinks" :key="link.path" :to="link.path" class="quick-card">
-          <span class="quick-icon"><LucideIcon :name="link.icon" :size="18" /></span>
-          <span class="quick-text">
-            <span class="quick-title">{{ t(link.titleKey) }}</span>
-            <span class="quick-desc">{{ t(link.descKey) }}</span>
-          </span>
-          <LucideIcon name="chevron-right" :size="15" class="quick-arrow" />
-        </RouterLink>
-      </div>
-    </section>
+    <div class="main-grid">
+      <section class="section quick-section">
+        <div class="section-head">
+          <h2 class="section-title">{{ t('rp.frequentTitle') }}</h2>
+          <span v-if="totalVisits > 0" class="visit-count mono">{{ totalVisits }}</span>
+        </div>
+        <p class="section-hint">{{ t('rp.frequentHint') }}</p>
+        <div class="quick-grid">
+          <RouterLink
+            v-for="link in visibleLinks"
+            :key="link.path"
+            :to="link.path"
+            class="quick-card"
+            @click="onVisit(link)"
+          >
+            <span class="quick-icon"><LucideIcon :name="link.icon" :size="18" /></span>
+            <span class="quick-text">
+              <span class="quick-title">{{ t(link.titleKey) }}</span>
+              <span class="quick-desc">{{ t(link.descKey) }}</span>
+            </span>
+            <LucideIcon name="chevron-right" :size="15" class="quick-arrow" />
+          </RouterLink>
+        </div>
 
-    <section class="docs-tip">
-      <span class="docs-icon"><LucideIcon name="book-open" :size="18" /></span>
-      <div class="docs-text">
-        <div class="docs-title">{{ t('welcome.docsTitle') }}</div>
-        <div class="docs-desc">{{ t('welcome.docsDesc') }}</div>
-      </div>
-      <RouterLink to="/settings?section=docs" class="btn btn--sm">{{ t('welcome.docsOpen') }}</RouterLink>
-    </section>
+        <div class="docs-tip">
+          <span class="docs-icon"><LucideIcon name="book-open" :size="18" /></span>
+          <div class="docs-text">
+            <div class="docs-title">{{ t('welcome.docsTitle') }}</div>
+            <div class="docs-desc">{{ t('welcome.docsDesc') }}</div>
+          </div>
+          <RouterLink to="/settings?section=docs" class="btn btn--sm">{{ t('welcome.docsOpen') }}</RouterLink>
+        </div>
+      </section>
+
+      <!-- 仓库动态：桌面在右列，手机通过 CSS 移到底部 -->
+      <aside class="repo-section">
+        <div class="section-head">
+          <h2 class="section-title">{{ t('rp.repoTitle') }}</h2>
+          <LucideIcon name="arrow-right-left" :size="14" class="repo-head-icon" />
+        </div>
+        <p class="section-hint">{{ t('rp.repoHint') }}</p>
+
+        <div v-if="repoLoading" class="repo-loading mono">{{ t('rp.repoLoading') }}</div>
+        <div v-else-if="repoError || repoItems.length === 0" class="repo-empty">{{ t('rp.repoEmpty') }}</div>
+        <ul v-else class="repo-list">
+          <li v-for="(item, i) in repoItems" :key="`${item.kind}-${i}`" class="repo-item">
+            <span class="repo-badge" :class="item.kind === 'release' ? 'repo-badge--release' : 'repo-badge--commit'">
+              <LucideIcon :name="item.kind === 'release' ? 'braces' : 'layers'" :size="13" />
+            </span>
+            <div class="repo-body">
+              <div class="repo-item-head">
+                <span class="repo-kind mono">{{ item.kind === 'release' ? t('rp.repoRelease') : t('rp.repoCommit') }}</span>
+                <span v-if="item.kind === 'release'" class="repo-tag mono">{{ item.tag }}</span>
+                <span v-else class="repo-sha mono">{{ item.sha }}</span>
+                <span v-if="activityTime(item)" class="repo-time mono">{{ activityTime(item) }}</span>
+              </div>
+              <a class="repo-title" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+              <p v-if="item.body" class="repo-desc">{{ item.body }}</p>
+            </div>
+          </li>
+        </ul>
+        <a class="btn btn--sm repo-view" :href="repoUrl" target="_blank" rel="noopener noreferrer">{{ t('rp.repoViewAll') }}</a>
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -174,13 +240,39 @@ const greeting = computed(() => t('welcome.greeting'));
   flex: none;
   color: var(--muted);
 }
+
+/* RP++：桌面两列——快捷入口在左、仓库动态在右 */
+.main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .section-title {
   font-size: 14px;
-  margin: 0 0 12px;
+  margin: 0;
+}
+.visit-count {
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.section-hint {
+  margin: 6px 0 12px;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .quick-card {
@@ -234,6 +326,7 @@ const greeting = computed(() => t('welcome.greeting'));
   display: flex;
   align-items: center;
   gap: 14px;
+  margin-top: 16px;
   padding: 16px 18px;
   border: 1px dashed var(--line);
   border-radius: 14px;
@@ -256,12 +349,109 @@ const greeting = computed(() => t('welcome.greeting'));
   color: var(--muted);
   margin-top: 2px;
 }
-@media (max-width: 767px) {
+
+/* 仓库动态卡 */
+.repo-section {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+.repo-head-icon {
+  color: var(--muted);
+}
+.repo-loading,
+.repo-empty {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 14px 2px;
+}
+.repo-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.repo-item {
+  display: flex;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.repo-item:last-child {
+  border-bottom: 0;
+}
+.repo-badge {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--muted);
+}
+.repo-badge--release {
+  color: var(--accent);
+  background: var(--accent-8, rgba(47, 92, 246, 0.08));
+}
+.repo-body {
+  min-width: 0;
+  flex: 1;
+}
+.repo-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--muted);
+}
+.repo-kind {
+  color: var(--ink-2);
+  font-weight: 650;
+}
+.repo-tag,
+.repo-sha {
+  color: var(--accent);
+}
+.repo-time {
+  margin-left: auto;
+  opacity: 0.8;
+}
+.repo-title {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  line-height: 1.45;
+}
+.repo-title:hover {
+  color: var(--accent);
+}
+.repo-desc {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.repo-view {
+  width: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 1020px) {
+  .main-grid {
+    grid-template-columns: 1fr;
+  }
+  /* 手机：单列后仓库动态自然位于页面最下面 */
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .hero {
-    padding: 20px 18px;
   }
 }
 @media (max-width: 460px) {
@@ -270,6 +460,9 @@ const greeting = computed(() => t('welcome.greeting'));
   }
   .docs-tip {
     flex-wrap: wrap;
+  }
+  .hero {
+    padding: 20px 18px;
   }
 }
 </style>

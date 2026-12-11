@@ -41,6 +41,10 @@ model Site {
   targetPort   Int    @default(443)
   /// 上游路径前缀（如 /boeyuLogs），默认空；会拼在去掉 sourcePath 之后的剩余路径前面
   targetPath   String @default("")
+  /// RP++ 上游来源：url=经典 targetHost/port/path｜page=引用一个 Page｜folder=引用一个 ManagedFolder
+  upstreamKind String @default("url")
+  /// RP++ 上游引用（Page.id 或 ManagedFolder.name，按 upstreamKind 解释；空=沿用 url 模式）
+  upstreamRef  String @default("")
   /// 转发时保留客户端原始 Host（默认改写为目标 Host）
   preserveHost Boolean @default(false)
   /// 启用的身份模块（一个站点最多一个，模块可作用于多个站点）
@@ -570,7 +574,48 @@ model AppConfig {
   maxUploadBytes      Int      @default(2097152)
   /// 移动端长按拖拽门限（v0.10.4，毫秒；默认 120，设置-外观 可调 40–600）
   dragPressMs         Int      @default(120)
+  /// RP++ 默认上游文件夹：未命中任何站点时用它作为上游；空串=回退内置默认地址
+  defaultUpstreamFolder String @default("")
+  /// RP++ 未匹配站点规则（JSON 文本，action/mockStatus/mockBody 等）；空串=默认转发
+  unmatchedSiteRule   String   @default("")
   updatedAt           DateTime @updatedAt
+}
+
+/// RP++ 静态页面集：绑定一个托管文件夹，作为一个逻辑页面并入路由
+model Page {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  /// 绑定的 ManagedFolder.name（文件夹不存在时页面返回 404）
+  folderName  String
+  /// 入站路由前缀（如 /docs），空=根路径
+  routePrefix String   @default("")
+  /// 目录索引文件（默认 index.html）
+  indexFile   String   @default("index.html")
+  enabled     Boolean  @default(true)
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled])
+}
+
+/// RP++ Worker：自托管轻量脚本，挂载到路径在请求链中执行
+model Worker {
+  id         String    @id @default(cuid())
+  name       String    @unique
+  /// JS 脚本源码
+  script     String    @default("")
+  /// 挂载路径（glob，如 /api/*）；空=仅手动试运行
+  route      String    @default("")
+  enabled    Boolean   @default(true)
+  /// 累计执行次数
+  execCount  Int       @default(0)
+  lastRunAt  DateTime?
+  note       String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([enabled])
 }
 
 /// WAF 访问控制黑白名单（F10.22）：合并单表，白名单 > 黑名单 > 其他 WAF 规则（铁律）

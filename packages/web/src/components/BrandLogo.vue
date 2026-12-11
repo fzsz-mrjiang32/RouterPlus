@@ -3,7 +3,7 @@
  * 品牌图标：直接采用 Lucide 官方开源图标 `waypoints`（lucide-static v0.468.0，ISC License），
  * 不再自绘。仅通过 CSS 变量着色以适配明暗主题，几何形状保持 Lucide 原始路径。
  */
-withDefaults(defineProps<{ size?: number; title?: string }>(), { size: 40, title: 'CloudCtl' });
+withDefaults(defineProps<{ size?: number; title?: string }>(), { size: 40, title: 'RouterPlus' });
 </script>
 
 <template>

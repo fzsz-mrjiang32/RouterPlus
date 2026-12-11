@@ -37,6 +37,8 @@ export const CONFIG_EXPORT_FIELDS = [
   'deviceLookupUserFields',
   'maxUploadBytes',
   'dragPressMs',
+  'defaultUpstreamFolder',
+  'unmatchedSiteRule',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_EXPORT_FIELDS)[number];

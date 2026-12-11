@@ -102,7 +102,7 @@ const ok =
   sha256(readFileSync(scriptDst)) === manifest.files['update.sh'] &&
   sha256(readFileSync(b64Path)) === manifest.files['project.b64'];
 
-const release = `# cloudctl ${version}
+const release = `# rpplus ${version}
 
 - 产物：\`project.b64\` / \`update.sh\` / \`manifest.json\`
 - 更新源：GitHub / gh-proxy 权威域名（运行端白名单校验，无需签名密钥）

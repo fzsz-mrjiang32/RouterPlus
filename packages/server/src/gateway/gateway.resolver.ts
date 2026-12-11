@@ -241,7 +241,7 @@ export class GatewayResolver {
   async certificates(): Promise<CertificateModel[]> {
     const rows = await this.prisma.certificate.findMany({ orderBy: { createdAt: 'desc' } });
     return rows
-      .filter((r) => r.domain !== '_cloudctl_selfsigned')
+      .filter((r) => r.domain !== '_rpplus_selfsigned')
       .map((r) => ({
         id: r.id,
         domain: r.domain,

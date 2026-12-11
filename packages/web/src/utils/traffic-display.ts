@@ -35,6 +35,19 @@ export function statusText(status: number | null | undefined): string {
   return String(status);
 }
 
+/**
+ * 请求路径展示口径。
+ *
+ * 服务端 normalizePath('/') 会去掉首尾斜杠得到空串——根路径请求入库后 path 是 ''，
+ * 列表里直接渲染 row.path 就是一片空白，用户以为「流量不显示根目录 /」。
+ * 这里统一把空 / 纯斜杠归一为 '/'，桌面表格与移动卡片共用，杜绝一处漏改。
+ */
+export function pathText(path: string | null | undefined): string {
+  const value = String(path ?? '').trim();
+  if (!value || /^\/+$/.test(value)) return '/';
+  return value;
+}
+
 /** 请求/响应头：后端统一存 JSON 文本，兼容原始 "Key: Value" 行。 */
 export function parseHeaderPairs(raw: string | null | undefined): HeaderPair[] {
   if (!raw) return [];

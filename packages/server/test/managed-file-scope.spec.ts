@@ -70,7 +70,7 @@ function makeFakePrisma() {
 }
 
 beforeAll(() => {
-  workDir = mkdtempSync(path.join(os.tmpdir(), 'cloudctl-managed-scope-'));
+  workDir = mkdtempSync(path.join(os.tmpdir(), 'rpplus-managed-scope-'));
   process.env.DATA_DIR = workDir;
   assets = new AssetService();
   service = new ManagedFileService(makeFakePrisma(), assets);

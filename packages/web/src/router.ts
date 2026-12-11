@@ -1,6 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from './stores/auth';
+import { usePluginsStore } from './stores/plugins';
 import { CONSOLE_BASE } from './base';
+
+/**
+ * RP++：属于 boeyu 模块的路由。插件关闭后这些页面不可进入，
+ * 直接回主页，避免「导航消失了但手输 URL 还能进」的绕过。
+ */
+const BOEYU_ROUTES = new Set(['/strategy', '/sessions']);
 
 /**
  * v0.9.0 导航大合并（F10.1/F10.11）：
@@ -32,6 +39,8 @@ export const router = createRouter({
 
         // 规则页：页内 Tab（规则 / 规则组 / WAF 访问控制）；规则组经 ?tab=groups 直达
         { path: 'rules', name: 'rules', component: () => import('./views/RulesView.vue') },
+        // RP++ Workers：自托管脚本运行时（侧栏 + 主页入口，不占底栏 5 项）
+        { path: 'workers', name: 'workers', component: () => import('./views/WorkersView.vue') },
         // F13：策略编辑器（?traffic=<id> 从流量页直达）
         { path: 'strategy', name: 'strategy', component: () => import('./views/StrategyView.vue') },
         { path: 'rule-groups', redirect: '/rules?tab=groups' },
@@ -70,5 +79,12 @@ router.beforeEach(async (to) => {
 
   if (!auth.checked) await auth.check();
   if (!auth.authed) return { path: '/login', query: { next: to.fullPath } };
+
+  // RP++：boeyu 模块关闭后，策略编辑器 / 会话不可进入
+  if (BOEYU_ROUTES.has(to.path)) {
+    const plugins = usePluginsStore();
+    await plugins.loadAndSync();
+    if (!plugins.boeyuEnabled) return { path: '/' };
+  }
   return true;
 });

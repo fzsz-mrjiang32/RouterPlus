@@ -76,6 +76,11 @@ import { ApiKeyGuard } from './api-keys/api-key.guard';
 import { ApiV1Controller } from './api-keys/api-v1.controller';
 import { UserPolicyService } from './user-policy/user-policy.service';
 import { ApiKeyResolver } from './graphql/api-key.resolver';
+// RP++ 新增：Pages / Workers / 资源占用
+import { PageService } from './rules/page.service';
+import { WorkerService } from './traffic/worker.service';
+import { ResourceService } from './gateway/resource.service';
+import { RpplusResolver } from './graphql/rpplus.resolver';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -183,6 +188,11 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     ApiKeyResolver,
     DnsResolver,
     GatewayResolver,
+    // RP++：Pages / Workers / 资源占用
+    PageService,
+    WorkerService,
+    ResourceService,
+    RpplusResolver,
   ],
 })
 export class AppModule implements NestModule {

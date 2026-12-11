@@ -147,6 +147,7 @@ type Config {
   corsOrigins: String!
   crawlerConfig: String!
   defaultProxy: Boolean!
+  defaultUpstreamFolder: String!
   deviceLookupEnabled: Boolean!
   deviceLookupParamTemplate: String!
   deviceLookupProtocol: String!
@@ -164,6 +165,7 @@ type Config {
   otaShareCode: String!
   theme: String!
   trustedProxies: String!
+  unmatchedSiteRule: String!
   upstreamBase: String!
   wafTrustedIps: String!
   wafWhitelistMode: String!
@@ -513,6 +515,7 @@ type Mutation {
   deleteDnsRecord(accountId: String!, recordId: String!, zoneId: String!): Boolean!
   deleteGatewayPort(id: ID!): [GatewayPort!]!
   deleteIdentityModule(id: ID!): Boolean!
+  deletePage(id: ID!): [Page!]!
   deleteRule(id: ID!): Boolean!
   deleteRuleGroup(id: ID!, mode: String): Boolean!
   deleteSite(id: ID!): Boolean!
@@ -520,6 +523,7 @@ type Mutation {
   deleteUserGroup(id: ID!): Boolean!
   deleteUserPolicy(userName: String!): Boolean!
   deleteWafAccessRule(id: String!): Boolean!
+  deleteWorker(id: ID!): [Worker!]!
   detectPublicIp: String!
   disableWafPreset(key: String!): Int!
   enableWafPreset(key: String!): Int!
@@ -548,12 +552,15 @@ type Mutation {
   retryDeviceLookup(deviceId: String!): IdentityMergeResult!
   revokeApiKey(id: ID!): Boolean!
   revokeSession(id: ID!): Boolean!
+  runWorker(id: ID, input: String, script: String): WorkerRunResult!
   saveDnsAccount(apiToken: String, autoDns: Boolean, domain: String, id: String, name: String, publicIp: String, zoneId: String): DnsAccount!
   saveGatewayPort(input: GatewayPortInput!): [GatewayPort!]!
+  savePage(input: PageInput!): [Page!]!
   savePluginConfig(config: String!, id: ID!): [Plugin!]!
   saveProcessConfig(consoleEnabled: Boolean, consolePath: String, consolePort: Int): String!
   saveRuntimeConfig(defaultProxy: Boolean, theme: String, upstreamBase: String): String!
   saveUserPolicy(input: SaveUserPolicyInput!): UserPolicy!
+  saveWorker(input: WorkerInput!): [Worker!]!
   setApiKeyEnabled(enabled: Boolean!, id: ID!): ApiKey!
   setApiKeyScopes(id: ID!, scopes: [String!]!): ApiKey!
   setGroupRulesEnabled(enabled: Boolean!, groupId: ID!): BatchResult!
@@ -565,6 +572,7 @@ type Mutation {
   toggleRule(enabled: Boolean!, id: ID!): Rule!
   toggleSite(enabled: Boolean!, id: ID!): Site!
   toggleWafAccessRule(enabled: Boolean!, id: String!): WafAccessRule!
+  toggleWorker(enabled: Boolean!, id: ID!): Worker!
   unbanDevice(deviceKey: String!): Boolean!
   unbanIp(ip: String!): Boolean!
   unbanIps(ips: [String!]!): BatchResult!
@@ -580,6 +588,28 @@ type Mutation {
   uploadCertificate(altNames: String, certPem: String!, domain: String!, keyPem: String!): Certificate!
   upsertDnsRecord(accountId: String!, input: DnsRecordInput!, zoneId: String!): DnsRecord!
   whitelistIps(enabled: Boolean!, ips: [String!]!): BatchResult!
+}
+
+type Page {
+  createdAt: DateTime!
+  enabled: Boolean!
+  folderName: String!
+  id: ID!
+  indexFile: String!
+  name: String!
+  note: String
+  routePrefix: String!
+  updatedAt: DateTime!
+}
+
+input PageInput {
+  enabled: Boolean
+  folderName: String!
+  id: ID
+  indexFile: String
+  name: String!
+  note: String
+  routePrefix: String
 }
 
 type PathCount {
@@ -644,12 +674,15 @@ type Query {
   licenseInfo: LicenseInfo!
   localMachineIps: [String!]!
   lookupStrategyOwner(input: StrategyLookupInput): StrategyLookupResult!
+  pages: [Page!]!
   parseStrategy(raw: String!): StrategyParseResult!
   pluginKernel: String!
   plugins: [Plugin!]!
   ports: [PortStatus!]!
   previewBackup(passphrase: String!, payload: String!): BackupPreview!
   previewConfigImport(passphrase: String!, payload: String!): ConfigDiff!
+  resourceUsage: ResourceUsage!
+  rpplusStats: RpPlusStats!
   ruleDryRun(input: RuleDryRunInput!): RuleDryRunResult!
   ruleGroups: [RuleGroup!]!
   ruleJsonSample(pathContains: String, ruleId: ID!): JsonSample!
@@ -672,6 +705,18 @@ type Query {
   wafAccessRules(kind: String, list: String): [WafAccessRule!]!
   wafPresets: [WafPresetInfo!]!
   wafProtectedIps: [String!]!
+  workers: [Worker!]!
+}
+
+type ResourceUsage {
+  cpuPercent: Float!
+  loadAvg: [Float!]!
+  memPercent: Float!
+  memTotalMb: Float!
+  memUsedMb: Float!
+  nodeVersion: String!
+  platform: String!
+  uptimeSeconds: Float!
 }
 
 type RewritePreview {
@@ -680,6 +725,12 @@ type RewritePreview {
   error: String
   ok: Boolean!
   stepsApplied: Int
+}
+
+type RpPlusStats {
+  enabledWorkerCount: Int!
+  pageCount: Int!
+  workerCount: Int!
 }
 
 type Rule {
@@ -1008,6 +1059,7 @@ type TrafficLog {
   bodyIsBinary: Boolean!
   clientIp: String
   clientIpGeo: String!
+  connectionReused: Boolean
   contentType: String
   crawlerHits: String!
   crawlerLabel: String!
@@ -1077,6 +1129,7 @@ input UpdateConfigInput {
   cookieSecure: Boolean
   corsOrigins: String
   crawlerConfig: String
+  defaultUpstreamFolder: String
   deviceLookupEnabled: Boolean
   deviceLookupParamTemplate: String
   deviceLookupProtocol: String
@@ -1092,6 +1145,7 @@ input UpdateConfigInput {
   otaBaseUrl: String
   otaShareCode: String
   trustedProxies: String
+  unmatchedSiteRule: String
   upstreamBase: String
   wafTrustedIps: String
   wafWhitelistMode: String
@@ -1207,4 +1261,34 @@ type WafPresetInfo {
   key: String!
   name: String!
   ruleCount: Int!
+}
+
+type Worker {
+  createdAt: DateTime!
+  enabled: Boolean!
+  execCount: Int!
+  id: ID!
+  lastRunAt: DateTime
+  name: String!
+  note: String
+  route: String!
+  script: String!
+  updatedAt: DateTime!
+}
+
+input WorkerInput {
+  enabled: Boolean
+  id: ID
+  name: String!
+  note: String
+  route: String
+  script: String!
+}
+
+type WorkerRunResult {
+  durationMs: Int!
+  error: String
+  logs: [String!]!
+  ok: Boolean!
+  result: String!
 }

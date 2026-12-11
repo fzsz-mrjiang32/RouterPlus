@@ -1,12 +1,12 @@
 {
-  "name": "cloudctl-lab",
-  "version": "0.11.8-rc1",
+  "name": "routerplus",
+  "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "author": "cloudctl-lab contributors",
+  "author": "routerplus contributors",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fzsz-mrjiang32/node-proxy-mitm.git"
+    "url": "git+https://github.com/fzsz-mrjiang32/RouterPlus.git"
   },
   "engines": {
     "node": ">=20"
@@ -21,7 +21,7 @@
     "db:migrate": "pnpm --filter server prisma:migrate",
     "db:deploy": "pnpm --filter server prisma:deploy",
     "db:seed": "pnpm --filter server prisma:seed",
-    "db:reset": "rm -f packages/server/prisma/data/cloudctl.db && pnpm --filter server prisma:migrate && pnpm --filter server prisma:seed",
+    "db:reset": "rm -f packages/server/prisma/data/rpplus.db && pnpm --filter server prisma:migrate && pnpm --filter server prisma:seed",
     "release:ota": "node scripts/ota-release.mjs"
   },
   "devDependencies": {

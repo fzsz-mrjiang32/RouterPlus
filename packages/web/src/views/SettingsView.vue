@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import { withBase } from '../base';
-import { downloadText, exportBackup, exportConfig, gql, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
+import { downloadText, exportBackup, exportConfig, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
 import ConfigImportDialog from '../components/ConfigImportDialog.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { ACCENTS, useThemeStore } from '../stores/theme';
@@ -193,7 +193,21 @@ const form = reactive({
   maxUploadMb: 2,
   /** v0.10.4：移动端长按拖拽门限（毫秒；40–600，独立保存、即时生效） */
   dragPressMs: DEFAULT_DRAG_PRESS_MS,
+  /** RP++ 默认上游文件夹 / 未匹配站点规则 */
+  defaultUpstreamFolder: '',
+  unmatchedSiteRule: '',
 });
+
+/** RP++：可选的上游文件夹列表（文件管理里的文件夹） */
+const upstreamFolders = ref<string[]>([]);
+async function loadFolders(): Promise<void> {
+  try {
+    const dirs = await listManagedFolders();
+    upstreamFolders.value = dirs.map((d) => d.name).filter(Boolean);
+  } catch {
+    upstreamFolders.value = [];
+  }
+}
 
 const processSaving = ref(false);
 const loading = ref(false);
@@ -252,9 +266,11 @@ async function load(): Promise<void> {
         maskSensitiveHeaders: boolean;
         maxUploadBytes: number;
         dragPressMs: number;
+        defaultUpstreamFolder: string;
+        unmatchedSiteRule: string;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -277,6 +293,8 @@ async function load(): Promise<void> {
     form.maxUploadMb = Math.max(1, Math.round((data.config.maxUploadBytes ?? 2097152) / 1048576));
     // v0.10.4：长按门限（毫秒），越界值由全局夹紧函数兜底
     form.dragPressMs = normalizeDragPressMs(data.config.dragPressMs);
+    form.defaultUpstreamFolder = data.config.defaultUpstreamFolder ?? '';
+    form.unmatchedSiteRule = data.config.unmatchedSiteRule ?? '';
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -394,7 +412,7 @@ async function doExportConfig(): Promise<void> {
   try {
     const envelope = await exportConfig(exportPassphrase.value);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    downloadText(`cloudctl-config-${stamp}.json`, envelope);
+    downloadText(`rpplus-config-${stamp}.json`, envelope);
     ElMessage.success(t('config.exportDone'));
     exportPassphrase.value = '';
   } catch (e) {
@@ -427,7 +445,7 @@ async function doExportBackup(): Promise<void> {
   try {
     const envelope = await exportBackup(backupPassphrase.value);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    downloadText(`cloudctl-backup-${stamp}.json`, envelope);
+    downloadText(`rpplus-backup-${stamp}.json`, envelope);
     ElMessage.success(t('config.backupExportDone'));
     backupPassphrase.value = '';
   } catch (e) {
@@ -511,6 +529,47 @@ async function saveDragPressMs(value: number | number[]): Promise<void> {
   }
 }
 
+/** RP++ 网络：保存默认上游文件夹 */
+async function saveDefaultUpstreamFolder(): Promise<void> {
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { defaultUpstreamFolder } }`,
+      { input: { defaultUpstreamFolder: form.defaultUpstreamFolder } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+    await load();
+  }
+}
+
+/** RP++ 网络：保存未匹配站点规则（JSON 校验） */
+async function saveUnmatchedSiteRule(): Promise<void> {
+  const raw = String(form.unmatchedSiteRule ?? '').trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        ElMessage.warning(t('rp.unmatchedSiteRuleInvalid'));
+        return;
+      }
+    } catch {
+      ElMessage.warning(t('rp.unmatchedSiteRuleInvalid'));
+      return;
+    }
+  }
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { unmatchedSiteRule } }`,
+      { input: { unmatchedSiteRule: raw } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+    await load();
+  }
+}
+
 /** 安全加固三项 + F10.18 响应体打码 + F11.3 上传大小上限，均为运行时热生效 */
 async function saveSecurity(): Promise<void> {
   // 用 HTTPS 打开页面才允许开 secure cookie：否则浏览器会拒绝写入，下一次登录直接失败
@@ -552,6 +611,7 @@ const activeAccent = computed(() => theme.accentColor);
 onMounted(() => {
   void load();
   void loadHealth();
+  void loadFolders();
 });
 onUnmounted(() => window.clearInterval(healthTimer));
 
@@ -986,6 +1046,43 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.defaultProxyHint') }}</div>
               </div>
               <el-switch v-model="form.defaultProxy" @change="saveRuntime" />
+            </div>
+            <!-- RP++：默认上游文件夹（替代 env 默认上游，可在此修改） -->
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('rp.defaultUpstreamFolder') }}</div>
+                <div class="row-hint">{{ t('rp.defaultUpstreamFolderHint') }}</div>
+              </div>
+              <div class="ota-row">
+                <el-select
+                  v-model="form.defaultUpstreamFolder"
+                  filterable
+                  allow-create
+                  clearable
+                  default-first-option
+                  :placeholder="t('rp.defaultUpstreamFolderPlaceholder')"
+                >
+                  <el-option v-for="f in upstreamFolders" :key="f" :label="f" :value="f" />
+                </el-select>
+                <button class="btn btn--sm btn--primary" @click="saveDefaultUpstreamFolder">{{ t('common.save') }}</button>
+              </div>
+            </div>
+            <!-- RP++：未匹配站点规则（可编辑 JSON） -->
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('rp.unmatchedSiteRule') }}</div>
+                <div class="row-hint">{{ t('rp.unmatchedSiteRuleHint') }}</div>
+              </div>
+              <el-input
+                v-model="form.unmatchedSiteRule"
+                type="textarea"
+                :rows="4"
+                class="mono"
+                :placeholder="t('rp.unmatchedSiteRulePlaceholder')"
+              />
+              <div class="ota-row" style="margin-top: 8px">
+                <button class="btn btn--sm btn--primary" @click="saveUnmatchedSiteRule">{{ t('common.save') }}</button>
+              </div>
             </div>
             <div class="row-item">
               <div class="row-main">

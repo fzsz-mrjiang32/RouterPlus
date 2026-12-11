@@ -74,7 +74,7 @@ export class DbSizeService {
   constructor(private readonly prisma: PrismaService) {}
 
   private resolveDbPath(): string {
-    const raw = String(process.env.DATABASE_URL || 'file:./data/cloudctl.db').replace(/^file:/, '');
+    const raw = String(process.env.DATABASE_URL || 'file:./data/rpplus.db').replace(/^file:/, '');
     if (path.isAbsolute(raw)) return raw;
     const candidates = [
       path.resolve(process.cwd(), 'prisma', raw),

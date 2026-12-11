@@ -74,7 +74,7 @@ describe('ConfigCryptoService 失败路径', () => {
     expect(() => crypto.decrypt(Buffer.from(JSON.stringify(env2), 'utf8').toString('base64'), 'pass')).toThrow();
   });
 
-  it('版本不兼容 / 非 cloudctl 格式 / 损坏信封均拒绝', () => {
+  it('版本不兼容 / 非 rpplus 格式 / 损坏信封均拒绝', () => {
     const text = crypto.encrypt(PAYLOAD, 'pass');
     const env = decode(text);
     env.version = 999;

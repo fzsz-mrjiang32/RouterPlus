@@ -1,0 +1,413 @@
+<script setup lang="ts">
+/**
+ * RP++ Workers 管理页：类 Cloudflare Workers 的自托管脚本运行时。
+ * - 列表 / 新建 / 编辑（Monaco 脚本编辑）/ 启停 / 删除；
+ * - 试运行：输入 JSON 或文本，展示返回值、console 日志、耗时；
+ * - 顶部资源占用条：CPU / 内存 / 负载 / 运行时间。
+ */
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import LucideIcon from '../components/LucideIcon.vue';
+import PageHeader from '../components/PageHeader.vue';
+import { gql } from '../api';
+import { t } from '../i18n';
+import { formatTime } from '../utils/time';
+import type { ResourceUsage, Worker, WorkerRunResult } from '../types';
+
+const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'));
+
+const WORKER_FIELDS = 'id name script route enabled execCount lastRunAt note createdAt updatedAt';
+
+const workers = ref<Worker[]>([]);
+const loading = ref(false);
+const dialogOpen = ref(false);
+const editingId = ref<string | null>(null);
+const saving = ref(false);
+
+const form = ref({ name: '', script: '', route: '', enabled: true, note: '' });
+const runOpen = ref(false);
+const running = ref(false);
+const runInput = ref('');
+const runResult = ref<WorkerRunResult | null>(null);
+const runTargetId = ref<string | null>(null);
+
+const resource = ref<ResourceUsage | null>(null);
+
+const DEFAULT_SCRIPT = `// request / env / KV / console 可用
+console.log('收到请求', request.path);
+return {
+  __respond: true,
+  status: 200,
+  contentType: 'application/json; charset=utf-8',
+  body: JSON.stringify({ ok: true, path: request.path })
+};
+`;
+
+async function load(): Promise<void> {
+  loading.value = true;
+  try {
+    const data = await gql<{ workers: Worker[] }>(`query { workers { ${WORKER_FIELDS} } }`);
+    workers.value = data.workers ?? [];
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadResource(): Promise<void> {
+  try {
+    const data = await gql<{ resourceUsage: ResourceUsage }>(
+      `query { resourceUsage { cpuPercent memUsedMb memTotalMb memPercent loadAvg uptimeSeconds platform nodeVersion } }`,
+    );
+    resource.value = data.resourceUsage;
+  } catch {
+    resource.value = null;
+  }
+}
+
+function openCreate(): void {
+  editingId.value = null;
+  form.value = { name: '', script: DEFAULT_SCRIPT, route: '', enabled: true, note: '' };
+  dialogOpen.value = true;
+}
+
+function openEdit(w: Worker): void {
+  editingId.value = w.id;
+  form.value = { name: w.name, script: w.script, route: w.route, enabled: w.enabled, note: w.note ?? '' };
+  dialogOpen.value = true;
+}
+
+async function save(): Promise<void> {
+  saving.value = true;
+  try {
+    await gql(
+      `mutation($input: WorkerInput!) { saveWorker(input: $input) { ${WORKER_FIELDS} } }`,
+      {
+        input: {
+          id: editingId.value ?? undefined,
+          name: form.value.name,
+          script: form.value.script,
+          route: form.value.route,
+          enabled: form.value.enabled,
+          note: form.value.note,
+        },
+      },
+    );
+    dialogOpen.value = false;
+    ElMessage.success(t('rp.workers.saved'));
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function remove(w: Worker): Promise<void> {
+  try {
+    await ElMessageBox.confirm(t('rp.workers.deleteConfirm'), t('common.confirm'), { type: 'warning' });
+  } catch {
+    return;
+  }
+  try {
+    await gql(`mutation($id: ID!) { deleteWorker(id: $id) { ${WORKER_FIELDS} } }`, { id: w.id });
+    ElMessage.success(t('rp.workers.deleted'));
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+async function toggle(w: Worker): Promise<void> {
+  try {
+    await gql(`mutation($id: ID!, $enabled: Boolean!) { toggleWorker(id: $id, enabled: $enabled) { id } }`, {
+      id: w.id,
+      enabled: !w.enabled,
+    });
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+function openRun(w?: Worker): void {
+  runTargetId.value = w?.id ?? null;
+  runInput.value = w
+    ? JSON.stringify({ method: 'GET', path: w.route || '/', query: {}, headers: {} }, null, 2)
+    : JSON.stringify({ method: 'GET', path: '/test', query: {}, headers: {} }, null, 2);
+  runResult.value = null;
+  runOpen.value = true;
+}
+
+async function doRun(): Promise<void> {
+  running.value = true;
+  try {
+    const data = await gql<{ runWorker: WorkerRunResult }>(
+      `mutation($id: ID, $script: String, $input: String) {
+        runWorker(id: $id, script: $script, input: $input) { ok result logs error durationMs }
+      }`,
+      { id: runTargetId.value, script: runTargetId.value ? null : form.value.script, input: runInput.value },
+    );
+    runResult.value = data.runWorker;
+    if (data.runWorker.ok) ElMessage.success(t('rp.workers.testPassed'));
+    else ElMessage.error(t('rp.workers.testFailed'));
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    running.value = false;
+  }
+}
+
+const uptimeText = computed(() => {
+  if (!resource.value) return '—';
+  const s = resource.value.uptimeSeconds;
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  return d > 0 ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`;
+});
+
+onMounted(() => {
+  void load();
+  void loadResource();
+});
+</script>
+
+<template>
+  <div>
+    <PageHeader :title="t('rp.workers.title')" :subtitle="t('rp.workers.subtitle')">
+      <template #actions>
+        <button class="btn btn--sm" type="button" @click="loadResource">{{ t('rp.refresh') }}</button>
+        <button class="btn btn--sm btn--primary" type="button" @click="openCreate">
+          <LucideIcon name="plus" :size="14" /> {{ t('rp.workers.newWorker') }}
+        </button>
+      </template>
+    </PageHeader>
+
+    <!-- 资源占用条 -->
+    <div class="resource-bar">
+      <span class="resource-title"><LucideIcon name="activity" :size="14" /> {{ t('rp.resourceUsage') }}</span>
+      <span class="resource-item"><b>{{ t('rp.cpuUsage') }}</b> <span class="mono">{{ resource?.cpuPercent ?? '—' }}%</span></span>
+      <span class="resource-item"><b>{{ t('rp.memUsage') }}</b> <span class="mono">{{ resource ? `${resource.memUsedMb} / ${resource.memTotalMb} MB` : '—' }}</span></span>
+      <span class="resource-item"><b>{{ t('rp.loadAvg') }}</b> <span class="mono">{{ resource?.loadAvg?.map((n) => n.toFixed(2)).join(' / ') || '—' }}</span></span>
+      <span class="resource-item"><b>{{ t('rp.uptime') }}</b> <span class="mono">{{ uptimeText }}</span></span>
+      <span class="resource-env mono">{{ resource?.platform }} · {{ resource?.nodeVersion }}</span>
+    </div>
+
+    <div v-if="loading" class="empty">{{ t('common.loading') }}</div>
+    <div v-else-if="workers.length === 0" class="empty">{{ t('rp.workers.empty') }}</div>
+    <div v-else class="worker-list">
+      <div v-for="w in workers" :key="w.id" class="worker-card" :class="{ off: !w.enabled }">
+        <div class="worker-main">
+          <div class="worker-head">
+            <span class="worker-name">{{ w.name }}</span>
+            <span class="route mono" v-if="w.route">{{ w.route }}</span>
+            <span class="pill" :class="w.enabled ? 'pill--ok' : 'pill--warn'">{{ w.enabled ? t('rp.workers.onLabel') : t('rp.workers.offLabel') }}</span>
+          </div>
+          <p v-if="w.note" class="worker-note">{{ w.note }}</p>
+          <div class="worker-meta mono">
+            <span>{{ t('rp.workers.execCount') }}: {{ w.execCount }}</span>
+            <span v-if="w.lastRunAt">{{ t('rp.workers.lastRun') }}: {{ formatTime(w.lastRunAt) }}</span>
+          </div>
+        </div>
+        <div class="worker-actions">
+          <button class="btn btn--sm" type="button" @click="openRun(w)">{{ t('rp.workers.run') }}</button>
+          <button class="btn btn--sm" type="button" @click="openEdit(w)">{{ t('common.edit') }}</button>
+          <button class="btn btn--sm" type="button" @click="toggle(w)">{{ w.enabled ? t('rp.workers.disable') : t('rp.workers.enable') }}</button>
+          <button class="btn btn--sm btn--danger" type="button" @click="remove(w)">{{ t('common.delete') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 编辑弹窗 -->
+    <el-dialog v-model="dialogOpen" :title="editingId ? t('rp.workers.editWorker') : t('rp.workers.newWorker')" width="min(860px, 96vw)" align-center>
+      <div class="form-field">
+        <label>{{ t('rp.workers.name') }}</label>
+        <el-input v-model="form.name" :placeholder="t('rp.workers.name')" />
+      </div>
+      <div class="form-field">
+        <label>{{ t('rp.workers.route') }}</label>
+        <el-input v-model="form.route" class="mono" :placeholder="t('rp.workers.routeHint')" />
+        <span class="hint">{{ t('rp.workers.routeHint') }}</span>
+      </div>
+      <div class="form-field">
+        <label>{{ t('rp.workers.script') }}</label>
+        <CodeEditor v-model="form.script" language="javascript" :min-height="240" :max-height="440" />
+        <span class="hint">{{ t('rp.workers.codeHint') }}</span>
+      </div>
+      <div class="form-field inline">
+        <el-switch v-model="form.enabled" /> <span>{{ t('rp.workers.enabled') }}</span>
+      </div>
+      <template #footer>
+        <button class="btn" type="button" @click="dialogOpen = false">{{ t('common.cancel') }}</button>
+        <button class="btn btn--sm btn--primary" type="button" :disabled="saving || !form.name.trim()" @click="save">
+          {{ saving ? t('common.loading') : t('rp.workers.save') }}
+        </button>
+      </template>
+    </el-dialog>
+
+    <!-- 试运行弹窗 -->
+    <el-dialog v-model="runOpen" :title="t('rp.workers.runTitle')" width="min(720px, 96vw)" align-center>
+      <div class="form-field">
+        <label>{{ t('rp.workers.runInput') }}</label>
+        <CodeEditor v-model="runInput" language="json" :min-height="120" :max-height="240" />
+      </div>
+      <button class="btn btn--sm btn--primary" type="button" :disabled="running" @click="doRun">
+        {{ running ? t('common.loading') : t('rp.workers.run') }}
+      </button>
+      <template v-if="runResult">
+        <div class="form-field">
+          <label>{{ t('rp.workers.runResult') }}</label>
+          <pre class="result mono">{{ runResult.ok ? runResult.result : runResult.error }}</pre>
+        </div>
+        <div v-if="runResult.logs.length" class="form-field">
+          <label>{{ t('rp.workers.runLogs') }}</label>
+          <pre class="result mono">{{ runResult.logs.join('\n') }}</pre>
+        </div>
+        <div class="run-duration mono">{{ runResult.durationMs }} ms</div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.resource-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.resource-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--accent);
+}
+.resource-item b {
+  color: var(--muted);
+  font-weight: 500;
+  margin-right: 4px;
+}
+.resource-env {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.worker-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.worker-card.off {
+  opacity: 0.6;
+}
+.worker-main {
+  flex: 1;
+  min-width: 0;
+}
+.worker-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.worker-name {
+  font-weight: 650;
+  font-size: 13.5px;
+}
+.route {
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--field);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+.worker-note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.worker-meta {
+  display: flex;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.worker-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.form-field {
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-field.inline {
+  flex-direction: row;
+  align-items: center;
+}
+.form-field label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+.result {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  font-size: 11.5px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.run-duration {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.empty {
+  padding: 40px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .worker-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .worker-actions {
+    justify-content: flex-start;
+  }
+  .resource-env {
+    margin-left: 0;
+  }
+}
+</style>

@@ -51,7 +51,7 @@ async function init(): Promise<void> {
     ...BASE_OPTIONS,
     value: props.value ?? '',
     language: props.language,
-    theme: store.mode === 'dark' ? 'cloudctl-dark' : 'cloudctl-light',
+    theme: store.mode === 'dark' ? 'rpplus-dark' : 'rpplus-light',
     readOnly: true,
     domReadOnly: true,
     renderValidationDecorations: 'off',

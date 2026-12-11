@@ -31,6 +31,8 @@ import type { ReqHeaderConfig, ResHeaderConfig, RewriteContext, RewriteStep, Rew
 import * as liveCredentials from '../common/live-credentials';
 import { MASK } from '../common/redact';
 import { AssetService } from '../rules/asset.service';
+import { PageService } from '../rules/page.service';
+import { WorkerService } from '../traffic/worker.service';
 import { extOf, inferContentType } from '../rules/content-type';
 import { buildRuleTrace, type RuleTraceEntry } from '../rules/rule-trace';
 import { RuleStatsService } from '../rules/rule-stats.service';
@@ -292,6 +294,9 @@ export function createProxyMiddleware(app: INestApplication) {
   const identityMerge = resolveOptional(IdentityMergeService);
   const wafAccess = resolveOptional(WafAccessService);
   const bannedIps = resolveOptional(BannedIpService);
+  // RP++：Pages / Workers（可选，测试夹具未注册时按功能关闭降级）
+  const pageService = resolveOptional(PageService);
+  const workerService = resolveOptional(WorkerService);
 
   /** 流式落库上下文（只带流式通路需要的字段，避免把整个 handler 的局部变量搬进来） */
   interface StreamRecordCtx {
@@ -668,6 +673,42 @@ export function createProxyMiddleware(app: INestApplication) {
       logger.warn(`IP 封禁判定失败，按放行处理: ${String(e)}`);
     }
 
+    // ---------- RP++ Workers：命中挂载路径的脚本先执行，可短路请求 ----------
+    // 失败一律降级放行（worker 不是单点故障）。脚本返回对象含 __respond 时直接回包。
+    if (workerService) {
+      try {
+        const worker = await workerService.matchRoute(pathOnly);
+        if (worker) {
+          const result = workerService.run(
+            { name: worker.name, script: worker.script },
+            { method, path: pathOnly, query: queryParams, headers: incomingHeaders },
+          );
+          void workerService.recordRun(worker.id);
+          if (!result.ok) {
+            logger.warn(`Worker ${worker.name} 运行失败: ${result.error}`);
+          } else if (result.result) {
+            let out: unknown;
+            try {
+              out = JSON.parse(result.result);
+            } catch {
+              out = result.result;
+            }
+            const obj = out && typeof out === 'object' && !Array.isArray(out) ? (out as Record<string, unknown>) : null;
+            if (obj && obj.__respond === true) {
+              const body = String(obj.body ?? '');
+              res.statusCode = typeof obj.status === 'number' ? obj.status : 200;
+              const ct = String(obj.contentType ?? 'application/json; charset=utf-8');
+              res.setHeader('content-type', ct);
+              res.end(body);
+              return;
+            }
+          }
+        }
+      } catch (e) {
+        logger.warn(`Worker 处理失败，按放行处理: ${String(e)}`);
+      }
+    }
+
     // ---------- 站点解析 ----------
     let resolvedSite: Site | null = null;
     try {
@@ -679,11 +720,83 @@ export function createProxyMiddleware(app: INestApplication) {
     }
 
     const cfg = await configService.get();
-    if (!resolvedSite && !cfg.defaultProxy) {
-      res.statusCode = 404;
-      res.setHeader('content-type', 'text/plain; charset=utf-8');
-      res.end('no site configured for this host');
-      return;
+
+    /* ---------------- RP++ Pages / 默认上游文件夹 / 未匹配站点规则 ----------------
+     * 未命中站点时，按以下优先级处理（都在规则引擎之前，作为「兜底路由」）：
+     *   1) 启用的 Page 命中 routePrefix → 直接回静态文件；
+     *   2) 设置-网络里配置了「默认上游文件夹」→ 当作静态根，按路径回文件；
+     *   3) 设置了「未匹配站点规则」(JSON) → 按 action/mockStatus/mockBody 直接回包；
+     *   4) 以上都没有 → 沿用旧的 defaultProxy / 404 行为。
+     * 任何一步出错都降级到下一步，绝不让兜底逻辑成为单点故障。
+     */
+    if (!resolvedSite) {
+      // (1) Page 路由
+      if (pageService) {
+        try {
+          const match = await pageService.matchRoute(pathOnly);
+          if (match) {
+            const file = pageService.resolveFile(match.page, match.relativePath);
+            if (file) {
+              res.statusCode = 200;
+              res.setHeader('content-type', file.contentType);
+              res.setHeader('content-length', String(file.body.length));
+              res.end(file.body);
+              return;
+            }
+          }
+        } catch (e) {
+          logger.warn(`Page 路由处理失败，继续兜底: ${String(e)}`);
+        }
+      }
+      // (2) 默认上游文件夹（RP++ 取代 env 默认上游）
+      const folderName = cfg.defaultUpstreamFolder;
+      if (pageService && folderName) {
+        try {
+          const pseudo = {
+            id: 'default',
+            name: '__default__',
+            folderName,
+            routePrefix: '',
+            indexFile: 'index.html',
+            enabled: true,
+            note: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          const file = pageService.resolveFile(pseudo, pathOnly);
+          if (file) {
+            res.statusCode = 200;
+            res.setHeader('content-type', file.contentType);
+            res.setHeader('content-length', String(file.body.length));
+            res.end(file.body);
+            return;
+          }
+        } catch (e) {
+          logger.warn(`默认上游文件夹处理失败，继续兜底: ${String(e)}`);
+        }
+      }
+      // (3) 未匹配站点规则
+      const ruleRaw = cfg.unmatchedSiteRule;
+      if (ruleRaw && ruleRaw.trim()) {
+        try {
+          const rule = JSON.parse(ruleRaw) as Record<string, unknown>;
+          const status = typeof rule.mockStatus === 'number' ? rule.mockStatus : 200;
+          const body = String(rule.mockBody ?? '');
+          res.statusCode = status;
+          res.setHeader('content-type', String(rule.contentType ?? 'application/json; charset=utf-8'));
+          res.end(body);
+          return;
+        } catch (e) {
+          logger.warn(`未匹配站点规则解析失败，继续兜底: ${String(e)}`);
+        }
+      }
+      // (4) 旧行为
+      if (!cfg.defaultProxy) {
+        res.statusCode = 404;
+        res.setHeader('content-type', 'text/plain; charset=utf-8');
+        res.end('no site configured for this host');
+        return;
+      }
     }
 
     // ---------- 站点级漏洞探测拦截（blockExploits） ----------
@@ -1245,6 +1358,59 @@ export function createProxyMiddleware(app: INestApplication) {
     {
       const passthroughRule = requestRules.find((r) => r.action === 'passthrough');
       if (passthroughRule) traceApplied.add(passthroughRule.id);
+    }
+
+    // ---------- RP++：站点上游指向 Page / 文件夹时，本地回静态文件 ----------
+    if (resolvedSite && pageService) {
+      const kind = (resolvedSite as Record<string, unknown> & { upstreamKind?: string }).upstreamKind;
+      const ref = String((resolvedSite as Record<string, unknown> & { upstreamRef?: string }).upstreamRef ?? '');
+      if ((kind === 'page' || kind === 'folder') && ref) {
+        try {
+          let folderName = ref;
+          let indexFile = 'index.html';
+          if (kind === 'page') {
+            const page = await pageService.findById(ref);
+            if (!page || !page.enabled) {
+              res.statusCode = 404;
+              res.end('page disabled or not found');
+              return;
+            }
+            folderName = page.folderName;
+            indexFile = page.indexFile;
+            // 去掉 page 的 routePrefix 后剩余路径
+            const prefix = String(page.routePrefix ?? '').replace(/^\/+|\/+$/g, '');
+            const rel = prefix && pathOnly.startsWith(prefix) ? pathOnly.slice(prefix.length).replace(/^\/+/, '') : pathOnly;
+            const file = pageService.resolveFile({ ...page, folderName, indexFile }, rel);
+            if (file) {
+              res.statusCode = 200;
+              res.setHeader('content-type', file.contentType);
+              res.setHeader('content-length', String(file.body.length));
+              res.end(file.body);
+              return;
+            }
+          } else {
+            const pseudo = {
+              id: 'folder', name: '__folder__', folderName: ref, routePrefix: '', indexFile,
+              enabled: true, note: null, createdAt: new Date(), updatedAt: new Date(),
+            };
+            const file = pageService.resolveFile(pseudo, pathOnly);
+            if (file) {
+              res.statusCode = 200;
+              res.setHeader('content-type', file.contentType);
+              res.setHeader('content-length', String(file.body.length));
+              res.end(file.body);
+              return;
+            }
+          }
+          // 命中 page/folder 但文件不存在：回 404，不走默认上游（避免泄露上游内容）
+          res.statusCode = 404;
+          res.setHeader('content-type', 'text/plain; charset=utf-8');
+          res.end('file not found');
+          return;
+        } catch (e) {
+          logger.warn(`Page/Folder 上游处理失败，回退默认上游: ${String(e)}`);
+        }
+      }
     }
 
     const upstreamBase = resolvedSite ? siteUpstreamBase(resolvedSite) : cfg.upstreamBase;

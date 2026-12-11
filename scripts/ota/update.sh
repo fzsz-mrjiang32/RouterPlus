@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# cloudctl-lab OTA 更新脚本（在用户机器上由服务端 wrapper 执行）。
+# routerplus OTA 更新脚本（在用户机器上由服务端 wrapper 执行）。
 #
 # 信任链（本脚本不自己做信任决策，只做完整性核对）：
 #   1. 服务端已从 GitHub / gh-proxy 权威源拉取 manifest（来源白名单校验，无签名验签）；
@@ -12,7 +12,7 @@
 #   OTA_SOURCE_URL       更新源 base 地址
 #   OTA_SHARE_CODE       分享码（可选）
 #   OTA_EXPECTED_VERSION 目标版本（仅用于日志）
-#   CLOUDCTL_DIR         部署根目录（默认 /opt/cloudctl-lab）
+#   ROUTERPLUS_DIR         部署根目录（默认 /opt/routerplus）
 #
 # 下载源（v0.9.9）：
 #   OTA_MIRROR           直连失败时自动尝试的镜像前缀，逗号分隔；
@@ -30,11 +30,11 @@ set -euo pipefail
 
 log() { echo "[ota-update] $*"; }
 
-WORK="$(mktemp -d /tmp/cloudctl-ota.XXXXXX)"
+WORK="$(mktemp -d /tmp/rpplus-ota.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
-INSTALL_DIR="${CLOUDCTL_DIR:-/opt/cloudctl-lab}"
+INSTALL_DIR="${ROUTERPLUS_DIR:-/opt/routerplus}"
 BACKUP_DIR="$INSTALL_DIR/.ota-backup"
-LOG_FILE=/var/log/cloudctl-ota.log
+LOG_FILE=/var/log/rpplus-ota.log
 # 非 root 或无 /var/log 写权限时退回安装目录，否则后面的 >> 重定向会直接失败
 if ! ( : >> "$LOG_FILE" ) 2>/dev/null; then
   LOG_FILE="$INSTALL_DIR/.ota.log"
@@ -275,7 +275,7 @@ if [ -z "${OTA_SOURCE_URL:-}" ]; then
   exit 1
 fi
 if [ ! -d "$INSTALL_DIR" ]; then
-  log "错误：部署目录不存在：$INSTALL_DIR（可用 CLOUDCTL_DIR 指定）"
+  log "错误：部署目录不存在：$INSTALL_DIR（可用 ROUTERPLUS_DIR 指定）"
   exit 1
 fi
 mkdir -p "$WORK"
@@ -379,7 +379,7 @@ trap rollback ERR
 # 3a. 数据硬链接快照（cp -al，瞬时零字节复制）——必须在 mv 原目录【之前】创建！
 #     ⚠️ v0.9.5 事故：原实现在 mv 之后才 mkdir -p "$BACKUP_DIR"（=$INSTALL_DIR/.ota-backup），
 #     意外重建了空的 INSTALL_DIR，导致后续 mv 新代码变成「放进已有目录」→ 代码嵌套到
-#     /opt/cloudctl-lab/cloudctl-lab/，外层无 package.json → pnpm install 失败。
+#     /opt/routerplus/routerplus/，外层无 package.json → pnpm install 失败。
 #     快照放 INSTALL_DIR/.ota-backup，随原目录一起 mv 到 OLD_DIR；数据 mv 回来时又随 .ota-backup 一起回来。
 SNAP="$BACKUP_DIR/snapshot-$(date +%s)"
 for rel in .env packages/server/prisma/data packages/server/data packages/server/upload packages/server/data/upload upload; do
@@ -399,7 +399,7 @@ SWAPPED=1
 # 3c. 完整性快照的数据目录指向原目录（随后 mv 回来）
 DATA_DIR="$OLD_DIR/packages/server/data"
 
-# ---- 4. 解包新版本到全新的 INSTALL_DIR（顶层 cloudctl-lab/ 提上去） ----
+# ---- 4. 解包新版本到全新的 INSTALL_DIR（顶层 routerplus/ 提上去） ----
 log "解包新版本 …"
 mkdir -p "$WORK/extract"
 base64 -d "$WORK/project.b64" > "$WORK/project.tar.gz"
@@ -416,8 +416,8 @@ if [ -e "$INSTALL_DIR" ]; then
   log "警告：$INSTALL_DIR 意外残留（可能是上次事故的空壳），清除以保证 mv 语义正确"
   rm -rf "$INSTALL_DIR"
 fi
-if [ -d "$WORK/extract/cloudctl-lab" ]; then
-  mv "$WORK/extract/cloudctl-lab" "$INSTALL_DIR"
+if [ -d "$WORK/extract/routerplus" ]; then
+  mv "$WORK/extract/routerplus" "$INSTALL_DIR"
 else
   mv "$WORK/extract" "$INSTALL_DIR"
 fi
@@ -580,11 +580,11 @@ force_start() {
   ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
 }
 PIDS_BEFORE="$(pids_of)"
-if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q '^cloudctl'; then
+if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q '^rpplus'; then
   log "重启 systemd 服务 …（重启前进程 PID：${PIDS_BEFORE:-无}）"
-  systemctl restart cloudctl-lab 2>&1 | head -2 || systemctl restart cloudctl 2>&1 | head -2 || log "警告：systemctl restart 失败，稍后按 PID/版本验证决定是否兜底"
+  systemctl restart routerplus 2>&1 | head -2 || systemctl restart rpplus 2>&1 | head -2 || log "警告：systemctl restart 失败，稍后按 PID/版本验证决定是否兜底"
 else
-  log "未检测到 systemd cloudctl 单元，直接 pkill + start.sh 拉起 …"
+  log "未检测到 systemd rpplus 单元，直接 pkill + start.sh 拉起 …"
   pkill -f 'dist/main.js' 2>/dev/null || true
   for i in $(seq 1 10); do [ -z "$(pids_of)" ] && break; [ "$i" = 10 ] && pkill -9 -f 'dist/main.js' || true; sleep 1; done
   ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )

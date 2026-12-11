@@ -18,7 +18,7 @@ describe('许可证：GPL-3.0 落实', () => {
 
   it('LICENSE 含项目版权声明与标准免责条款', () => {
     const text = readFileSync(path.join(ROOT, 'LICENSE'), 'utf8');
-    expect(text).toContain('Copyright (C) 2026 cloudctl-lab contributors');
+    expect(text).toContain('Copyright (C) 2026 RouterPlus++ contributors');
     expect(text).toContain('WITHOUT ANY WARRANTY');
   });
 
@@ -33,7 +33,7 @@ describe('许可证：GPL-3.0 落实', () => {
     const info = new LicenseService().info();
     expect(info.spdx).toBe('GPL-3.0-or-later');
     expect(info.name).toContain('GNU General Public License');
-    expect(info.copyright).toContain('cloudctl-lab');
+    expect(info.copyright).toContain('RouterPlus++');
     expect(info.url).toContain('gnu.org');
     expect(info.text).toBeTruthy();
     expect(info.text).toContain('GNU GENERAL PUBLIC LICENSE');

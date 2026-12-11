@@ -15,7 +15,7 @@ interface MonacoEnvironmentLike {
 };
 
 /** 自定义浅色主题，与设计令牌一致（背景 --field，注释灰、字符串绿、数字橙） */
-monaco.editor.defineTheme('cloudctl-light', {
+monaco.editor.defineTheme('rpplus-light', {
   base: 'vs',
   inherit: true,
   rules: [
@@ -47,7 +47,7 @@ monaco.editor.defineTheme('cloudctl-light', {
 
 
 /** 暗色主题：与 dark.css 的 --surface / --ink 对齐 */
-monaco.editor.defineTheme('cloudctl-dark', {
+monaco.editor.defineTheme('rpplus-dark', {
   base: 'vs-dark',
   inherit: true,
   rules: [
@@ -79,12 +79,12 @@ monaco.editor.defineTheme('cloudctl-dark', {
 
 /** 全局切换编辑器主题（影响所有已创建的实例） */
 export function applyMonacoTheme(dark: boolean): void {
-  monaco.editor.setTheme(dark ? 'cloudctl-dark' : 'cloudctl-light');
+  monaco.editor.setTheme(dark ? 'rpplus-dark' : 'rpplus-light');
 }
 
 /** 所有编辑器共用的基础配置 */
 export const BASE_OPTIONS: monaco.editor.IStandaloneEditorConstructionOptions = {
-  theme: 'cloudctl-light',
+  theme: 'rpplus-light',
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
   fontSize: 12.5,
   lineHeight: 19,

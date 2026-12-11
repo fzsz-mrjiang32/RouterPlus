@@ -93,7 +93,7 @@ function makeConfig(maxUploadBytes: number) {
 }
 
 beforeAll(() => {
-  workDir = mkdtempSync(path.join(os.tmpdir(), 'cloudctl-managed-'));
+  workDir = mkdtempSync(path.join(os.tmpdir(), 'rpplus-managed-'));
   process.env.DATA_DIR = workDir;
   assets = new AssetService();
   // F11.3：上传上限可配置（这里取 1MB，方便构造超限样本）

@@ -12,7 +12,7 @@ export interface TlsPair {
   expiresAt: Date | null;
 }
 
-const SELF_SIGNED_DOMAIN = '_cloudctl_selfsigned';
+const SELF_SIGNED_DOMAIN = '_rpplus_selfsigned';
 
 /** 证书目录：跟数据库放一起，重建库时由 OTA 脚本单独保留 */
 export function resolveTlsDir(): string {
@@ -45,7 +45,7 @@ export class TlsService {
     this.cache.clear();
   }
 
-  /** 确保存在一份自签兜底证书（CN=cloudctl），返回其材料 */
+  /** 确保存在一份自签兜底证书（CN=rpplus），返回其材料 */
   async ensureSelfSigned(): Promise<TlsPair | null> {
     if (this.selfSigned) return this.selfSigned;
 
@@ -65,7 +65,7 @@ export class TlsService {
         execFileSync(
           'openssl',
           ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', keyPath, '-out', crtPath,
-           '-days', '3650', '-subj', '/CN=cloudctl',
+           '-days', '3650', '-subj', '/CN=rpplus',
            '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1'],
           { stdio: 'pipe' },
         );

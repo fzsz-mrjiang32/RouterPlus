@@ -1,12 +1,12 @@
 {
   "name": "server",
-  "version": "0.11.8-rc1",
+  "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "author": "cloudctl-lab contributors",
+  "author": "routerplus contributors",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/fzsz-mrjiang32/node-proxy-mitm.git"
+    "url": "git+https://github.com/fzsz-mrjiang32/RouterPlus.git"
   },
   "description": "阶段二：NestJS 规则引擎 + 反向代理 + GraphQL 控制台",
   "scripts": {

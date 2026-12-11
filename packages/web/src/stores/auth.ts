@@ -4,7 +4,7 @@ import { loginRequest, logoutRequest, meRequest, setSessionHooks } from '../api'
 import { withBase } from '../base';
 
 /** sessionStorage 中存放签名密钥的键名（仅当前标签页可见） */
-const SIGN_KEY_STORAGE_KEY = 'cloudctl_signKey';
+const SIGN_KEY_STORAGE_KEY = 'rpplus_signKey';
 
 /**
  * 读取持久化的签名密钥。
@@ -40,7 +40,7 @@ function writeStoredSignKey(key: string | null): void {
 /**
  * 登录态 + HMAC 签名密钥。
  *
- * signKey 持久化在 sessionStorage（键名 cloudctl_signKey），理由：
+ * signKey 持久化在 sessionStorage（键名 rpplus_signKey），理由：
  * - 同一标签页 F5 刷新后仍能复用，不必每次刷新都重新登录；
  * - 关闭标签页即随会话销毁，暴露窗口比 localStorage 的长期留存更小；
  * - 依旧保持后端「一次会话一把密钥」的语义：密钥只是本地缓存，

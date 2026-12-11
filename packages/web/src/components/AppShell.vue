@@ -6,14 +6,16 @@ import RulePicker, { type RulePickRow } from './RulePicker.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { useAppVersion } from '../composables/useAppVersion';
 import { setDragPressMs } from '../composables/useDragPress';
-import { fetchConfig } from '../api';
+import { fetchConfig, gql } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { resolveDockHidden, useThemeStore } from '../stores/theme';
+import { usePluginsStore } from '../stores/plugins';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const theme = useThemeStore();
+const plugins = usePluginsStore();
 const { display: appVersion } = useAppVersion();
 
 interface NavItem {
@@ -33,11 +35,13 @@ interface NavGroup {
 }
 
 /**
- * v0.10.0 导航收敛（G1/E1）：手机与电脑统一 5 项、同源数据。
- * 5 项：总览 / 流量 / 规则 / 站点 / 设置。
- * - 策略编辑器并入「规则」页 Tab（?tab=strategy）；
- * - 端口 / DNS 并入「站点」页 Tab（?tab=ports|dns）；
- * - 会话 / 文件 / IP 身份作为「设置」页或站点页内的入口（不再占主导航）。
+ * RP++ 导航统一：手机与电脑共用**完全相同**的 5 项、同源数据。
+ * 5 项：主页 / 流量 / 规则 / 站点 / 设置。
+ * - 过去的「概览」曾只在电脑侧栏出现、手机底栏没有，造成两端导航不一致；
+ *   现统一移除侧栏独立「概览」入口，概览内容仍可从主页快捷入口与统计区进入。
+ * - 策略编辑器 / 会话归入 boeyu 模块（见 boeyuEnabled 门控），关闭插件后从入口消失。
+ * - 端口 / DNS 并入「站点」页 Tab（?tab=ports|dns）。
+ * - 会话 / 文件 / IP 身份作为「设置」页内的入口（不再占主导航）。
  * 侧栏可折叠（状态持久化到 localStorage），底栏从同一份 navItems 过滤生成，杜绝两套清单漂移。
  */
 const navGroups: NavGroup[] = [
@@ -45,7 +49,6 @@ const navGroups: NavGroup[] = [
     key: 'nav.groupCore',
     items: [
       { path: '/', key: 'nav.home', icon: 'home', exact: true, dock: true },
-      { path: '/overview', key: 'nav.overview', icon: 'layout-dashboard', exact: true },
       { path: '/traffic', key: 'nav.traffic', icon: 'activity', dock: true },
       { path: '/rules', key: 'nav.rules', icon: 'filter', dock: true },
     ],
@@ -55,17 +58,24 @@ const navGroups: NavGroup[] = [
     items: [{ path: '/gateway', key: 'nav.gatewaySites', icon: 'globe', exact: true, dock: true }],
   },
   {
+    key: 'nav.groupWorkers',
+    items: [{ path: '/workers', key: 'rp.workers.title', icon: 'braces', exact: true }],
+  },
+  {
     key: 'nav.groupSettings',
     items: [{ path: '/settings', key: 'nav.settings', icon: 'settings', exact: true, dock: true }],
   },
 ];
 
 const navItems = navGroups.flatMap((g) => g.items);
-/** 底栏与侧栏同源：筛 dock 标记，永远 5 项 */
+/**
+ * 底栏与侧栏同源：筛 dock 标记，永远 5 项。
+ * 策略编辑器不在主导航，仍可从「规则」页 ?tab=strategy 进入（boeyu 模块启用时）。
+ */
 const dockPrimary: NavItem[] = navItems.filter((i) => i.dock);
 
 /** 侧栏折叠状态（持久化，记忆用户选择） */
-const SIDEBAR_COLLAPSED_KEY = 'cloudctl.sidebarCollapsed';
+const SIDEBAR_COLLAPSED_KEY = 'rpplus.sidebarCollapsed';
 const sidebarCollapsed = ref(false);
 onMounted(() => {
   try {
@@ -73,6 +83,8 @@ onMounted(() => {
   } catch {
     /* localStorage 不可用时忽略 */
   }
+  // RP++：拉插件状态，用于按 boeyu 模块开关门控「策略编辑器 / 会话」入口
+  void plugins.loadAndSync();
   // v0.10.4：长按拖拽门限存库（设置-外观 可调）。登录后拉一次灌进全局镜像，
   // 让规则 / 规则组列表按用户设定的手感起手；失败保持默认 120ms，不影响任何功能。
   void fetchConfig()
@@ -159,6 +171,23 @@ function onPickRule(row: RulePickRow): void {
 const year = computed(() => new Date().getFullYear());
 const dark = computed(() => theme.mode === 'dark');
 
+/* ---------------- RP++ CPU/内存占用（侧栏常驻，5s 轮询） ---------------- */
+const resource = ref<{ cpuPercent: number; memPercent: number; memUsedMb: number; memTotalMb: number } | null>(null);
+let resourceTimer: number | undefined;
+async function loadResource(): Promise<void> {
+  try {
+    const data = await gql<{
+      resourceUsage: { cpuPercent: number; memPercent: number; memUsedMb: number; memTotalMb: number };
+    }>(`query { resourceUsage { cpuPercent memPercent memUsedMb memTotalMb } }`);
+    resource.value = data.resourceUsage;
+  } catch {
+    /* 未登录 / 网络异常：不显示，不影响导航 */
+  }
+}
+function cpuBarClass(v: number): string {
+  return v >= 80 ? 'hot' : v >= 50 ? 'warm' : '';
+}
+
 /* ---------------- 底栏收起：滚动方向 + 手动 ---------------- */
 const scrolled = ref(false);
 let lastY = 0;
@@ -196,10 +225,13 @@ onMounted(() => {
   lastY = window.scrollY;
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('keydown', onGlobalKey);
+  void loadResource();
+  resourceTimer = window.setInterval(() => void loadResource(), 5000);
 });
 onUnmounted(() => {
   window.removeEventListener('scroll', onScroll);
   window.removeEventListener('keydown', onGlobalKey);
+  window.clearInterval(resourceTimer);
 });
 
 /**
@@ -321,6 +353,19 @@ onUnmounted(() => observer?.disconnect());
         </template>
       </nav>
 
+      <div v-if="resource" class="resource-mini" :title="`CPU ${resource.cpuPercent}% · MEM ${resource.memPercent}% (${resource.memUsedMb}/${resource.memTotalMb} MB)`">
+        <div class="resource-mini-row">
+          <span class="rm-label">CPU</span>
+          <span class="rm-track"><span class="rm-fill" :class="cpuBarClass(resource.cpuPercent)" :style="{ width: `${resource.cpuPercent}%` }"></span></span>
+          <span class="rm-val mono">{{ resource.cpuPercent }}%</span>
+        </div>
+        <div class="resource-mini-row">
+          <span class="rm-label">MEM</span>
+          <span class="rm-track"><span class="rm-fill" :class="cpuBarClass(resource.memPercent)" :style="{ width: `${resource.memPercent}%` }"></span></span>
+          <span class="rm-val mono">{{ resource.memPercent }}%</span>
+        </div>
+      </div>
+
       <div class="sidebar-foot">
         <button class="theme-toggle" type="button" @click="theme.toggle()">
           <LucideIcon :name="dark ? 'sun' : 'moon'" :size="15" />
@@ -340,7 +385,7 @@ onUnmounted(() => observer?.disconnect());
           </button>
         </div>
         <button class="logout" @click="onLogout">{{ t('nav.logout') }}</button>
-        <div class="copy mono">© {{ year }} cloudctl</div>
+        <div class="copy mono">© {{ year }} rpplus</div>
       </div>
     </aside>
 
@@ -496,6 +541,56 @@ onUnmounted(() => observer?.disconnect());
   color: var(--accent);
   font-weight: 600;
 }
+/* RP++ 资源占用迷你条 */
+.resource-mini {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--field);
+}
+.resource-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0;
+}
+.rm-label {
+  flex: 0 0 32px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.rm-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.rm-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ok, #16a34a);
+  transition: width 0.4s ease;
+}
+.rm-fill.warm {
+  background: var(--warn, #d97706);
+}
+.rm-fill.hot {
+  background: var(--bad, #dc2626);
+}
+.rm-val {
+  flex: 0 0 38px;
+  text-align: right;
+  font-size: 10px;
+  color: var(--ink-2);
+}
+.shell.sidebar-collapsed .resource-mini {
+  display: none;
+}
+
 .sidebar-foot {
   margin-top: auto;
   display: flex;

@@ -9,8 +9,8 @@
  */
 
 /** socket 上挂时间数据的属性键（Symbol 避免与业务字段冲突） */
-export const INBOUND_TLS_MS = Symbol('cloudctl.inboundTlsMs');
-export const INBOUND_TLS_STARTED_AT = Symbol('cloudctl.inboundTlsStartedAt');
+export const INBOUND_TLS_MS = Symbol('rpplus.inboundTlsMs');
+export const INBOUND_TLS_STARTED_AT = Symbol('rpplus.inboundTlsStartedAt');
 
 type TlsMetaSocket = {
   [INBOUND_TLS_MS]?: number;

@@ -27,8 +27,8 @@ export const DOC_ENTRIES: DocEntry[] = [
   { id: 'ota-v099', title: 'OTA 0.9.9', file: 'ota-v0.9.9.md' },
 ];
 
-const RAW_BASE = 'https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/docs/';
-const MIRROR_BASE = 'https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/docs/';
+const RAW_BASE = 'https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/docs/';
+const MIRROR_BASE = 'https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/docs/';
 
 /** 拉取单个 md：直连优先，失败走镜像；都失败返回 null */
 async function fetchMarkdown(file: string): Promise<string | null> {

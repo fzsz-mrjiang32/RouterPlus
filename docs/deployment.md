@@ -19,11 +19,11 @@
 
 ```bash
 # 指定本次预发布版本，避免误装更新版本
-curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
+curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh \
   | OTA_VERSION=v0.11.2-rc.1 bash
 
 # 国内直连 GitHub 慢时，脚本本身走镜像
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh \
   | OTA_VERSION=v0.11.2-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
@@ -34,8 +34,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 | 变量 | 说明 |
 | --- | --- |
 | `OTA_VERSION` | 版本 tag，如 `v0.11.2-rc.1`；不填则列出 Releases 让你选 |
-| `OTA_BASE` | 完整下载地址，最高优先级，如 `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1` |
-| `CLOUDCTL_DIR` | 安装目录，默认 `/opt/cloudctl-lab` |
+| `OTA_BASE` | 完整下载地址，最高优先级，如 `https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.11.2-rc.1` |
+| `ROUTERPLUS_DIR` | 安装目录，默认 `/opt/routerplus` |
 | `OTA_DOWNLOAD_HOST` | 强制下载镜像前缀，如 `https://gh-proxy.com` |
 | `OTA_MIRROR` | 自动镜像列表，逗号分隔；`off` 关闭 |
 | `OTA_INTERACTIVE` | `0` 关闭所有交互（管道/定时任务里默认就是 0） |
@@ -43,8 +43,8 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 ## 3. 源码部署
 
 ```bash
-git clone https://github.com/fzsz-mrjiang32/node-proxy-mitm.git
-cd node-proxy-mitm
+git clone https://github.com/fzsz-mrjiang32/RouterPlus.git
+cd RouterPlus
 cp .env.example .env
 # 编辑 .env：ADMIN_PASSWORD、JWT_SECRET、UPSTREAM_BASE、HTTP_PORT 等
 pnpm install --frozen-lockfile
@@ -58,14 +58,14 @@ systemd 单元：
 
 ```ini
 [Unit]
-Description=cloudctl-lab
+Description=routerplus
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/node-proxy-mitm
-EnvironmentFile=/opt/node-proxy-mitm/.env
-ExecStart=/bin/bash /opt/node-proxy-mitm/scripts/start.sh
+WorkingDirectory=/opt/RouterPlus
+EnvironmentFile=/opt/RouterPlus/.env
+ExecStart=/bin/bash /opt/RouterPlus/scripts/start.sh
 Restart=always
 RestartSec=3
 
@@ -83,7 +83,7 @@ WantedBy=multi-user.target
 | `TLS_ENABLED` / `HTTPS_PORT` | 1 / 443 | 双栈；首次启动自签证书落在 `prisma/data/tls/` |
 | `CONSOLE_PATH` / `CONSOLE_ENABLED` | `/_console` / 1 | 控制台前缀；改后需重启 |
 | `UPSTREAM_BASE` | `https://s.boeyu.com` | 真实上游；仅首次建库写入，之后以控制台设置页为准 |
-| `DATABASE_URL` | `file:./data/cloudctl.db` | 相对 `packages/server/prisma` |
+| `DATABASE_URL` | `file:./data/rpplus.db` | 相对 `packages/server/prisma` |
 | `HMAC_ENFORCE` | 1 | 控制台 API 验签，排障时才置 0 |
 | `MASK_SENSITIVE_BODY` | 0 | 请求体落库前打码 |
 | `MASK_SENSITIVE_HEADERS` | 0 | 请求头（`authorization`/`cookie`）打码；默认关才能原文落库并按令牌追踪用户 |
@@ -98,7 +98,7 @@ WantedBy=multi-user.target
 预发布的更新源地址：
 
 ```
-https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
+https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.11.2-rc.1
 ```
 
 - **新装/重装**：直接按第 2 节跑 `deploy.sh`。
@@ -110,9 +110,9 @@ https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 
 | 场景 | 填写示例 | 说明 |
 | --- | --- | --- |
-| 公开 Release（无分享码） | `https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1` | 直接粘贴 Release 目录 URL，**不要带文件名** |
+| 公开 Release（无分享码） | `https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.11.2-rc.1` | 直接粘贴 Release 目录 URL，**不要带文件名** |
 | 带分享码的网盘/私有源 | `https://pan.example.com/ota/abc123?sharecode=s3cr3t` | 只有 `sharecode` 一个 query 参数会被接受 |
-| 自建离线源 | `https://ota.internal.example.com/cloudctl` | 目录里需有 `manifest.json` + `update.sh` + `update-script` + `project.b64` |
+| 自建离线源 | `https://ota.internal.example.com/rpplus` | 目录里需有 `manifest.json` + `update.sh` + `update-script` + `project.b64` |
 
 填写规则（否则保存会报 400）：
 
@@ -121,8 +121,8 @@ https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
 - **字符白名单**：只允许字母、数字、`.` `-` `_` `~` `:` `/`，`%` 空格 引号 `$` 反引号等一律拒绝（防止拼进升级脚本时命令注入）；长度上限 500 字符。
 - **不要指向单个文件**：地址是"目录前缀"，运行端会在后面拼 `/manifest.json`、`/update-script`。填成 `…/manifest.json` 会导致请求 `…/manifest.json/manifest.json` 而 404。
 
-保存后到「关于」页点检查更新；未配置时该页会提示"未配置更新源"。更新默认后台执行约 1–3 分钟，失败自动回滚，日志见 `/var/log/cloudctl-ota.log`。
-- **fork / 自建发布**：权威源判定 = 域名在白名单内 **且** 路径带官方仓库 slug（`fzsz-mrjiang32/node-proxy-mitm`）。用 fork 发版时把 `OTA_TRUSTED_REPOS` 改成自己的 slug 即可，不必关掉整层校验。
+保存后到「关于」页点检查更新；未配置时该页会提示"未配置更新源"。更新默认后台执行约 1–3 分钟，失败自动回滚，日志见 `/var/log/rpplus-ota.log`。
+- **fork / 自建发布**：权威源判定 = 域名在白名单内 **且** 路径带官方仓库 slug（`fzsz-mrjiang32/RouterPlus`）。用 fork 发版时把 `OTA_TRUSTED_REPOS` 改成自己的 slug 即可，不必关掉整层校验。
 - **自建离线源（v0.11.8.1 起需要显式放行）**：更新源白名单默认只认 GitHub / gh-proxy 等权威域名，指向内网镜像会被拒绝并报 `ota_source_untrusted`。确需自建源时在服务环境变量里加 `OTA_ALLOW_ANY_SOURCE=1` 并重启；此时只剩 sha256 一致性校验，**源本身的安全性由你自己保证**。
 - **从 ≤ v0.11.0 的实例做应用内 OTA**：老实例仍走 ed25519 验签，升级到 v0.11.8.1 时用 `deploy.sh` 最省事（脚本不再依赖公钥环）。
 
@@ -136,14 +136,14 @@ https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.11.2-rc.1
   project.b64
 ```
 
-日志：`/var/log/cloudctl-ota.log`（不可写时退回安装目录 `.ota.log`）。
+日志：`/var/log/rpplus-ota.log`（不可写时退回安装目录 `.ota.log`）。
 
 ## 6. 备份与恢复
 
 需要备份的只有三项：
 
 ```bash
-cp packages/server/prisma/data/cloudctl.db  backup/cloudctl.db   # 所有配置/会话/流量/策略/密钥哈希
+cp packages/server/prisma/data/rpplus.db  backup/rpplus.db   # 所有配置/会话/流量/策略/密钥哈希
 cp -a packages/server/prisma/data/tls       backup/tls           # 自签/ACME 证书
 cp .env                                     backup/.env          # 端口、首次初始化用口令
 ```

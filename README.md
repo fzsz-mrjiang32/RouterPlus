@@ -1,4 +1,4 @@
-# cloudctl-lab
+# RouterPlus++ (RP++)
 
 一个自托管的**流量改写网关**：把反向代理、可编排的规则引擎和实时流量观测放进一个进程，单文件 SQLite 落库，不依赖任何外部服务。
 
@@ -11,6 +11,16 @@
 > 截图采自 v0.7.3，侧栏当时是 12 项；v0.10.0 起已收敛为 5 项（总览 / 流量 / 规则 / 站点 / 设置），以实际界面为准。
 
 ## 特性
+
+> **RP++（RouterPlus++）** 在原流量改写网关之上新增：
+>
+> - **Pages（页面）**：把托管文件夹声明为一个静态页面，与规则一起并入路由；站点上游可直接指向某个 Page 或文件夹。
+> - **Workers**：自托管的轻量 JS 脚本运行时（类 Cloudflare Workers 心智模型），挂载到路径即可在请求链里执行，带 `KV` 与 `console`。
+> - **CPU / 内存占用**：侧栏常驻显示，设置更含负载与运行时间；Workers 页顶部有完整资源条。
+> - **默认上游文件夹化**：弃用 `UPSTREAM_BASE` 环境变量作为运行期默认上游，改由「设置 → 网络 → 默认上游文件夹」承载；未命中站点的处理改为可在「设置 → 网络 → 未匹配站点规则」编辑的 JSON 规则。
+> - **首页按浏览频率排序 + 仓库动态**：快捷入口按 localStorage 记录的访问频率排序；桌面右侧 / 手机底部展示 GitHub Release 与 Commit 动态。
+> - **导航统一**：手机底栏与电脑侧栏使用同一份 5 项清单；策略编辑器 / 会话归入 boeyu 模块，关闭插件即从入口消失。
+> - **品牌统一**：全仓库（含仓库名、部署脚本、OTA 信任源、关于页）统一为 RouterPlus++ / RP++，仓库 slug 为 `fzsz-mrjiang32/RouterPlus`。
 
 **规则引擎**
 
@@ -135,7 +145,7 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DATABASE_URL` | `file:./data/cloudctl.db` | SQLite 路径，相对 `packages/server/prisma` |
+| `DATABASE_URL` | `file:./data/rpplus.db` | SQLite 路径，相对 `packages/server/prisma` |
 | `UPSTREAM_BASE` | `https://s.boeyu.com` | 默认上游，仅首次建库写入，之后以库为准 |
 | `ADMIN_PASSWORD` | — | 仅用于首次初始化管理员哈希，之后改这里不生效 |
 | `JWT_SECRET` | — | JWT 签名密钥，建议 32 字节随机串 |
@@ -151,7 +161,7 @@ pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
 | `OTA_BASE_URL` | 空 | OTA 更新源，留空关闭在线更新；也可在设置页改 |
 | `OTA_SHARE_CODE` | 空 | OTA 更新源分享码 |
 | `OTA_ALLOW_ANY_SOURCE` | `0` | 置 `1` 允许任意域名的更新源（自建内网镜像应急用）；默认只认 GitHub / gh-proxy 权威域名 |
-| `OTA_TRUSTED_REPOS` | `fzsz-mrjiang32/node-proxy-mitm` | 权威源里允许的仓库 slug（逗号分隔）；fork 自建发布时改成自己的 |
+| `OTA_TRUSTED_REPOS` | `fzsz-mrjiang32/RouterPlus` | 权威源里允许的仓库 slug（逗号分隔）；fork 自建发布时改成自己的 |
 | `OTA_ALLOW_HTTP` | `0` | 置 `1` 允许 http 更新源（默认拒绝，防中间人换脚本） |
 | `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。**v0.7.7 起首选「设置 → 安全」页面开关**；这里仅作首次建库初值 |
 | `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。同上，设置页可改 |
@@ -182,12 +192,12 @@ systemd：
 
 ```ini
 [Unit]
-Description=cloudctl-lab
+Description=routerplus
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/cloudctl-lab
+WorkingDirectory=/opt/routerplus
 ExecStart=/bin/bash scripts/start.sh
 Restart=always
 RestartSec=3
@@ -196,7 +206,7 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
-备份就是复制一个文件：`packages/server/prisma/data/cloudctl.db`。
+备份就是复制一个文件：`packages/server/prisma/data/rpplus.db`。
 
 > **不要把明文端口长期暴露到公网**。中间层需要明文 HTTP 才能让客户端跳过证书校验，因此 8080 应只对内网或 VPN 开放；确需公网访问时至少保留控制台密码并限制来源 IP。
 
@@ -216,7 +226,7 @@ pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
   project.b64
 ```
 
-v0.11.8.1 起发布不再需要任何私钥（历史上要 `~/.cloudctl/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
+v0.11.8.1 起发布不再需要任何私钥（历史上要 `~/.rpplus/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
 
 `update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `prisma/data`）→ 装依赖 → 迁移 → 重启 → 健康检查，任一步失败自动回滚。
 
@@ -234,7 +244,7 @@ GitHub Release 直连在国内经常超时，而 OTA 一旦下载失败就整轮
 
 ```bash
 # 脚本本身走镜像（curl 拉不动 raw.githubusercontent 时）
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh | bash
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh | bash
 
 # 非交互 + 指定镜像
 curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
@@ -333,7 +343,7 @@ pnpm --filter server exec prisma migrate dev --name <名字>
 ## 目录
 
 ```
-cloudctl-lab/
+routerplus/
 ├─ packages/cli/             设备协议 CLI（登录 / 保活 / 踢线）
 ├─ packages/server/
 │  ├─ config/protocol.yaml   协议单一事实源（路径、字段、信封）

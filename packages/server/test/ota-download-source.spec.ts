@@ -74,7 +74,7 @@ describe('deploy.sh 下载源', () => {
 
 describe('服务端 wrapper 与交互开关', () => {
   it('wrapper 显式注入 OTA_INTERACTIVE=0（后台进程没有终端）', () => {
-    const script = buildOtaWrapperScript('/data/ota/update-1.sh', '/var/log/cloudctl-ota.log', 'a'.repeat(64), '0.9.9', 'https://x/y');
+    const script = buildOtaWrapperScript('/data/ota/update-1.sh', '/var/log/rpplus-ota.log', 'a'.repeat(64), '0.9.9', 'https://x/y');
     expect(script).toContain("export OTA_INTERACTIVE='0'");
     expect(script).toContain("export OTA_SOURCE_URL='https://x/y'");
   });

@@ -851,6 +851,56 @@ export interface ConfigModel {
   maxUploadBytes: number;
   /** v0.10.4：移动端长按拖拽门限（毫秒；40–600，设置-外观 可调） */
   dragPressMs: number;
+  /** RP++ 默认上游文件夹；空串=内置默认 */
+  defaultUpstreamFolder: string;
+  /** RP++ 未匹配站点规则（JSON 文本） */
+  unmatchedSiteRule: string;
+}
+
+/** RP++ 静态页面 */
+export interface Page {
+  id: string;
+  name: string;
+  folderName: string;
+  routePrefix: string;
+  indexFile: string;
+  enabled: boolean;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** RP++ Worker */
+export interface Worker {
+  id: string;
+  name: string;
+  script: string;
+  route: string;
+  enabled: boolean;
+  execCount: number;
+  lastRunAt: string | null;
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkerRunResult {
+  ok: boolean;
+  result: string;
+  logs: string[];
+  error?: string | null;
+  durationMs: number;
+}
+
+export interface ResourceUsage {
+  cpuPercent: number;
+  memUsedMb: number;
+  memTotalMb: number;
+  memPercent: number;
+  loadAvg: number[];
+  uptimeSeconds: number;
+  platform: string;
+  nodeVersion: string;
 }
 
 /* ---------------------------- v0.9.0 T07 增量类型 ---------------------------- */

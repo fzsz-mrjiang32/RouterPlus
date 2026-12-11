@@ -270,23 +270,59 @@ watch(keyword, () => {
 }
 .picker-foot {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px 10px;
   padding: 8px 14px;
   border-top: 1px solid var(--line);
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
 }
+/*
+ * RP++ 移动端搜索 UI 统一：
+ * - 面板接近全屏，输入区固定单行，不再被键盘提示挤成多行；
+ * - 每条结果改为「标题 + 元信息」两行结构（flex），名称与路径各自省略，
+ *   不再用 grid 在窄屏挤压导致多列换行；
+ * - 移动端没有物理键盘，底部的 Ctrl/↑↓/Enter 提示整行隐藏（单行不换行）。
+ */
 @media (max-width: 640px) {
   .picker-mask {
-    padding: 6vh 10px 10px;
+    padding: 3vh 8px 8px;
+  }
+  .picker {
+    max-height: min(88vh, 760px);
+  }
+  .picker-head {
+    padding: 12px;
+  }
+  .picker-input {
+    font-size: 16px; /* 防 iOS 聚焦时自动缩放 */
+  }
+  .picker-list {
+    padding: 4px;
   }
   .picker-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 10px;
+  }
+  .picker-name {
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .picker-meta {
-    display: none;
+    display: block;
+    flex: 0 0 auto;
+    max-width: 42%;
+  }
+  .picker-id {
+    display: none; /* 窄屏省略短 ID，元信息已足够定位 */
+  }
+  .picker-foot {
+    display: none; /* 移动端无键盘快捷键，整行隐藏，杜绝多行显示 */
   }
 }
 </style>

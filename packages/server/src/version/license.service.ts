@@ -18,7 +18,7 @@ export interface LicenseInfo {
 
 const SPDX = 'GPL-3.0-or-later';
 const LICENSE_NAME = 'GNU General Public License v3.0 or later';
-const COPYRIGHT = 'Copyright (C) 2026 cloudctl-lab contributors';
+const COPYRIGHT = 'Copyright (C) 2026 RouterPlus++ contributors';
 const LICENSE_URL = 'https://www.gnu.org/licenses/gpl-3.0.html';
 
 /**

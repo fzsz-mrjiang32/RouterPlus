@@ -91,7 +91,7 @@ export class OtaController {
   private async fetchText(url: string, maxBytes: number): Promise<string> {
     const up = await requestUpstream(new URL(url), {
       method: 'GET',
-      headers: { 'user-agent': 'cloudctl-ota' },
+      headers: { 'user-agent': 'rpplus-ota' },
       body: null,
       timeoutMs: OTA_FETCH_TIMEOUT_MS,
       maxBytes,
@@ -187,7 +187,7 @@ export class OtaController {
     const stamp = Date.now();
     const scriptPath = path.join(otaDir, `update-${stamp}.sh`);
     const wrapperPath = path.join(otaDir, `run-${stamp}.sh`);
-    const logFile = '/var/log/cloudctl-ota.log';
+    const logFile = '/var/log/rpplus-ota.log';
     writeFileSync(scriptPath, updateSh, { mode: 0o600 });
     writeFileSync(
       wrapperPath,

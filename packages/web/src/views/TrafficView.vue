@@ -17,7 +17,7 @@ import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
 import { formatMs, formatTime } from '../utils/time';
 import { truncateIdentity } from '../utils/identity-display';
-import { sizeText } from '../utils/traffic-display';
+import { pathText, sizeText } from '../utils/traffic-display';
 import { parseRuleTrace } from '../utils/rule-trace';
 import { blockReasonOf, blockSourceLabel, blockSummary } from '../utils/block-reason';
 import type { TrafficFilter, TrafficRow } from '../types';
@@ -596,13 +596,13 @@ onUnmounted(() => {
     <div v-if="!isMobile" class="card table-card">
       <el-table :data="rows" class="traffic-table" :show-header="true" @row-click="open">
         <!-- 全部列用 min-width：总和小于容器时按比例铺满，大于容器时出横向滚动条，不会被裁切 -->
-        <el-table-column :label="t('traffic.time')" min-width="84">
+        <el-table-column :label="t('traffic.time')" min-width="76">
           <template #default="{ row }">
             <span class="mono" :title="formatTime(row.ts)">{{ clock(row.ts) }}</span>
           </template>
         </el-table-column>
         <!-- v0.11.7：流量 ID 列（点一下复制完整 ID；筛选弹窗里可按 ID 精确回查） -->
-        <el-table-column :label="t('traffic.trafficId')" min-width="118">
+        <el-table-column :label="t('traffic.trafficId')" min-width="86" show-overflow-tooltip>
           <template #default="{ row }">
             <button
               class="tid-cell mono"
@@ -612,10 +612,10 @@ onUnmounted(() => {
             >{{ shortId(row.id) }}</button>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.method')" min-width="72">
+        <el-table-column :label="t('traffic.method')" min-width="62">
           <template #default="{ row }"><span class="pill pill--mono">{{ row.method }}</span></template>
         </el-table-column>
-        <el-table-column :label="t('traffic.user')" min-width="88">
+        <el-table-column :label="t('traffic.user')" min-width="78">
           <template #default="{ row }">
             <!-- F12.1：渲染过滤——存量加密串长串不展示 -->
             <span :class="{ muted: !displayUserName(row) }">{{ displayUserName(row) || t('common.none') }}</span>
@@ -629,16 +629,16 @@ onUnmounted(() => {
             >{{ id }}</button>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.site')" min-width="118" show-overflow-tooltip>
+        <el-table-column :label="t('traffic.site')" min-width="96" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="site-cell" :class="{ muted: !row.siteName }">
               {{ row.siteName || t('traffic.defaultSite') }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.clientIp')" min-width="170">
+        <el-table-column :label="t('traffic.clientIp')" min-width="128">
           <template #default="{ row }">
-            <span class="mono">{{ row.clientIp || t('common.none') }}</span>
+            <span class="mono" :title="row.clientIp || t('common.none')">{{ row.clientIp || t('common.none') }}</span>
             <span v-if="row.clientIp && bannedSet.has(row.clientIp)" class="banned-tag">{{ t('traffic.bannedTag') }}</span>
             <!-- F10.18：行内快捷封禁/解封（触达 ≥36px） -->
             <el-button
@@ -655,12 +655,12 @@ onUnmounted(() => {
             <span v-if="row.clientIpGeo" class="geo muted">{{ row.clientIpGeo }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.path')" min-width="180">
+        <el-table-column :label="t('traffic.path')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="mono path-cell" :title="row.path">{{ row.path }}</span>
+            <span class="mono path-cell" :title="pathText(row.path)">{{ pathText(row.path) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.status')" min-width="68">
+        <el-table-column :label="t('traffic.status')" min-width="60">
           <template #default="{ row }">
             <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
             <!-- v0.11.7：999 / 403 等被拦截的行直接给出原因，不再只有一个光秃秃的 999 -->
@@ -671,7 +671,7 @@ onUnmounted(() => {
             >{{ blockSourceLabel(blockReasonOf(row)!.source) }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="showCrawlerScore" :label="t('crawler.scoreLabel')" min-width="92">
+        <el-table-column v-if="showCrawlerScore" :label="t('crawler.scoreLabel')" min-width="80">
           <template #default="{ row }">
             <span v-if="typeof row.crawlerScore !== 'number'" class="muted">{{ t('common.none') }}</span>
             <span v-else class="crawler-cell" :class="`crawler-cell--${row.crawlerLabel || 'low'}`">
@@ -679,20 +679,20 @@ onUnmounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.duration')" min-width="82">
+        <el-table-column :label="t('traffic.duration')" min-width="60">
           <template #default="{ row }">
             <span class="mono" :class="durationClass(row.durationMs)">{{ formatMs(row.durationMs) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.size')" min-width="70">
+        <el-table-column :label="t('traffic.size')" min-width="60">
           <template #default="{ row }"><span class="mono muted">{{ sizeText(row.respSize) }}</span></template>
         </el-table-column>
-        <el-table-column :label="t('traffic.filterKind')" min-width="68">
+        <el-table-column :label="t('traffic.filterKind')" min-width="60">
           <template #default="{ row }"><span class="pill">{{ kindLabel(row.kind) }}</span></template>
         </el-table-column>
         <!-- 规则列：显示「匹配几条 / 执行几条」而不是笼统的「已匹配」。
              通配 WAF 规则恒命中地址，但多数请求上它并没有执行。 -->
-        <el-table-column :label="t('traffic.rule')" min-width="156">
+        <el-table-column :label="t('traffic.rule')" min-width="118">
           <template #default="{ row }">
             <span v-if="!row.matchedRules && !row.matchedRuleId" class="muted">—</span>
             <span v-else-if="!row.matchedRules" class="pill pill--warn">{{ t('trace.legacyShort') }}</span>
@@ -702,7 +702,7 @@ onUnmounted(() => {
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('common.actions')" min-width="84" align="right">
+        <el-table-column :label="t('common.actions')" min-width="66" align="right">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="open(row)">{{ t('common.detail') }}</el-button>
           </template>
@@ -719,7 +719,7 @@ onUnmounted(() => {
       <div v-for="row in rows" :key="row.id" class="t-card" @click="open(row)">
         <div class="t-line1">
           <span class="pill pill--mono">{{ row.method }}</span>
-          <span class="mono t-path ellipsis">{{ row.path }}</span>
+          <span class="mono t-path ellipsis" :title="pathText(row.path)">{{ pathText(row.path) }}</span>
           <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
           <span
             v-if="blockReasonOf(row)"
@@ -951,13 +951,23 @@ onUnmounted(() => {
 }
 
 .table-card {
-  padding: 6px 18px 10px;
-  /* 极端窄屏：宁可让卡片横向滚动，也不要把末列裁掉 */
+  padding: 6px 14px 10px;
+  /* RP++：桌面表格列宽已整体收紧到 ~1060px，常规 1280/1366 屏无需横向滚动。
+     极窄窗口仍允许滚动，但不裁剪末列；overflow-y 保持 hidden 避免与列 tooltip 打架。 */
   overflow-x: auto;
   overflow-y: hidden;
 }
 .traffic-table :deep(.el-table__row) {
   cursor: pointer;
+}
+/* RP++：紧凑行高 + 缩小单元格内边距，配合缩窄列宽做到「一屏看全」。 */
+.traffic-table :deep(.el-table__cell) {
+  padding: 4px 0;
+}
+.traffic-table :deep(.cell) {
+  padding-left: 6px;
+  padding-right: 6px;
+  line-height: 1.35;
 }
 .path-cell {
   display: block;

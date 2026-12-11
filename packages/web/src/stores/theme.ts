@@ -5,8 +5,8 @@ export type ThemeMode = 'light' | 'dark';
 /** 底栏行为：浮动常显 / 下滑隐藏 / 完全收起（点边缘把手唤出） */
 export type TabbarMode = 'float' | 'auto' | 'hidden';
 
-const KEY_MODE = 'cc-theme';
-const KEY_UI = 'cc-ui';
+const KEY_MODE = 'rp-theme';
+const KEY_UI = 'rp-ui';
 
 /** 预设主题色（第一个是默认蓝） */
 export const ACCENTS: Array<{ name: string; light: string; dark: string }> = [

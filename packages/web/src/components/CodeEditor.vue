@@ -99,7 +99,7 @@ async function initMonaco(): Promise<void> {
     ...BASE_OPTIONS,
     value: props.modelValue ?? '',
     language: props.language,
-    theme: store.mode === 'dark' ? 'cloudctl-dark' : 'cloudctl-light',
+    theme: store.mode === 'dark' ? 'rpplus-dark' : 'rpplus-light',
     placeholder: props.placeholder,
   });
   editor.onDidChangeModelContent(() => {
@@ -110,6 +110,14 @@ async function initMonaco(): Promise<void> {
       void applyMonacoTheme(store.mode === 'dark');
   });
   ready.value = true;
+  // RP++：弹窗复用时 modelValue 可能在 Monaco 异步加载期间变化，watch 在 editor
+  // 尚未创建时提前 return；这里在创建完成后再对齐一次，杜绝「上传/导入文件后编辑器不更新」。
+  const latest = props.modelValue ?? '';
+  if (editor.getValue() !== latest) {
+    syncing = true;
+    editor.setValue(latest);
+    syncing = false;
+  }
 }
 
 onMounted(() => void initMonaco());
@@ -124,6 +132,7 @@ watch(
     editor.setValue(text);
     syncing = false;
   },
+  { flush: 'post' },
 );
 
 watch(

@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # =============================================================================
-# cloudctl 一键部署/升级（预构建通道：设备端零编译，低内存设备友好）
+# rpplus 一键部署/升级（预构建通道：设备端零编译，低内存设备友好）
 #
 # 用法：
-#   curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh | bash
 #
 #   curl 直连拉不动时走镜像（脚本本身走镜像，脚本内下载也自动走镜像）：
-#   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh | bash
+#   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh | bash
 #
 #   想固定版本（推荐，避免误装新版）：
-#   curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/node-proxy-mitm/main/scripts/deploy.sh \
+#   curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh \
 #     | OTA_VERSION=v0.9.9 bash
 #
 #   直接给完整源地址（最高优先级，兼容旧用法）：
-#   curl … | OTA_BASE='https://github.com/fzsz-mrjiang32/node-proxy-mitm/releases/download/v0.9.9' bash
+#   curl … | OTA_BASE='https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.9.9' bash
 #
 # 环境变量（可选）：
 #   OTA_BASE           更新源根地址（指定后跳过版本选择；最高优先级）
 #   OTA_VERSION        部署指定版本 tag，如 v0.10.0 或 0.10.0（默认拉取发布列表让你选）
-#   CLOUDCTL_DIR       部署目录（默认自动探测，找不到就装到 /opt/cloudctl-lab）
+#   ROUTERPLUS_DIR       部署目录（默认自动探测，找不到就装到 /opt/routerplus）
 #   OTA_DOWNLOAD_HOST  强制下载主机，如 https://gh-proxy.com（跳过交互提问）
 #   OTA_MIRROR         自动镜像列表（逗号分隔）；off 关闭自动切换
 #   OTA_INTERACTIVE    1=强制交互；0=从不提问（管道/定时任务里默认 0）
@@ -34,7 +34,7 @@
 #
 # 与旧版 deploy-script 的差异：
 #   1. v0.11.8.1：删除 manifest 签名验签，改为锁定 GitHub / gh-proxy 权威源 + sha256 一致性
-#   2. systemd 单元精确匹配（旧版 grep -qE '^cloudctl' 会误匹配 cloudctl-ota.timer）
+#   2. systemd 单元精确匹配（旧版 grep -qE '^rpplus' 会误匹配 rpplus-ota.timer）
 #   3. HTTP_PORT 解析跳过注释行（旧版会把 `# HTTP_PORT=9090` 当真实端口）
 #   4. 日志不可写时退回安装目录（旧版写 /var/log 失败会让重启静默挂掉）
 #   5. 下载源可交互选择 + 直连失败自动换镜像
@@ -201,14 +201,14 @@ download_file() {
 
 # ---- 0a. 版本选择：拉取 GitHub Releases（不再硬编码 vX.Y.Z） ----
 # 版本清单只决定「去哪个 tag 取 manifest」，内容靠权威源 + manifest sha256 校验。
-REPO_SLUG="fzsz-mrjiang32/node-proxy-mitm"
+REPO_SLUG="fzsz-mrjiang32/RouterPlus"
 RELEASES_API="https://api.github.com/repos/$REPO_SLUG/releases?per_page=30"
 
 valid_tag() { printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*$'; }
 
 fetch_releases_json() {
   local dst="$1" m p
-  local hdr=(-H 'Accept: application/vnd.github+json' -H 'User-Agent: cloudctl-deploy')
+  local hdr=(-H 'Accept: application/vnd.github+json' -H 'User-Agent: rpplus-deploy')
   # 与后续下载同源：用户指定的镜像优先，其次直连，再依次自动镜像
   local prefixes=()
   [ -n "$DL_PREFIX" ] && prefixes+=("$DL_PREFIX")
@@ -234,7 +234,7 @@ resolve_version() {
     return 0
   fi
 
-  local rtmp; rtmp="$(mktemp -d /tmp/cloudctl-rel.XXXXXX)"
+  local rtmp; rtmp="$(mktemp -d /tmp/rpplus-rel.XXXXXX)"
   local tag=""
 
   # 优先级 2：OTA_VERSION 直接指定，不查列表
@@ -322,19 +322,19 @@ resolve_version
 choose_download_host
 
 # ---- 1. 定位部署目录 ----
-DIR="${CLOUDCTL_DIR:-}"
+DIR="${ROUTERPLUS_DIR:-}"
 if [ -z "$DIR" ]; then
-  for c in /opt/cloudctl-lab /opt/cloudctl /root/node-proxy-mitm /root/cloudctl "$HOME/node-proxy-mitm" /srv/cloudctl; do
+  for c in /opt/routerplus /opt/rpplus /root/RouterPlus /root/rpplus "$HOME/RouterPlus" /srv/rpplus; do
     if [ -d "$c" ] && { [ -f "$c/package.json" ] || [ -f "$c/.env" ]; }; then DIR="$c"; break; fi
   done
 fi
-DIR="${DIR:-/opt/cloudctl-lab}"
+DIR="${DIR:-/opt/routerplus}"
 mkdir -p "$DIR"
 log "部署目录：$DIR"
 log "更新源：$OTA_BASE"
 
 # ---- 2. 备份 .env 与数据库（含用户上传目录 rule-assets） ----
-BK=/tmp/cloudctl-backup
+BK=/tmp/rpplus-backup
 mkdir -p "$BK"
 TS="$(date +%s)"
 [ -f "$DIR/.env" ] && cp "$DIR/.env" "$BK/.env.$TS"
@@ -353,7 +353,7 @@ done
 log "已备份 .env 与数据库到 $BK/"
 
 # ---- 3. 下载 manifest（权威源）+ 取 sha256 ----
-WORK="$(mktemp -d /tmp/cloudctl-deploy.XXXXXX)"
+WORK="$(mktemp -d /tmp/rpplus-deploy.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 download_file manifest.json "$WORK/manifest.json" 60 manifest.json \
@@ -395,17 +395,17 @@ OTA_EXPECTED_VERSION="$VERSION" \
 OTA_DOWNLOAD_HOST="$DL_PREFIX" \
 OTA_MIRROR="$OTA_MIRROR" \
 OTA_INTERACTIVE=0 \
-CLOUDCTL_DIR="$DIR" bash "$WORK/update.sh"
+ROUTERPLUS_DIR="$DIR" bash "$WORK/update.sh"
 
 # ---- 5. 重启（systemd 精确匹配；否则 pkill 后 nohup 拉起） ----
 SVC=""
 if command -v systemctl >/dev/null 2>&1; then
-  # 精确找单元名：cloudctl.service / cloudctl-xxx.service，但排除 timer/path/socket
+  # 精确找单元名：rpplus.service / rpplus-xxx.service，但排除 timer/path/socket
   SVC="$(systemctl list-unit-files --type=service --no-legend 2>/dev/null \
-    | awk '{print $1}' | grep -E '^cloudctl[^.]*\.service$' | head -1 || true)"
+    | awk '{print $1}' | grep -E '^rpplus[^.]*\.service$' | head -1 || true)"
 fi
 
-LOG_FILE=/var/log/cloudctl-deploy.log
+LOG_FILE=/var/log/rpplus-deploy.log
 if ! ( : >> "$LOG_FILE" ) 2>/dev/null; then
   LOG_FILE="$DIR/.ota-deploy.log"
   mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
@@ -445,7 +445,7 @@ for i in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then OK=1; break; fi
   sleep 2
 done
-[ "$OK" = 1 ] || die "健康检查超时。查看日志：journalctl -u ${SVC:-cloudctl} -n 50 或 tail -50 $LOG_FILE"
+[ "$OK" = 1 ] || die "健康检查超时。查看日志：journalctl -u ${SVC:-rpplus} -n 50 或 tail -50 $LOG_FILE"
 
 # 版本验证：旧进程若未被真正重启（v0.9.3 事故），会继续用旧 schema 服务——必须拦下
 RUN_VER="$(health_ver)"

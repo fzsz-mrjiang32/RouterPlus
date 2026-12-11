@@ -13,7 +13,7 @@ let service: AssetService;
 const originalDataDir = process.env.DATA_DIR;
 
 beforeAll(() => {
-  workDir = mkdtempSync(path.join(os.tmpdir(), 'cloudctl-asset-'));
+  workDir = mkdtempSync(path.join(os.tmpdir(), 'rpplus-asset-'));
   process.env.DATA_DIR = workDir;
   service = new AssetService();
 });

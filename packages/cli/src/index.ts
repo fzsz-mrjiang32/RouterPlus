@@ -8,7 +8,7 @@ import { loadSession, saveSession, type SessionFile } from './session';
 import { PROTOCOL, EXIT, type Envelope } from './protocol';
 
 const program = new Command();
-program.name('cloudctl').description('云管控实验室 · 阶段一：设备密钥登录 / 保活 / 单点踢线').version('0.1.0');
+program.name('rpplus').description('RouterPlus++ 实验室 · 阶段一：设备密钥登录 / 保活 / 单点踢线').version('0.1.0');
 
 function fail(code: number, message: string): never {
   process.stderr.write(message.endsWith('\n') ? message : message + '\n');

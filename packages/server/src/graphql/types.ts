@@ -274,6 +274,10 @@ export class ConfigModel {
   @Field(() => Int) maxUploadBytes!: number;
   /** 移动端长按拖拽门限（v0.10.4，毫秒；40–600，设置-外观 可调） */
   @Field(() => Int) dragPressMs!: number;
+  /** RP++ 默认上游文件夹；空串=内置默认地址 */
+  @Field() defaultUpstreamFolder!: string;
+  /** RP++ 未匹配站点规则（JSON 文本）；空串=默认转发 */
+  @Field() unmatchedSiteRule!: string;
 }
 
 /** 数据库表占用（设置 → 统计的饼图） */
@@ -721,6 +725,10 @@ export class UpdateConfigInput {
   @Field(() => Int, { nullable: true }) maxUploadBytes?: number;
   /** 移动端长按拖拽门限（v0.10.4，毫秒；40–600，越界自动夹紧） */
   @Field(() => Int, { nullable: true }) dragPressMs?: number;
+  /** RP++ 默认上游文件夹 */
+  @Field(() => String, { nullable: true }) defaultUpstreamFolder?: string;
+  /** RP++ 未匹配站点规则（JSON 文本） */
+  @Field(() => String, { nullable: true }) unmatchedSiteRule?: string;
 }
 
 /* ------------------------------ v0.9.0 增量类型 ------------------------------ */
@@ -997,4 +1005,79 @@ export class SaveUserPolicyInput {
   @Field() userName!: string;
   @Field() policyJson!: string;
   @Field(() => String, { nullable: true }) note?: string | null;
+}
+
+/* ==================== RP++ Pages / Workers ==================== */
+
+@ObjectType('Page')
+export class PageModel {
+  @Field(() => ID) id!: string;
+  @Field() name!: string;
+  @Field() folderName!: string;
+  @Field() routePrefix!: string;
+  @Field() indexFile!: string;
+  @Field() enabled!: boolean;
+  @Field(() => String, { nullable: true }) note?: string | null;
+  @Field() createdAt!: Date;
+  @Field() updatedAt!: Date;
+}
+
+@InputType('PageInput')
+export class PageInput {
+  @Field(() => ID, { nullable: true }) id?: string;
+  @Field() name!: string;
+  @Field() folderName!: string;
+  @Field(() => String, { nullable: true }) routePrefix?: string;
+  @Field(() => String, { nullable: true }) indexFile?: string;
+  @Field(() => Boolean, { nullable: true }) enabled?: boolean;
+  @Field(() => String, { nullable: true }) note?: string;
+}
+
+@ObjectType('Worker')
+export class WorkerModel {
+  @Field(() => ID) id!: string;
+  @Field() name!: string;
+  @Field() script!: string;
+  @Field() route!: string;
+  @Field() enabled!: boolean;
+  @Field(() => Int) execCount!: number;
+  @Field(() => Date, { nullable: true }) lastRunAt?: Date | null;
+  @Field(() => String, { nullable: true }) note?: string | null;
+  @Field() createdAt!: Date;
+  @Field() updatedAt!: Date;
+}
+
+@InputType('WorkerInput')
+export class WorkerInput {
+  @Field(() => ID, { nullable: true }) id?: string;
+  @Field() name!: string;
+  @Field() script!: string;
+  @Field(() => String, { nullable: true }) route?: string;
+  @Field(() => Boolean, { nullable: true }) enabled?: boolean;
+  @Field(() => String, { nullable: true }) note?: string;
+}
+
+@ObjectType('WorkerRunResult')
+export class WorkerRunResultModel {
+  @Field() ok!: boolean;
+  /** 返回值文本（JSON.stringify 后的可读形式） */
+  @Field() result!: string;
+  /** 运行日志（console.log 收集） */
+  @Field(() => [String]) logs!: string[];
+  /** 错误文本（失败时） */
+  @Field(() => String, { nullable: true }) error?: string;
+  /** 执行耗时（毫秒） */
+  @Field(() => Int) durationMs!: number;
+}
+
+@ObjectType('ResourceUsage')
+export class ResourceUsageModel {
+  @Field(() => Number) cpuPercent!: number;
+  @Field() memUsedMb!: number;
+  @Field() memTotalMb!: number;
+  @Field(() => Number) memPercent!: number;
+  @Field(() => [Number]) loadAvg!: number[];
+  @Field() uptimeSeconds!: number;
+  @Field() platform!: string;
+  @Field() nodeVersion!: string;
 }
