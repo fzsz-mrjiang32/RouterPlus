@@ -121,12 +121,15 @@ const release = `# rpplus ${version}
 \`\`\`
 <OTA 源根地址>/
   manifest.json
-  update-script     # = update.sh 的内容（WAF 对 .sh 后缀不友好，运行时走这个路径）
+  update.sh         # 运行端拉的就是这个文件名（GitHub Release 上的实际资产名）
   project.b64
 \`\`\`
 
-> 注意：运行端拉脚本用的是 \`/update-script\`，不是 \`/update.sh\`。部署到对象存储时
-> 需要把 \`update.sh\` 另存一份为 \`update-script\`（内容完全相同，哈希也相同）。
+> v1.0.1 起运行端同时兼容 \`update.sh\` 与 \`update-script\` 两个名字
+> （后者是对象存储时代的别名，WAF 对 .sh 后缀不友好才这么叫）。
+> **GitHub Release 直接上传本目录的三个文件即可，不需要改名。**
+> 历史上 v1.0.0 的 release 只有 \`update.sh\`，而当时的 deploy.sh 写死 \`update-script\`，
+> 导致所有镜像 404、日志却只写「下载失败」——这个坑已在 deploy.sh 里修掉。
 `;
 writeFileSync(path.join(outDir, 'RELEASE.md'), release);
 

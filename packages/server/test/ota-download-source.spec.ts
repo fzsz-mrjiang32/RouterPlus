@@ -62,8 +62,14 @@ describe('deploy.sh 下载源', () => {
   });
 
   it('manifest 与 update-script 都走多源下载', () => {
-    expect(deploySh).toContain('download_file manifest.json');
-    expect(deploySh).toContain('download_file update-script');
+    expect(deploySh).toContain('download_file "$WORK/manifest.json"');
+    expect(deploySh).toContain('download_file "$WORK/update.sh"');
+  });
+
+  it('update-script 的资产名兼容 update.sh（v1.0.0 release 就叫这个名）', () => {
+    // v1.0.0 的 release 只有 update.sh，写死 update-script 会让所有镜像 404
+    expect(deploySh).toMatch(/UPDATE_ASSETS=\(update\.sh update-script\)/);
+    expect(deploySh).toContain('"${UPDATE_ASSETS[@]}"');
   });
 
   it('把选定的源透传给 update.sh，避免大包二次超时', () => {

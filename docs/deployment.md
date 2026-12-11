@@ -75,9 +75,22 @@ WantedBy=multi-user.target
 
 > `.env` 里的 `ADMIN_PASSWORD` **只在首次建库时生效**；之后改口令要在控制台里操作或重建 `AdminUser`。`JWT_SECRET` 建议 32 字节随机串。
 
-### 从旧品牌（cloudctl-lab）就地升级
+### 从旧品牌（cloudctl-lab / node-proxy-mitm）迁移
 
-v1.0.1 起，`deploy.sh` 的安装目录探测包含旧品牌路径，**不会**把老机器当成全新安装：
+旧机器有两条路，**都不动数据库内容**（库文件不复制、不改名，只跟着目录走）：
+
+| 方式 | 目录 | systemd 单元 | 适合 |
+|---|---|---|---|
+| A. 就地升级 | 仍是 `/opt/cloudctl-lab` | 仍是 `cloudctl-lab.service` | 只想升级、不想动目录 |
+| B. 迁移搬家 | 变成 `/opt/routerplus` | 变成 `rpplus.service` | 想让路径/单元名与新品牌对齐 |
+
+#### A. 就地升级（一条命令）
+
+```bash
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/scripts/deploy.sh | bash
+```
+
+`deploy.sh` 的目录探测包含旧品牌路径，**不会**把老机器当成全新安装：
 
 ```
 /opt/routerplus  /opt/rpplus
@@ -85,18 +98,60 @@ v1.0.1 起，`deploy.sh` 的安装目录探测包含旧品牌路径，**不会**
 /root/RouterPlus  /root/rpplus  $HOME/RouterPlus  /srv/rpplus
 ```
 
-按上面顺序取第一个「有 `package.json` 或 `.env`」的目录，命中旧路径时日志会提示：
+按顺序取第一个「有 `package.json` 或 `.env`」的目录，命中旧路径时日志会提示：
 
 ```
 [deploy] 检测到旧品牌安装目录（/opt/cloudctl-lab）：沿用原目录就地升级，.env / 数据库 / rule-assets 全部保留
 ```
 
-行为说明：
+就地升级时 `deploy.sh` 会顺手修补旧 `.env`（只补不改）：
 
-- **就地升级，不搬家**：新代码直接装回原目录，`.env` / `prisma/data/*.db` / `packages/server/data`（含 `rule-assets`）由 `update.sh` 的保留清单整体迁回，零丢失。
-- **旧 systemd 单元照样能重启**：`cloudctl*.service` / `node-proxy*.service` 与 `rpplus*.service` 一同纳入匹配，路径未变所以重启即生效。想改成新名字可手工 `systemctl disable --now cloudctl-lab && systemctl enable --now rpplus`。
-- **旧数据文件名**（如 `prisma/data/cloudctl.db`）会被自动识别并加入保留清单。
-- 想强制换到新目录：`ROUTERPLUS_DIR=/opt/routerplus`，但需自己把 `.env` 与数据目录搬过去。
+- **`DATABASE_URL` 指不到真实库**（换过库名/手工改过 `.env`）→ 自动改指目录里实际存在的 `.db`，并打印原值备份位置。不修的话新库空跑，看起来像「数据丢了」。
+- **注释掉已废弃的验签键** `OTA_ENFORCE_SIGNATURE` / `OTA_SIGN_PUBKEY`（v1.0.1 起改为权威源 + sha256，不再验签），值保留在注释里，回滚旧版本时可手工恢复。
+- **补齐缺失键**（从 `.env.example` 只追加缺的，不覆盖已有值）；`ADMIN_PASSWORD` / `JWT_SECRET` 不会自动补默认值——缺了会明确警告，避免埋弱口令。
+
+#### B. 迁移搬家（推荐，先跑它再升级）
+
+```bash
+# 先看一眼要做什么
+sudo ROUTERPLUS_MIGRATE_TO=/opt/routerplus bash scripts/migrate-legacy.sh --dry-run
+# 真跑（不下载任何东西，纯本地 mv + 改单元 + 修 .env）
+sudo bash scripts/migrate-legacy.sh
+```
+
+做的事：
+
+1. 停旧单元（`cloudctl*.service` / `node-proxy*.service`），没有 systemd 就 `pkill`；
+2. `mv /opt/cloudctl-lab /opt/routerplus`（同分区瞬时；跨分区自动退化为 `cp -a`）；
+3. 修 `.env`：把指向旧目录的**绝对路径**改成新目录（`file:./data/x.db` 这类相对路径不用动）、注释废弃验签键、补缺失键；
+4. 用旧单元内容生成 `/etc/systemd/system/rpplus.service`（`Description`、`WorkingDirectory`、`EnvironmentFile`、`ExecStart` 里的旧路径全替换），`disable` 旧单元、`enable` 新单元；
+5. 起服务 + `/health` 校验，**失败自动回滚**（停新单元、目录搬回、`.env` 从备份恢复、旧单元重新 `enable`）。
+
+可选环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `ROUTERPLUS_MIGRATE_TO` | `/opt/routerplus` | 目标目录，必须不存在或为空 |
+| `ROUTERPLUS_LEGACY_DIR` | 自动探测 | 源目录，探测顺序 `/opt/cloudctl-lab` → `/opt/node-proxy-mitm` → `/root/*` |
+
+搬完再跑一次 `deploy.sh` 就是普通升级流程（目标目录已在探测列表首位）。
+
+> **顺序别搞反**：先迁移（B）再升级，还是先升级（A）再迁移，都可以；
+> 但不要在 `deploy.sh` 跑到一半时去动目录。迁移脚本自带回滚，升级脚本自带备份
+> （`/tmp/rpplus-backup/`），两者互不依赖。
+
+#### 下载失败怎么排（releases 相关）
+
+v1.0.0 的 release 资产名是 `update.sh`，而旧 `deploy.sh` 写死请求 `update-script`，
+于是每个镜像都 404、日志却只说「下载失败」，看着像网络问题。现在：
+
+- 运行端**两个名字都试**（`update.sh` 优先，`update-script` 兼容对象存储老源）；
+- 失败日志带上真实原因：`资产不存在（release 里没有 xxx）` / `连接失败/超时` / `镜像故障`；
+- 排障开关：只验下载链路、不落盘不重启——
+
+```bash
+DEPLOY_DRY_RUN=1 OTA_VERSION=v1.0.0 bash scripts/deploy.sh
+```
 
 ## 4. 关键配置
 

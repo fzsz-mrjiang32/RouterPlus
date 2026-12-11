@@ -163,9 +163,17 @@ choose_download_host() {
   return 0
 }
 
-# 逐个候选源下载，成功返回 0
+# 逐个候选源 × 候选文件名下载，成功返回 0
+#
+# 为什么要「候选文件名」：GitHub Release 的资产名由上传时的文件名决定，历史发布里
+# 同一份脚本出现过 update-script（对象存储时代，WAF 对 .sh 不友好）和 update.sh
+# 两种名字。v1.0.0 的 release 只有 update.sh，而 deploy.sh 写死 update-script，
+# 于是每个镜像都 404 —— 日志却只说「下载失败」，看起来像网络问题，实际是资产名不存在。
+# 现在两种名字都试，成功与否最终由 manifest 的 sha256 定论。
 download_file() {
-  local rel="$1" dst="$2" maxsec="$3" desc="${4:-$1}"
+  local dst="$1" maxsec="$2" desc="$3"
+  shift 3
+  local rels=("$@")
   local prefixes=() m
   if [ -n "$DL_PREFIX" ]; then
     prefixes+=("$DL_PREFIX")
@@ -184,17 +192,29 @@ download_file() {
     done
   fi
 
-  local prefix url attempt=0
-  for prefix in "${prefixes[@]}"; do
-    attempt=$((attempt + 1))
-    url="$(wrap_url "$prefix" "$OTA_BASE/$rel")"
-    [ "$attempt" -gt 1 ] && log "  换源重试：$(host_label "$prefix")"
-    if curl -fL --retry 1 --retry-delay 1 --connect-timeout 10 --max-time "$maxsec" \
-        --speed-time 20 --speed-limit 1024 -o "$dst" "$url" 2>/dev/null && [ -s "$dst" ]; then
-      [ "$attempt" -gt 1 ] && log "  ✓ 已通过 $(host_label "$prefix") 下载 $desc"
-      return 0
-    fi
-    log "  ✗ $(host_label "$prefix") 下载 $desc 失败"
+  local rel prefix url code out hint attempt=0
+  # 文件名在外层、镜像在内层：同一个镜像上换名字试，比拿着错误的名字去试所有镜像快
+  for rel in "${rels[@]}"; do
+    for prefix in "${prefixes[@]}"; do
+      attempt=$((attempt + 1))
+      url="$(wrap_url "$prefix" "$OTA_BASE/$rel")"
+      out="$(curl -sSL --retry 1 --retry-delay 1 --connect-timeout 10 --max-time "$maxsec" \
+          --speed-time 20 --speed-limit 1024 -o "$dst" -w '%{http_code}' "$url" 2>/dev/null)" || true
+      # 取末尾 3 位：curl 失败时 -w 仍可能输出 000，拼上 || true 后长度不定
+      code="${out: -3}"
+      code="${code:-000}"
+      if [ "$code" = "200" ] && [ -s "$dst" ]; then
+        [ "$attempt" -gt 1 ] && log "  ✓ 已通过 $(host_label "$prefix") 下载 $desc（资产名 $rel）"
+        return 0
+      fi
+      case "$code" in
+        404) hint="资产不存在（release 里没有 $rel）" ;;
+        000) hint="连接失败/超时" ;;
+        5??) hint="镜像故障" ;;
+        *)   hint="HTTP $code" ;;
+      esac
+      log "  ✗ $(host_label "$prefix") 下载 $desc 失败：$hint"
+    done
   done
   return 1
 }
@@ -337,8 +357,11 @@ fi
 DIR="${DIR:-/opt/routerplus}"
 mkdir -p "$DIR"
 log "部署目录：$DIR"
+LEGACY_DIR=0
 if printf '%s' "$DIR" | grep -qE 'cloudctl-lab|node-proxy-mitm'; then
+  LEGACY_DIR=1
   log "检测到旧品牌安装目录（$DIR）：沿用原目录就地升级，.env / 数据库 / rule-assets 全部保留"
+  log "  想换到 /opt/routerplus 这种新目录名，请先跑：sudo bash scripts/migrate-legacy.sh（搬家+改 systemd 单元）"
 fi
 log "更新源：$OTA_BASE"
 
@@ -361,11 +384,86 @@ for up in "$DIR/packages/server/upload" "$DIR/packages/server/data/upload" "$DIR
 done
 log "已备份 .env 与数据库到 $BK/"
 
+# ---- 2b. 旧品牌 .env 修补（就地升级路径） ----
+# 旧 .env 是 cloudctl-lab 时代的：库文件叫 cloudctl.db、可能还留着已废弃的验签键。
+# 直接拿来跑新版会出现两类问题，且都不报错、只表现为「数据像丢了」或「控制台行为怪」：
+#   1. DATABASE_URL 指向的库文件不存在（用户手工换过 .env / 改过库名）→ 新库空跑；
+#   2. 缺新键 → 全部吃代码默认值，用户在 .env 里改的设置看起来"不生效"。
+# 这里只做「补齐 + 指回真实库」，绝不覆盖用户已经写好的值。
+env_val() { sed -n "s/^[[:space:]]*$1=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1/p" "$DIR/.env" 2>/dev/null | tail -1; }
+env_has() { grep -qE "^[[:space:]]*$1=" "$DIR/.env" 2>/dev/null; }
+
+if [ -f "$DIR/.env" ]; then
+  # 2b-1：DATABASE_URL 指不到真实库时，按目录里实际存在的 .db 指回去
+  DB_URL="$(env_val DATABASE_URL)"
+  if [ -n "$DB_URL" ]; then
+    DB_REL="${DB_URL#file:}"
+    case "$DB_REL" in
+      /*) DB_PATH="$DB_REL" ;;
+      *)  DB_PATH="$DIR/packages/server/prisma/${DB_REL#./}" ;;
+    esac
+    if [ ! -f "$DB_PATH" ]; then
+      CAND=""
+      for f in rpplus.db cloudctl.db node-proxy.db; do
+        [ -f "$DIR/packages/server/prisma/data/$f" ] && { CAND="$DIR/packages/server/prisma/data/$f"; break; }
+      done
+      [ -z "$CAND" ] && CAND="$(ls -1 "$DIR/packages/server/prisma/data/"*.db 2>/dev/null | head -1 || true)"
+      if [ -n "$CAND" ]; then
+        NEW_URL="file:$CAND"
+        case "$CAND" in
+          "$DIR"/packages/server/prisma/data/*) NEW_URL="file:./data/$(basename "$CAND")" ;;
+        esac
+        sed -i "s|^[[:space:]]*DATABASE_URL=.*|DATABASE_URL=\"$NEW_URL\"|" "$DIR/.env"
+        log "⚠️ .env 里的 DATABASE_URL 指向不存在的库（$DB_PATH），已改指真实库：$NEW_URL"
+        log "   原值备份在 $BK/.env.$TS"
+      else
+        log "⚠️ .env 的 DATABASE_URL=$DB_URL 指向的文件不存在，且目录里没有其它 .db —— 会新建空库，请确认是否有库在别处"
+      fi
+    fi
+  fi
+
+  # 2b-2：废弃键注释掉（值留在注释里，回滚旧版本时可手工恢复）
+  for k in OTA_ENFORCE_SIGNATURE OTA_SIGN_PUBKEY; do
+    if env_has "$k"; then
+      sed -i "s|^[[:space:]]*$k=|# [v1.0.1 已废弃：验签改为权威源+sha256] $k=|" "$DIR/.env"
+      log "已注释废弃配置项 $k（v1.0.1 起不再验签）"
+    fi
+  done
+
+  # 2b-3：补缺失键（只追加，不改已有值）
+  # 例外：ADMIN_PASSWORD / JWT_SECRET 补默认值等于埋弱口令，DATABASE_URL 上面已单独处理；
+  # 已废弃的验签键必须跳过——旧机器上的 .env.example 是旧版本的，里面还留着这两项，
+  # 不跳过就会把刚注释掉的键又原样加回文件末尾（用户改一次、被覆盖一次）。
+  if [ -f "$DIR/.env.example" ]; then
+    ADDED=0
+    while IFS= read -r line; do
+      k="${line%%=*}"
+      case "$k" in
+        DATABASE_URL|ADMIN_PASSWORD|JWT_SECRET|OTA_ENFORCE_SIGNATURE|OTA_SIGN_PUBKEY) continue ;;
+      esac
+      if ! env_has "$k"; then
+        printf '%s\n' "$line" >> "$DIR/.env"
+        ADDED=$((ADDED + 1))
+      fi
+    done < <(grep -E '^[A-Z][A-Z0-9_]*=' "$DIR/.env.example" 2>/dev/null || true)
+    [ "$ADDED" -gt 0 ] && log "已从 .env.example 补齐 $ADDED 个缺失配置项（不覆盖已有值）"
+    for k in ADMIN_PASSWORD JWT_SECRET; do
+      env_has "$k" || log "⚠️ .env 缺 $k —— 首次建库会失败，请手工补上（不要用示例里的占位值）"
+    done
+  fi
+
+  # 2b-4：旧库文件名与新版默认不一致时给个明确提示（不是错误，只是让人别慌）
+  if [ "$LEGACY_DIR" = "1" ]; then
+    ACTUAL_DB="$(env_val DATABASE_URL)"
+    log "旧品牌数据沿用中：DATABASE_URL=$ACTUAL_DB（库文件不迁移、不改名，避免动数据）"
+  fi
+fi
+
 # ---- 3. 下载 manifest（权威源）+ 取 sha256 ----
 WORK="$(mktemp -d /tmp/rpplus-deploy.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
-download_file manifest.json "$WORK/manifest.json" 60 manifest.json \
+download_file "$WORK/manifest.json" 60 manifest.json manifest.json \
   || die "下载 manifest.json 失败（所有源都不可用；可用 OTA_DOWNLOAD_HOST=https://gh-proxy.com 指定镜像，或改 OTA_MIRROR）"
 
 # v0.11.8.1：不再验签，只解析 manifest 取 version + sha256（来源由权威域名白名单保证）
@@ -382,17 +480,30 @@ console.log(m.version + " " + uSha + " " + pSha);
 read -r VERSION USHA PSHA <<<"$VERINFO"
 log "manifest 读取成功：目标版本 $VERSION（来源: 权威源，sha256 校验）"
 
-download_file update-script "$WORK/update.sh" 60 update-script \
-  || die "下载 update-script 失败"
+# 资产名两种都试，按现实概率排序：
+#   update.sh      —— GitHub Release 的实际上传名（scripts/ota-release.mjs 的产物名）
+#   update-script  —— 对象存储时代的别名（WAF 对 .sh 后缀不友好），老源仍可能只有这个
+UPDATE_ASSETS=(update.sh update-script)
+download_file "$WORK/update.sh" 60 update-script "${UPDATE_ASSETS[@]}" \
+  || die "下载 update-script 失败（已试过 update-script 与 update.sh 两种资产名，均为 404 说明该 release 缺资产；
+  请到 https://github.com/$REPO_SLUG/releases 确认 $VERSION 是否上传了 update.sh）"
 if ! echo "$USHA  $WORK/update.sh" | sha256sum -c - >/dev/null 2>&1; then
   # 镜像返回错误页时这里会命中：换源再下一次
   log "⚠️ update-script 与 manifest 不一致，换源重试 …"
   rm -f "$WORK/update.sh"; DL_PREFIX=""
-  download_file update-script "$WORK/update.sh" 60 update-script || die "换源后仍无法下载 update-script"
+  download_file "$WORK/update.sh" 60 update-script "${UPDATE_ASSETS[@]}" || die "换源后仍无法下载 update-script"
   echo "$USHA  $WORK/update.sh" | sha256sum -c - >/dev/null 2>&1 \
     || die "update-script sha256 不匹配（与 manifest 不一致，镜像内容可疑）"
 fi
 log "update-script 校验通过"
+
+# ---- 3b. 排障开关：只验下载链路，不落盘、不重启 ----
+# 用法：DEPLOY_DRY_RUN=1 bash deploy.sh —— 跑到这里就停，专门用来区分
+# 「资产名/镜像有问题」和「安装过程有问题」，不必拿生产机反复试。
+if [ "${DEPLOY_DRY_RUN:-0}" = "1" ]; then
+  log "DEPLOY_DRY_RUN=1：下载与校验已通过，跳过安装/重启（目标 $VERSION，目录 $DIR）"
+  exit 0
+fi
 
 # ---- 4. 执行更新（update.sh 负责：下载 project.b64 → 校验 → 备份 → 解包 → 预构建直用/兜底编译 → 迁移） ----
 log "执行更新（零编译优先）…"
