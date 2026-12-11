@@ -578,6 +578,9 @@ model AppConfig {
   defaultUpstreamFolder String @default("")
   /// RP++ 未匹配站点规则（JSON 文本，action/mockStatus/mockBody 等）；空串=默认转发
   unmatchedSiteRule   String   @default("")
+  /// 控件尺寸档位（v1.0.1）：compact=紧凑 / cozy=标准（默认）/ large=宽松。
+  /// 只影响前端按钮与输入框高度（style.css 的 --ctl-h 令牌），不影响后端行为。
+  uiDensity           String   @default("cozy")
   updatedAt           DateTime @updatedAt
 }
 

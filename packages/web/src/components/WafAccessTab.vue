@@ -58,9 +58,17 @@ const form = reactive({
   list: 'blacklist' as ListKind,
   kind: 'cidr' as RuleKind,
   pattern: '',
-  country: '',
   region: '',
-  /** v0.10.3：批量添加时一次选多个国家（每个国家落一条规则） */
+  /**
+   * 国家统一用数组，**新建与编辑都多选**。
+   *
+   * v1.0.1 修复：历史上编辑态走的是单值 `form.country`，选择器因此被强制单选
+   * （`v-if="editingId"` 分支），想给一条已有规则补一个国家只能删了重建。
+   * 现在两种状态共用一套多选语义：
+   * - 编辑 1 个国家 → 原地更新；
+   * - 编辑时改成多个国家 → 第一个国家更新原规则，其余逐个新建；
+   * - 新建多个国家 → 逐条落库（沿用 v0.10.3 行为）。
+   */
   countries: [] as string[],
   method: 'drop' as RuleMethod,
   note: '',
@@ -70,16 +78,13 @@ const form = reactive({
 const KINDS: RuleKind[] = ['cidr', 'geo'];
 
 /**
- * 地区候选随所选国家联动。
- * 新建时选的是 form.countries（多选），必须用第一个国家取候选——
- * 之前只读 form.country 导致新建弹窗的地区下拉永远为空。
+ * 地区候选随所选国家联动：取第一个已选国家。
+ * 编辑与新建现在都是数组，逻辑收敛成一处，不再区分编辑/新建两条路径。
  */
-const regionCountry = computed(() =>
-  editingId.value ? form.country.trim() : (form.countries.find((c) => !!c.trim()) ?? '').trim(),
-);
+const regionCountry = computed(() => (form.countries.find((c) => !!c.trim()) ?? '').trim());
 const regionOptions = computed(() => regionOptionsFor(regionCountry.value));
-/** 多国批量时地区无意义（一条地区规则只能对应一个国家），禁用避免生成错规则 */
-const regionDisabled = computed(() => !editingId.value && form.countries.length > 1);
+/** 多国时地区无意义（一条地区规则只能对应一个国家），禁用避免生成错规则 */
+const regionDisabled = computed(() => form.countries.length > 1);
 const METHODS: RuleMethod[] = ['drop', 'status403'];
 
 const listTabs = computed(() => [
@@ -179,7 +184,6 @@ function openCreate(kind: ListKind): void {
     list: kind,
     kind: 'cidr' as RuleKind,
     pattern: '',
-    country: '',
     region: '',
     countries: [],
     method: 'drop' as RuleMethod,
@@ -195,10 +199,9 @@ function openEdit(rule: WafAccessRule): void {
     list: (rule.list as ListKind) ?? 'blacklist',
     kind: (rule.kind as RuleKind) ?? 'cidr',
     pattern: rule.pattern ?? '',
-    country: rule.country ?? '',
     region: rule.region ?? '',
-    // 编辑态读 form.country；清掉新建态残留，避免切换弹窗时带上上一次的多选
-    countries: [],
+    // 编辑态把已有国家放进数组，选择器即可继续多选（补国家 / 去掉国家都支持）
+    countries: rule.country ? [rule.country] : [],
     method: rule.method === 'status403' ? 'status403' : 'drop',
     note: rule.note ?? '',
     enabled: rule.enabled !== false,
@@ -211,17 +214,16 @@ function normalizedCountries(): string[] {
   return form.countries.map((c) => c.trim()).filter((c) => c.length > 0);
 }
 
-function buildInput(): WafAccessRuleInput {
+/**
+ * 构造一条规则的入参。
+ * @param country 指定国家（批量落库时逐个传入）；省略则取第一个已选国家
+ */
+function buildInput(country?: string): WafAccessRuleInput {
   return {
     list: form.list,
     kind: form.kind,
     pattern: form.kind === 'cidr' ? form.pattern.trim() : '',
-    country:
-      form.kind === 'geo'
-        ? editingId.value
-          ? form.country.trim()
-          : (normalizedCountries()[0] ?? '')
-        : '',
+    country: form.kind === 'geo' ? (country ?? normalizedCountries()[0] ?? '') : '',
     region: form.kind === 'geo' ? form.region.trim() : '',
     method: form.method,
     note: form.note.trim(),
@@ -235,18 +237,13 @@ function validateInput(): boolean {
     return false;
   }
   if (form.kind === 'geo') {
-    // 根因修复：editingId 是 ref，脚本里必须读 .value。
-    // 之前直接拿 ref 当布尔值恒为 true，新建时去读 form.country（恒空），
-    // 于是「选了国家」仍被判成没填，国家策略根本保存不了。
-    const hasCountry = editingId.value
-      ? !!form.country.trim()
-      : normalizedCountries().length > 0;
-    if (!hasCountry) {
+    // 编辑与新建统一走数组，不再有「编辑态读 form.country」的分支
+    const geoValues = normalizedCountries();
+    if (geoValues.length === 0) {
       ElMessage.warning(t('wafAccess.countryRequired'));
       return false;
     }
     // 后端 geoKey 以 | 分隔国家与地区，名称含 | 会伪造出可命中别人的键
-    const geoValues = editingId.value ? [form.country] : normalizedCountries();
     if (geoValues.some((v) => v.includes('|')) || form.region.includes('|')) {
       ElMessage.warning(t('wafAccess.geoSeparatorInvalid'));
       return false;
@@ -256,33 +253,60 @@ function validateInput(): boolean {
   return true;
 }
 
+/**
+ * 保存。
+ *
+ * 三条路径：
+ * 1. CIDR：直接新建或更新；
+ * 2. GEO 且只选 1 个国家：新建或原地更新；
+ * 3. GEO 且选了多个国家：**第一个国家沿用原规则**（编辑态）或新建，其余逐个新建。
+ *    这样「给已有规则补一个国家」不会把原规则的国家悄悄改掉，
+ *    也不会因为一条重复失败就把其它国家一起丢掉。
+ */
 async function save(): Promise<void> {
   if (!validateInput()) return;
   saving.value = true;
   try {
-    if (editingId.value) {
-      await updateWafAccessRule(editingId.value, buildInput());
-      ElMessage.success(t('common.saved'));
-    } else if (form.kind === 'geo' && normalizedCountries().length > 1) {
-      // 多选国家 → 逐个落库，失败逐条汇报（不因一条重复就全丢）
-      const countries = normalizedCountries();
-      const failed: string[] = [];
-      let ok = 0;
-      for (const country of countries) {
-        try {
-          await createWafAccessRule({ ...buildInput(), country, region: form.region.trim() });
-          ok += 1;
-        } catch {
-          failed.push(country);
-        }
+    const countries = form.kind === 'geo' ? normalizedCountries() : [];
+
+    if (form.kind !== 'geo' || countries.length <= 1) {
+      if (editingId.value) {
+        await updateWafAccessRule(editingId.value, buildInput(countries[0]));
+      } else {
+        await createWafAccessRule(buildInput(countries[0]));
       }
-      if (ok > 0) ElMessage.success(t('wafAccess.createdMulti', { n: ok }));
-      if (failed.length > 0) ElMessage.warning(t('wafAccess.createFailed', { list: failed.join(', ') }));
-    } else {
-      await createWafAccessRule(buildInput());
-      ElMessage.success(t('wafAccess.created'));
+      ElMessage.success(editingId.value ? t('common.saved') : t('wafAccess.created'));
+      dialogOpen.value = false;
+      await load();
+      return;
     }
-    dialogOpen.value = false;
+
+    // 多国：首个走更新（编辑态）或新建，其余一律新建
+    const [first, ...rest] = countries;
+    const failed: string[] = [];
+    let ok = 0;
+    try {
+      if (editingId.value) {
+        await updateWafAccessRule(editingId.value, buildInput(first));
+      } else {
+        await createWafAccessRule(buildInput(first));
+      }
+      ok += 1;
+    } catch {
+      failed.push(first);
+    }
+    for (const country of rest) {
+      try {
+        await createWafAccessRule(buildInput(country));
+        ok += 1;
+      } catch {
+        failed.push(country);
+      }
+    }
+    if (ok > 0) ElMessage.success(t('wafAccess.createdMulti', { n: ok }));
+    if (failed.length > 0) ElMessage.warning(t('wafAccess.createFailed', { list: failed.join(', ') }));
+    // 有失败就留在弹窗里，让人看见哪些国家没进去，而不是静默关掉
+    if (failed.length === 0) dialogOpen.value = false;
     await load();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
@@ -506,21 +530,19 @@ onMounted(() => {
           <div class="hint">{{ t('wafAccess.patternHint') }}</div>
         </div>
         <template v-else>
-          <!-- CF 风格国家选择：搜索 / 勾选 / chips / 全选清空；候选值与 IP 归属地同口径 -->
+          <!-- CF 风格国家选择：搜索 / 勾选 / chips / 全选清空；候选值与 IP 归属地同口径。
+               v1.0.1：编辑与新建都用多选（原来编辑态被 v-if 分成单选，无法给已有规则补国家）。 -->
           <div class="field">
-            <div class="label">{{ t('wafAccess.country') }}</div>
-            <CountryPicker
-              v-if="editingId"
-              v-model="form.country"
-              :placeholder="t('wafAccess.countryPh')"
-            />
-            <CountryPicker
-              v-else
-              v-model="form.countries"
-              multiple
-              :placeholder="t('wafAccess.countriesPh')"
-            />
-            <div class="hint">{{ editingId ? t('wafAccess.countryHint') : t('wafAccess.countriesHint') }}</div>
+            <div class="label">
+              {{ t('wafAccess.country') }}
+              <span v-if="form.countries.length > 1" class="label-badge">
+                {{ t('wafAccess.countryCount', { n: form.countries.length }) }}
+              </span>
+            </div>
+            <CountryPicker v-model="form.countries" multiple :placeholder="t('wafAccess.countriesPh')" />
+            <div class="hint">
+              {{ editingId ? t('wafAccess.countryHintMulti') : t('wafAccess.countriesHint') }}
+            </div>
           </div>
           <div class="field">
             <div class="label">{{ t('wafAccess.region') }}</div>
@@ -703,6 +725,21 @@ onMounted(() => {
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--muted);
+}
+/* 多选国家计数徽标：紧跟在「国家」标签后面，提示这批会生成几条规则 */
+.label-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--accent-8);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .row {
   display: flex;

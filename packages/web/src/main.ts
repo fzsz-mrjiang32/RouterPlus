@@ -11,6 +11,7 @@ import './style.css';
 import './styles/dark.css';
 import './styles/element-overrides.css';
 import { useThemeStore } from './stores/theme';
+import { applyUiDensity } from './composables/useUiDensity';
 import { CONSOLE_BASE } from './base';
 
 // 开发态 index.html 不会被服务端注入，兜底替换控制台前缀占位符
@@ -25,6 +26,9 @@ if (icon?.getAttribute('href')?.includes('__CONSOLE_BASE__')) {
 }
 
 initLocale();
+// 控件尺寸先落到默认档位：登录页在拿到配置前也要有一套确定的高度，
+// 避免「登录页 38px → 登录后变 44px」的跳动。登录后由 AppShell 拉配置覆盖。
+applyUiDensity(undefined);
 
 const pinia = createPinia();
 useThemeStore(pinia).init();

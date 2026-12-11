@@ -14,6 +14,13 @@ import {
   normalizeDragPressMs,
   setDragPressMs,
 } from '../composables/useDragPress';
+import {
+  setUiDensity,
+  normalizeUiDensity,
+  DEFAULT_UI_DENSITY,
+  UI_DENSITIES,
+  type UiDensity,
+} from '../composables/useUiDensity';
 import { readSilentRefresh, writeSilentRefresh } from '../utils/prefs';
 import type { AuditLog, WafPresetInfo } from '../types';
 import { formatTime } from '../utils/time';
@@ -196,6 +203,8 @@ const form = reactive({
   /** RP++ 默认上游文件夹 / 未匹配站点规则 */
   defaultUpstreamFolder: '',
   unmatchedSiteRule: '',
+  /** v1.0.1 控件尺寸档位（独立保存、即时生效） */
+  uiDensity: DEFAULT_UI_DENSITY as UiDensity,
 });
 
 /** RP++：可选的上游文件夹列表（文件管理里的文件夹） */
@@ -268,9 +277,10 @@ async function load(): Promise<void> {
         dragPressMs: number;
         defaultUpstreamFolder: string;
         unmatchedSiteRule: string;
+        uiDensity: string;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -295,6 +305,7 @@ async function load(): Promise<void> {
     form.dragPressMs = normalizeDragPressMs(data.config.dragPressMs);
     form.defaultUpstreamFolder = data.config.defaultUpstreamFolder ?? '';
     form.unmatchedSiteRule = data.config.unmatchedSiteRule ?? '';
+    form.uiDensity = normalizeUiDensity(data.config.uiDensity);
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -526,6 +537,33 @@ async function saveDragPressMs(value: number | number[]): Promise<void> {
     // 失败回读真实值，避免界面停留在「看起来已保存」的假象
     await load();
     setDragPressMs(form.dragPressMs);
+  }
+}
+
+/**
+ * v1.0.1：控件尺寸档位。改完立刻生效（写 html[data-density]），再落库；
+ * 落库失败要回读真实值并把 DOM 属性也退回去，否则界面与实际配置不一致。
+ */
+const DENSITY_HINT: Record<UiDensity, string> = {
+  compact: 'settingsExtra.densityCompactHint',
+  cozy: 'settingsExtra.densityCozyHint',
+  large: 'settingsExtra.densityLargeHint',
+};
+
+async function setDensity(next: UiDensity): Promise<void> {
+  const prev = form.uiDensity;
+  form.uiDensity = next;
+  setUiDensity(next);
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { uiDensity } }`,
+      { input: { uiDensity: next } },
+    );
+    ElMessage.success(t('settingsExtra.densitySaved'));
+  } catch (e) {
+    form.uiDensity = prev;
+    setUiDensity(prev);
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   }
 }
 
@@ -858,24 +896,8 @@ onMounted(() => {
       </template>
     </PageHeader>
 
-    <!-- v0.10.0 G1：会话/文件/IP 身份已从主导航下沉，这里保留快捷入口 -->
-    <!-- v0.10.1 修复：原来用裸 a 标签写死 /sessions 这类根路径，不走 vue-router 的 base，
-         点下去会请求 https://host/sessions（漏掉控制台前缀），控制台直接"消失"。
-         改用 RouterLink，前缀由路由自动带，中键/新标签也正常。 -->
-    <div class="settings-shortcuts">
-      <RouterLink to="/sessions" class="shortcut-link">
-        <span class="shortcut-title">{{ t('nav.sessions') }}</span>
-        <span class="shortcut-hint">{{ t('settings.shortcutSessions') }}</span>
-      </RouterLink>
-      <RouterLink to="/sessions?tab=ip" class="shortcut-link">
-        <span class="shortcut-title">{{ t('nav.ipIdentities') }}</span>
-        <span class="shortcut-hint">{{ t('settings.shortcutIp') }}</span>
-      </RouterLink>
-      <RouterLink to="/files" class="shortcut-link">
-        <span class="shortcut-title">{{ t('nav.files') }}</span>
-        <span class="shortcut-hint">{{ t('settings.shortcutFiles') }}</span>
-      </RouterLink>
-    </div>
+    <!-- v1.0.1：会话 / IP 身份 / 文件管理 三个快捷链接已迁到「更多功能」页。
+         设置页只留配置项，不再兼任功能入口——这些链接挂在设置标题下会被误读成设置分类。 -->
 
     <div class="layout">
       <!-- 分类：桌面左侧固定，移动端横向 chip -->
@@ -998,6 +1020,32 @@ onMounted(() => {
                 <span class="slider-row__val mono">{{ form.dragPressMs }} ms</span>
               </div>
               <p class="foot-hint">{{ t('settingsExtra.dragPressMsFeel') }}</p>
+            </div>
+
+            <!-- v1.0.1：控件尺寸档位。全站按钮 / 输入框 / 下拉的高度都读这套令牌，
+                 改这里等于一次性把全站控件调齐，不再各处写死像素。 -->
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.density') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.densityHint') }}</div>
+              </div>
+              <div class="density-picker">
+                <button
+                  v-for="d in UI_DENSITIES"
+                  :key="d"
+                  type="button"
+                  class="density-card"
+                  :class="{ on: form.uiDensity === d }"
+                  @click="setDensity(d)"
+                >
+                  <span class="density-preview" :class="`density-preview--${d}`" aria-hidden="true">
+                    <span class="dp-input"></span>
+                    <span class="dp-btn"></span>
+                  </span>
+                  <span class="density-name">{{ t(`settingsExtra.density_${d}`) }}</span>
+                  <span class="density-hint">{{ t(DENSITY_HINT[d]) }}</span>
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -1561,42 +1609,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* v0.10.0 G1：下沉入口的快捷卡片 */
-.settings-shortcuts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.shortcut-link {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  text-decoration: none;
-  color: var(--text-1);
-  transition: border-color 0.2s, transform 0.2s;
-}
-.shortcut-link:hover {
-  border-color: var(--accent, #409eff);
-  transform: translateY(-1px);
-}
-.shortcut-title {
-  font-size: 13px;
-  font-weight: 600;
-}
-.shortcut-hint {
-  font-size: 11px;
-  color: var(--muted);
-}
-@media (max-width: 767px) {
-  .settings-shortcuts {
-    grid-template-columns: 1fr;
-  }
-}
 .layout {
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr);
@@ -1693,7 +1705,95 @@ onMounted(() => {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
-}.waf-group {
+}
+
+/* v1.0.1 控件尺寸档位：三张卡片各自画出「输入框 + 按钮」的真实比例 */
+.density-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.density-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.density-card:hover {
+  border-color: var(--hover-line-strong);
+  background: var(--hover-bg);
+}
+.density-card.on {
+  border-color: var(--accent);
+  background: var(--accent-8);
+  box-shadow: 0 0 0 3px var(--accent-16);
+}
+.density-preview {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+}
+.dp-input,
+.dp-btn {
+  display: block;
+  border-radius: 5px;
+  background: var(--line);
+}
+.dp-input {
+  flex: 1;
+  border: 1px solid var(--line);
+  background: var(--field);
+}
+.dp-btn {
+  flex: 0 0 26px;
+  background: var(--accent-40);
+}
+/* 三档用固定像素画出真实差异，避免「三张卡片看起来一样」 */
+.density-preview--compact .dp-input,
+.density-preview--compact .dp-btn {
+  height: 14px;
+}
+.density-preview--cozy .dp-input,
+.density-preview--cozy .dp-btn {
+  height: 18px;
+}
+.density-preview--large .dp-input,
+.density-preview--large .dp-btn {
+  height: 24px;
+}
+.density-name {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.density-card.on .density-name {
+  color: var(--accent);
+}
+.density-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .density-picker {
+    grid-template-columns: 1fr;
+  }
+}
+
+.waf-group {
   margin-top: 16px;
   padding-top: 4px;
 }

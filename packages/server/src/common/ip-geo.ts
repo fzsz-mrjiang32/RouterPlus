@@ -83,16 +83,9 @@ function getRegion(): Promise<RegionQuery> {
   return regionPromise;
 }
 
-/** ISO 国家码 → 前端候选表英文标准名（与 web/utils/geo-options.ts 同口径） */
-const COUNTRY_CODE_EN: Record<string, string> = {
-  CN: 'China', HK: 'Hong Kong', TW: 'Taiwan', MO: 'Macao',
-  US: 'United States', JP: 'Japan', KR: 'South Korea', SG: 'Singapore',
-  RU: 'Russia', IN: 'India', VN: 'Vietnam', TH: 'Thailand', MY: 'Malaysia',
-  GB: 'United Kingdom', DE: 'Germany', FR: 'France', AU: 'Australia', CA: 'Canada',
-  ID: 'Indonesia', PH: 'Philippines', BR: 'Brazil', MX: 'Mexico', TR: 'Turkey',
-  IT: 'Italy', ES: 'Spain', NL: 'Netherlands', PL: 'Poland', SE: 'Sweden',
-  NZ: 'New Zealand', ZA: 'South Africa', AE: 'United Arab Emirates',
-};
+// ISO 国家码 → 英文标准名：全量 249 条由 scripts/countries.json 生成，
+// 与前端候选表同源（v1.0.1 前只有 30 条，导致「选了秘鲁但永远命不中」）。
+import { COUNTRY_CODE_EN } from './countries.generated';
 
 /** 中国省级行政区中文名 → 前端候选表英文名（与 REGION_OPTIONS.China 同口径） */
 const CN_REGION_EN: Record<string, string> = {

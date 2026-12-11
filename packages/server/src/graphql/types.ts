@@ -278,6 +278,8 @@ export class ConfigModel {
   @Field() defaultUpstreamFolder!: string;
   /** RP++ 未匹配站点规则（JSON 文本）；空串=默认转发 */
   @Field() unmatchedSiteRule!: string;
+  /** 控件尺寸档位（v1.0.1）：compact / cozy / large，仅前端 CSS 变量使用 */
+  @Field() uiDensity!: string;
 }
 
 /** 数据库表占用（设置 → 统计的饼图） */
@@ -729,6 +731,8 @@ export class UpdateConfigInput {
   @Field(() => String, { nullable: true }) defaultUpstreamFolder?: string;
   /** RP++ 未匹配站点规则（JSON 文本） */
   @Field(() => String, { nullable: true }) unmatchedSiteRule?: string;
+  /** 控件尺寸档位（v1.0.1）：compact / cozy / large；非法值回退 cozy */
+  @Field(() => String, { nullable: true }) uiDensity?: string;
 }
 
 /* ------------------------------ v0.9.0 增量类型 ------------------------------ */
@@ -1031,6 +1035,29 @@ export class PageInput {
   @Field(() => String, { nullable: true }) indexFile?: string;
   @Field(() => Boolean, { nullable: true }) enabled?: boolean;
   @Field(() => String, { nullable: true }) note?: string;
+}
+
+/** 插件搜索命中（v1.0.1）：由插件的 searchProvider 产出，前端直接渲染并跳转 */
+@ObjectType('PluginSearchHit')
+export class PluginSearchHitModel {
+  @Field() id!: string;
+  @Field() title!: string;
+  @Field(() => String, { nullable: true }) subtitle?: string | null;
+  /** 控制台内跳转路径（含 query） */
+  @Field() to!: string;
+  /** 额外的可匹配文本（不展示） */
+  @Field(() => String, { nullable: true }) extra?: string | null;
+}
+
+/** 插件搜索结果分组（一个插件可提供多个分组） */
+@ObjectType('PluginSearchGroup')
+export class PluginSearchGroupModel {
+  @Field() group!: string;
+  @Field() label!: string;
+  @Field(() => Int) weight!: number;
+  /** 提供该分组的插件 id */
+  @Field() pluginId!: string;
+  @Field(() => [PluginSearchHitModel]) hits!: PluginSearchHitModel[];
 }
 
 @ObjectType('Worker')

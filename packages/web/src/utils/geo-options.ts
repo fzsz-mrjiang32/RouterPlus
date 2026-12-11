@@ -1,5 +1,5 @@
 /**
- * 国家/地区候选表（v0.10.3）。
+ * 国家/地区候选表（v0.10.3 引入，v1.0.1 扩到全量）。
  *
  * 为什么需要它：WAF 地域规则原本是两个 `<el-input>` 手填 `country` / `region`，
  * 后端 `geoKey()` 做的是 `country|region` 小写全等匹配 —— 手填一个错字
@@ -7,10 +7,15 @@
  * 而且界面上完全看不出来，属于最难排查的一类问题。
  *
  * 口径必须与 `ip-geo.ts` 返回的 `IpGeo.country` / `IpGeo.region` 一致：
- * 上游用的是 ip-api.com，其 `country` 字段返回**英文国家名**，
- * `regionName` 返回**英文一级行政区名**。所以候选表以英文名为准，
- * 中文名只作展示辅助，不参与匹配。
+ * 上游 ip2region / ipwho.is 的 country 会经 ISO 码归一化成**英文标准名**。
+ * 所以候选表以英文名为准，中文名只作展示辅助，不参与匹配。
+ *
+ * v1.0.1：国家从 38 个「常用」扩到 ISO 3166-1 全量 249 个。
+ * 数据源是 `scripts/countries.json`，由 `node scripts/gen-countries.mjs` 生成
+ * `countries.generated.ts`——前后端同源，杜绝「界面有、匹配不上」。
  */
+
+import { COUNTRY_ROWS } from './countries.generated';
 
 export interface GeoOption {
   /** 匹配用值（与 IpGeo.country / region 同口径） */
@@ -23,47 +28,37 @@ export interface GeoOption {
   flag?: string;
 }
 
-/** 常用国家/地区（按使用频率排，覆盖绝大多数部署场景） */
-export const COUNTRY_OPTIONS: readonly GeoOption[] = [
-  { value: 'China', label: '中国', code: 'CN', flag: '🇨🇳' },
-  { value: 'Hong Kong', label: '中国香港', code: 'HK', flag: '🇭🇰' },
-  { value: 'Taiwan', label: '中国台湾', code: 'TW', flag: '🇹🇼' },
-  { value: 'Macao', label: '中国澳门', code: 'MO', flag: '🇲🇴' },
-  { value: 'United States', label: '美国', code: 'US', flag: '🇺🇸' },
-  { value: 'Japan', label: '日本', code: 'JP', flag: '🇯🇵' },
-  { value: 'South Korea', label: '韩国', code: 'KR', flag: '🇰🇷' },
-  { value: 'Singapore', label: '新加坡', code: 'SG', flag: '🇸🇬' },
-  { value: 'Russia', label: '俄罗斯', code: 'RU', flag: '🇷🇺' },
-  { value: 'India', label: '印度', code: 'IN', flag: '🇮🇳' },
-  { value: 'Vietnam', label: '越南', code: 'VN', flag: '🇻🇳' },
-  { value: 'Thailand', label: '泰国', code: 'TH', flag: '🇹🇭' },
-  { value: 'Malaysia', label: '马来西亚', code: 'MY', flag: '🇲🇾' },
-  { value: 'Indonesia', label: '印度尼西亚', code: 'ID', flag: '🇮🇩' },
-  { value: 'Philippines', label: '菲律宾', code: 'PH', flag: '🇵🇭' },
-  { value: 'Germany', label: '德国', code: 'DE', flag: '🇩🇪' },
-  { value: 'France', label: '法国', code: 'FR', flag: '🇫🇷' },
-  { value: 'United Kingdom', label: '英国', code: 'GB', flag: '🇬🇧' },
-  { value: 'Netherlands', label: '荷兰', code: 'NL', flag: '🇳🇱' },
-  { value: 'Ukraine', label: '乌克兰', code: 'UA', flag: '🇺🇦' },
-  { value: 'Brazil', label: '巴西', code: 'BR', flag: '🇧🇷' },
-  { value: 'Canada', label: '加拿大', code: 'CA', flag: '🇨🇦' },
-  { value: 'Australia', label: '澳大利亚', code: 'AU', flag: '🇦🇺' },
-  { value: 'Turkey', label: '土耳其', code: 'TR', flag: '🇹🇷' },
-  { value: 'Iran', label: '伊朗', code: 'IR', flag: '🇮🇷' },
-  { value: 'Pakistan', label: '巴基斯坦', code: 'PK', flag: '🇵🇰' },
-  { value: 'Bangladesh', label: '孟加拉国', code: 'BD', flag: '🇧🇩' },
-  { value: 'Nigeria', label: '尼日利亚', code: 'NG', flag: '🇳🇬' },
-  { value: 'South Africa', label: '南非', code: 'ZA', flag: '🇿🇦' },
-  { value: 'Mexico', label: '墨西哥', code: 'MX', flag: '🇲🇽' },
-  { value: 'Argentina', label: '阿根廷', code: 'AR', flag: '🇦🇷' },
-  { value: 'Poland', label: '波兰', code: 'PL', flag: '🇵🇱' },
-  { value: 'Spain', label: '西班牙', code: 'ES', flag: '🇪🇸' },
-  { value: 'Italy', label: '意大利', code: 'IT', flag: '🇮🇹' },
-  { value: 'Sweden', label: '瑞典', code: 'SE', flag: '🇸🇪' },
-  { value: 'Switzerland', label: '瑞士', code: 'CH', flag: '🇨🇭' },
-  { value: 'Romania', label: '罗马尼亚', code: 'RO', flag: '🇷🇴' },
-  { value: 'Kazakhstan', label: '哈萨克斯坦', code: 'KZ', flag: '🇰🇿' },
-];
+/**
+ * 常用国家置顶：CF 风格选择器里 90% 的选择都落在这几个国家上，
+ * 全量 249 条平铺会让「选中国」需要滚很久。置顶顺序固定，不随数据源变化。
+ */
+const PINNED_CODES = ['CN', 'HK', 'TW', 'MO', 'US', 'JP', 'KR', 'SG', 'RU', 'IN', 'VN', 'TH', 'MY', 'ID', 'PH', 'DE', 'FR', 'GB', 'NL', 'UA'];
+
+/** ISO 3166-1 alpha-2 → 旗帜 emoji（区域指示符由码位偏移生成，无需逐条硬编码） */
+export function flagOf(code: string): string {
+  const cc = String(code ?? '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(cc)) return '';
+  return String.fromCodePoint(...[...cc].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
+}
+
+/**
+ * 国家候选：常用国家置顶，其余按英文名升序（生成物已是升序）。
+ * 全量 249 条，选择器内置搜索（中文 / 英文 / ISO 码）负责快速定位。
+ */
+export const COUNTRY_OPTIONS: readonly GeoOption[] = (() => {
+  const byCode = new Map(COUNTRY_ROWS.map((row) => [row.code, row]));
+  const pinned = PINNED_CODES.map((code) => byCode.get(code)).filter(
+    (row): row is (typeof COUNTRY_ROWS)[number] => !!row,
+  );
+  const pinnedSet = new Set(pinned.map((row) => row.code));
+  const rest = COUNTRY_ROWS.filter((row) => !pinnedSet.has(row.code));
+  return [...pinned, ...rest].map((row) => ({
+    value: row.en,
+    label: row.zh,
+    code: row.code,
+    flag: flagOf(row.code),
+  }));
+})();
 
 /**
  * 省级行政区候选（ip-api 的 regionName，英文）。

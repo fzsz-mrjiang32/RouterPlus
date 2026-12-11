@@ -9,6 +9,7 @@
  * 既保留兜底能力，又让值始终可见、可校验。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { ElMessageBox } from 'element-plus';
 import LucideIcon from './LucideIcon.vue';
 import { COUNTRY_OPTIONS, countryCode, countryLabel } from '../utils/geo-options';
 import { t } from '../i18n';
@@ -37,9 +38,39 @@ const selected = computed<string[]>(() => {
   return typeof value === 'string' && value.trim() !== '' ? [value] : [];
 });
 
+/**
+ * 候选渲染上限。
+ *
+ * 全量 249 个国家一次性铺进面板，每次打开都要创建两百多个按钮节点——
+ * 在低端设备上「点开选择器」会有肉眼可见的卡顿，而用户几乎不会滚到第 80 条之后。
+ * 这里限制首屏渲染数量（搜索命中多时同样截断），并用「已选置顶 + 输入即筛」保证可达性：
+ * 想找冷门国家就敲两个字母，比滚动快得多。
+ */
+const RENDER_LIMIT = 60;
+
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase();
-  if (!q) return COUNTRY_OPTIONS;
+  const matched = !q
+    ? COUNTRY_OPTIONS
+    : COUNTRY_OPTIONS.filter((option) => {
+        const code = (option.code ?? '').toLowerCase();
+        return (
+          option.label.includes(q) ||
+          option.value.toLowerCase().includes(q) ||
+          code === q ||
+          code.includes(q)
+        );
+      });
+  // 已选国家置顶：多选后再打开面板，已选项应该一眼可见，而不是被截断到看不见
+  const chosen = matched.filter((option) => selected.value.includes(option.value));
+  const others = matched.filter((option) => !selected.value.includes(option.value));
+  return [...chosen, ...others].slice(0, RENDER_LIMIT);
+});
+
+/** 命中总数（截断前），用于在列表底部提示「还有多少条，请输入缩小范围」 */
+const matchCount = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  if (!q) return COUNTRY_OPTIONS.length;
   return COUNTRY_OPTIONS.filter((option) => {
     const code = (option.code ?? '').toLowerCase();
     return (
@@ -48,8 +79,13 @@ const filtered = computed(() => {
       code === q ||
       code.includes(q)
     );
-  });
+  }).length;
 });
+
+/** chips 折叠：选了很多国家时只展示前几个，其余显示 +N，避免控件被撑成一面墙 */
+const CHIP_LIMIT = 3;
+const visibleChips = computed(() => selected.value.slice(0, CHIP_LIMIT));
+const hiddenChipCount = computed(() => Math.max(0, selected.value.length - CHIP_LIMIT));
 
 function isSelected(value: string): boolean {
   return selected.value.includes(value);
@@ -75,8 +111,29 @@ function remove(value: string): void {
   emit('update:modelValue', selected.value.filter((item) => item !== value));
 }
 
-function selectAll(): void {
-  emit('update:modelValue', COUNTRY_OPTIONS.map((option) => option.value));
+/**
+ * 全选。
+ *
+ * 全量 249 个国家在 WAF 里等于「每个国家落一条规则」，误点一下就是 249 条，
+ * 清理起来非常痛苦。超过阈值时先确认，明确告诉用户会生成多少条规则。
+ * 选择器本身不落库，所以这里的文案只描述「将选中多少项」，由调用方决定后果。
+ */
+const SELECT_ALL_CONFIRM_THRESHOLD = 20;
+
+async function selectAll(): Promise<void> {
+  const all = COUNTRY_OPTIONS.map((option) => option.value);
+  if (all.length > SELECT_ALL_CONFIRM_THRESHOLD) {
+    try {
+      await ElMessageBox.confirm(
+        t('wafAccess.countrySelectAllConfirm', { n: all.length }),
+        t('wafAccess.countrySelectAll'),
+        { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') },
+      );
+    } catch {
+      return;
+    }
+  }
+  emit('update:modelValue', all);
 }
 
 function clearAll(): void {
@@ -128,7 +185,7 @@ onBeforeUnmount(() => {
       @keydown.space.prevent="open = !open"
     >
       <template v-if="selected.length">
-        <span v-for="value in selected" :key="value" class="cp-chip">
+        <span v-for="value in visibleChips" :key="value" class="cp-chip">
           <span class="cp-code-badge mono">{{ countryCode(value) || '--' }}</span>
           <span class="cp-chip-label">{{ countryLabel(value) }}</span>
           <button
@@ -140,6 +197,7 @@ onBeforeUnmount(() => {
             <LucideIcon name="x" :size="10" />
           </button>
         </span>
+        <span v-if="hiddenChipCount > 0" class="cp-chip cp-chip--more mono">+{{ hiddenChipCount }}</span>
       </template>
       <span v-else class="cp-placeholder">{{ placeholder || t('wafAccess.countriesPh') }}</span>
       <LucideIcon name="chevron-down" :size="14" class="cp-caret" />
@@ -170,6 +228,10 @@ onBeforeUnmount(() => {
           <span class="cp-name">{{ option.label }}</span>
         </button>
         <div v-if="filtered.length === 0" class="cp-empty muted">{{ t('common.none') }}</div>
+        <!-- 截断提示：避免「搜出来很多但只看到 60 条」被误解为数据缺失 -->
+        <div v-else-if="matchCount > filtered.length" class="cp-more muted">
+          {{ t('wafAccess.countryMore', { shown: filtered.length, total: matchCount }) }}
+        </div>
       </div>
       <div class="cp-custom">
         <input
@@ -195,11 +257,11 @@ onBeforeUnmount(() => {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  min-height: 34px;
-  padding: 5px 26px 5px 8px;
+  min-height: var(--ctl-h);
+  padding: 4px 26px 4px 7px;
   box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius);
   background: var(--field, var(--surface));
   color: var(--ink);
   font-size: 12.5px;
@@ -234,6 +296,17 @@ onBeforeUnmount(() => {
   color: var(--ink);
   font-size: 11.5px;
   white-space: nowrap;
+}
+.cp-chip--more {
+  padding: 0 7px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+.cp-more {
+  padding: 8px;
+  text-align: center;
+  font-size: 11px;
 }
 .cp-chip-x {
   display: grid;

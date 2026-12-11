@@ -5,9 +5,11 @@ import { PageService } from '../rules/page.service';
 import { WorkerService } from '../traffic/worker.service';
 import { ResourceService } from '../gateway/resource.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PluginSearchService } from '../plugins/kernel/plugin-search.service';
 import {
   PageInput,
   PageModel,
+  PluginSearchGroupModel,
   ResourceUsageModel,
   WorkerInput,
   WorkerModel,
@@ -23,6 +25,7 @@ export class RpplusResolver {
     private readonly workerSvc: WorkerService,
     private readonly resources: ResourceService,
     private readonly prisma: PrismaService,
+    private readonly pluginSearchSvc: PluginSearchService,
   ) {}
 
   /* ---------------- Pages ---------------- */
@@ -96,6 +99,23 @@ export class RpplusResolver {
     // 试运行：执行 request + response 两个钩子，展示完整 flow 快照
     const result = await this.workerSvc.run(worker, parsedInput, {}, { hooks: ['request', 'response'] });
     return { ...result, flowJson: result.flow ? JSON.stringify(result.flow) : null };
+  }
+
+  /* ---------------- 全局搜索：插件扩展点 ---------------- */
+  /**
+   * 插件提供的搜索分组（v1.0.1）。
+   *
+   * 前端全局搜索会并行请求「内核资源」与这个接口：内核知道页面/规则/站点/文件，
+   * 插件知道自己的私有资源（爬虫标记、DNS 记录……）。两边结果按分组拼在一起展示，
+   * 插件被关掉后对应分组自然消失，不会留下点进去报「模块未启用」的死链。
+   */
+  @Query(() => [PluginSearchGroupModel])
+  async pluginSearch(
+    @Args('query', { type: () => String }) query: string,
+    @Args('limit', { type: () => Int, nullable: true }) limit?: number,
+  ) {
+    // 上限由内核再夹一次（只能收紧不能放宽），插件无法被要求全表倒出
+    return this.pluginSearchSvc.search(query, limit);
   }
 
   /* ---------------- 资源占用 ---------------- */

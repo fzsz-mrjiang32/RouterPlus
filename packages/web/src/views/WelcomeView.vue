@@ -29,15 +29,20 @@ const plugins = usePluginsStore();
 const { bump, sortByFrequency, totalVisits } = usePageFrequency();
 const { items: repoItems, loading: repoLoading, error: repoError, repoUrl } = useRepoActivity();
 
+/**
+ * 快捷入口与主导航同口径（v1.0.1 的 6 项目录 + 页内 Tab 直达）：
+ * 这里不再写 `/rules`、`/workers` 这类旧地址——虽然 redirect 仍然有效，
+ * 但每次点都多一跳，且入口名会与「路由」页的六个 Tab 说法不一致。
+ */
 const quickLinks: QuickLink[] = [
   { path: '/overview', icon: 'layout-dashboard', titleKey: 'nav.overview', descKey: 'welcome.descOverview' },
   { path: '/traffic', icon: 'activity', titleKey: 'nav.traffic', descKey: 'welcome.descTraffic' },
-  { path: '/rules', icon: 'filter', titleKey: 'nav.rules', descKey: 'welcome.descRules' },
+  { path: '/routing', icon: 'route', titleKey: 'nav.routing', descKey: 'welcome.descRouting' },
   { path: '/sessions', icon: 'users', titleKey: 'nav.sessions', descKey: 'welcome.descSessions', boeyu: true },
   { path: '/gateway', icon: 'globe', titleKey: 'nav.gatewaySites', descKey: 'welcome.descGateway' },
-  { path: '/rules?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy', boeyu: true },
-  { path: '/workers', icon: 'braces', titleKey: 'rp.workers.title', descKey: 'rp.workers.subtitle' },
-  { path: '/settings', icon: 'settings', titleKey: 'nav.settings', descKey: 'welcome.descSettings' },
+  { path: '/routing?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy', boeyu: true },
+  { path: '/routing?tab=workers', icon: 'braces', titleKey: 'rp.workers.title', descKey: 'rp.workers.subtitle' },
+  { path: '/more', icon: 'layers', titleKey: 'nav.more', descKey: 'welcome.descMore' },
 ];
 
 /** 按 boeyu 门控过滤后再按频率排序 */

@@ -67,6 +67,7 @@ function toConfigModel(c: AppConfigView): ConfigModel {
     dragPressMs: c.dragPressMs,
     defaultUpstreamFolder: c.defaultUpstreamFolder,
     unmatchedSiteRule: c.unmatchedSiteRule,
+    uiDensity: c.uiDensity,
   };
 }
 
@@ -124,6 +125,7 @@ export class ConfigResolver {
         dragPressMs: input.dragPressMs,
         defaultUpstreamFolder: input.defaultUpstreamFolder,
         unmatchedSiteRule: input.unmatchedSiteRule,
+        uiDensity: input.uiDensity as 'compact' | 'cozy' | 'large' | undefined,
       });
     } catch (e) {
       // 规范化函数抛的是普通 Error（地址非法 / 字符不在白名单），转成 400 语义

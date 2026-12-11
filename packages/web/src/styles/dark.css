@@ -51,9 +51,12 @@ html.dark body {
   color: var(--ink);
 }
 
+/* 深色下压低光斑强度。
+   v1.0.1：不再用 `filter: saturate()`——滤镜会让整层常驻独立图层，
+   与 style.css 里「去掉 blur 滤镜」的优化是同一件事。降饱和的观感差异
+   在这个透明度下肉眼不可辨，直接用 opacity 就够。 */
 html.dark .blobs .blob {
   opacity: 0.18;
-  filter: saturate(0.65);
 }
 html.dark.oled .blobs .blob {
   opacity: 0.08;

@@ -1,3 +1,5 @@
+import type { SearchProvider } from './search';
+
 /**
  * v0.11.4 插件内核类型定义。
  *
@@ -86,4 +88,12 @@ export interface BuiltinPluginModule {
   hooks?: Partial<Record<HookPoint, HookHandler>>;
   /** 可选：该插件关心的事件（仅用于可观测性展示） */
   listens?: PluginEventName[];
+  /**
+   * 可选：向控制台全局搜索提供结果（v1.0.1）。
+   *
+   * 插件掌握的资源（爬虫标记路径、DNS 记录、策略模板……）内核不知道，
+   * 声明一个 search 就能让自己的资源出现在 ⌘K 搜索里，无需改内核代码。
+   * 只有**已启用**的插件会被调用；抛错只丢该插件的结果。
+   */
+  search?: SearchProvider;
 }

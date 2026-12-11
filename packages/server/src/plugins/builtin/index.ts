@@ -147,6 +147,38 @@ export const BUILTIN_PLUGINS: readonly BuiltinPluginModule[] = [
         if (score >= 65) api.bump('crawler:high');
       },
     },
+    /**
+     * searchProvider 示例实现：把「爬虫标记路径」接进全局搜索。
+     *
+     * 选它做首个示例是因为它最能说明这套契约的价值——标记路径是本插件私有的配置，
+     * 内核完全不知道它的存在；插件关掉后这些路径也不再参与评分，
+     * 所以搜索里也不该再出现（由 PluginSearchService 按启用状态过滤）。
+     */
+    search: {
+      group: 'crawler-mark',
+      label: '爬虫标记',
+      // 插件分组排在页面/规则等基础资源之后
+      weight: 120,
+      async search(query, limit, ctx) {
+        // 库里存的是无前导斜杠的路径，用户却习惯输入 /admin：两边都按去斜杠口径匹配
+        const bare = query.replace(/^\/+/, '') || query;
+        const rows = (await ctx.db.crawlerPathMark.findMany({
+          where: { OR: [{ path: { contains: bare } }, { note: { contains: query } }] },
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+        })) as Array<{ id: string; path: string; matchType: string; note?: string | null }>;
+        return rows.map((row) => ({
+          id: row.id,
+          // 库里存的是去掉前导斜杠的归一化路径（normalizeMarkPath），
+          // 展示时补回来——与反爬面板里 `/{{ mark.path }}` 的写法一致
+          title: `/${row.path.replace(/^\/+/, '')}`,
+          subtitle: `${row.matchType === 'exact' ? '精确' : '前缀'}匹配${row.note ? ` · ${row.note}` : ''}`,
+          // 标记在「设置 → 反爬」里管理
+          to: '/settings?section=antibot',
+          extra: row.note ?? '',
+        }));
+      },
+    },
   },
 ];
 

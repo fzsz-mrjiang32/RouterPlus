@@ -651,8 +651,8 @@ onMounted(() => {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
-  padding: 7px 14px;
-  min-height: 34px;
+  padding: 0 var(--ctl-pad-x-sm);
+  min-height: var(--ctl-h-sm);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -701,10 +701,10 @@ onMounted(() => {
   font-family: inherit;
   font-size: 12.5px;
   color: var(--muted);
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 0 var(--ctl-pad-x-sm);
+  border-radius: var(--ctl-radius-sm);
   cursor: pointer;
-  min-height: 36px;
+  min-height: var(--ctl-h);
   display: inline-flex;
   align-items: center;
 }

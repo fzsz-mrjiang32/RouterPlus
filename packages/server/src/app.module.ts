@@ -54,6 +54,7 @@ import { ListenerManager } from './gateway/listener.manager';
 import { SystemService } from './gateway/system.service';
 import { GatewayResolver } from './gateway/gateway.resolver';
 import { PluginService } from './plugins/plugin.service';
+import { PluginSearchService } from './plugins/kernel/plugin-search.service';
 import { PluginsModule } from './plugins/plugins.module';
 import { RuleGroupService } from './rules/rule-group.service';
 import { AssetService } from './rules/asset.service';
@@ -164,6 +165,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     ListenerManager,
     SystemService,
     PluginService,
+    // v1.0.1 插件搜索扩展点：聚合已启用插件的 searchProvider
+    PluginSearchService,
     // ---- GraphQL ----
     RulesResolver,
     CrawlerResolver,

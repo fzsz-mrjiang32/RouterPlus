@@ -39,6 +39,7 @@ export const CONFIG_EXPORT_FIELDS = [
   'dragPressMs',
   'defaultUpstreamFolder',
   'unmatchedSiteRule',
+  'uiDensity',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_EXPORT_FIELDS)[number];

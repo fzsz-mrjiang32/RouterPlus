@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * F10.1 导航大合并结构锁定（架构 §I.1.1 / G.21）：
+ * 导航 IA 结构锁定（架构 §I.1.1 / G.21，v1.0.1 口径）：
  * 1. dock 恰好 6 入口，且每个 dock 路径都能在侧栏 navGroups 里命中
  *    （navItems.find 过滤会让缺失项静默缩编——本 spec 防回归）；
  * 2. dockMore「更多」弹层不复活；
@@ -24,16 +24,45 @@ interface RouteEntry {
   path: string;
   /** 懒加载组件的 import 路径（如 './views/RulesView.vue'）；redirect 路由为 undefined */
   component?: string;
-  /** redirect 目标（如 '/rules?tab=groups'） */
+  /** redirect 目标（如 '/routing?tab=rules'） */
   redirect?: string;
 }
 
-/** 逐条解析 router.ts 的路由对象：{ path: 'x', name?, component: () => import('..') | redirect: '..' } */
+/**
+ * 逐条解析 router.ts 的路由对象。v1.0.1 起 redirect 有两种写法：
+ * - 字符串：`redirect: '/gateway?tab=dns'`
+ * - 函数式（需要保留/合并 query）：`redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'rules' } })`
+ * 函数式统一归一成 `path?tab=value` / `path?section=value` 便于后续断言。
+ */
 function parseRoutes(src: string): RouteEntry[] {
   const entries: RouteEntry[] = [];
-  const re = /\{\s*path:\s*'([^']+)'\s*,\s*(?:name:\s*'[^']+'\s*,\s*)?(component:\s*\(\)\s*=>\s*import\('([^']+)'\)|redirect:\s*'([^']+)')/g;
-  for (const m of src.matchAll(re)) {
-    entries.push({ path: m[1], component: m[3], redirect: m[4] });
+  for (const line of src.split('\n')) {
+    // 首页子路由写作 `path: ''`（空串合法），故用 * 而非 +
+    const pathMatch = /path:\s*'([^']*)'/.exec(line);
+    if (!pathMatch) continue;
+    const p = pathMatch[1];
+
+    const comp = /component:\s*\(\)\s*=>\s*import\('([^']+)'\)/.exec(line);
+    if (comp) {
+      entries.push({ path: p, component: comp[1] });
+      continue;
+    }
+
+    const strRedirect = /redirect:\s*'([^']+)'/.exec(line);
+    if (strRedirect) {
+      entries.push({ path: p, redirect: strRedirect[1] });
+      continue;
+    }
+
+    const fnRedirect = /redirect:\s*\(to\)\s*=>/.exec(line);
+    if (fnRedirect) {
+      const after = line.slice(fnRedirect.index);
+      const target = /path:\s*'([^']+)'/.exec(after);
+      if (!target) continue;
+      // tab/section 值可能是字面量，也可能是 `to.query.tab ?? 'rules'` 形式
+      const kv = /(?:tab|section):\s*(?:to\.query\.\w+\s*\?\?\s*)?'([^']*)'/.exec(after);
+      entries.push({ path: p, redirect: kv ? `${target[1]}?${kv[0].startsWith('section') ? 'section' : 'tab'}=${kv[1]}` : target[1] });
+    }
   }
   return entries;
 }
@@ -43,7 +72,7 @@ const routes = parseRoutes(routerSrc);
 const realRoutes = routes.filter((r) => r.component !== undefined);
 
 function findRealRoute(urlPath: string): RouteEntry | undefined {
-  // '/' 既是 AppShell 壳路由（path: '/'），也等价于概览子路由（path: ''）
+  // '/' 既是 AppShell 壳路由（path: '/'），也等价于首页子路由（path: ''）
   const candidates = urlPath === '/' ? ['', '/'] : [urlPath.replace(/^\//, '')];
   return realRoutes.find((r) => candidates.includes(r.path));
 }
@@ -58,7 +87,14 @@ function stripComments(src: string): string {
     .join('\n');
 }
 
-describe('v0.10.0 导航收敛：侧栏与底栏同源 5 项', () => {
+/** 目标路径 → 该视图的源码（用于校验 ?tab= / ?section= 键值真实存在） */
+function viewSourceOf(targetPath: string): string | undefined {
+  const comp = findRealRoute(targetPath)?.component;
+  if (!comp) return undefined;
+  return readFileSync(path.join(WEB_SRC, comp.replace(/^\.\//, '')), 'utf8');
+}
+
+describe('v1.0.1 导航收敛：侧栏与底栏同源 6 项', () => {
   /** 从 navGroups 声明区抽出所有带 dock:true 的 path */
   function dockPaths(): string[] {
     const navSrc = shellSrc.slice(shellSrc.indexOf('const navGroups'), shellSrc.indexOf('const navItems'));
@@ -66,11 +102,11 @@ describe('v0.10.0 导航收敛：侧栏与底栏同源 5 项', () => {
     return entries.map((s) => /path: '([^']+)'/.exec(s)?.[1]).filter((p): p is string => !!p);
   }
 
-  it('底栏恰好 5 项、无重复（总览/流量/规则/站点/设置）', () => {
+  it('底栏恰好 6 项、无重复（主页/流量/路由/站点/更多/设置）', () => {
     const paths = dockPaths();
-    expect(paths).toHaveLength(5);
-    expect(new Set(paths).size).toBe(5);
-    for (const p of ['/', '/traffic', '/rules', '/gateway', '/settings']) {
+    expect(paths).toHaveLength(6);
+    expect(new Set(paths).size).toBe(6);
+    for (const p of ['/', '/traffic', '/routing', '/gateway', '/more', '/settings']) {
       expect(paths).toContain(p);
     }
   });
@@ -92,22 +128,48 @@ describe('v0.10.0 导航收敛：侧栏与底栏同源 5 项', () => {
     expect(code).not.toMatch(/dock-more/);
   });
 
-  it('下沉入口仍可达：策略在规则页 Tab、端口/DNS 在站点页 Tab、会话/文件在设置快捷入口', () => {
-    expect(shellSrc).toContain('?tab=strategy');
+  it('下沉入口仍可达：策略/规则组在路由页 Tab、端口/DNS 在站点页 Tab、文件/会话在更多页', () => {
     expect(shellSrc).toContain('sidebarCollapsed'); // 折叠开关存在
-    const rulesSrc = readFileSync(path.join(WEB_SRC, 'views', 'RulesView.vue'), 'utf8');
-    expect(rulesSrc).toContain("'strategy'");
-    const settingsSrc = readFileSync(path.join(WEB_SRC, 'views', 'SettingsView.vue'), 'utf8');
-    // v0.10.1：快捷入口必须走 RouterLink（裸 a href 会丢控制台前缀，
+    const routingSrc = readFileSync(path.join(WEB_SRC, 'views', 'RoutingView.vue'), 'utf8');
+    for (const tab of ['rules', 'groups', 'waf', 'strategy', 'workers', 'pages']) {
+      expect(routingSrc, `路由页缺少 Tab '${tab}'`).toContain(`'${tab}'`);
+    }
+    const moreSrc = readFileSync(path.join(WEB_SRC, 'views', 'MoreView.vue'), 'utf8');
+    // 更多页快捷入口必须走 RouterLink（裸 a href 会丢控制台前缀，
     // 点下去请求的是 https://host/sessions，控制台直接消失）
-    expect(settingsSrc).toContain('<RouterLink to="/sessions"');
-    expect(settingsSrc).toContain('<RouterLink to="/files"');
-    expect(settingsSrc).not.toMatch(/<a href="\/(sessions|files|ip-identities)"/);
+    expect(moreSrc).toContain('<RouterLink');
+    expect(moreSrc).not.toMatch(/<a\s[^>]*href="\/(sessions|files|settings)/);
+    for (const p of ['/sessions', '/files']) {
+      expect(moreSrc, `更多页缺少入口 ${p}`).toContain(p);
+    }
   });
 });
 
-describe('redirect 表无死链（F10.1：旧 15 入口全量 301 式迁移）', () => {
-  /** redirect 目标 → 目标视图必须支持的 tab/section 键值 */
+describe('「更多功能」卡片入口无死链', () => {
+  const moreSrc = readFileSync(path.join(WEB_SRC, 'views', 'MoreView.vue'), 'utf8');
+
+  /** entries 数组里的 to（形如 `{ to: '/sessions?tab=ip', ... }`） */
+  const targets = [...moreSrc.matchAll(/\{\s*to:\s*'([^']+)'/g)].map((m) => m[1]);
+
+  it('至少 6 张卡片（文件/会话/IP/插件/统计/日志/文档/关于）', () => {
+    expect(targets.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('每张卡片的路径都是真实路由，query 键值在目标视图里真实存在', () => {
+    for (const target of targets) {
+      const [p, query = ''] = target.split('?');
+      const src = viewSourceOf(p);
+      expect(src, `更多页入口 ${target} 指向的路由不存在`).toBeDefined();
+      for (const kv of query ? query.split('&') : []) {
+        const value = kv.split('=')[1];
+        expect(src, `更多页入口 ${target}：目标视图未实现 '${value}'`).toContain(`'${value}'`);
+      }
+    }
+  });
+});
+
+describe('redirect 表无死链（旧入口全量 301 式迁移）', () => {
+  /** redirect 目标 → 目标视图组件路径 */
   const VIEW_OF: Record<string, string> = {};
   for (const r of realRoutes) {
     if (r.component) VIEW_OF[`/${r.path}`] = r.component;
@@ -142,11 +204,15 @@ describe('redirect 表无死链（F10.1：旧 15 入口全量 301 式迁移）',
     });
   }
 
-  // 抽查关键迁移项（PRD §5.1 文字树）：至少 5 条
-  it('抽查：规则组/IP 身份/DNS/端口/插件/统计/关于 迁移目标全部到位', () => {
+  // 抽查关键迁移项（PRD §5.1 文字树）：旧地址必须仍能落到新 Tab
+  it('抽查：规则/规则组/WAF/策略/Workers/Pages/IP 身份/DNS/端口/插件/统计/关于 迁移目标全部到位', () => {
     const flat = routes.map((r) => `${r.path}=>${r.redirect ?? ''}`).join('|');
     for (const pair of [
-      'rule-groups=>/rules?tab=groups',
+      'rules=>/routing?tab=rules',
+      'rule-groups=>/routing?tab=groups',
+      'strategy=>/routing?tab=strategy',
+      'workers=>/routing?tab=workers',
+      'pages=>/routing?tab=pages',
       'users/identities=>/sessions?tab=ip',
       'ip-identities=>/sessions?tab=ip',
       'gateway/dns=>/gateway?tab=dns',
@@ -156,7 +222,7 @@ describe('redirect 表无死链（F10.1：旧 15 入口全量 301 式迁移）',
       'stats=>/settings?section=stats',
       'about=>/settings?section=about',
     ]) {
-      expect(flat).toContain(pair);
+      expect(flat, `缺少迁移项 ${pair}`).toContain(pair);
     }
   });
 });

@@ -45,10 +45,12 @@
 }
 
 /* ---------------------------------------------------------------- 输入框 */
+/* 高度统一读 --ctl-h（见 style.css 的尺寸令牌），与 .btn / .el-button 完全同高。
+   历史上这里是写死的 42px，比按钮高 4px，同一行里永远对不齐。 */
 .el-input__wrapper {
-  height: 42px;
-  padding: 0 12px;
-  border-radius: 11px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-inset-x);
+  border-radius: var(--ctl-radius);
   background-color: var(--field);
   box-shadow: 0 0 0 1px var(--line) inset;
   transition: box-shadow 0.15s ease, background-color 0.15s ease;
@@ -82,8 +84,8 @@
 
 /* 文本域 */
 .el-textarea__inner {
-  padding: 10px 12px;
-  border-radius: 11px;
+  padding: 9px var(--ctl-inset-x);
+  border-radius: var(--ctl-radius);
   background-color: var(--field);
   box-shadow: 0 0 0 1px var(--line) inset;
   font-family: var(--mono);
@@ -105,7 +107,7 @@
   width: 100%;
 }
 .el-input-number .el-input__wrapper {
-  height: 42px;
+  height: var(--ctl-h);
 }
 
 /* -------------------------------------------------- 下拉选择（EP 2.6+ 结构） */
@@ -113,10 +115,10 @@
   width: 100%;
 }
 .el-select__wrapper {
-  min-height: 42px;
-  height: 42px;
-  padding: 0 12px;
-  border-radius: 11px;
+  min-height: var(--ctl-h);
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-inset-x);
+  border-radius: var(--ctl-radius);
   background-color: var(--field);
   box-shadow: 0 0 0 1px var(--line) inset;
   font-size: 12.5px;
@@ -192,8 +194,8 @@
 /* 日期 / 时间面板 */
 .el-date-editor.el-input,
 .el-date-editor.el-input__wrapper {
-  height: 42px;
-  border-radius: 11px;
+  height: var(--ctl-h);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   box-shadow: 0 0 0 1px var(--line) inset;
 }
@@ -241,13 +243,13 @@
 
 /* ---------------------------------------------------------------- 按钮 */
 .el-button {
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 10px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-pad-x);
+  border-radius: var(--ctl-radius);
   border-color: var(--line);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--ctl-font);
   font-weight: 600;
 }
 /* v0.11.6：与自研 .btn 的 hover 反馈对齐。
@@ -258,11 +260,10 @@
   background: var(--hover-bg);
   color: var(--ink);
 }
-/* 主按钮与 .btn--primary 同尺寸，避免同屏两种主按钮高低不一 */
+/* 主按钮：与 .btn--primary 一样**只换配色不换尺寸**。
+   历史实现单独写 height:46px，导致「新建」比同一行的输入框高 8px，
+   整排基线歪掉；现在统一继承 .el-button 的 --ctl-h。 */
 .el-button--primary {
-  height: 46px;
-  padding: 0 20px;
-  border-radius: 12px;
   border-color: var(--accent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #ffffff), var(--accent));
   color: #fff;
@@ -284,15 +285,16 @@
   transform: none;
 }
 .el-button--small {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
+  border-radius: var(--ctl-radius-sm);
+  font-size: var(--ctl-font-sm);
 }
-.el-button--primary.el-button--small {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 10px;
+/* 小号主按钮不再单独加高：与 .el-button--small 同高，只换配色 */
+.el-button--large {
+  height: var(--ctl-h-lg);
+  padding: 0 calc(var(--ctl-pad-x) + 6px);
+  border-radius: calc(var(--ctl-radius) + 2px);
 }
 .el-button.is-text,
 .el-button.is-link {

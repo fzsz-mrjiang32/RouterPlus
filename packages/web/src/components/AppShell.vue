@@ -2,10 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import LucideIcon from './LucideIcon.vue';
-import RulePicker, { type RulePickRow } from './RulePicker.vue';
+import CommandPalette from './CommandPalette.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { useAppVersion } from '../composables/useAppVersion';
 import { setDragPressMs } from '../composables/useDragPress';
+import { applyUiDensity } from '../composables/useUiDensity';
 import { fetchConfig, gql } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { resolveDockHidden, useThemeStore } from '../stores/theme';
@@ -35,14 +36,20 @@ interface NavGroup {
 }
 
 /**
- * RP++ 导航统一：手机与电脑共用**完全相同**的 5 项、同源数据。
- * 5 项：主页 / 流量 / 规则 / 站点 / 设置。
- * - 过去的「概览」曾只在电脑侧栏出现、手机底栏没有，造成两端导航不一致；
- *   现统一移除侧栏独立「概览」入口，概览内容仍可从主页快捷入口与统计区进入。
- * - 策略编辑器 / 会话归入 boeyu 模块（见 boeyuEnabled 门控），关闭插件后从入口消失。
- * - 端口 / DNS 并入「站点」页 Tab（?tab=ports|dns）。
- * - 会话 / 文件 / IP 身份作为「设置」页内的入口（不再占主导航）。
- * 侧栏可折叠（状态持久化到 localStorage），底栏从同一份 navItems 过滤生成，杜绝两套清单漂移。
+ * RP++ 导航统一：手机与电脑共用**完全相同**的 6 项、同源数据。
+ *
+ * 6 项：主页 / 流量 / 路由 / 站点 / 更多功能 / 设置。
+ *
+ * v1.0.1 导航重构：
+ * - 「规则」升级为「路由」：规则 / 规则组 / WAF / 策略 / Workers / Pages 六个 Tab
+ *   平铺在同一页（请求处理链路本来就相邻，拆成两个导航项要来回跳）；
+ * - Workers 不再单独占导航项，并入「路由」页；
+ * - 新增「更多功能」：文件管理 / 会话 / IP 身份 / 插件 / 统计 / 日志 / 关于 / 文档，
+ *   以及原先挂在设置页顶部的三个快捷链接——设置页只留配置项；
+ * - 「概览」仍只在主页快捷入口与统计区进入，不占导航位。
+ *
+ * 侧栏可折叠（状态持久化到 localStorage），底栏从同一份 navItems 过滤生成，
+ * 杜绝「侧栏有、底栏没有」这类两套清单漂移。
  */
 const navGroups: NavGroup[] = [
   {
@@ -50,7 +57,8 @@ const navGroups: NavGroup[] = [
     items: [
       { path: '/', key: 'nav.home', icon: 'home', exact: true, dock: true },
       { path: '/traffic', key: 'nav.traffic', icon: 'activity', dock: true },
-      { path: '/rules', key: 'nav.rules', icon: 'filter', dock: true },
+      // 路由：匹配 / 拦截 / 改写 / 脚本 / 静态站点，一条链路一个页面
+      { path: '/routing', key: 'nav.routing', icon: 'route', dock: true },
     ],
   },
   {
@@ -58,8 +66,8 @@ const navGroups: NavGroup[] = [
     items: [{ path: '/gateway', key: 'nav.gatewaySites', icon: 'globe', exact: true, dock: true }],
   },
   {
-    key: 'nav.groupWorkers',
-    items: [{ path: '/workers', key: 'rp.workers.title', icon: 'braces', exact: true }],
+    key: 'nav.groupMore',
+    items: [{ path: '/more', key: 'nav.more', icon: 'layers', exact: true, dock: true }],
   },
   {
     key: 'nav.groupSettings',
@@ -68,10 +76,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const navItems = navGroups.flatMap((g) => g.items);
-/**
- * 底栏与侧栏同源：筛 dock 标记，永远 5 项。
- * 策略编辑器不在主导航，仍可从「规则」页 ?tab=strategy 进入（boeyu 模块启用时）。
- */
+/** 底栏与侧栏同源：筛 dock 标记，永远 6 项（侧栏与底栏完全一致） */
 const dockPrimary: NavItem[] = navItems.filter((i) => i.dock);
 
 /** 侧栏折叠状态（持久化，记忆用户选择） */
@@ -88,9 +93,13 @@ onMounted(() => {
   // v0.10.4：长按拖拽门限存库（设置-外观 可调）。登录后拉一次灌进全局镜像，
   // 让规则 / 规则组列表按用户设定的手感起手；失败保持默认 120ms，不影响任何功能。
   void fetchConfig()
-    .then((c) => setDragPressMs(c.dragPressMs))
+    .then((c) => {
+      setDragPressMs(c.dragPressMs);
+      // 控件尺寸：拿到配置后立刻应用到 <html data-density>，全站按钮/输入框随之对齐
+      applyUiDensity(c.uiDensity);
+    })
     .catch(() => {
-      /* 未登录 / 网络异常：沿用默认门限 */
+      /* 未登录 / 网络异常：沿用默认门限与默认尺寸 */
     });
 });
 function toggleSidebar(): void {
@@ -140,7 +149,7 @@ async function onLogout(): Promise<void> {
   await router.push('/login');
 }
 
-/* ---------------- 全局规则搜索（v0.10.1）：Ctrl/⌘+K 任意页面唤起 ---------------- */
+/* ---------------- 全站搜索（v1.0.1）：Ctrl/⌘+K 或 / 任意页面唤起 ---------------- */
 const pickerOpen = ref(false);
 
 function onGlobalKey(e: KeyboardEvent): void {
@@ -164,16 +173,22 @@ function onGlobalKey(e: KeyboardEvent): void {
   }
 }
 
-function onPickRule(row: RulePickRow): void {
-  void router.push({ path: '/rules', query: { focus: row.id } });
-}
-
 const year = computed(() => new Date().getFullYear());
 const dark = computed(() => theme.mode === 'dark');
 
-/* ---------------- RP++ CPU/内存占用（侧栏常驻，5s 轮询） ---------------- */
+/* ---------------- RP++ CPU/内存占用（侧栏常驻） ----------------
+ *
+ * 轮询策略（v1.0.1 性能修复）：原来是「挂载即起 5s 定时器，永不停止」——
+ * 手机端侧栏根本是 display:none（资源条看不见），却依然每 5s 发一次 GraphQL；
+ * 标签页切到后台也照发。两个都白烧 CPU 与电量。
+ *
+ * 现在：只在「桌面宽度（侧栏可见）+ 页面在前台」时轮询，间隔放宽到 10s
+ * （CPU 占用本身就是采样值，5s 与 10s 的观感差异可以忽略）。
+ */
 const resource = ref<{ cpuPercent: number; memPercent: number; memUsedMb: number; memTotalMb: number } | null>(null);
 let resourceTimer: number | undefined;
+/** 侧栏在 <900px 时隐藏（见样式），窄屏没必要轮询看不见的数据 */
+const wideQuery = window.matchMedia('(min-width: 900px)');
 async function loadResource(): Promise<void> {
   try {
     const data = await gql<{
@@ -221,17 +236,45 @@ watch(
   },
 );
 
+/**
+ * 启停资源轮询。三个条件同时满足才跑：
+ * 1. 桌面宽度（侧栏资源条可见）；
+ * 2. 页面在前台（后台标签页不消耗请求）；
+ * 3. 组件仍挂载（卸载时 stop）。
+ */
+function startResourcePolling(): void {
+  stopResourcePolling();
+  if (!wideQuery.matches) return;
+  if (document.visibilityState === 'hidden') return;
+  void loadResource();
+  resourceTimer = window.setInterval(() => void loadResource(), 10_000);
+}
+
+function stopResourcePolling(): void {
+  if (resourceTimer) window.clearInterval(resourceTimer);
+  resourceTimer = undefined;
+}
+
+/** 切到后台立即停、回到前台立即补一次（用户看到的数字要新） */
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') stopResourcePolling();
+  else startResourcePolling();
+}
+
 onMounted(() => {
   lastY = window.scrollY;
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('keydown', onGlobalKey);
-  void loadResource();
-  resourceTimer = window.setInterval(() => void loadResource(), 5000);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  wideQuery.addEventListener('change', startResourcePolling);
+  startResourcePolling();
 });
 onUnmounted(() => {
   window.removeEventListener('scroll', onScroll);
   window.removeEventListener('keydown', onGlobalKey);
-  window.clearInterval(resourceTimer);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  wideQuery.removeEventListener('change', startResourcePolling);
+  stopResourcePolling();
 });
 
 /**
@@ -271,10 +314,27 @@ function isModalVisible(node: Element): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden';
 }
 
+/**
+ * 重新判定「是否有浮层在屏幕上」。
+ *
+ * ⚠️ 性能约束（v1.0.1 修复）：这个函数会调用 getClientRects / getComputedStyle，
+ * 两者都会**强制同步布局**。所以它绝不能挂在每次 DOM 变动上——必须经 rAF 合并，
+ * 一帧最多跑一次。详见下方 observer 的注册参数。
+ */
 function syncModal(): void {
   const nodes = document.querySelectorAll('.el-overlay-dialog, .el-overlay-message-box, .el-drawer');
   modalOpen.value = Array.from(nodes).some(isModalVisible);
   if (!modalOpen.value) clearStaleScrollLock();
+}
+
+/** rAF 合并：MutationObserver 一帧可能回调几十次，实际只需要算一次 */
+let modalRaf = 0;
+function scheduleSyncModal(): void {
+  if (modalRaf) return;
+  modalRaf = window.requestAnimationFrame(() => {
+    modalRaf = 0;
+    syncModal();
+  });
 }
 
 /**
@@ -296,10 +356,27 @@ function clearStaleScrollLock(): void {
 }
 onMounted(() => {
   syncModal();
-  observer = new MutationObserver(syncModal);
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
+  observer = new MutationObserver(scheduleSyncModal);
+  /**
+   * 观察范围（v1.0.1 性能修复）。
+   *
+   * 旧实现监听 `document.body` 的 `childList + subtree + attributes(style/class)`：
+   * 页面上任何一次 class 切换（hover 高亮、表格行选中、图表重绘、流量页每秒刷新）
+   * 都会触发回调，而回调里紧接着做 querySelectorAll + getComputedStyle ——
+   * 等于「每次交互强制一次同步布局」，在低端设备和流量页上直接表现为拖动卡顿。
+   *
+   * 现在只观察两件真正相关的事：
+   * 1. body 自身的 class —— Element Plus 打开浮层时加 `el-popup-parent--hidden`；
+   * 2. body 的**直接子节点**（浮层容器插在 body 下），不递归进子树。
+   * 再叠加 rAF 合并，一帧最多判定一次。
+   */
+  observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+  observer.observe(document.body, { childList: true });
 });
-onUnmounted(() => observer?.disconnect());
+onUnmounted(() => {
+  observer?.disconnect();
+  if (modalRaf) window.cancelAnimationFrame(modalRaf);
+});
 </script>
 
 <template>
@@ -330,10 +407,10 @@ onUnmounted(() => observer?.disconnect());
         </button>
       </div>
 
-      <!-- v0.10.1 全局规则搜索：Ctrl/⌘+K 或点这里，输入名称/ID/路径直达某条规则 -->
-      <button class="sidebar-search" type="button" :title="t('ruleSearch.trigger')" @click="pickerOpen = true">
+      <!-- v1.0.1 全站搜索：Ctrl/⌘+K 或点这里，搜页面 / 规则 / Workers / Pages / 站点 / 文件 / 用户 / 插件资源 -->
+      <button class="sidebar-search" type="button" :title="t('search.trigger')" @click="pickerOpen = true">
         <LucideIcon name="search" :size="14" />
-        <span class="sidebar-search-text">{{ t('ruleSearch.trigger') }}</span>
+        <span class="sidebar-search-text">{{ t('search.trigger') }}</span>
         <kbd class="sidebar-search-kbd">Ctrl K</kbd>
       </button>
 
@@ -427,14 +504,14 @@ onUnmounted(() => observer?.disconnect());
       v-show="!dockHidden && !modalOpen"
       class="dock-search"
       type="button"
-      :aria-label="t('ruleSearch.trigger')"
-      :title="t('ruleSearch.trigger')"
+      :aria-label="t('search.trigger')"
+      :title="t('search.trigger')"
       @click="pickerOpen = true"
     >
       <LucideIcon name="search" :size="18" />
     </button>
 
-    <RulePicker v-model="pickerOpen" @pick="onPickRule" />
+    <CommandPalette v-model="pickerOpen" />
 
     <!-- 收起状态下的唤出把手（任何模式都可用，不再限定 hidden 模式） -->
     <button
@@ -603,12 +680,12 @@ onUnmounted(() => observer?.disconnect());
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 12px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-inset-x);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--ink-2);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -634,10 +711,10 @@ onUnmounted(() => observer?.disconnect());
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
-  height: 34px;
-  border-radius: 10px;
+  height: var(--ctl-h);
+  border-radius: var(--ctl-radius);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--ctl-font-sm);
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -844,10 +921,10 @@ onUnmounted(() => observer?.disconnect());
   align-items: center;
   gap: 8px;
   margin: 0 12px 10px;
-  padding: 0 10px;
-  height: 34px;
+  padding: 0 var(--ctl-pad-x-sm);
+  height: var(--ctl-h);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface-2, rgba(127, 127, 127, 0.06));
   color: var(--muted);
   font-family: inherit;

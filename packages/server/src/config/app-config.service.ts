@@ -83,6 +83,8 @@ export interface AppConfigView {
   defaultUpstreamFolder: string;
   /** RP++ 未匹配站点规则（JSON 文本）；空串=默认转发 */
   unmatchedSiteRule: string;
+  /** 控件尺寸档位（v1.0.1）：compact / cozy / large，仅前端 CSS 变量使用 */
+  uiDensity: UiDensity;
 }
 
 /** 上传大小上限的硬天花板：同时决定 managed-files 解析层天花板是否够用（base64 约膨胀 1.37 倍） */
@@ -123,6 +125,22 @@ export function normalizeDragPressMs(raw: number | string | null | undefined): n
   const value = Math.round(Number(raw));
   if (!Number.isFinite(value) || value <= 0) return DEFAULT_DRAG_PRESS_MS;
   return Math.min(MAX_DRAG_PRESS_MS, Math.max(MIN_DRAG_PRESS_MS, value));
+}
+
+/** 控件尺寸档位：只影响前端 CSS 变量，后端原样透传 */
+export const UI_DENSITIES = ['compact', 'cozy', 'large'] as const;
+export type UiDensity = (typeof UI_DENSITIES)[number];
+export const DEFAULT_UI_DENSITY: UiDensity = 'cozy';
+
+/**
+ * 规范化控件尺寸档位（v1.0.1）。
+ *
+ * 非法值一律回退 cozy（= 38px 常规档），保证任何脏数据都不会让界面变成
+ * 无法阅读的极端尺寸。档位只作用于前端 `html[data-density]`。
+ */
+export function normalizeUiDensity(raw: string | null | undefined): UiDensity {
+  const value = String(raw ?? '').trim().toLowerCase();
+  return (UI_DENSITIES as readonly string[]).includes(value) ? (value as UiDensity) : DEFAULT_UI_DENSITY;
 }
 
 /** 规范化控制台路径：必须以 / 开头、不以 / 结尾，且不能是根 */
@@ -444,6 +462,8 @@ export class AppConfigService implements OnModuleInit {
       // RP++：默认上游文件夹 / 未匹配站点规则，env 仅作首次建库初值
       defaultUpstreamFolder: process.env.DEFAULT_UPSTREAM_FOLDER ?? '',
       unmatchedSiteRule: process.env.UNMATCHED_SITE_RULE ?? '',
+      // 控件尺寸档位：env 仅作首次建库初值，之后以库为准（设置-外观可改）
+      uiDensity: normalizeUiDensity(process.env.UI_DENSITY ?? ''),
     };
   }
 
@@ -482,6 +502,7 @@ export class AppConfigService implements OnModuleInit {
           maxUploadBytes: env.maxUploadBytes,
           defaultUpstreamFolder: env.defaultUpstreamFolder,
           unmatchedSiteRule: env.unmatchedSiteRule,
+          uiDensity: env.uiDensity,
         },
       });
       this.logger.log(`初始化 AppConfig: upstream=${env.upstreamBase} console=${env.consolePath}`);
@@ -526,6 +547,7 @@ export class AppConfigService implements OnModuleInit {
           dragPressMs: normalizeDragPressMs(row.dragPressMs ?? env.dragPressMs),
           defaultUpstreamFolder: row.defaultUpstreamFolder ?? env.defaultUpstreamFolder,
           unmatchedSiteRule: row.unmatchedSiteRule ?? env.unmatchedSiteRule,
+          uiDensity: normalizeUiDensity(row.uiDensity ?? env.uiDensity),
         }
       : env;
     this.cachedAt = now;
@@ -599,6 +621,7 @@ export class AppConfigService implements OnModuleInit {
           : String(patch.defaultUpstreamFolder ?? '').trim(),
       unmatchedSiteRule:
         patch.unmatchedSiteRule === undefined ? current.unmatchedSiteRule : String(patch.unmatchedSiteRule ?? ''),
+      uiDensity: patch.uiDensity === undefined ? current.uiDensity : normalizeUiDensity(patch.uiDensity),
     };
     await this.prisma.appConfig.update({
       where: { id: 'singleton' },
@@ -633,6 +656,7 @@ export class AppConfigService implements OnModuleInit {
         dragPressMs: next.dragPressMs,
         defaultUpstreamFolder: next.defaultUpstreamFolder,
         unmatchedSiteRule: next.unmatchedSiteRule,
+        uiDensity: next.uiDensity,
       },
     });
     this.cache = next;

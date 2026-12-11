@@ -43,6 +43,34 @@ export default defineConfig({
   build: {
     // Monaco 单 chunk 体积较大，放宽告警阈值（构建成功即可）
     chunkSizeWarningLimit: 4000,
+    /**
+     * 手动分包（v1.0.1 首屏优化）。
+     *
+     * 之前 Element Plus、Vue 运行时和业务代码全被塞进同一个 index-*.js（1.1MB），
+     * 任何一次业务改动都会让整个文件哈希变化——用户每次升级都要重下全部依赖。
+     * 按「变动频率」拆开：
+     * - vendor-vue：Vue 全家桶，几乎不变，可长期缓存；
+     * - vendor-element：Element Plus，只在升级 EP 时变；
+     * - 其余业务代码留主包。
+     * 三者并行下载，且命中缓存时首屏只需拉主包。
+     */
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('element-plus') || id.includes('@element-plus')) return 'vendor-element';
+          if (
+            id.includes('/vue/') ||
+            id.includes('@vue/') ||
+            id.includes('vue-router') ||
+            id.includes('pinia')
+          ) {
+            return 'vendor-vue';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   worker: {
     format: 'es',

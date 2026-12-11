@@ -165,6 +165,7 @@ type Config {
   otaShareCode: String!
   theme: String!
   trustedProxies: String!
+  uiDensity: String!
   unmatchedSiteRule: String!
   upstreamBase: String!
   wafTrustedIps: String!
@@ -632,6 +633,22 @@ type Plugin {
   version: String!
 }
 
+type PluginSearchGroup {
+  group: String!
+  hits: [PluginSearchHit!]!
+  label: String!
+  pluginId: String!
+  weight: Int!
+}
+
+type PluginSearchHit {
+  extra: String
+  id: String!
+  subtitle: String
+  title: String!
+  to: String!
+}
+
 type PortStatus {
   console: Boolean!
   error: String
@@ -677,6 +694,7 @@ type Query {
   pages: [Page!]!
   parseStrategy(raw: String!): StrategyParseResult!
   pluginKernel: String!
+  pluginSearch(limit: Int, query: String!): [PluginSearchGroup!]!
   plugins: [Plugin!]!
   ports: [PortStatus!]!
   previewBackup(passphrase: String!, payload: String!): BackupPreview!
@@ -1145,6 +1163,7 @@ input UpdateConfigInput {
   otaBaseUrl: String
   otaShareCode: String
   trustedProxies: String
+  uiDensity: String
   unmatchedSiteRule: String
   upstreamBase: String
   wafTrustedIps: String

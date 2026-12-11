@@ -5,7 +5,8 @@
  * - 试运行：输入 flow.request，展示返回值、console 日志、耗时、flow 快照；
  * - 顶部资源占用条：CPU / 内存 / 负载 / 运行时间。
  */
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -15,6 +16,31 @@ import { formatTime } from '../utils/time';
 import type { ResourceUsage, Worker, WorkerRunResult } from '../types';
 
 const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'));
+
+const route = useRoute();
+
+/**
+ * 全局搜索定位（v1.0.1）：?focus=<workerId> 滚动到对应卡片并短暂高亮。
+ * 搜索结果直接跳到列表不够——用户还得自己找哪一条，尤其名字相近时。
+ */
+const focusId = ref('');
+let focusTimer = 0;
+
+async function focusWorker(): Promise<void> {
+  const raw = route.query.focus;
+  const id = typeof raw === 'string' ? raw : '';
+  if (!id) return;
+  focusId.value = id;
+  await nextTick();
+  const el = document.querySelector<HTMLElement>(`[data-worker-id="${CSS.escape(id)}"]`);
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  window.clearTimeout(focusTimer);
+  focusTimer = window.setTimeout(() => {
+    focusId.value = '';
+  }, 2600);
+}
+
+watch(() => route.query.focus, () => void focusWorker());
 
 const WORKER_FIELDS = 'id name script route enabled execCount lastRunAt timeoutMs note createdAt updatedAt';
 
@@ -182,9 +208,11 @@ const uptimeText = computed(() => {
   return d > 0 ? `${d}d ${h}h` : `${h}h ${Math.floor((s % 3600) / 60)}m`;
 });
 
-onMounted(() => {
-  void load();
+onMounted(async () => {
   void loadResource();
+  await load();
+  // 列表到位后再定位，否则 querySelector 找不到节点
+  await focusWorker();
 });
 </script>
 
@@ -212,7 +240,13 @@ onMounted(() => {
     <div v-if="loading" class="empty">{{ t('common.loading') }}</div>
     <div v-else-if="workers.length === 0" class="empty">{{ t('rp.workers.empty') }}</div>
     <div v-else class="worker-list">
-      <div v-for="w in workers" :key="w.id" class="worker-card" :class="{ off: !w.enabled }">
+      <div
+        v-for="w in workers"
+        :key="w.id"
+        class="worker-card"
+        :class="{ off: !w.enabled, 'is-focus': focusId === w.id }"
+        :data-worker-id="w.id"
+      >
         <div class="worker-main">
           <div class="worker-head">
             <span class="worker-name">{{ w.name }}</span>
@@ -340,6 +374,11 @@ onMounted(() => {
 }
 .worker-card.off {
   opacity: 0.6;
+}
+/* 全局搜索跳转定位：短暂高亮目标卡片，2.6s 后自动褪去 */
+.worker-card.is-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-16);
 }
 .worker-main {
   flex: 1;

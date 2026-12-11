@@ -80,8 +80,8 @@ async function submit(): Promise<void> {
   letter-spacing: -0.01em;
 }
 .login-input :deep(.el-input__wrapper) {
-  height: 46px;
-  padding: 0 14px;
+  height: var(--ctl-h-lg);
+  padding: 0 var(--ctl-pad-x);
 }
 .login-input :deep(.el-input__inner) {
   font-size: 13.5px;
@@ -93,6 +93,7 @@ async function submit(): Promise<void> {
 }
 .login-submit {
   width: 100%;
+  height: var(--ctl-h-lg);
   margin-top: 20px;
 }
 </style>

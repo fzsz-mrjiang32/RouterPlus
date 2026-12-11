@@ -1,5 +1,7 @@
 /** 全局共享的数据结构（与 GraphQL schema 对齐，字段可为空的都用 | null）。 */
 
+import type { UiDensity } from './composables/useUiDensity';
+
 /** 一条流量记录（GraphQL `TrafficLog`） */
 export interface TrafficRow {
   id: string;
@@ -855,6 +857,8 @@ export interface ConfigModel {
   defaultUpstreamFolder: string;
   /** RP++ 未匹配站点规则（JSON 文本） */
   unmatchedSiteRule: string;
+  /** v1.0.1 控件尺寸档位：compact / cozy / large */
+  uiDensity: UiDensity;
 }
 
 /** RP++ 静态页面 */

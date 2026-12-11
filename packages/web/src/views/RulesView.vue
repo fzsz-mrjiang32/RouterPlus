@@ -1,22 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import CopyIcon from '../components/CopyIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
-import SectionTabs from '../components/SectionTabs.vue';
-import RuleGroupsView from './RuleGroupsView.vue';
-import WafAccessTab from '../components/WafAccessTab.vue';
-// v0.10.0：策略编辑器并入规则页 Tab，按需加载避免拖慢规则列表首屏
-const StrategyView = defineAsyncComponent(() => import('./StrategyView.vue'));
 import ConditionEditor from '../components/rewrite/ConditionEditor.vue';
 import RewriteToolsPanel from '../components/rewrite/RewriteToolsPanel.vue';
 import JsonFieldEditor from '../components/JsonFieldEditor.vue';
 import { formatBytes, gql, listManagedFiles, uploadRuleAsset, ruleDryRun } from '../api';
 import { t } from '../i18n';
 import { useIsCoarsePointer, useIsMobile } from '../composables/useMedia';
-import { useQueryTab } from '../composables/useQueryTab';
 import { useLongPressDragSort } from '../composables/useDragSort';
 import { dragPressMs } from '../composables/useDragPress';
 import { formatTime } from '../utils/time';
@@ -58,12 +52,6 @@ function chooseActionType(value: string): void {
   wizardStep.value = 'form';
   dialogTab.value = value === 'rewrite' ? 'rewrite' : 'basic';
 }
-
-/**
- * F10.1 页内 Tab：规则 / 规则组 / WAF 访问控制，状态走 ?tab=（可直达可分享）。
- * 旧 /rule-groups 路由由 router redirect 到 /rules?tab=groups。
- */
-const pageTab = useQueryTab('tab', ['rules', 'groups', 'waf', 'strategy'], 'rules');
 
 /** 移动端 ↑↓ 排序按钮已删除（F10.2）：触屏统一长按 300ms 拖拽 */
 const isMobile = useIsMobile();
@@ -607,7 +595,7 @@ const {
   onTouchMove: onLpMove,
   onTouchEnd: onLpEnd,
 } = useLongPressDragSort({
-  enabled: () => touchUI.value && !batchMode.value && pageTab.value === 'rules',
+  enabled: () => touchUI.value && !batchMode.value,
   count: () => rules.value.length,
   onReorder: reorderRules,
   // v0.10.4：门限改为用户可调（设置-外观 40–600ms），每次起手现取，改完立即生效
@@ -889,14 +877,6 @@ async function runDryRun(): Promise<void> {
   }
 }
 
-const RULE_TABS = [
-  { to: '/rules?tab=rules', key: 'nav.rules' },
-  { to: '/rules?tab=groups', key: 'nav.ruleGroups' },
-  { to: '/rules?tab=waf', key: 'nav.wafAccess' },
-  // v0.10.0：策略编辑器入口下沉到规则页，手机端从「规则」Tab 即可进入
-  { to: '/rules?tab=strategy', key: 'nav.strategy' },
-];
-
 /* ---------------- 全局搜索定位（v0.10.1）：?focus=<ruleId> 滚动并高亮该规则 ---------------- */
 const focusId = ref('');
 let focusTimer = 0;
@@ -932,11 +912,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <!-- v0.9.5 反馈：子页 tabs 统一放到最上面（与规则组/WAF 观感一致），标题在导航下方 -->
-    <SectionTabs :items="RULE_TABS" :active="`/rules?tab=${pageTab}`" />
-
     <PageHeader
-      v-if="pageTab === 'rules'"
       :title="t('rules.title')"
       :subtitle="touchUI ? t('rules.priorityHintMobile') : t('rules.priorityHintDesktop')"
     >
@@ -951,8 +927,7 @@ onMounted(async () => {
       </template>
     </PageHeader>
 
-    <!-- ============ Tab 1：规则列表 ============ -->
-    <template v-if="pageTab === 'rules'">
+    <!-- ============ 规则列表 ============ -->
     <div v-if="groupFilter" class="group-filter-banner">
       <span>{{ t('ruleFilter.active', { name: groupFilterName }) }}</span>
       <span class="grow"></span>
@@ -1549,16 +1524,6 @@ onMounted(async () => {
         <button class="btn" @click="batchSortOpen = false">{{ t('common.done') }}</button>
       </template>
     </el-dialog>
-    </template>
-
-    <!-- ============ Tab 2：规则组（原 /rule-groups 独立页下沉，旧路径 redirect） ============ -->
-    <RuleGroupsView v-else-if="pageTab === 'groups'" />
-
-    <!-- ============ Tab 3：WAF 访问控制（F10.20/F10.21） ============ -->
-    <WafAccessTab v-else-if="pageTab === 'waf'" />
-
-    <!-- ============ Tab 4：策略编辑器（v0.10.0 从独立导航下沉，手机端可从「规则」Tab 进入） ============ -->
-    <StrategyView v-else-if="pageTab === 'strategy'" />
   </div>
 </template>
 
@@ -1635,9 +1600,9 @@ onMounted(async () => {
     padding: 10px 12px calc(78px + env(safe-area-inset-bottom));
     border-radius: 16px 16px 0 0;
   }
-  /* 手机：动作行换行排布，按钮保证 34px+ 触达高度 */
+  /* 手机：动作行换行排布，按钮保证触达高度（不小于 34px） */
   .batch-dock-actions .btn--sm {
-    min-height: 34px;
+    min-height: max(var(--ctl-h-sm), 34px);
   }
   .batch-dock-actions .batch-select {
     flex: 1 1 140px;

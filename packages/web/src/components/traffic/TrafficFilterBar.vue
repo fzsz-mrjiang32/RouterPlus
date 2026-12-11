@@ -485,10 +485,10 @@ defineExpose({
   align-items: center;
   flex: 1 1 260px;
   min-width: 0;
-  height: 38px;
-  padding: 0 10px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-inset-x);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   transition: border-color 0.18s;
 }
@@ -683,10 +683,10 @@ defineExpose({
   gap: 6px;
 }
 .fdlg-field {
-  height: 30px;
-  padding: 0 12px;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
   font-family: inherit;
   font-size: 12.5px;
@@ -738,10 +738,10 @@ defineExpose({
 .fdlg-input {
   flex: 1;
   min-width: 0;
-  height: 34px;
-  padding: 0 10px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-inset-x);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   font-family: inherit;
   font-size: 12.5px;
@@ -757,10 +757,10 @@ defineExpose({
   gap: 6px;
 }
 .fdlg-enum {
-  height: 30px;
-  padding: 0 12px;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
   font-family: inherit;
   font-size: 12px;
@@ -774,7 +774,7 @@ defineExpose({
   font-weight: 600;
 }
 .fdlg-enum-add {
-  height: 30px;
+  height: var(--ctl-h-sm);
   margin-left: auto;
 }
 .fdlg-list-wrap {

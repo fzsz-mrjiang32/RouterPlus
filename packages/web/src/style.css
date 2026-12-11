@@ -32,6 +32,56 @@
   --radius-card: 22px;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 28px 64px -28px rgba(16, 24, 40, 0.22);
   --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.05);
+
+  /* ==========================================================================
+     控件尺寸令牌 —— 全站按钮 / 输入框 / 下拉 / 数字框 / 日期选择器的唯一高度来源
+     --------------------------------------------------------------------------
+     历史问题：输入框 42px、普通按钮 38px、主按钮 46px、小按钮 30px（primary 小按钮
+     又是 34px），同一行里三种高度并排，视觉上永远对不齐，且每加一个控件就要重新
+     抄一遍数字。这里收敛成三个档位，所有控件只读变量，不再写字面量。
+     档位由「设置 → 外观 → 控件尺寸」切换（AppConfig.uiDensity），
+     通过 html[data-density] 覆盖，无需重新构建。
+     ========================================================================== */
+  --ctl-h: 38px;        /* 常规：输入框 / 下拉 / 按钮 / 数字框 */
+  --ctl-h-sm: 30px;     /* 小号：表格行内、卡片内联操作 */
+  --ctl-h-lg: 46px;     /* 大号：登录、空态主行动等强引导场景 */
+  --ctl-radius: 10px;
+  --ctl-radius-sm: 8px;
+  --ctl-pad-x: 14px;    /* 按钮左右内边距 */
+  --ctl-pad-x-sm: 10px;
+  --ctl-font: 13px;
+  --ctl-font-sm: 12px;
+  /* 输入类控件（有边框、需要内缩文字）的左右内边距，与按钮内边距分开：
+     按钮的 padding 决定宽度，输入框的 padding 决定文字起始位置。 */
+  --ctl-inset-x: 12px;
+}
+
+/* 紧凑：一屏塞更多信息，适合桌面大屏与运维场景 */
+html[data-density='compact'] {
+  --ctl-h: 34px;
+  --ctl-h-sm: 28px;
+  --ctl-h-lg: 42px;
+  --ctl-radius: 9px;
+  --ctl-radius-sm: 7px;
+  --ctl-pad-x: 12px;
+  --ctl-pad-x-sm: 9px;
+  --ctl-font: 12.5px;
+  --ctl-font-sm: 11.5px;
+  --ctl-inset-x: 10px;
+}
+
+/* 宽松：触控优先，平板 / 手机更易点中 */
+html[data-density='large'] {
+  --ctl-h: 44px;
+  --ctl-h-sm: 34px;
+  --ctl-h-lg: 50px;
+  --ctl-radius: 11px;
+  --ctl-radius-sm: 9px;
+  --ctl-pad-x: 16px;
+  --ctl-pad-x-sm: 12px;
+  --ctl-font: 13.5px;
+  --ctl-font-sm: 12.5px;
+  --ctl-inset-x: 14px;
 }
 
 *,
@@ -84,7 +134,14 @@ a {
 }
 
 /* ==========================================================================
-   背景光斑（页面四周两团模糊色块）
+   背景光斑（页面四周两团柔光）
+   --------------------------------------------------------------------------
+   v1.0.1 性能修复：原来用两个 560×560 的实心圆 + `filter: blur(90px)`。
+   大半径模糊滤镜会把这两层常驻在 GPU 上，滚动、切换页面、弹窗动画时都要重绘，
+   在低端设备 / 集显上是「整页发涩」的主要来源，而视觉收益只有一个模糊色块。
+
+   现在改成 radial-gradient：渐变的柔边由光栅化一次完成，没有滤镜、没有额外图层，
+   观感几乎一致（肉眼只差一点点边缘硬度），但滚动时不再有持续开销。
    ========================================================================== */
 .blobs {
   position: fixed;
@@ -92,23 +149,26 @@ a {
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+  /* 整层不参与合成层提升，避免为一个静态背景单独建层 */
+  contain: strict;
 }
 .blob {
   position: absolute;
-  width: 560px;
-  height: 560px;
+  width: 760px;
+  height: 760px;
   border-radius: 50%;
-  filter: blur(90px);
+  /* 用渐变代替 blur 滤镜：中心色 → 透明，边缘柔和且零滤镜成本 */
+  background: radial-gradient(circle at center, currentColor 0%, transparent 68%);
+  color: rgba(47, 92, 246, 0.16);
 }
 .blob--blue {
-  background: rgba(47, 92, 246, 0.16);
-  top: -220px;
-  left: -200px;
+  top: -320px;
+  left: -300px;
 }
 .blob--green {
-  background: rgba(16, 185, 129, 0.14);
-  bottom: -260px;
-  right: -200px;
+  color: rgba(16, 185, 129, 0.14);
+  bottom: -360px;
+  right: -300px;
 }
 
 /* ==========================================================================
@@ -354,15 +414,17 @@ a {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 10px;
+  height: var(--ctl-h);
+  padding: 0 var(--ctl-pad-x);
+  border-radius: var(--ctl-radius);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--ctl-font);
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
   transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
@@ -379,10 +441,10 @@ a {
   cursor: not-allowed;
   transform: none;
 }
+/* 主按钮：只换配色与阴影，**尺寸跟普通按钮完全一致**。
+   历史上这里单独写 height:46px，导致「新建规则」比旁边的输入框高 8px，
+   整行基线都是歪的——这正是「按钮高度不统一」的根源。 */
 .btn--primary {
-  height: 46px;
-  padding: 0 20px;
-  border-radius: 12px;
   border-color: var(--accent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #ffffff), var(--accent));
   color: #fff;
@@ -403,10 +465,16 @@ a {
   transform: translateY(-1px);
 }
 .btn--sm {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  font-size: 12px;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
+  border-radius: var(--ctl-radius-sm);
+  font-size: var(--ctl-font-sm);
+}
+/* 大号：登录按钮、空态主行动等强引导场景。需要显式加类，不再靠 primary 隐式变高 */
+.btn--lg {
+  height: var(--ctl-h-lg);
+  padding: 0 calc(var(--ctl-pad-x) + 6px);
+  border-radius: calc(var(--ctl-radius) + 2px);
 }
 .btn--danger {
   color: var(--bad);
@@ -435,11 +503,12 @@ a {
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--ctl-font-sm);
   font-weight: 600;
   line-height: 1;
-  padding: 7px 12px;
-  border-radius: 9px;
+  height: var(--ctl-h-sm);
+  padding: 0 var(--ctl-pad-x-sm);
+  border-radius: var(--ctl-radius-sm);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }

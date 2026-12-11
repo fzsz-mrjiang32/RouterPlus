@@ -6,8 +6,11 @@ import { CONSOLE_BASE } from './base';
 /**
  * RP++：属于 boeyu 模块的路由。插件关闭后这些页面不可进入，
  * 直接回主页，避免「导航消失了但手输 URL 还能进」的绕过。
+ *
+ * v1.0.1：策略编辑器从独立页下沉为「路由」页的一个 Tab，门控改为按 path + tab 判断
+ * （见下方 beforeEach），否则 /routing?tab=strategy 会绕过开关。
  */
-const BOEYU_ROUTES = new Set(['/strategy', '/sessions']);
+const BOEYU_ROUTES = new Set(['/sessions']);
 
 /**
  * v0.9.0 导航大合并（F10.1/F10.11）：
@@ -37,13 +40,20 @@ export const router = createRouter({
         { path: 'dashboard', redirect: (to) => ({ path: '/overview', query: to.query }) },
         { path: 'traffic', name: 'traffic', component: () => import('./views/TrafficView.vue') },
 
-        // 规则页：页内 Tab（规则 / 规则组 / WAF 访问控制）；规则组经 ?tab=groups 直达
-        { path: 'rules', name: 'rules', component: () => import('./views/RulesView.vue') },
-        // RP++ Workers：自托管脚本运行时（侧栏 + 主页入口，不占底栏 5 项）
-        { path: 'workers', name: 'workers', component: () => import('./views/WorkersView.vue') },
+        // v1.0.1：「路由」页把请求处理链路的六个环节收进一个页面，六个 Tab 平铺。
+        // 规则 / 规则组 / WAF / 策略 / Workers / Pages —— 不再有二级 Tab 嵌套。
+        { path: 'routing', name: 'routing', component: () => import('./views/RoutingView.vue') },
+        // 「更多功能」：文件管理 / 会话 / IP 身份 / 插件 / 统计 / 日志 / 关于 / 文档
+        // （原设置页顶部的三个快捷链接也收进这里）
+        { path: 'more', name: 'more', component: () => import('./views/MoreView.vue') },
+
+        // ---- 旧地址兼容：全部 redirect 到 /routing 对应 Tab，书签与文档链接不失效 ----
+        { path: 'rules', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: to.query.tab ?? 'rules' } }) },
+        { path: 'workers', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'workers' } }) },
+        { path: 'rule-groups', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'groups' } }) },
+        { path: 'pages', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'pages' } }) },
         // F13：策略编辑器（?traffic=<id> 从流量页直达）
-        { path: 'strategy', name: 'strategy', component: () => import('./views/StrategyView.vue') },
-        { path: 'rule-groups', redirect: '/rules?tab=groups' },
+        { path: 'strategy', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'strategy' } }) },
 
         // 会话页：页内 Tab（会话 / IP 身份）；IP 身份经 ?tab=ip 直达
         { path: 'sessions', name: 'sessions', component: () => import('./views/SessionsView.vue') },
@@ -80,11 +90,18 @@ router.beforeEach(async (to) => {
   if (!auth.checked) await auth.check();
   if (!auth.authed) return { path: '/login', query: { next: to.fullPath } };
 
-  // RP++：boeyu 模块关闭后，策略编辑器 / 会话不可进入
+  // RP++：boeyu 模块关闭后，会话页不可进入
   if (BOEYU_ROUTES.has(to.path)) {
     const plugins = usePluginsStore();
     await plugins.loadAndSync();
     if (!plugins.boeyuEnabled) return { path: '/' };
+  }
+  // 策略编辑器现在是 /routing 的一个 Tab：关闭 boeyu 时把它退回规则列表，
+  // 而不是整页踢走（同一页面里的其它 Tab 仍然可用）
+  if (to.path === '/routing' && to.query.tab === 'strategy') {
+    const plugins = usePluginsStore();
+    await plugins.loadAndSync();
+    if (!plugins.boeyuEnabled) return { path: '/routing', query: { ...to.query, tab: 'rules' } };
   }
   return true;
 });
