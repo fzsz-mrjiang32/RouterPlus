@@ -322,15 +322,24 @@ resolve_version
 choose_download_host
 
 # ---- 1. 定位部署目录 ----
+# 顺序 = 优先级。旧品牌 cloudctl-lab / node-proxy-mitm 的路径必须留在列表里：
+# 否则那些机器会被当成全新安装，.env / SQLite 库 / rule-assets 全部落在旧目录里没人管，
+# 表现为「升级完配置清空、库重建」。
+# 判定标准：有 package.json 或 .env 才算已安装；空目录不抢占。
 DIR="${ROUTERPLUS_DIR:-}"
 if [ -z "$DIR" ]; then
-  for c in /opt/routerplus /opt/rpplus /root/RouterPlus /root/rpplus "$HOME/RouterPlus" /srv/rpplus; do
+  for c in /opt/routerplus /opt/rpplus \
+           /opt/cloudctl-lab /opt/node-proxy-mitm /root/cloudctl-lab /root/node-proxy-mitm \
+           /root/RouterPlus /root/rpplus "$HOME/RouterPlus" /srv/rpplus; do
     if [ -d "$c" ] && { [ -f "$c/package.json" ] || [ -f "$c/.env" ]; }; then DIR="$c"; break; fi
   done
 fi
 DIR="${DIR:-/opt/routerplus}"
 mkdir -p "$DIR"
 log "部署目录：$DIR"
+if printf '%s' "$DIR" | grep -qE 'cloudctl-lab|node-proxy-mitm'; then
+  log "检测到旧品牌安装目录（$DIR）：沿用原目录就地升级，.env / 数据库 / rule-assets 全部保留"
+fi
 log "更新源：$OTA_BASE"
 
 # ---- 2. 备份 .env 与数据库（含用户上传目录 rule-assets） ----
@@ -398,11 +407,13 @@ OTA_INTERACTIVE=0 \
 ROUTERPLUS_DIR="$DIR" bash "$WORK/update.sh"
 
 # ---- 5. 重启（systemd 精确匹配；否则 pkill 后 nohup 拉起） ----
+# 单元名白名单：现役 rpplus*，加旧品牌 cloudctl* / node-proxy*（就地升级的机器上单元名还是旧的）。
+# 旧版 `grep -qE '^rpplus'` 会误匹配 rpplus-ota.timer，所以这里同时要求 .service 后缀。
+UNIT_RE='^(rpplus|routerplus|cloudctl|node-proxy)[^.]*\.service$'
 SVC=""
 if command -v systemctl >/dev/null 2>&1; then
-  # 精确找单元名：rpplus.service / rpplus-xxx.service，但排除 timer/path/socket
   SVC="$(systemctl list-unit-files --type=service --no-legend 2>/dev/null \
-    | awk '{print $1}' | grep -E '^rpplus[^.]*\.service$' | head -1 || true)"
+    | awk '{print $1}' | grep -E "$UNIT_RE" | head -1 || true)"
 fi
 
 LOG_FILE=/var/log/rpplus-deploy.log
@@ -412,6 +423,11 @@ if ! ( : >> "$LOG_FILE" ) 2>/dev/null; then
 fi
 
 if [ -n "$SVC" ]; then
+  # 旧品牌（cloudctl / node-proxy）的就地升级：单元里写死的是旧 WorkingDirectory，
+  # 但我们仍在原目录升级，路径不变，重启即可生效；这里只提示不自动改单元文件。
+  case "$SVC" in
+    cloudctl*|node-proxy*) log "注意：$SVC 是旧品牌单元（路径未变，重启后生效）。如需改名可手工迁移到 rpplus.service" ;;
+  esac
   log "通过 systemd 重启 $SVC …"
   systemctl restart "$SVC"
 else

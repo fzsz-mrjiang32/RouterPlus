@@ -335,6 +335,16 @@ KEEP_ITEMS=(
   .ota-backup
 )
 
+# 旧品牌（cloudctl-lab / node-proxy-mitm）遗留目录：数据可能不在默认位置，按实际存在补齐，
+# 保证「就地升级」不会因为目录布局不同而丢掉库或上传文件。
+for legacy in cloudctl.db node-proxy.db packages/server/prisma/data/cloudctl.db \
+              packages/server/data/cloudctl packages/server/data/node-proxy; do
+  if [ -e "$INSTALL_DIR/$legacy" ]; then
+    KEEP_ITEMS+=("$legacy")
+    log "发现旧品牌数据：$legacy（已加入保留清单）"
+  fi
+done
+
 rollback() {
   trap - ERR   # 防止回滚过程中的错误递归触发
   log "更新失败，瞬时回滚（mv 原目录回来）…"
@@ -580,11 +590,23 @@ force_start() {
   ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
 }
 PIDS_BEFORE="$(pids_of)"
-if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files 2>/dev/null | grep -q '^rpplus'; then
-  log "重启 systemd 服务 …（重启前进程 PID：${PIDS_BEFORE:-无}）"
-  systemctl restart routerplus 2>&1 | head -2 || systemctl restart rpplus 2>&1 | head -2 || log "警告：systemctl restart 失败，稍后按 PID/版本验证决定是否兜底"
+# 单元名匹配：现役 rpplus* + 旧品牌 cloudctl* / node-proxy*（就地升级机器上单元名仍是旧的）。
+# 只认 .service，避免匹配到 rpplus-ota.timer。
+UNIT_RE='^(rpplus|routerplus|cloudctl|node-proxy)[^.]*\.service$'
+SVC=""
+if command -v systemctl >/dev/null 2>&1; then
+  SVC="$(systemctl list-unit-files --type=service --no-legend 2>/dev/null \
+    | awk '{print $1}' | grep -E "$UNIT_RE" | head -1 || true)"
+fi
+if [ -n "$SVC" ]; then
+  log "重启 systemd 服务 $SVC …（重启前进程 PID：${PIDS_BEFORE:-无}）"
+  # 先起再验证：systemctl restart 的退出码不可靠（旧单元 WorkingDirectory 写死旧路径也能"成功"），
+  # 真正的判据是后面 verify_restart 的 PID/版本比对，失败会走 force_start。
+  if ! systemctl restart "$SVC" 2>&1 | head -2; then
+    log "警告：systemctl restart $SVC 失败，稍后按 PID/版本验证决定是否兜底"
+  fi
 else
-  log "未检测到 systemd rpplus 单元，直接 pkill + start.sh 拉起 …"
+  log "未检测到 systemd 服务单元（rpplus / cloudctl / node-proxy），直接 pkill + start.sh 拉起 …"
   pkill -f 'dist/main.js' 2>/dev/null || true
   for i in $(seq 1 10); do [ -z "$(pids_of)" ] && break; [ "$i" = 10 ] && pkill -9 -f 'dist/main.js' || true; sleep 1; done
   ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )

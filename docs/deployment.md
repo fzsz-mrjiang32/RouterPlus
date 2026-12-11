@@ -75,6 +75,29 @@ WantedBy=multi-user.target
 
 > `.env` 里的 `ADMIN_PASSWORD` **只在首次建库时生效**；之后改口令要在控制台里操作或重建 `AdminUser`。`JWT_SECRET` 建议 32 字节随机串。
 
+### 从旧品牌（cloudctl-lab）就地升级
+
+v1.0.1 起，`deploy.sh` 的安装目录探测包含旧品牌路径，**不会**把老机器当成全新安装：
+
+```
+/opt/routerplus  /opt/rpplus
+/opt/cloudctl-lab  /opt/node-proxy-mitm  /root/cloudctl-lab  /root/node-proxy-mitm
+/root/RouterPlus  /root/rpplus  $HOME/RouterPlus  /srv/rpplus
+```
+
+按上面顺序取第一个「有 `package.json` 或 `.env`」的目录，命中旧路径时日志会提示：
+
+```
+[deploy] 检测到旧品牌安装目录（/opt/cloudctl-lab）：沿用原目录就地升级，.env / 数据库 / rule-assets 全部保留
+```
+
+行为说明：
+
+- **就地升级，不搬家**：新代码直接装回原目录，`.env` / `prisma/data/*.db` / `packages/server/data`（含 `rule-assets`）由 `update.sh` 的保留清单整体迁回，零丢失。
+- **旧 systemd 单元照样能重启**：`cloudctl*.service` / `node-proxy*.service` 与 `rpplus*.service` 一同纳入匹配，路径未变所以重启即生效。想改成新名字可手工 `systemctl disable --now cloudctl-lab && systemctl enable --now rpplus`。
+- **旧数据文件名**（如 `prisma/data/cloudctl.db`）会被自动识别并加入保留清单。
+- 想强制换到新目录：`ROUTERPLUS_DIR=/opt/routerplus`，但需自己把 `.env` 与数据目录搬过去。
+
 ## 4. 关键配置
 
 | 项 | 默认值 | 说明 |
