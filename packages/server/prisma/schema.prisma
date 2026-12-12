@@ -316,6 +316,11 @@ model TrafficLog {
   status        Int
   respHeaders   String
   respBody      String?
+  /// v2.0.0-a3：源站侧（代理→源站 / 源站→代理）真实交互，与客户端侧分开记录，不复用。
+  origReqHeaders  String?
+  origReqBody     String?
+  origRespHeaders String?
+  origRespBody    String?
   durationMs    Int
   matchedRuleId String?
   /// 地址匹配到的全部规则 + 各自执行状态（JSON 数组）。
@@ -588,6 +593,9 @@ model AppConfig {
   /// v2.0.0：使用预览版 Rust engine 作为数据面（默认关闭=仍走 NestJS 内核）。
   /// 打开时代理请求交给 engine 处理（仅 pass/mock/deny/drop），engine 不可用自动降级回内核。
   usePreviewEngine    Boolean  @default(false)
+  /// v2.0.0-a3：数据面引擎档位（rust-lite / rust-balanced / rust-full / nest）。
+  /// 默认 nest=稳定内核；预览档位由 ENGINE_* 进程承载，切换失败自动回退上一可用档位。
+  engineTier          String   @default("nest")
   updatedAt           DateTime @updatedAt
 }
 

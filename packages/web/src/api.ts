@@ -622,7 +622,7 @@ const TRAFFIC_CORE_FIELDS = `id ts method path scheme host query status
   reqContentType userName accountKey deviceKey tokenHash kind siteName siteId note
   deviceIds timingInboundTlsMs connectionReused hitRuleIds wafHit blockReason`;
 const TRAFFIC_CRAWLER_FIELDS = 'crawlerScore crawlerLabel crawlerHits crawlerManualFlag';
-const TRAFFIC_DETAIL_FIELDS = `${TRAFFIC_CORE_FIELDS} reqHeaders reqBody respHeaders respBody ${TRAFFIC_CRAWLER_FIELDS}`;
+const TRAFFIC_DETAIL_FIELDS = `${TRAFFIC_CORE_FIELDS} reqHeaders reqBody respHeaders respBody origReqHeaders origReqBody origRespHeaders origRespBody ${TRAFFIC_CRAWLER_FIELDS}`;
 
 /** 流量列表（F9.4 的 filter 直接透传，含 statusPattern / fuzzyFields / fuzzyText / deviceId / userId / hitRuleId） */
 export async function fetchTrafficPage(filter: TrafficFilter, withCrawler = false): Promise<TrafficPage> {

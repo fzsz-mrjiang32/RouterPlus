@@ -117,6 +117,19 @@ const ICONS: Record<string, string> = {
     '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v1a2 2 0 0 1-2 2a3 3 0 0 1-3-3" /><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a1 1 0 0 1 1 1v1a2 2 0 0 1-2 2a3 3 0 0 1-3-3" />',
   'home':
     '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10" /><path d="M9 22v-8h6v8" />',
+  // v2.0.0-a3 流量详情操作图标（逐字取自 lucide-static v0.468.0 官方 SVG）
+  // hex / 二进制查看
+  'hash':
+    '<line x1="4" x2="20" y1="9" y2="9" /><line x1="4" x2="20" y1="15" y2="15" /><line x1="10" x2="8" y1="3" y2="21" /><line x1="16" x2="14" y1="3" y2="21" />',
+  // URL 解码
+  'link':
+    '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />',
+  // 格式化
+  'align-left':
+    '<line x1="4" x2="20" y1="6" y2="6" /><line x1="4" x2="14" y1="12" y2="12" /><line x1="4" x2="20" y1="18" y2="18" />',
+  // 重放
+  'play':
+    '<path d="m5 3 14 9-14 9V3Z" />',
 };
 
 const inner = computed(() => ICONS[props.name] ?? ICONS.info);

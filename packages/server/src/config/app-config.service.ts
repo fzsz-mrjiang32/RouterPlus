@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { setTrustedProxies } from '../common/client-ip';
 import { validateExternalTargetUrl } from '../common/ssrf';
 import { hasControlChar } from '../common/text-guard';
+import { normalizeEngineTier, type EngineTier } from '../engine/engine-tiers';
 
 /**
  * 数据目录（存规则响应文件、临时产物等）。
@@ -90,6 +91,11 @@ export interface AppConfigView {
    * 这是运行时热开关：改写后无需重启，切流/降级由 proxy 中间件与 EngineService 联动完成。
    */
   usePreviewEngine: boolean;
+  /**
+   * v2.0.0-a3：数据面引擎档位（rust-lite / rust-balanced / rust-full / nest）。
+   * 与 usePreviewEngine 并存：tier=nest 等价旧开关关闭；非 nest 等价开启。
+   */
+  engineTier: EngineTier;
 }
 
 /** 上传大小上限的硬天花板：同时决定 managed-files 解析层天花板是否够用（base64 约膨胀 1.37 倍） */
@@ -471,6 +477,7 @@ export class AppConfigService implements OnModuleInit {
       uiDensity: normalizeUiDensity(process.env.UI_DENSITY ?? ''),
       // v2.0.0：预览版引擎开关，env 仅作首次建库初值（生产默认 false）
       usePreviewEngine: process.env.USE_PREVIEW_ENGINE === '1',
+      engineTier: normalizeEngineTier(process.env.ENGINE_TIER ?? (process.env.USE_PREVIEW_ENGINE === '1' ? 'rust-lite' : 'nest')),
     };
   }
 
@@ -511,6 +518,7 @@ export class AppConfigService implements OnModuleInit {
           unmatchedSiteRule: env.unmatchedSiteRule,
           uiDensity: env.uiDensity,
           usePreviewEngine: env.usePreviewEngine,
+          engineTier: env.engineTier,
         },
       });
       this.logger.log(`初始化 AppConfig: upstream=${env.upstreamBase} console=${env.consolePath}`);
@@ -557,6 +565,7 @@ export class AppConfigService implements OnModuleInit {
           unmatchedSiteRule: row.unmatchedSiteRule ?? env.unmatchedSiteRule,
           uiDensity: normalizeUiDensity(row.uiDensity ?? env.uiDensity),
           usePreviewEngine: row.usePreviewEngine ?? env.usePreviewEngine,
+          engineTier: normalizeEngineTier(row.engineTier ?? env.engineTier),
         }
       : env;
     this.cachedAt = now;
@@ -633,6 +642,8 @@ export class AppConfigService implements OnModuleInit {
       uiDensity: patch.uiDensity === undefined ? current.uiDensity : normalizeUiDensity(patch.uiDensity),
       usePreviewEngine:
         patch.usePreviewEngine === undefined ? current.usePreviewEngine : !!patch.usePreviewEngine,
+      engineTier:
+        patch.engineTier === undefined ? current.engineTier : normalizeEngineTier(patch.engineTier),
     };
     await this.prisma.appConfig.update({
       where: { id: 'singleton' },
@@ -669,6 +680,7 @@ export class AppConfigService implements OnModuleInit {
         unmatchedSiteRule: next.unmatchedSiteRule,
         uiDensity: next.uiDensity,
         usePreviewEngine: next.usePreviewEngine,
+        engineTier: next.engineTier,
       },
     });
     this.cache = next;

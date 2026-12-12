@@ -18,6 +18,48 @@ pub struct EngineConfig {
     /// 构建期版本信息（展示版本 + 整型判据）
     pub version: String,
     pub version_code: i64,
+    /// v2.0.0-a3：引擎档位（lite / balanced / full），由 ENGINE_TIER 环境变量指定。
+    /// 档位决定能力开关；未实现的能力在代理层安全降级为透传。
+    pub tier: String,
+}
+
+/// 档位能力开关（与 server 侧 engine-tiers.ts 口径一致）。
+#[derive(Debug, Clone, Copy)]
+pub struct TierCapabilities {
+    pub site_routing: bool,
+    pub waf: bool,
+    pub rewrite: bool,
+    pub worker: bool,
+    pub traffic_log: bool,
+}
+
+impl EngineConfig {
+    /// 当前档位的能力集合。Lite 只有基本转发 + 规则动作 + 统计。
+    pub fn capabilities(&self) -> TierCapabilities {
+        match self.tier.as_str() {
+            "balanced" => TierCapabilities {
+                site_routing: true,
+                waf: true,
+                rewrite: true,
+                worker: false,
+                traffic_log: true,
+            },
+            "full" => TierCapabilities {
+                site_routing: true,
+                waf: true,
+                rewrite: true,
+                worker: true,
+                traffic_log: true,
+            },
+            _ => TierCapabilities {
+                site_routing: false,
+                waf: false,
+                rewrite: false,
+                worker: false,
+                traffic_log: false,
+            },
+        }
+    }
 }
 
 impl Default for EngineConfig {
@@ -36,7 +78,11 @@ impl Default for EngineConfig {
             version_code: env::var("ENGINE_VERSION_CODE")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(101),
+                .unwrap_or(102),
+            tier: env::var("ENGINE_TIER")
+                .unwrap_or_else(|_| "lite".into())
+                .trim()
+                .to_lowercase(),
         }
     }
 }
@@ -57,6 +103,19 @@ mod tests {
         assert!(cfg.listen_addr.contains(':'));
         assert!(cfg.control_addr.contains(':'));
         assert!(cfg.default_upstream.starts_with("http"));
-        assert_eq!(cfg.version_code, 101);
+        assert_eq!(cfg.version_code, 102);
+    }
+
+    #[test]
+    fn tier_capabilities_progress() {
+        let mut cfg = EngineConfig::default();
+        cfg.tier = "lite".into();
+        let lite = cfg.capabilities();
+        assert!(!lite.waf && !lite.rewrite && !lite.worker);
+        cfg.tier = "balanced".into();
+        let balanced = cfg.capabilities();
+        assert!(balanced.waf && balanced.rewrite && !balanced.worker);
+        cfg.tier = "full".into();
+        assert!(cfg.capabilities().worker);
     }
 }

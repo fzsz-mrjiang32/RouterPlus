@@ -78,6 +78,22 @@ export const RESERVED_PREFIXES = [
 ];
 const SKIP_REQUEST_HEADERS = new Set(['host', 'content-length', 'connection', 'transfer-encoding', 'accept-encoding']);
 const SKIP_RESPONSE_HEADERS = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection']);
+
+/**
+ * v2.0.0-a3：源站侧响应头归一化（IncomingHttpHeaders → Record<string,string>）。
+ * 保留上游真实返回的全部头（含 set-cookie），仅做值的安全过滤；不做 SKIP_RESPONSE_HEADERS
+ * 过滤——源站侧要展示「真实响应」，content-encoding/length 也属于真实数据。
+ */
+function normalizeOrigHeaders(input: Record<string, string | string[] | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(input ?? {})) {
+    if (v === undefined) continue;
+    const text = Array.isArray(v) ? v.join(', ') : String(v);
+    if (!isSafeHeaderValue(text)) continue;
+    out[k.toLowerCase()] = text;
+  }
+  return out;
+}
 const UPSTREAM_TIMEOUT_MS = 15_000;
 /** 流式传输的空闲超时：长时间没有新数据才断，大文件慢速下载不被总时长卡死 */
 const STREAM_IDLE_TIMEOUT_MS = 60_000;
@@ -366,6 +382,9 @@ export function createProxyMiddleware(app: INestApplication) {
     matchedRules: RuleTraceEntry[];
     targetHref: string;
     timingRuleMs: number;
+    /** v2.0.0-a3：源站侧真实请求（代理→源站）；与客户端侧 reqHeaders/reqBody 分开记录 */
+    origReqHeaders?: Record<string, string>;
+    origReqBody?: Buffer | null;
   }
 
   /**
@@ -464,6 +483,13 @@ export function createProxyMiddleware(app: INestApplication) {
         respHeaders: { ...headers, 'x-proxy-mode': 'stream' },
         respBody: Buffer.concat(preview),
         respContentType,
+        // v2.0.0-a3：源站侧真实交互，独立于客户端侧字段。
+        // 源站请求 = 实际发给上游的 fwdHeaders/body（可能已被规则改写）；
+        // 源站响应 = 上游原始响应头 up.headers + 原始响应体 preview。
+        origReqHeaders: ctx.origReqHeaders,
+        origReqBody: ctx.origReqBody ?? null,
+        origRespHeaders: normalizeOrigHeaders(up.headers),
+        origRespBody: Buffer.concat(preview),
         durationMs: Date.now() - started,
         matchedRuleId: ctx.matchedRuleId,
         matchedRules: ctx.matchedRules,
@@ -1830,6 +1856,8 @@ export function createProxyMiddleware(app: INestApplication) {
         matchedRules: traceFor(),
         targetHref: target.href,
         timingRuleMs: t1 - started,
+        origReqHeaders: fwdHeaders,
+        origReqBody: method === 'GET' || method === 'HEAD' ? null : (effectiveReqBody ?? null),
       });
       return;
     }

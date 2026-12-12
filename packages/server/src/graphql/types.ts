@@ -125,6 +125,11 @@ export class TrafficLogModel {
   @Field(() => Int) status!: number;
   @Field(() => String) respHeaders!: string;
   @Field(() => String, { nullable: true }) respBody?: string | null;
+  /** v2.0.0-a3：源站侧真实请求/响应（与客户端侧分开；null=未记录，前端隐藏该块） */
+  @Field(() => String, { nullable: true }) origReqHeaders?: string | null;
+  @Field(() => String, { nullable: true }) origReqBody?: string | null;
+  @Field(() => String, { nullable: true }) origRespHeaders?: string | null;
+  @Field(() => String, { nullable: true }) origRespBody?: string | null;
   @Field(() => Int) durationMs!: number;
   @Field(() => String, { nullable: true }) matchedRuleId?: string | null;
   /** 命中规则的名称（查询时按 id 解析，规则被删后回落为 id） */
@@ -286,6 +291,8 @@ export class ConfigModel {
   @Field() uiDensity!: string;
   /** v2.0.0：是否使用预览版 Rust engine 数据面（默认关闭=走 NestJS 内核） */
   @Field() usePreviewEngine!: boolean;
+  /** v2.0.0-a3：数据面引擎档位 */
+  @Field() engineTier!: string;
 }
 
 /** v2.0.0：预览版 engine 运行状态 */
@@ -305,6 +312,12 @@ export class EngineStatusModel {
   @Field(() => String, { nullable: true }) lastError?: string | null;
   @Field() listenAddr!: string;
   @Field() controlAddr!: string;
+  /** v2.0.0-a3：期望档位 / 实际运行档位 / 是否预览 / 是否切换中 */
+  @Field() tier!: string;
+  @Field() activeTier!: string;
+  @Field() preview!: boolean;
+  @Field() switching!: boolean;
+  @Field(() => [String]) availableTiers!: string[];
 }
 
 /** v2.0.0：切换预览引擎的结果 */
@@ -775,6 +788,8 @@ export class UpdateConfigInput {
   @Field(() => String, { nullable: true }) uiDensity?: string;
   /** v2.0.0：是否使用预览版 Rust engine 数据面 */
   @Field(() => Boolean, { nullable: true }) usePreviewEngine?: boolean;
+  /** v2.0.0-a3：数据面引擎档位 */
+  @Field(() => String, { nullable: true }) engineTier?: string;
 }
 
 /* ------------------------------ v0.9.0 增量类型 ------------------------------ */

@@ -14,7 +14,7 @@ import { computed, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { downloadRaw, markRawViewed, rawDownloadUrl, copyText } from '../api';
 import { t } from '../i18n';
-import { shortCt } from '../utils/traffic-display';
+import { hexDump, shortCt } from '../utils/traffic-display';
 import type { TrafficRow } from '../types';
 
 const props = defineProps<{ modelValue: boolean; row: TrafficRow | null; side?: 'req' | 'resp' }>();
@@ -39,6 +39,11 @@ const truncated = ref(false);
 const totalSize = ref(0);
 /** 请求侧空体（GET 请求通常没有请求体） */
 const reqEmpty = ref(false);
+/** v2.0.0-a3：查看模式 = text(原文) / hex(十六进制)；二进制默认 hex，文本默认 text，可手动切换 */
+type ViewMode = 'text' | 'hex';
+const viewMode = ref<ViewMode>('text');
+/** 原始字节（用于模式切换时重新渲染，不重复解码） */
+const rawBytes = ref<Uint8Array>(new Uint8Array());
 
 /** 内容类型 → 展示分支：图片 / 文本 / 二进制(hex) */
 function classify(ct: string): 'image' | 'text' | 'binary' {
@@ -89,12 +94,13 @@ async function load(): Promise<void> {
     const buf = await blob.arrayBuffer();
     const slice = buf.byteLength > PREVIEW_LIMIT ? buf.slice(0, PREVIEW_LIMIT) : buf;
     truncated.value = buf.byteLength > PREVIEW_LIMIT;
+    rawBytes.value = new Uint8Array(slice);
+    // v2.0.0-a3：文本默认 text 视图，二进制默认 hex 视图；两者都可手动切换
+    viewMode.value = kind === 'text' ? 'text' : 'hex';
     if (kind === 'image') {
       imageSrc.value = URL.createObjectURL(new Blob([slice], { type: ct }));
-    } else if (kind === 'text') {
-      rawText.value = new TextDecoder().decode(slice);
     } else {
-      rawText.value = toHex(new Uint8Array(slice));
+      rawText.value = new TextDecoder().decode(slice);
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('common.failed');
@@ -103,17 +109,10 @@ async function load(): Promise<void> {
   }
 }
 
-function toHex(bytes: Uint8Array): string {
-  const lines: string[] = [];
-  const step = 16;
-  for (let i = 0; i < bytes.length; i += step) {
-    const chunk = bytes.slice(i, i + step);
-    const hex = Array.from(chunk, (b) => b.toString(16).padStart(2, '0')).join(' ');
-    const ascii = Array.from(chunk, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join('');
-    lines.push(`${i.toString(16).padStart(8, '0')}  ${hex.padEnd(step * 3 - 1, ' ')}  ${ascii}`);
-  }
-  return lines.join('\n');
-}
+/** v2.0.0-a3：视图模式决定展示内容——hex 时对原始字节做 hex dump，text 时原文 */
+const displayText = computed<string>(() =>
+  viewMode.value === 'hex' ? hexDump(rawBytes.value) : rawText.value,
+);
 
 watch(open, (v) => {
   if (v) void load();
@@ -152,7 +151,7 @@ async function doDownload(): Promise<void> {
 
 /** v0.10.0 D3/G11a：一键复制当前原文内容（textarea 只读，Ctrl+A 只选中内容本身） */
 async function copyContent(): Promise<void> {
-  const text = rawText.value ?? '';
+  const text = displayText.value ?? '';
   if (!text) {
     ElMessage.warning(t('common.empty'));
     return;
@@ -211,12 +210,20 @@ async function copyShortLink(): Promise<void> {
           <img v-if="imageSrc" :src="imageSrc" :alt="t('raw.title')" />
           <div v-else class="mono muted">{{ t('raw.noPreview') }}</div>
         </div>
-        <!-- 文本：原样展示（不打码不格式化）。用只读 textarea，Ctrl+A 只选中内容本身 -->
-        <textarea v-else-if="isText" class="raw-box mono" readonly wrap="off" :value="rawText || t('common.none')" spellcheck="false"></textarea>
-        <!-- 二进制：hex 视图 -->
+        <!-- v2.0.0-a3：文本/HEX 查看切换（二进制也可切回 text，文本可切 hex） -->
         <template v-else>
-          <div class="hint">{{ t('raw.binaryHint') }}</div>
-          <textarea class="raw-box mono" readonly wrap="off" :value="rawText || t('common.none')" spellcheck="false"></textarea>
+          <div class="viewer-bar">
+            <div class="mode-switch">
+              <button type="button" :class="{ on: viewMode === 'text' }" @click="viewMode = 'text'">
+                {{ t('raw.textMode') }}
+              </button>
+              <button type="button" :class="{ on: viewMode === 'hex' }" @click="viewMode = 'hex'">
+                {{ t('raw.hexMode') }}
+              </button>
+            </div>
+            <span class="hint">{{ viewMode === 'hex' ? t('raw.binaryHint') : t('raw.textHint') }}</span>
+          </div>
+          <textarea class="raw-box mono" readonly wrap="off" :value="displayText || t('common.none')" spellcheck="false"></textarea>
         </template>
       </template>
 
@@ -258,6 +265,35 @@ async function copyShortLink(): Promise<void> {
   padding: 28px;
   text-align: center;
   font-size: 12px;
+}
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  flex: none;
+}
+.mode-switch button {
+  appearance: none;
+  border: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.mode-switch button.on {
+  background: var(--accent-16);
+  color: var(--accent);
+  font-weight: 700;
 }
 .raw-box {
   display: block;

@@ -1,6 +1,6 @@
 {
   "name": "cli",
-  "version": "2.0.0-a2",
+  "version": "2.0.0-a3",
   "private": true,
   "description": "阶段一：设备密钥登录 / 保活 / 单点踢线 CLI",
   "bin": {

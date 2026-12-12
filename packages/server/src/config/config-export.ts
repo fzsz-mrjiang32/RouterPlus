@@ -41,6 +41,7 @@ export const CONFIG_EXPORT_FIELDS = [
   'unmatchedSiteRule',
   'uiDensity',
   'usePreviewEngine',
+  'engineTier',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_EXPORT_FIELDS)[number];

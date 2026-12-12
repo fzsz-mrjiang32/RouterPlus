@@ -18,6 +18,11 @@ export interface TrafficRow {
   status: number;
   respHeaders: string;
   respBody: string | null;
+  /** v2.0.0-a3 源站侧真实请求/响应（与客户端侧分开；null=未记录，前端隐藏该块） */
+  origReqHeaders?: string | null;
+  origReqBody?: string | null;
+  origRespHeaders?: string | null;
+  origRespBody?: string | null;
   durationMs: number;
   matchedRuleId: string | null;
   /** 命中规则名称（后端按 id 解析，规则已删时为 id） */

@@ -20,8 +20,12 @@ const props = withDefaults(
     /** 切换记录时由父级改变，用来重置临时解锁态 */
     resetKey: string;
     editable?: boolean;
+    /** v2.0.0-a3：RAW 模式首行的状态行/请求行（如 `HTTP/1.1 200 OK`）；响应头传，请求头可省略 */
+    statusLine?: string;
+    /** v2.0.0-a3：JSON 模式顶部显示的状态码胶囊（响应头传） */
+    status?: number | null;
   }>(),
-  { editable: true },
+  { editable: true, statusLine: '', status: null },
 );
 
 const emit = defineEmits<{
@@ -72,13 +76,26 @@ function copyValue(header: HeaderPair): string {
   return isPrivate(header.key) && !isUnlocked(header.key) ? REDACTED : header.value;
 }
 
-/** 复制全部：跟随当前 raw/JSON 模式 */
+/** RAW 模式展示：状态行 + 全部头作为一个完整原始 HTTP 块（隐私头用 •••• 掩码）（v2.0.0-a3） */
+const rawBlockText = computed<string>(() => {
+  const lines = props.pairs.map((h) => `${h.key}: ${displayValue(h)}`);
+  return props.statusLine ? `${props.statusLine}\n${lines.join('\n')}` : lines.join('\n');
+});
+
+/** 复制全部：跟随当前 raw/JSON 模式，未解锁的隐私头复制 <redacted> 占位 */
 const allCopyText = computed<string>(() => {
-  const lines = props.pairs.map((h) => {
-    const value = copyValue(h);
-    return mode.value === 'json' ? `  ${JSON.stringify(h.key)}: ${JSON.stringify(value)}` : `${h.key}: ${value}`;
-  });
-  return mode.value === 'json' ? `{\n${lines.join(',\n')}\n}` : lines.join('\n');
+  if (mode.value === 'raw') {
+    const lines = props.pairs.map((h) => `${h.key}: ${copyValue(h)}`);
+    return props.statusLine ? `${props.statusLine}\n${lines.join('\n')}` : lines.join('\n');
+  }
+  const lines = props.pairs.map((h) => `  ${JSON.stringify(h.key)}: ${JSON.stringify(copyValue(h))}`);
+  return `{\n${lines.join(',\n')}\n}`;
+});
+
+/** 状态码胶囊文本（0 / null → 不显示） */
+const statusPill = computed<string>(() => {
+  const s = props.status;
+  return typeof s === 'number' && s > 0 ? String(s) : '';
 });
 
 watch(
@@ -95,6 +112,8 @@ watch(
   <div class="header-block">
     <div class="hb-head">
       <span class="label">{{ title }} ({{ pairs.length }})</span>
+      <!-- v2.0.0-a3：状态码胶囊（响应头显示） -->
+      <span v-if="statusPill" class="status-pill mono">[{{ statusPill }}]</span>
       <span class="grow"></span>
       <span class="hb-mode">
         <button type="button" :class="{ on: mode === 'raw' }" @click="mode = 'raw'">{{ t('header.raw') }}</button>
@@ -105,31 +124,31 @@ watch(
 
     <div class="hb-note mono">{{ t('header.privateHint') }}</div>
 
-    <div v-if="mode === 'json'" class="hb-json">{</div>
-    <div class="hdr-table">
-      <div v-for="(h, i) in pairs" :key="`${h.key}-${i}`" class="hdr-row">
-        <span class="hdr-k mono">
-          <template v-if="mode === 'json'">{{ jsonKey(h.key) }}:</template>
-          <template v-else>{{ h.key }}</template>
-        </span>
-        <span class="hdr-v mono">
-          <template v-if="mode === 'json'">{{ jsonValue(h) }}</template>
-          <template v-else>{{ displayValue(h) }}</template><template v-if="mode === 'json' && i < pairs.length - 1">,</template>
-        </span>
-        <button
-          v-if="isPrivate(h.key)"
-          class="hdr-icon"
-          type="button"
-          :title="isUnlocked(h.key) ? t('header.hide') : t('header.reveal')"
-          @click="toggleUnlocked(h)"
-        >
-          <LucideIcon :name="isUnlocked(h.key) ? 'eye-off' : 'eye'" :size="13" />
-        </button>
-        <CopyIcon :value="copyValue(h)" :label="t('header.copyField')" />
+    <!-- v2.0.0-a3：RAW = 状态行 + 全部头，作为一个完整代码块展示 -->
+    <pre v-if="mode === 'raw'" class="raw-block mono">{{ rawBlockText || t('common.empty') }}</pre>
+
+    <!-- v2.0.0-a3：JSON = 保持原有 {} 展示不变（状态胶囊已在头部） -->
+    <template v-else>
+      <div class="hb-json">{</div>
+      <div class="hdr-table">
+        <div v-for="(h, i) in pairs" :key="`${h.key}-${i}`" class="hdr-row">
+          <span class="hdr-k mono">{{ jsonKey(h.key) }}:</span>
+          <span class="hdr-v mono">{{ jsonValue(h) }}<template v-if="i < pairs.length - 1">,</template></span>
+          <button
+            v-if="isPrivate(h.key)"
+            class="hdr-icon"
+            type="button"
+            :title="isUnlocked(h.key) ? t('header.hide') : t('header.reveal')"
+            @click="toggleUnlocked(h)"
+          >
+            <LucideIcon :name="isUnlocked(h.key) ? 'eye-off' : 'eye'" :size="13" />
+          </button>
+          <CopyIcon :value="copyValue(h)" :label="t('header.copyField')" />
+        </div>
+        <div v-if="pairs.length === 0" class="empty">{{ t('common.empty') }}</div>
       </div>
-      <div v-if="pairs.length === 0" class="empty">{{ t('common.empty') }}</div>
-    </div>
-    <div v-if="mode === 'json'" class="hb-json">}</div>
+      <div class="hb-json">}</div>
+    </template>
 
     <div v-if="editable" class="hb-editor">
       <div class="hb-editor-label">{{ t('detail.editDraft') }}</div>
@@ -177,6 +196,31 @@ watch(
   background: var(--accent-16);
   color: var(--accent);
   font-weight: 700;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.raw-block {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
 }
 .hb-note {
   font-size: 10px;

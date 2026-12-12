@@ -33,6 +33,7 @@ import {
 import { VersionService } from '../version/version.service';
 import { LicenseService } from '../version/license.service';
 import { EngineService } from '../engine/engine.service';
+import { normalizeEngineTier, type EngineTier } from '../engine/engine-tiers';
 
 type ResolverContext = { req?: Request };
 
@@ -72,6 +73,7 @@ function toConfigModel(c: AppConfigView): ConfigModel {
     unmatchedSiteRule: c.unmatchedSiteRule,
     uiDensity: c.uiDensity,
     usePreviewEngine: c.usePreviewEngine,
+    engineTier: c.engineTier,
   };
 }
 
@@ -133,6 +135,8 @@ export class ConfigResolver {
         unmatchedSiteRule: input.unmatchedSiteRule,
         uiDensity: input.uiDensity as 'compact' | 'cozy' | 'large' | undefined,
         usePreviewEngine: input.usePreviewEngine,
+        engineTier:
+          input.engineTier === undefined ? undefined : (normalizeEngineTier(input.engineTier) as EngineTier),
       });
     } catch (e) {
       // 规范化函数抛的是普通 Error（地址非法 / 字符不在白名单），转成 400 语义
@@ -142,8 +146,15 @@ export class ConfigResolver {
     this.versionService.clearCache();
     // v0.11.7：智能反爬参数可能变了，实时评分缓存立即失效（改完设置立刻生效）
     this.crawler.invalidateOptions();
-    // v2.0.0：预览引擎开关翻转 → 启停 engine 进程并同步规则/上游
-    if (input.usePreviewEngine !== undefined && input.usePreviewEngine !== before.usePreviewEngine) {
+    // v2.0.0-a3：档位变化 → 走带回退的切换流程（updateConfig 里 engineTier 已持久化）
+    if (input.engineTier !== undefined && normalizeEngineTier(input.engineTier) !== normalizeEngineTier(before.engineTier ?? (before.usePreviewEngine ? 'rust-lite' : 'nest'))) {
+      const st = await this.engine.switchTier(normalizeEngineTier(input.engineTier));
+      if (st.activeTier !== normalizeEngineTier(input.engineTier)) {
+        await this.appConfig.update({ engineTier: st.activeTier, usePreviewEngine: st.activeTier !== 'nest' });
+      }
+    }
+    // v2.0.0：预览引擎开关翻转（未走档位路径）→ 启停 engine 进程并同步规则/上游
+    else if (input.usePreviewEngine !== undefined && input.usePreviewEngine !== before.usePreviewEngine) {
       if (c.usePreviewEngine) {
         const st = await this.engine.start();
         if (st.healthy) await this.engine.syncConfig();
@@ -176,6 +187,35 @@ export class ConfigResolver {
       lastError: s.lastError,
       listenAddr: s.listenAddr,
       controlAddr: s.controlAddr,
+      tier: s.tier,
+      activeTier: s.activeTier,
+      preview: s.preview,
+      switching: s.switching,
+      availableTiers: s.availableTiers,
+    };
+  }
+
+  /** v2.0.0-a3：切换引擎档位（含端口接管与失败回退）。 */
+  @Mutation(() => EngineToggleResultModel)
+  async switchEngineTier(@Args('tier') tier: string): Promise<EngineToggleResultModel> {
+    const target = normalizeEngineTier(tier);
+    // 先持久化期望档位，再切换；切换失败 EngineService 已回退 activeTier，
+    // 这里把配置也同步回退，避免「配置显示新档位、实际跑旧档位」的不一致。
+    await this.appConfig.update({ engineTier: target, usePreviewEngine: target !== 'nest' });
+    const st = await this.engine.switchTier(target);
+    let rulesSynced = 0;
+    if (st.healthy) rulesSynced = (await this.engine.syncConfig()).rules;
+    const rolledBack = st.activeTier !== target;
+    if (rolledBack) {
+      await this.appConfig.update({ engineTier: st.activeTier, usePreviewEngine: st.activeTier !== 'nest' });
+    }
+    return {
+      enabled: st.activeTier !== 'nest',
+      healthy: st.healthy,
+      rulesSynced,
+      message: rolledBack
+        ? `切换 ${target} 失败：${st.lastError ?? '引擎不可用'}，已回退 ${st.activeTier}`
+        : `已切换到 ${target}`,
     };
   }
 
@@ -203,7 +243,13 @@ export class ConfigResolver {
   async setPreviewEngine(@Args('enabled') enabled: boolean): Promise<EngineToggleResultModel> {
     const before = await this.appConfig.get();
     if (before.usePreviewEngine !== enabled) {
-      await this.appConfig.update({ usePreviewEngine: enabled });
+      // 旧开关语义：打开时若仍是 nest 档位，则默认启用 Rust Lite；关闭则切回 nest。
+      const tier: EngineTier = enabled
+        ? normalizeEngineTier(before.engineTier) === 'nest'
+          ? 'rust-lite'
+          : normalizeEngineTier(before.engineTier)
+        : 'nest';
+      await this.appConfig.update({ usePreviewEngine: enabled, engineTier: tier });
     }
     let healthy = false;
     let rulesSynced = 0;

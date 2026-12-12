@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modules: modules.clone(),
         version: cfg.version.clone(),
         version_code: cfg.version_code,
+        tier: cfg.tier.clone(),
     };
     let control_app = control_router(control_state);
 

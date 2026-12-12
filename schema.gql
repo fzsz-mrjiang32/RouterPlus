@@ -154,6 +154,7 @@ type Config {
   deviceLookupUrl: String!
   deviceLookupUserFields: String!
   dragPressMs: Int!
+  engineTier: String!
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean!
@@ -350,6 +351,8 @@ type DnsZone {
 }
 
 type EngineStatus {
+  activeTier: String!
+  availableTiers: [String!]!
   binaryAvailable: Boolean!
   binaryPath: String
   controlAddr: String!
@@ -358,9 +361,12 @@ type EngineStatus {
   lastError: String
   listenAddr: String!
   processPid: Int
+  preview: Boolean!
   processRunning: Boolean!
   ruleCount: Int
   stats: String
+  switching: Boolean!
+  tier: String!
   upstream: String
   version: String
   versionCode: Int
@@ -593,6 +599,7 @@ type Mutation {
   setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
   setPreviewEngine(enabled: Boolean!): EngineToggleResult!
   setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
+  switchEngineTier(tier: String!): EngineToggleResult!
   syncEngineRules: EngineToggleResult!
   tagIps(ips: [String!]!, tag: String): BatchResult!
   testDnsToken(apiToken: String!): [String!]!
@@ -1133,6 +1140,10 @@ type TrafficLog {
   matchedRules: String
   method: String!
   note: String
+  origReqBody: String
+  origReqHeaders: String
+  origRespBody: String
+  origRespHeaders: String
   path: String!
   query: String
   reqBody: String
@@ -1199,6 +1210,7 @@ input UpdateConfigInput {
   uiDensity: String
   unmatchedSiteRule: String
   upstreamBase: String
+  engineTier: String
   usePreviewEngine: Boolean
   wafTrustedIps: String
   wafWhitelistMode: String

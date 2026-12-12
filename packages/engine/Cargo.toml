@@ -1,6 +1,6 @@
 [package]
 name = "rpplus-engine"
-version = "2.0.0-a2"
+version = "2.0.0-a3"
 edition = "2021"
 description = "RouterPlus++ core engine: high-concurrency proxy data plane (tokio)"
 license = "GPL-3.0-or-later"

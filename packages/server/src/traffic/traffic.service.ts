@@ -73,6 +73,11 @@ export interface RecordInput {
   respHeaders: Record<string, string>;
   respBody: Buffer;
   respContentType: string | null;
+  /** v2.0.0-a3：源站侧真实请求/响应（代理→源站、源站→代理）。缺省时前端不展示源站块，不与客户端侧复用。 */
+  origReqHeaders?: Record<string, string> | null;
+  origReqBody?: Buffer | null;
+  origRespHeaders?: Record<string, string> | null;
+  origRespBody?: Buffer | null;
   durationMs: number;
   matchedRuleId: string | null;
   /** 地址匹配到的全部规则 + 执行状态（落库前会序列化成 JSON） */
@@ -175,6 +180,27 @@ export interface TrafficFilter {
 
 /** 1MB 截断阈值（文本），二进制同样按字节截断后再 base64 */
 const MAX_BODY_BYTES = Number(process.env.BODY_LIMIT_BYTES ?? 1024 * 1024);
+
+/**
+ * v2.0.0-a3：源站侧 body 入库编码。
+ * 二进制以 base64 存入并加 `b64:` 前缀（与客户端侧的 bodyIsBinary 标记解耦，
+ * 源站侧不单独加列），文本直接存 UTF-8，均按 MAX_BODY_BYTES 截断。
+ * null/空体 → null（前端据此隐藏该块）。
+ */
+export function encodeOrigBody(buf: Buffer | null | undefined, headers?: Record<string, string> | null): string | null {
+  if (!buf || buf.length === 0) return null;
+  const ct =
+    (headers?.['content-type'] ?? headers?.['Content-Type'] ?? null) as string | null;
+  const textual = (x: string): boolean =>
+    /^(text\/|application\/(json|xml|javascript|x-www-form-urlencoded|graphql)|image\/svg\+xml)/i.test(x);
+  const binary = looksBinary(ct, buf, textual);
+  const slice = buf.length > MAX_BODY_BYTES ? buf.subarray(0, MAX_BODY_BYTES) : buf;
+  const maskBody = process.env.MASK_BODY !== '0';
+  let text = binary ? slice.toString('base64') : slice.toString('utf8');
+  if (!binary && maskBody) text = redactBody(ct ?? '', text);
+  // base64 不加尾注否则破坏解码；截断信息由 respSize vs 体长在前端体现
+  return `${binary ? 'b64:' : ''}${text}`;
+}
 /** 错误率可信所需的最小样本数，环境变量 MIN_ERROR_SAMPLES 可覆盖 */
 const MIN_SAMPLES_FOR_ERROR_RATE = Number(process.env.MIN_ERROR_SAMPLES ?? 20);
 
@@ -652,6 +678,18 @@ export class TrafficService implements OnModuleInit {
           status: input.status,
           respHeaders: toJsonText(maskHeaders ? redactHeaders(input.respHeaders) : input.respHeaders),
           respBody,
+          // v2.0.0-a3：源站侧真实交互。仅当调用方显式提供时落库；否则留 null，
+          // 前端据此隐藏源站块，绝不与客户端侧字段复用/混淆。
+          origReqHeaders:
+            input.origReqHeaders != null
+              ? toJsonText(maskHeaders ? redactHeaders(input.origReqHeaders) : input.origReqHeaders)
+              : null,
+          origReqBody: encodeOrigBody(input.origReqBody, input.origReqHeaders),
+          origRespHeaders:
+            input.origRespHeaders != null
+              ? toJsonText(maskHeaders ? redactHeaders(input.origRespHeaders) : input.origRespHeaders)
+              : null,
+          origRespBody: encodeOrigBody(input.origRespBody, input.origRespHeaders),
           durationMs: Math.round(input.durationMs),
           matchedRuleId: input.matchedRuleId,
           matchedRules: input.matchedRules ? serializeTrace(input.matchedRules) : null,

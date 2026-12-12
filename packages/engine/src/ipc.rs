@@ -18,6 +18,8 @@ pub struct ControlState {
     pub modules: ModuleRegistry,
     pub version: String,
     pub version_code: i64,
+    /// v2.0.0-a3：当前引擎档位（health 上报，供管理后端校验切换结果）
+    pub tier: String,
 }
 
 /// 构建控制面路由。
@@ -37,6 +39,7 @@ async fn health(State(s): State<ControlState>) -> Json<Value> {
         "engine": "rpplus-engine",
         "version": s.version,
         "versionCode": s.version_code,
+        "tier": s.tier,
         "rules": s.engine.rule_count(),
         "upstream": s.engine.default_upstream(),
     }))
@@ -92,8 +95,9 @@ mod tests {
         ControlState {
             engine: Arc::new(EngineState::new("http://upstream".into())),
             modules: ModuleRegistry::new(),
-            version: "2.0.0-a2".into(),
-            version_code: 101,
+            version: "2.0.0-a3".into(),
+            version_code: 102,
+            tier: "lite".into(),
         }
     }
 
@@ -107,7 +111,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
         let         v: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(v["versionCode"], 101);
+        assert_eq!(v["versionCode"], 102);
     }
 
     #[tokio::test]

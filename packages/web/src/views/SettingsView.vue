@@ -21,7 +21,7 @@ import {
   UI_DENSITIES,
   type UiDensity,
 } from '../composables/useUiDensity';
-import { readSilentRefresh, writeSilentRefresh } from '../utils/prefs';
+import { readSilentRefresh, writeSilentRefresh, writeOnboardingDone } from '../utils/prefs';
 import type { AuditLog, WafPresetInfo } from '../types';
 import { formatTime } from '../utils/time';
 import { auditActionText } from '../utils/audit-text';
@@ -207,6 +207,7 @@ const form = reactive({
   uiDensity: DEFAULT_UI_DENSITY as UiDensity,
   /** v2.0.0：使用预览版 Rust engine 数据面（默认关闭） */
   usePreviewEngine: false,
+  engineTier: 'nest',
 });
 
 /** RP++：可选的上游文件夹列表（文件管理里的文件夹） */
@@ -257,8 +258,20 @@ interface EngineStatusRow {
   lastError: string | null;
   listenAddr: string;
   controlAddr: string;
+  tier: string;
+  activeTier: string;
+  preview: boolean;
+  switching: boolean;
+  availableTiers: string[];
 }
 const engineStatus = ref<EngineStatusRow | null>(null);
+/** 引擎档位选项（含展示名，取自 settingsExtra i18n） */
+const ENGINE_TIER_LABELS: Record<string, string> = {
+  'rust-lite': 'Rust [Preview] Lite',
+  'rust-balanced': 'Rust [Preview] Balanced',
+  'rust-full': 'Rust [Preview] Full',
+  nest: 'Nest [Production]',
+};
 const engineBusy = ref(false);
 
 /** 引擎统计快照（控制面 /stats）→ 设置页的紧凑指标行 */
@@ -306,7 +319,7 @@ function fmtEngineBytes(bytes: number): string {
 async function loadEngineStatus(): Promise<void> {
   try {
     const data = await gql<{ engineStatus: EngineStatusRow }>(
-      `query { engineStatus { enabled binaryAvailable binaryPath processRunning processPid healthy version versionCode ruleCount upstream stats lastError listenAddr controlAddr } }`,
+      `query { engineStatus { enabled binaryAvailable binaryPath processRunning processPid healthy version versionCode ruleCount upstream stats lastError listenAddr controlAddr tier activeTier preview switching availableTiers } }`,
     );
     engineStatus.value = data.engineStatus;
   } catch {
@@ -356,6 +369,35 @@ async function togglePreviewEngine(on: boolean): Promise<void> {
   }
 }
 
+/** v2.0.0-a3：切换引擎档位（含端口接管与失败回退） */
+async function switchEngineTier(tier: string): Promise<void> {
+  if (tier === engineStatus.value?.activeTier) return;
+  engineBusy.value = true;
+  form.engineTier = tier;
+  try {
+    const res = await gql<{ switchEngineTier: { enabled: boolean; healthy: boolean; message: string | null } }>(
+      `mutation($tier: String!) { switchEngineTier(tier: $tier) { enabled healthy message } }`,
+      { tier },
+    );
+    const r = res.switchEngineTier;
+    if (r.message?.includes('回退')) ElMessage.warning(r.message);
+    else ElMessage.success(r.message ?? t('settingsExtra.engineSwitchOk'));
+    await loadEngineStatus();
+    await load();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('settingsExtra.engineSwitchFail'));
+  } finally {
+    engineBusy.value = false;
+  }
+}
+
+/** v2.0.0-a3：重开新手引导（清完成标记并重载，使 App.vue 的引导重新初始化） */
+function replayOnboarding(): void {
+  writeOnboardingDone(false);
+  ElMessage.success(t('onboarding.replayDone'));
+  window.setTimeout(() => window.location.reload(), 300);
+}
+
 async function loadHealth(): Promise<void> {
   try {
     const res = await fetch(withBase('/health'), { method: 'GET' });
@@ -396,9 +438,10 @@ async function load(): Promise<void> {
         unmatchedSiteRule: string;
         uiDensity: string;
         usePreviewEngine: boolean;
+        engineTier?: string;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity usePreviewEngine } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity usePreviewEngine engineTier } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -425,6 +468,7 @@ async function load(): Promise<void> {
     form.unmatchedSiteRule = data.config.unmatchedSiteRule ?? '';
     form.uiDensity = normalizeUiDensity(data.config.uiDensity);
     form.usePreviewEngine = Boolean(data.config.usePreviewEngine);
+    form.engineTier = data.config.engineTier || 'nest';
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -1227,6 +1271,32 @@ onMounted(() => {
                 @change="togglePreviewEngine(Boolean($event))"
               />
             </div>
+            <!-- v2.0.0-a3：引擎档位选择（切换失败自动回退上一个可用档位） -->
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">
+                  {{ t('settingsExtra.engineTier') }}
+                  <span v-if="engineStatus" class="pill" :class="engineStatus.preview ? 'pill--warn' : 'pill--ok'">
+                    {{ ENGINE_TIER_LABELS[engineStatus.activeTier] || engineStatus.activeTier }}
+                  </span>
+                </div>
+                <div class="row-hint">{{ t('settingsExtra.engineTierHint') }}</div>
+              </div>
+              <el-select
+                :model-value="form.engineTier"
+                :disabled="engineBusy"
+                size="small"
+                style="width: 220px"
+                @change="switchEngineTier(String($event))"
+              >
+                <el-option
+                  v-for="tier in (engineStatus?.availableTiers || ['rust-lite', 'rust-balanced', 'rust-full', 'nest'])"
+                  :key="tier"
+                  :label="ENGINE_TIER_LABELS[tier] || tier"
+                  :value="tier"
+                />
+              </el-select>
+            </div>
             <div class="engine-detail" v-if="engineStatus">
               <div class="engine-detail__head">
                 <span class="row-label">{{ t('settingsExtra.engineStatus') }}</span>
@@ -1744,6 +1814,17 @@ onMounted(() => {
         <!-- ============ 关于（原 /about 独立页下沉） ============ -->
         <section v-if="cat === 'about'" class="pane">
           <AboutView :embedded="true" />
+          <div class="group onboarding-replay">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('onboarding.replayTitle') }}</div>
+                <div class="row-hint">{{ t('onboarding.replayHint') }}</div>
+              </div>
+              <button class="btn btn--sm" type="button" @click="replayOnboarding">
+                {{ t('onboarding.replay') }}
+              </button>
+            </div>
+          </div>
         </section>
       </div>
     </div>

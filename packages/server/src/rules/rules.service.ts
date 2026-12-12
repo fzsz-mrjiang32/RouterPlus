@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma, Rule } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { isRuleMatch } from '../common/rule-match';
+import { buildRuleIndex, type RuleIndex } from '../common/rule-index';
 import { normalizeRulePath } from '../common/path';
 import { ruleInScope, ruleInUserGroupScope } from '../common/rule-scope';
 import { redactObject } from '../common/redact';
@@ -37,6 +37,9 @@ export class RulesService {
   private cache: Rule[] = [];
   private cachedAt = 0;
   private static readonly TTL = 1_500;
+  /** v2.0.0-a3：匹配索引缓存，随规则缓存刷新重建（非通配 O(1) 命中） */
+  private matchIndex: RuleIndex<Rule> | null = null;
+  private indexedRules: Rule[] | null = null;
   /** 规则写入后的 engine 同步去抖定时器（合并连续保存，避免每次保存都打一次控制面） */
   private engineSyncTimer: NodeJS.Timeout | null = null;
 
@@ -104,13 +107,17 @@ export class RulesService {
     userGroupId: string | null = null,
   ): Promise<Rule[]> {
     const rules = await this.activeRules();
+    // v2.0.0-a3：用索引做「方法 + 路径」匹配（非通配 O(1)），只对命中候选再做作用域校验。
+    // 索引按规则数组身份缓存，规则缓存刷新后自动重建。
+    if (this.indexedRules !== rules || !this.matchIndex) {
+      this.matchIndex = buildRuleIndex(rules);
+      this.indexedRules = rules;
+    }
+    const candidates = this.matchIndex.matchAll(method, rawPath);
     // 没有用户组身份时不做用户组作用域校验（exclude 规则仍按无限制处理）
     const verifyEnabled = userGroupId !== null && userGroupId !== '';
-    return rules.filter(
-      (rule) =>
-        isRuleMatch(rule, method, rawPath) &&
-        ruleInScope(rule, siteId) &&
-        ruleInUserGroupScope(rule, userGroupId, verifyEnabled),
+    return candidates.filter(
+      (rule) => ruleInScope(rule, siteId) && ruleInUserGroupScope(rule, userGroupId, verifyEnabled),
     );
   }
 

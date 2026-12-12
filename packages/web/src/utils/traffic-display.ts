@@ -189,3 +189,24 @@ export function decodeSafely(text: string | null | undefined): string {
   }
   return out;
 }
+
+/**
+ * v2.0.0-a3：把字节渲染成经典 hex dump（左偏移 / 中十六进制 / 右 ASCII）。
+ * 供流量详情的「HEX 查看模式」与原文弹窗共用，避免两处各写一份。
+ */
+export function hexDump(bytes: Uint8Array, bytesPerLine = 16): string {
+  const lines: string[] = [];
+  const step = Math.max(1, bytesPerLine);
+  for (let i = 0; i < bytes.length; i += step) {
+    const chunk = bytes.subarray(i, i + step);
+    const hex = Array.from(chunk, (b) => b.toString(16).padStart(2, '0')).join(' ');
+    const ascii = Array.from(chunk, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join('');
+    lines.push(`${i.toString(16).padStart(8, '0')}  ${hex.padEnd(step * 3 - 1, ' ')}  ${ascii}`);
+  }
+  return lines.join('\n');
+}
+
+/** 文本按 UTF-8 字节渲染为 hex dump（流量详情草稿多为文本，HEX 模式按原始 UTF-8 展示）。 */
+export function textHexDump(text: string | null | undefined): string {
+  return hexDump(new TextEncoder().encode(text ?? ''));
+}

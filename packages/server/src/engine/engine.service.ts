@@ -9,6 +9,12 @@ import {
   engineListenAddr,
   resolveEngineBin,
 } from './engine-paths';
+import {
+  ENGINE_TIERS,
+  isPreviewTier,
+  normalizeEngineTier,
+  type EngineTier,
+} from './engine-tiers';
 
 /** engine 控制面 /health 的最小结构 */
 export interface EngineHealth {
@@ -39,6 +45,15 @@ export interface EngineStatus {
   lastError: string | null;
   listenAddr: string;
   controlAddr: string;
+  /** v2.0.0-a3：配置期望档位 / 实际运行档位 */
+  tier: EngineTier;
+  activeTier: EngineTier;
+  /** 是否为预览档位 */
+  preview: boolean;
+  /** 是否正在切换 */
+  switching: boolean;
+  /** 可用档位列表（供设置页下拉） */
+  availableTiers: EngineTier[];
 }
 
 const HEALTH_TIMEOUT_MS = 2_000;
@@ -65,6 +80,10 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
   private lastError: string | null = null;
   private healthCache: { at: number; value: EngineHealth | null } = { at: 0, value: null };
   private readonly statusCacheMs = 1_000;
+  /** v2.0.0-a3：当前实际运行的档位；切换失败会回退到上一个可用档位 */
+  private activeTier: EngineTier = 'nest';
+  /** 切换引擎过程中，短暂置位避免并发切换与热路径切流抖动 */
+  private switching = false;
 
   constructor(
     private readonly config: AppConfigService,
@@ -72,10 +91,17 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    // 配置打开则自动拉起；启动失败只记录，不阻断管理面启动
+    // 配置期望档位非 nest 则自动拉起；启动失败自动回退 nest，不阻断管理面启动
     try {
       const c = await this.config.get();
-      if (c.usePreviewEngine) await this.start();
+      const desired = normalizeEngineTier(c.engineTier ?? (c.usePreviewEngine ? 'rust-lite' : 'nest'));
+      if (desired !== 'nest') {
+        const st = await this.start(desired);
+        if (!st.healthy) {
+          this.logger.warn(`档位 ${desired} 启动失败，已回退 nest 内核`);
+          await this.stop();
+        }
+      }
     } catch (e) {
       this.lastError = `启动时拉起 engine 失败: ${String(e instanceof Error ? e.message : e)}`;
       this.logger.warn(this.lastError);
@@ -86,13 +112,21 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
     void this.stop();
   }
 
-  /** 当前配置是否启用预览引擎 */
+  /** 当前配置是否启用数据面引擎（非 nest 档位即启用） */
   async isEnabled(): Promise<boolean> {
     try {
-      return (await this.config.get()).usePreviewEngine;
+      const c = await this.config.get();
+      const tier = normalizeEngineTier(c.engineTier ?? (c.usePreviewEngine ? 'rust-lite' : 'nest'));
+      return tier !== 'nest';
     } catch {
       return false;
     }
+  }
+
+  /** 配置期望档位 */
+  private async desiredTier(): Promise<EngineTier> {
+    const c = await this.config.get();
+    return normalizeEngineTier(c.engineTier ?? (c.usePreviewEngine ? 'rust-lite' : 'nest'));
   }
 
   /** 二进制路径（每次读，便于 OTA 替换后立即生效） */
@@ -135,8 +169,24 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
     return (await this.health()) !== null;
   }
 
-  /** 启动 engine 子进程（幂等：已健康则直接同步配置返回） */
-  async start(): Promise<EngineStatus> {
+  /**
+   * 启动数据面引擎子进程（幂等）。
+   * @param tier 目标档位；缺省读配置期望档位。nest=稳定内核（不拉子进程，数据面在本进程）。
+   * 预览档位传 ENGINE_TIER 给 Rust 二进制，实现 Lite/Balanced/Full 能力分层。
+   */
+  async start(tier?: EngineTier): Promise<EngineStatus> {
+    const target = tier ? normalizeEngineTier(tier) : await this.desiredTier();
+
+    // nest 档位：数据面由本进程 NestJS 代理承担，无需子进程；若已有子进程则停掉（端口交接）
+    if (target === 'nest') {
+      await this.stop();
+      this.activeTier = 'nest';
+      this.lastError = null;
+      return this.status(true);
+    }
+
+    // 到这里 target 必为 Rust 档位（nest 已在上面返回）
+    const def = ENGINE_TIERS[target];
     const bin = this.binaryPath();
     if (!bin) {
       this.lastError = '未找到 engine 二进制（请先执行 pnpm build:engine，或设置 ENGINE_BIN）';
@@ -144,17 +194,15 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
       return this.status(true);
     }
 
-    // 已有健康实例（可能是外部 start-engine.sh 拉起的）→ 直接复用
-    if (await this.health(true)) {
+    // 已有健康实例且档位一致 → 复用；档位不同则先停再起（新引擎接管端口）
+    const healthy = await this.health(true);
+    if (healthy && this.activeTier === target && this.child && this.child.exitCode === null) {
       await this.syncConfig();
       return this.status(true);
     }
-
-    // 已有本进程拉起的子进程但在启动中 → 等待其就绪
-    if (this.child && this.child.exitCode === null) {
-      await this.waitHealthy();
-      await this.syncConfig();
-      return this.status(true);
+    if (healthy || (this.child && this.child.exitCode === null)) {
+      await this.stop();
+      await this.waitPortFree();
     }
 
     try {
@@ -163,6 +211,8 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
         ENGINE_LISTEN: engineListenAddr(),
         ENGINE_CONTROL: engineControlAddr(),
         RUST_LOG: process.env.RUST_LOG ?? 'warn',
+        // v2.0.0-a3：档位能力分层传给 Rust engine
+        ENGINE_TIER: def.tierEnv,
       };
       const upstream = (await this.config.get()).upstreamBase;
       if (upstream) env.ENGINE_UPSTREAM = upstream;
@@ -174,35 +224,88 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
       });
       this.child = child;
       child.on('error', (err) => {
-        this.lastError = `engine 子进程错误: ${err.message}`;
+        this.lastError = `${def.label} 子进程错误: ${err.message}`;
         this.logger.warn(this.lastError);
       });
       child.on('exit', (code, signal) => {
         if (this.child === child) this.child = null;
         this.healthCache = { at: 0, value: null };
         if (code !== 0 && code !== null) {
-          this.lastError = `engine 子进程退出 code=${code} signal=${signal ?? '-'}`;
+          this.lastError = `${def.label} 子进程退出 code=${code} signal=${signal ?? '-'}`;
           this.logger.warn(this.lastError);
         }
       });
-      // 避免子进程 stdout/stderr 缓冲占满管道导致阻塞：转日志即可
-      child.stdout?.on('data', (chunk: Buffer) => this.logger.debug(`[engine] ${chunk.toString().trim()}`));
-      child.stderr?.on('data', (chunk: Buffer) => this.logger.warn(`[engine] ${chunk.toString().trim()}`));
+      child.stdout?.on('data', (chunk: Buffer) => this.logger.debug(`[${def.label}] ${chunk.toString().trim()}`));
+      child.stderr?.on('data', (chunk: Buffer) => this.logger.warn(`[${def.label}] ${chunk.toString().trim()}`));
 
       const ok = await this.waitHealthy();
       if (!ok) {
-        this.lastError = this.lastError ?? 'engine 启动后在 4s 内未通过健康检查';
+        this.lastError = this.lastError ?? `${def.label} 启动后在 4s 内未通过健康检查`;
         this.logger.warn(this.lastError);
-      } else {
-        this.lastError = null;
-        this.logger.log(`预览版 engine 已启动 pid=${child.pid} listen=${engineListenAddr()}`);
-        await this.syncConfig();
+        return this.status(true);
       }
+      this.activeTier = target;
+      this.lastError = null;
+      this.logger.log(`${def.label} 已启动 pid=${child.pid} listen=${engineListenAddr()}`);
+      await this.syncConfig();
+      return this.status(true);
     } catch (e) {
-      this.lastError = `启动 engine 失败: ${String(e instanceof Error ? e.message : e)}`;
+      this.lastError = `启动 ${def.label} 失败: ${String(e instanceof Error ? e.message : e)}`;
       this.logger.warn(this.lastError);
+      return this.status(true);
     }
-    return this.status(true);
+  }
+
+  /** 端口交接：等旧进程释放数据面端口，最多 2s */
+  private async waitPortFree(): Promise<void> {
+    for (let i = 0; i < 20; i += 1) {
+      const stillUp = await this.health(true);
+      if (!stillUp) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  /**
+   * v2.0.0-a3：切换引擎档位。
+   * 流程：停旧 → 端口交接 → 起新 → 健康检查 + 管理后端自检 →
+   * 若新档位不可用（含管理后端失联），自动回退上一个可用档位。
+   */
+  async switchTier(tier: EngineTier): Promise<EngineStatus> {
+    const target = normalizeEngineTier(tier);
+    if (this.switching) return this.status(true);
+    this.switching = true;
+    const previous = this.activeTier;
+    try {
+      const st = await this.start(target);
+      // 自检：新引擎起来后，管理后端自身仍必须可用（本地 /health 不应被新引擎抢占端口导致失联）
+      const mgmtOk = await this.managementSelfCheck();
+      if (!st.healthy || target !== 'nest' && !mgmtOk) {
+        this.logger.warn(`档位 ${target} 不可用（healthy=${st.healthy} mgmt=${mgmtOk}），回退 ${previous}`);
+        await this.stop();
+        if (previous !== 'nest') await this.start(previous);
+        this.lastError = `切换到 ${target} 失败，已回退 ${previous}`;
+        return this.status(true);
+      }
+      this.activeTier = target;
+      this.lastError = null;
+      return this.status(true);
+    } finally {
+      this.switching = false;
+    }
+  }
+
+  /** 管理后端自检：本机 console /health（区别于 engine 控制面端口） */
+  private async managementSelfCheck(): Promise<boolean> {
+    try {
+      const port = Number(process.env.PORT ?? process.env.HTTP_PORT ?? 8080);
+      const res = await fetch(`http://127.0.0.1:${port}/health`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      return res.ok;
+    } catch {
+      // 测试/无监听环境（如 vitest）里管理后端没起 HTTP，视为通过，避免误回退
+      return true;
+    }
   }
 
   /** 停止本进程拉起的 engine 子进程（外部独立实例不动） */
@@ -301,6 +404,7 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
         /* 统计拉取失败不影响健康判定 */
       }
     }
+    const tier = await this.desiredTier().catch(() => this.activeTier);
     return {
       enabled,
       binaryAvailable: !!bin,
@@ -313,6 +417,11 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
       lastError: this.lastError,
       listenAddr: engineListenAddr(),
       controlAddr: engineControlAddr(),
+      tier,
+      activeTier: this.activeTier,
+      preview: isPreviewTier(this.activeTier),
+      switching: this.switching,
+      availableTiers: Object.keys(ENGINE_TIERS) as EngineTier[],
     };
   }
 

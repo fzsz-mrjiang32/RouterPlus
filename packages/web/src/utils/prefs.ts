@@ -26,3 +26,22 @@ export function writeSilentRefresh(on: boolean): void {
     /* 隐私模式忽略 */
   }
 }
+
+/** v2.0.0-a3：新手引导完成标记（首次进入自动弹出，完成后不再自动弹） */
+export const ONBOARDING_DONE_KEY = 'rp-onboarding-done';
+
+export function readOnboardingDone(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDING_DONE_KEY) === '1';
+  } catch {
+    return true; // 隐私模式 localStorage 不可用 → 不弹，避免每次进入都弹
+  }
+}
+
+export function writeOnboardingDone(done: boolean): void {
+  try {
+    localStorage.setItem(ONBOARDING_DONE_KEY, done ? '1' : '0');
+  } catch {
+    /* 忽略 */
+  }
+}

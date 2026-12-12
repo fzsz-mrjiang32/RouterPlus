@@ -358,3 +358,66 @@ pnpm --filter server build     # 产出 dist/traffic/worker-runner.js
 pnpm --filter server test      # 含 route.spec / worker-pool.spec（需先 build 才会真正跑线程池）
 pnpm --filter web build
 ```
+
+---
+
+## 10. v2.0.0-a3：流量查看增强、多引擎框架、规则索引与新手引导
+
+> 这一轮把「查看流量」「切换数据面」「匹配规则」三处高频操作重新打磨，并把
+> WAF/GEO、规则改写的能力边界明确下来。核心原则：**行为等价优先、性能收益可量化**。
+
+### 10.1 流量查看：HEX 模式 + 图标操作 + 按需显示 + 源站侧独立
+
+- **HEX 查看模式**：原文弹窗与体查看区都新增 `文本 / HEX` 切换，共用一个 `hexDump()`；二进制默认 HEX，文本默认原文，均可手动切换。
+- **图标化操作**：URL 解码 / 复制 / 格式化 / 用草稿重放 / 查看原文 / 下载 改为 AI 聊天工具风格的小图标按钮（title + aria-label 保留可访问性）。
+- **按需显示**：没有请求/响应的整块不渲染——丢弃连接没有响应头/响应体时不再出现空块。
+- **RAW/JSON 头查看**：RAW = 状态行 + 全部头作为一个完整代码块（`HTTP/1.1 200` / `k: v`）；JSON = 状态码胶囊 `[200]` + 原有 `{}` 展示。
+- **源站侧不复用**：`TrafficLog` 新增 `origReqHeaders/origReqBody/origRespHeaders/origRespBody` 四列（迁移 `20261224000000_v200_origin_fields`），代理链路记录「代理→源站」真实请求与「源站→代理」真实响应；「代理到源站」Tab 用独立字段，无记录则隐藏该块，绝不与客户端侧混用。二进制体以 `b64:` 前缀存储并在前端转 hex dump。
+
+### 10.2 多引擎框架（Rust Lite/Balanced/Full + Nest Production）
+
+档位注册表 `common/engine-tiers.ts` 是唯一真相，四档能力逐档递增：
+
+| 档位 | 转发 | 规则动作 | 站点路由/WAF/改写 | Worker | 流量落库 |
+|---|---|---|---|---|---|
+| Rust [Preview] Lite | ✅ | ✅ | — | — | — |
+| Rust [Preview] Balanced | ✅ | ✅ | ✅ | — | ✅ |
+| Rust [Preview] Full | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Nest [Production] | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+- 配置新增 `engineTier`（迁移 `20261225000000_v200_engine_tier`），与旧 `usePreviewEngine` 双向兼容；
+- `ENGINE_TIER` 环境变量传给 Rust 二进制，`config.rs::capabilities()` 按档位返回能力开关；未实现的能力安全降级为透传；
+- **端口接管**：切档先停旧进程并等端口释放，再起新进程；**失败回退**：新档位不健康或管理后端自检失败时自动回退上一个可用档位；
+- 新增 `switchEngineTier` GraphQL mutation 与设置页档位下拉（展示当前实际运行档位，预览档位有醒目标记）。
+
+> 边界：Rust Balanced/Full 的高阶能力（站点路由/WAF/改写/Worker/流量落库）目前只有能力开关与健康上报，
+> 具体数据面实现在逐档补齐中；未实现的能力由代理层安全降级回 Nest 内核。生产请用 Nest [Production]。
+
+### 10.3 规则匹配索引（非通配 O(1)）
+
+`common/rule-index.ts` 在规则缓存刷新时把规则分成 exact（无 `*`/`?`）与 glob 两组：exact 按归一化路径建 Map 直接 O(1) 命中，glob 才跑正则。非通配用 Map（O(1)）而非二分（O(log n)）。`rule-index.spec.ts` 逐条对照 `isRuleMatch` 钉住行为等价（含顺序）。
+
+实测（精确路径规则，Node 中位数）：
+
+| 规则数 | 旧 filter | 新 index | 提速 |
+|---|---|---|---|
+| 100 | 34 µs/req | 0.39 µs/req | ~87× |
+| 1000 | 1.31 ms/req | 0.65 µs/req | ~2000× |
+| 5000 | 7.05 ms/req | 0.68 µs/req | ~10000× |
+
+### 10.4 WAF / IP GEO 内嵌库
+
+`common/ip-geo.ts` 早已是「ip2region 本地库优先 + 私网直判 + 云端仅盲区兜底 + /24 网段缓存」，本次实测确认 `source=local`（中国/美国 IPv4、IPv6、私网全覆盖），不存在「查不到」问题；WAF 地域规则走同一份 `lookupGeo`，不会因外网超时误判。无需改动。
+
+### 10.5 新手引导
+
+首次进入自动弹出 6 步引导（站点 / 流量 / 规则 / Worker / 引擎 / 设置），可跳过、完成后不再自动弹；「设置 → 关于」可重开。纯前端 localStorage 标记，跨分辨率一致。
+
+### 10.6 验证
+
+```bash
+pnpm --filter server build && pnpm --filter server test   # 103 文件 / 1146 通过
+pnpm --filter engine test                                  # 31+5+2 通过
+pnpm --filter web build                                    # 通过
+node scripts/bench-rule-match.mjs                          # 规则匹配基准
+```

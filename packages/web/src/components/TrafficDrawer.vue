@@ -22,12 +22,14 @@ import {
   decodeSafely,
   formatPretty,
   geoText,
+  hexDump,
   languageOf,
   parseHeaderPairs,
   prettyText,
   shortCt,
   sizeText,
   statusText,
+  textHexDump,
 } from '../utils/traffic-display';
 import { requestUrlParts, requestUrlText } from '../utils/request-url';
 import { hostOf, listenAddrOf } from '../utils/traffic-links';
@@ -148,12 +150,29 @@ const drafts = reactive<Record<HopKey, Record<BlockKey, string>>>({
   origin: emptyText(),
 });
 const unlockedKeys = reactive<Record<HopKey, string[]>>({ client: [], origin: [] });
+/** v2.0.0-a3：体查看模式（text/hex），按链路×块保存 */
+const bodyViewMode = reactive<Record<HopKey, Record<'reqBody' | 'respBody', 'text' | 'hex'>>>({
+  client: { reqBody: 'text', respBody: 'text' },
+  origin: { reqBody: 'text', respBody: 'text' },
+});
+
+/** v2.0.0-a3：按当前查看模式返回体的展示文本 */
+function bodyDisplay(hop: HopKey, key: 'reqBody' | 'respBody'): string {
+  const raw = drafts[hop][key] ?? '';
+  if (!raw) return '';
+  const mode = bodyViewMode[hop][key];
+  if (mode === 'text') return raw;
+  // 源站侧二进制体草稿已是 hex dump，再转 hex 会双重编码——检测并跳过
+  if (/^[0-9a-f]{8}  /.test(raw)) return raw;
+  return textHexDump(raw);
+}
 
 function resetLocalState(): void {
   for (const hop of ['client', 'origin'] as const) {
     blockOpen[hop] = emptyFlags();
     drafts[hop] = emptyText();
     unlockedKeys[hop] = [];
+    bodyViewMode[hop] = { reqBody: 'text', respBody: 'text' };
   }
   activeTab.value = 'overview';
   compareOpen.value = false;
@@ -164,15 +183,35 @@ function headerDraft(raw: string | null | undefined): string {
   return prettyText(raw);
 }
 
+/** v2.0.0-a3：解码源站侧 body——`b64:` 前缀为二进制 base64，否则按文本 */
+function origBodyText(raw: string | null | undefined): string {
+  if (!raw) return '';
+  if (raw.startsWith('b64:')) {
+    try {
+      const bin = atob(raw.slice(4));
+      const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      // 二进制体用 hex dump 展示，便于与原文查看一致
+      return hexDump(bytes);
+    } catch {
+      return raw.slice(4);
+    }
+  }
+  return prettyText(raw);
+}
+
 function fillDrafts(): void {
   const row = props.row;
   if (!row) return;
-  for (const hop of ['client', 'origin'] as const) {
-    drafts[hop].reqHeaders = headerDraft(row.reqHeaders);
-    drafts[hop].respHeaders = headerDraft(row.respHeaders);
-    drafts[hop].reqBody = prettyText(row.reqBody);
-    drafts[hop].respBody = prettyText(row.respBody);
-  }
+  // 客户端侧：原有字段
+  drafts.client.reqHeaders = headerDraft(row.reqHeaders);
+  drafts.client.respHeaders = headerDraft(row.respHeaders);
+  drafts.client.reqBody = prettyText(row.reqBody);
+  drafts.client.respBody = prettyText(row.respBody);
+  // v2.0.0-a3 源站侧：独立字段，无记录则空（前端隐藏该块）
+  drafts.origin.reqHeaders = headerDraft(row.origReqHeaders ?? null);
+  drafts.origin.respHeaders = headerDraft(row.origRespHeaders ?? null);
+  drafts.origin.reqBody = origBodyText(row.origReqBody);
+  drafts.origin.respBody = origBodyText(row.origRespBody);
 }
 
 function setDraft(hop: HopKey, key: BlockKey, value: string): void {
@@ -429,19 +468,54 @@ const protocolText = computed(() => {
 });
 const reqHeaders = computed(() => parseHeaderPairs(props.row?.reqHeaders));
 const respHeaders = computed(() => parseHeaderPairs(props.row?.respHeaders));
+/** v2.0.0-a3：源站侧头独立解析（未记录时为 []），绝不与客户端侧复用 */
+const origReqHeadersParsed = computed(() => parseHeaderPairs(props.row?.origReqHeaders ?? null));
+const origRespHeadersParsed = computed(() => parseHeaderPairs(props.row?.origRespHeaders ?? null));
 
+/** v2.0.0-a3：按 hop 取头——客户端侧用 req/resp，源站侧用 origReq/origResp */
 function pairsFor(hop: HopKey, key: BlockKey): HeaderPair[] {
+  if (hop === 'origin') {
+    return key === 'reqHeaders' ? origReqHeadersParsed.value : origRespHeadersParsed.value;
+  }
   return key === 'reqHeaders' ? reqHeaders.value : respHeaders.value;
 }
 
-function blockSize(key: BlockKey): string {
+/** v2.0.0-a3：按 hop 取头块的原始文本（用于状态行等） */
+function rawHeadersFor(hop: HopKey, key: BlockKey): string | null {
   const row = props.row;
-  if (!row) return sizeText(null);
-  // 头大小 = 原始头块字节近似（"k: v\r\n" 逐行累加，未存储故本地计算）
-  if (key === 'reqHeaders') return sizeText(headerBytes(reqHeaders.value));
-  if (key === 'respHeaders') return sizeText(headerBytes(respHeaders.value));
-  if (key === 'reqBody') return sizeText(row.reqSize ?? byteLen(row.reqBody));
-  return sizeText(row.respSize);
+  if (!row) return null;
+  if (hop === 'origin') {
+    return key === 'reqHeaders' ? row.origReqHeaders ?? null : row.origRespHeaders ?? null;
+  }
+  return key === 'reqHeaders' ? row.reqHeaders : row.respHeaders;
+}
+
+/** v2.0.0-a3：某块是否有内容——无请求/响应的整块隐藏（如丢弃连接无响应头/体） */
+function blockVisible(hop: HopKey, key: BlockKey): boolean {
+  const row = props.row;
+  if (!row) return false;
+  if (key === 'reqHeaders') return pairsFor(hop, key).length > 0;
+  if (key === 'respHeaders') return pairsFor(hop, key).length > 0;
+  // 体：草稿非空才显示（草稿已按 hop 填充；空体不显示整块）
+  return !!drafts[hop][key] && drafts[hop][key].trim().length > 0;
+}
+
+function blockSize(hop: HopKey, key: BlockKey): string {
+  return sizeText(blockBytes(hop, key));
+}
+
+/** v2.0.0-a3：按 hop 计算块字节（源站侧取 orig 字段） */
+function blockBytes(hop: HopKey, key: BlockKey): number {
+  const row = props.row;
+  if (!row) return 0;
+  if (key === 'reqHeaders') return headerBytes(pairsFor(hop, key));
+  if (key === 'respHeaders') return headerBytes(pairsFor(hop, key));
+  if (key === 'reqBody') {
+    if (hop === 'origin') return byteLen(row.origReqBody);
+    return row.reqSize ?? byteLen(row.reqBody);
+  }
+  if (hop === 'origin') return byteLen(row.origRespBody);
+  return row.respSize ?? byteLen(row.respBody);
 }
 
 /** 头块字节近似：每行 "k: v\r\n" */
@@ -453,15 +527,45 @@ function byteLen(s: string | null | undefined): number {
   return s ? new TextEncoder().encode(s).length : 0;
 }
 
-function blockContentType(key: BlockKey): string {
+function blockContentType(hop: HopKey, key: BlockKey): string {
+  if (hop === 'origin') {
+    // 源站侧 content-type 从响应头里读（无单独列）
+    const hdrs = key === 'respBody' || key === 'respHeaders' ? origRespHeadersParsed.value : origReqHeadersParsed.value;
+    const ct = hdrs.find((h) => h.key.toLowerCase() === 'content-type')?.value ?? null;
+    return shortCt(ct);
+  }
   return shortCt(key === 'reqHeaders' || key === 'reqBody' ? props.row?.reqContentType : props.row?.contentType);
 }
 
-function blockLanguage(key: BlockKey): string {
+function blockLanguage(hop: HopKey, key: BlockKey): string {
   if (key === 'reqHeaders' || key === 'respHeaders') return 'json';
+  if (hop === 'origin') {
+    const body = key === 'reqBody' ? props.row?.origReqBody : props.row?.origRespBody;
+    const ct = blockContentType(hop, key);
+    return ct ? languageOf(ct, body ?? null) : 'plaintext';
+  }
   return key === 'reqBody'
     ? languageOf(props.row?.reqContentType, props.row?.reqBody)
     : languageOf(props.row?.contentType, props.row?.respBody);
+}
+
+/** v2.0.0-a3：RAW 头块的状态行/请求行。响应头用 HTTP/x.x <status>；请求头用 <METHOD> <path> HTTP/x.x */
+function headerStatusLine(hop: HopKey, key: BlockKey): string {
+  const row = props.row;
+  if (!row) return '';
+  if (key === 'respHeaders') {
+    const ver = row.httpVersion ? `HTTP/${row.httpVersion}` : 'HTTP/1.1';
+    return `${ver} ${row.status}`;
+  }
+  return `${row.method} /${String(row.path ?? '').replace(/^\/+/, '')} ${row.httpVersion ? `HTTP/${row.httpVersion}` : 'HTTP/1.1'}`;
+}
+
+/** v2.0.0-a3：JSON 头块的状态码胶囊（仅响应头） */
+function headerStatusPill(hop: HopKey, key: BlockKey): number | null {
+  if (key !== 'respHeaders') return null;
+  const row = props.row;
+  if (!row) return null;
+  return row.status > 0 ? row.status : null;
 }
 
 const identity = computed(() => {
@@ -710,12 +814,17 @@ const upstreamHost = computed(() => {
           <div class="mono err-msg">{{ row.errorMessage }}</div>
         </div>
 
-        <!-- 四部分默认折叠：头用 HeaderBlock（掩码/raw-JSON），体用可编辑 CodeEditor -->
-        <section v-for="block in BLOCK_DEFS" :key="block.key" class="block-block">
+        <!-- v2.0.0-a3：四部分按需显示（无请求/响应的整块隐藏）；头用 HeaderBlock，体用可编辑 CodeEditor -->
+        <section
+          v-for="block in BLOCK_DEFS"
+          v-show="blockVisible(hop, block.key)"
+          :key="block.key"
+          class="block-block"
+        >
           <button class="blk-head" type="button" @click="toggleBlock(hop, block.key)">
             <span class="blk-title">{{ t(block.titleKey) }}</span>
-            <span class="pill pill--mono">{{ blockSize(block.key) }}</span>
-            <span v-if="blockContentType(block.key)" class="pill pill--mono">{{ blockContentType(block.key) }}</span>
+            <span class="pill pill--mono">{{ blockSize(hop, block.key) }}</span>
+            <span v-if="blockContentType(hop, block.key)" class="pill pill--mono">{{ blockContentType(hop, block.key) }}</span>
             <span class="grow"></span>
             <LucideIcon class="chev" :class="{ open: blockOpen[hop][block.key] }" name="chevron-down" :size="14" />
           </button>
@@ -728,13 +837,15 @@ const upstreamHost = computed(() => {
               :model-value="drafts[hop][block.key]"
               :reset-key="`${row.id}-${hop}-${block.key}`"
               :editable="true"
+              :status-line="headerStatusLine(hop, block.key)"
+              :status="headerStatusPill(hop, block.key)"
               @update:model-value="setDraft(hop, block.key, $event)"
               @update:unlocked="onUnlocked(hop, $event)"
             />
             <template v-else>
               <div class="body-head">
                 <span class="label">{{ t(block.titleKey) }}</span>
-                <span class="mono muted">{{ blockContentType(block.key) || t('common.none') }}</span>
+                <span class="mono muted">{{ blockContentType(hop, block.key) || t('common.none') }}</span>
               </div>
               <MediaPreview
                 v-if="block.key === 'respBody' && hop === 'client'"
@@ -742,21 +853,52 @@ const upstreamHost = computed(() => {
                 :content-type="row.contentType"
                 :size="row.respSize"
               />
+              <!-- v2.0.0-a3：文本 / HEX 查看切换（AI 聊天工具式小图标） -->
+              <div class="body-viewbar">
+                <div class="view-switch">
+                  <button type="button" :class="{ on: bodyViewMode[hop][block.key] === 'text' }"
+                    :title="t('raw.textMode')" @click="bodyViewMode[hop][block.key] = 'text'">
+                    {{ t('raw.textMode') }}
+                  </button>
+                  <button type="button" :class="{ on: bodyViewMode[hop][block.key] === 'hex' }"
+                    :title="t('raw.hexMode')" @click="bodyViewMode[hop][block.key] = 'hex'">
+                    {{ t('raw.hexMode') }}
+                  </button>
+                </div>
+              </div>
               <CodeEditor
+                v-if="bodyViewMode[hop][block.key] === 'text'"
                 :model-value="drafts[hop][block.key]"
-                :language="blockLanguage(block.key)"
+                :language="blockLanguage(hop, block.key)"
                 :min-height="90"
                 :max-height="360"
                 @update:model-value="setDraft(hop, block.key, $event)"
               />
+              <pre v-else class="body-hex mono">{{ bodyDisplay(hop, block.key) || t('common.none') }}</pre>
               <div class="mono muted edit-hint">{{ t('detail.editHint') }}</div>
+              <!-- v2.0.0-a3：操作图标化（类似 AI 聊天工具回复后的小图标） -->
               <div class="body-actions">
-                <button class="btn btn--sm" type="button" @click="copyBlock(hop, block.key)">{{ t('detail.copyBody') }}</button>
-                <button class="btn btn--sm" type="button" @click="formatBlock(hop, block.key)">{{ t('detail.formatBody') }}</button>
-                <button class="btn btn--sm" type="button" @click="decodeBlock(hop, block.key)">{{ t('detail.decodeBody') }}</button>
-                <button class="btn btn--sm" type="button" @click="openReplayDraft">{{ t('detail.useDraftReplay') }}</button>
-                <button class="btn btn--sm" type="button" @click="openRaw(block.key)">{{ t('raw.view') }}</button>
-                <button class="btn btn--sm" type="button" @click="downloadRaw(block.key)">{{ t('raw.download') }}</button>
+                <button class="act-icon" type="button" :title="t('detail.copyBody')" :aria-label="t('detail.copyBody')" @click="copyBlock(hop, block.key)">
+                  <LucideIcon name="copy" :size="15" />
+                </button>
+                <button class="act-icon" type="button" :title="t('detail.formatBody')" :aria-label="t('detail.formatBody')" @click="formatBlock(hop, block.key)">
+                  <LucideIcon name="align-left" :size="15" />
+                </button>
+                <button class="act-icon" type="button" :title="t('detail.decodeBody')" :aria-label="t('detail.decodeBody')" @click="decodeBlock(hop, block.key)">
+                  <LucideIcon name="link" :size="15" />
+                </button>
+                <button class="act-icon" type="button" :title="t('detail.useDraftReplay')" :aria-label="t('detail.useDraftReplay')" @click="openReplayDraft">
+                  <LucideIcon name="play" :size="15" />
+                </button>
+                <!-- 原文下载端点仅覆盖客户端侧；源站侧内联查看已含真实字节，不复用客户端原文 -->
+                <template v-if="hop === 'client'">
+                  <button class="act-icon" type="button" :title="t('raw.view')" :aria-label="t('raw.view')" @click="openRaw(block.key)">
+                    <LucideIcon name="eye" :size="15" />
+                  </button>
+                  <button class="act-icon" type="button" :title="t('raw.download')" :aria-label="t('raw.download')" @click="downloadRaw(block.key)">
+                    <LucideIcon name="download" :size="15" />
+                  </button>
+                </template>
               </div>
             </template>
           </div>
@@ -826,7 +968,7 @@ const upstreamHost = computed(() => {
               <div class="compare-line mono">{{ t('detail.duration') }}: {{ side.row.durationMs }}ms</div>
               <div class="compare-line mono">{{ t('detail.size') }}: {{ sizeText(side.row.respSize) }}</div>
               <div class="compare-label">{{ t('detail.respBody') }}</div>
-              <CodeViewer :value="prettyText(side.row.respBody)" :language="blockLanguage('respBody')" :max-height="220" />
+              <CodeViewer :value="prettyText(side.row.respBody)" :language="blockLanguage('client', 'respBody')" :max-height="220" />
             </template>
             <div v-else class="mono muted">{{ t('traffic.compareEmpty') }}</div>
           </div>
@@ -1062,10 +1204,69 @@ const upstreamHost = computed(() => {
 .edit-hint {
   font-size: 10px;
 }
+/* v2.0.0-a3：体查看模式切换 */
+.body-viewbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.view-switch button {
+  appearance: none;
+  border: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 3px 11px;
+  cursor: pointer;
+}
+.view-switch button.on {
+  background: var(--accent-16);
+  color: var(--accent);
+  font-weight: 700;
+}
+.body-hex {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--field);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+  max-height: 360px;
+}
+/* v2.0.0-a3：图标化操作按钮（AI 聊天工具风格） */
 .body-actions {
   display: flex;
-  gap: 8px;
+  gap: 2px;
   flex-wrap: wrap;
+  align-items: center;
+}
+.act-icon {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 7px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.act-icon:hover {
+  background: var(--hover-bg, var(--field));
+  color: var(--accent);
 }
 
 /* 单点回溯 */
