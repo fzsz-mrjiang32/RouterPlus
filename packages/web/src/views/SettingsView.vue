@@ -205,6 +205,8 @@ const form = reactive({
   unmatchedSiteRule: '',
   /** v1.0.1 控件尺寸档位（独立保存、即时生效） */
   uiDensity: DEFAULT_UI_DENSITY as UiDensity,
+  /** v2.0.0：使用预览版 Rust engine 数据面（默认关闭） */
+  usePreviewEngine: false,
 });
 
 /** RP++：可选的上游文件夹列表（文件管理里的文件夹） */
@@ -238,6 +240,121 @@ const httpsEntry = computed(() => {
   const host = location.hostname || 'localhost';
   return health.httpsPort ? `https://${host}${health.httpsPort === 443 ? '' : `:${health.httpsPort}`}` : '';
 });
+
+/* -------------------------------- v2.0.0 预览版引擎 -------------------------------- */
+interface EngineStatusRow {
+  enabled: boolean;
+  binaryAvailable: boolean;
+  binaryPath: string | null;
+  processRunning: boolean;
+  processPid: number | null;
+  healthy: boolean;
+  version: string | null;
+  versionCode: number | null;
+  ruleCount: number | null;
+  upstream: string | null;
+  stats: string | null;
+  lastError: string | null;
+  listenAddr: string;
+  controlAddr: string;
+}
+const engineStatus = ref<EngineStatusRow | null>(null);
+const engineBusy = ref(false);
+
+/** 引擎统计快照（控制面 /stats）→ 设置页的紧凑指标行 */
+const engineMetrics = computed(() => {
+  const raw = engineStatus.value?.stats;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as {
+      counters?: {
+        requests?: number;
+        forwarded?: number;
+        mocked?: number;
+        dropped?: number;
+        blocked?: number;
+        errors?: number;
+        bytes_in?: number;
+        bytes_out?: number;
+        latency_us_sum?: number;
+        latency_count?: number;
+        latency_p95_us?: number;
+      };
+    };
+    const c = parsed.counters;
+    if (!c) return null;
+    return {
+      requests: c.requests ?? 0,
+      forwarded: c.forwarded ?? 0,
+      blocked: (c.dropped ?? 0) + (c.blocked ?? 0),
+      errors: c.errors ?? 0,
+      p95Ms: (c.latency_p95_us ?? 0) / 1000,
+      bytes: (c.bytes_in ?? 0) + (c.bytes_out ?? 0),
+    };
+  } catch {
+    return null;
+  }
+});
+
+function fmtEngineBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
+async function loadEngineStatus(): Promise<void> {
+  try {
+    const data = await gql<{ engineStatus: EngineStatusRow }>(
+      `query { engineStatus { enabled binaryAvailable binaryPath processRunning processPid healthy version versionCode ruleCount upstream stats lastError listenAddr controlAddr } }`,
+    );
+    engineStatus.value = data.engineStatus;
+  } catch {
+    engineStatus.value = null;
+  }
+}
+
+/** 手动重新下发规则/上游到 engine（规则变更后用） */
+async function syncEngineRules(): Promise<void> {
+  engineBusy.value = true;
+  try {
+    const res = await gql<{ syncEngineRules: { message: string | null } }>(
+      `mutation { syncEngineRules { message } }`,
+    );
+    ElMessage.success(res.syncEngineRules.message ?? t('settingsExtra.engineRefresh'));
+    await loadEngineStatus();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  } finally {
+    engineBusy.value = false;
+  }
+}
+
+/** 切换预览引擎：启停进程 + 同步规则，完成后回读配置与状态 */
+async function togglePreviewEngine(on: boolean): Promise<void> {
+  engineBusy.value = true;
+  const prev = form.usePreviewEngine;
+  form.usePreviewEngine = on;
+  try {
+    const res = await gql<{ setPreviewEngine: { enabled: boolean; healthy: boolean; rulesSynced: number; message: string | null } }>(
+      `mutation($enabled: Boolean!) { setPreviewEngine(enabled: $enabled) { enabled healthy rulesSynced message } }`,
+      { enabled: on },
+    );
+    const r = res.setPreviewEngine;
+    if (on && !r.healthy && r.message) {
+      ElMessage.warning(r.message);
+    } else {
+      ElMessage.success(on ? t('settingsExtra.previewEngineOn') : t('settingsExtra.previewEngineOff'));
+    }
+    await loadEngineStatus();
+    await load();
+  } catch (e) {
+    form.usePreviewEngine = prev;
+    ElMessage.error(e instanceof Error ? e.message : t('settingsExtra.engineSwitchFail'));
+  } finally {
+    engineBusy.value = false;
+  }
+}
 
 async function loadHealth(): Promise<void> {
   try {
@@ -278,9 +395,10 @@ async function load(): Promise<void> {
         defaultUpstreamFolder: string;
         unmatchedSiteRule: string;
         uiDensity: string;
+        usePreviewEngine: boolean;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity usePreviewEngine } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
@@ -306,6 +424,7 @@ async function load(): Promise<void> {
     form.defaultUpstreamFolder = data.config.defaultUpstreamFolder ?? '';
     form.unmatchedSiteRule = data.config.unmatchedSiteRule ?? '';
     form.uiDensity = normalizeUiDensity(data.config.uiDensity);
+    form.usePreviewEngine = Boolean(data.config.usePreviewEngine);
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
   } finally {
@@ -650,6 +769,7 @@ onMounted(() => {
   void load();
   void loadHealth();
   void loadFolders();
+  void loadEngineStatus();
 });
 onUnmounted(() => window.clearInterval(healthTimer));
 
@@ -1087,6 +1207,103 @@ onMounted(() => {
         <!-- ============ 网络与 HTTPS ============ -->
         <section v-show="cat === 'network'" class="pane">
           <h2 class="pane-title">{{ t('settingsExtra.catNetwork') }}</h2>
+
+          <!-- ============ v2.0.0 预览版引擎 ============ -->
+          <div class="group engine-group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">
+                  {{ t('settingsExtra.previewEngine') }}
+                  <span class="pill" :class="form.usePreviewEngine ? 'pill--warn' : 'pill--muted'">
+                    {{ form.usePreviewEngine ? t('settingsExtra.previewEngineOn') : t('settingsExtra.previewEngineOff') }}
+                  </span>
+                </div>
+                <div class="row-hint">{{ t('settingsExtra.previewEngineHint') }}</div>
+              </div>
+              <el-switch
+                :model-value="form.usePreviewEngine"
+                :loading="engineBusy"
+                :disabled="engineBusy"
+                @change="togglePreviewEngine(Boolean($event))"
+              />
+            </div>
+            <div class="engine-detail" v-if="engineStatus">
+              <div class="engine-detail__head">
+                <span class="row-label">{{ t('settingsExtra.engineStatus') }}</span>
+                <div class="engine-detail__actions">
+                  <button v-if="engineStatus.healthy" class="btn btn--sm" :disabled="engineBusy" @click="syncEngineRules">
+                    {{ t('settingsExtra.engineSyncRules') }}
+                  </button>
+                  <button class="btn btn--sm" :disabled="engineBusy" @click="loadEngineStatus">
+                    {{ t('settingsExtra.engineRefresh') }}
+                  </button>
+                </div>
+              </div>
+              <div class="engine-grid">
+                <div class="engine-cell">
+                  <span class="engine-cell__k">{{ t('settingsExtra.engineStatus') }}</span>
+                  <span class="engine-cell__v">
+                    <span class="pill" :class="engineStatus.healthy ? 'pill--ok' : 'pill--muted'">
+                      {{ engineStatus.healthy ? t('settingsExtra.engineHealthy') : t('settingsExtra.engineUnhealthy') }}
+                    </span>
+                    <span class="pill" :class="engineStatus.processRunning ? 'pill--ok' : 'pill--muted'">
+                      {{ engineStatus.processRunning ? t('settingsExtra.engineRunning') : t('settingsExtra.engineStopped') }}
+                    </span>
+                  </span>
+                </div>
+                <div class="engine-cell" v-if="engineStatus.version">
+                  <span class="engine-cell__k">{{ t('settingsExtra.engineVersion') }}</span>
+                  <span class="engine-cell__v mono">{{ engineStatus.version }} ({{ engineStatus.versionCode }})</span>
+                </div>
+                <div class="engine-cell">
+                  <span class="engine-cell__k">{{ t('settingsExtra.engineRules') }}</span>
+                  <span class="engine-cell__v mono">{{ engineStatus.ruleCount ?? '—' }}</span>
+                </div>
+                <div class="engine-cell">
+                  <span class="engine-cell__k">{{ t('settingsExtra.engineListen') }}</span>
+                  <span class="engine-cell__v mono">{{ engineStatus.listenAddr }}</span>
+                </div>
+                <div class="engine-cell" v-if="engineStatus.processPid">
+                  <span class="engine-cell__k">{{ t('settingsExtra.enginePid') }}</span>
+                  <span class="engine-cell__v mono">{{ engineStatus.processPid }}</span>
+                </div>
+                <div class="engine-cell" v-if="engineStatus.upstream">
+                  <span class="engine-cell__k">{{ t('rp.defaultUpstreamFolder') }}</span>
+                  <span class="engine-cell__v mono ellipsis" :title="engineStatus.upstream">{{ engineStatus.upstream }}</span>
+                </div>
+                <template v-if="engineMetrics">
+                  <div class="engine-cell">
+                    <span class="engine-cell__k">{{ t('settingsExtra.engineRequests') }}</span>
+                    <span class="engine-cell__v mono">{{ engineMetrics.requests }}</span>
+                  </div>
+                  <div class="engine-cell">
+                    <span class="engine-cell__k">{{ t('settingsExtra.engineForwarded') }}</span>
+                    <span class="engine-cell__v mono">{{ engineMetrics.forwarded }}</span>
+                  </div>
+                  <div class="engine-cell">
+                    <span class="engine-cell__k">{{ t('settingsExtra.engineBlocked') }}</span>
+                    <span class="engine-cell__v mono">{{ engineMetrics.blocked }}</span>
+                  </div>
+                  <div class="engine-cell">
+                    <span class="engine-cell__k">{{ t('settingsExtra.engineP95') }}</span>
+                    <span class="engine-cell__v mono">{{ engineMetrics.p95Ms.toFixed(2) }} ms</span>
+                  </div>
+                  <div class="engine-cell">
+                    <span class="engine-cell__k">{{ t('settingsExtra.engineTraffic') }}</span>
+                    <span class="engine-cell__v mono">{{ fmtEngineBytes(engineMetrics.bytes) }}</span>
+                  </div>
+                </template>
+              </div>
+              <p class="foot-hint warn mt0" v-if="engineStatus.lastError">
+                {{ t('settingsExtra.engineLastError') }}: {{ engineStatus.lastError }}
+              </p>
+              <p class="foot-hint warn mt0" v-else-if="!engineStatus.binaryAvailable">
+                {{ t('settingsExtra.engineBinaryMissing') }}
+              </p>
+            </div>
+            <p class="foot-hint warn">{{ t('settingsExtra.previewEngineWarn') }}</p>
+          </div>
+
           <div class="group">
             <div class="row-item">
               <div class="row-main">
@@ -2020,5 +2237,59 @@ onMounted(() => {
   margin: 0;
   font-size: 12px;
   opacity: 0.75;
+}
+
+/* v2.0.0 预览版引擎 */
+.engine-group {
+  margin-bottom: 16px;
+}
+.engine-detail {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.engine-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.engine-detail__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 16px;
+}
+.engine-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.engine-cell__k {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.engine-cell__v {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ink);
+  min-width: 0;
+}
+.engine-cell__v.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
 }
 </style>

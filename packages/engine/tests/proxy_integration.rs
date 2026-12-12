@@ -146,3 +146,54 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(state.stats.snapshot(5).counters.forwarded, 1);
 }
+
+/// 上游返回**无 Content-Length** 的分块响应，用来验证：
+/// 1. 字节数按实际流经字节统计（旧实现读 Content-Length，chunked 恒为 0）；
+/// 2. 延迟在响应体读完时结算，而不是响应头一到就记（旧实现只等于 TTFB）。
+async fn spawn_chunked_upstream(chunks: usize, chunk_size: usize) -> SocketAddr {
+    async fn handler(
+        axum::extract::Path(n): axum::extract::Path<usize>,
+    ) -> impl IntoResponse {
+        let stream = futures_util::stream::iter((0..n).map(move |_| {
+            Ok::<_, std::io::Error>(bytes::Bytes::from(vec![b'x'; 64]))
+        }));
+        (
+            StatusCode::OK,
+            [("content-type", "text/plain")],
+            Body::from_stream(stream),
+        )
+    }
+    let app = Router::new().route("/chunked/:n", any(handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let _ = (chunks, chunk_size);
+    addr
+}
+
+#[tokio::test]
+async fn counts_actual_streamed_bytes_and_full_latency() {
+    let upstream = spawn_chunked_upstream(8, 64).await;
+    let state = engine_state(upstream);
+
+    let req = Request::builder()
+        .uri("http://engine.local/chunked/8")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    // 上游没给 Content-Length，头部阶段不应记任何出站字节
+    assert_eq!(state.stats.snapshot(5).counters.bytes_out, 0);
+    // 延迟尚未结算（证明不是 TTFB 口径）
+    assert_eq!(state.stats.snapshot(5).counters.latency_count, 0);
+
+    let body = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(body.len(), 8 * 64);
+
+    let c = state.stats.snapshot(5).counters;
+    assert_eq!(c.bytes_out, 8 * 64, "应按实际流经字节统计");
+    assert_eq!(c.latency_count, 1, "读完响应体后结算一次");
+    assert_eq!(c.forwarded, 1);
+}

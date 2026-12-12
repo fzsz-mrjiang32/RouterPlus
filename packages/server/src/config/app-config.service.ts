@@ -85,6 +85,11 @@ export interface AppConfigView {
   unmatchedSiteRule: string;
   /** 控件尺寸档位（v1.0.1）：compact / cozy / large，仅前端 CSS 变量使用 */
   uiDensity: UiDensity;
+  /**
+   * v2.0.0：是否使用预览版 Rust engine 作为数据面（默认 false=仍走 NestJS 内核）。
+   * 这是运行时热开关：改写后无需重启，切流/降级由 proxy 中间件与 EngineService 联动完成。
+   */
+  usePreviewEngine: boolean;
 }
 
 /** 上传大小上限的硬天花板：同时决定 managed-files 解析层天花板是否够用（base64 约膨胀 1.37 倍） */
@@ -464,6 +469,8 @@ export class AppConfigService implements OnModuleInit {
       unmatchedSiteRule: process.env.UNMATCHED_SITE_RULE ?? '',
       // 控件尺寸档位：env 仅作首次建库初值，之后以库为准（设置-外观可改）
       uiDensity: normalizeUiDensity(process.env.UI_DENSITY ?? ''),
+      // v2.0.0：预览版引擎开关，env 仅作首次建库初值（生产默认 false）
+      usePreviewEngine: process.env.USE_PREVIEW_ENGINE === '1',
     };
   }
 
@@ -503,6 +510,7 @@ export class AppConfigService implements OnModuleInit {
           defaultUpstreamFolder: env.defaultUpstreamFolder,
           unmatchedSiteRule: env.unmatchedSiteRule,
           uiDensity: env.uiDensity,
+          usePreviewEngine: env.usePreviewEngine,
         },
       });
       this.logger.log(`初始化 AppConfig: upstream=${env.upstreamBase} console=${env.consolePath}`);
@@ -548,6 +556,7 @@ export class AppConfigService implements OnModuleInit {
           defaultUpstreamFolder: row.defaultUpstreamFolder ?? env.defaultUpstreamFolder,
           unmatchedSiteRule: row.unmatchedSiteRule ?? env.unmatchedSiteRule,
           uiDensity: normalizeUiDensity(row.uiDensity ?? env.uiDensity),
+          usePreviewEngine: row.usePreviewEngine ?? env.usePreviewEngine,
         }
       : env;
     this.cachedAt = now;
@@ -622,6 +631,8 @@ export class AppConfigService implements OnModuleInit {
       unmatchedSiteRule:
         patch.unmatchedSiteRule === undefined ? current.unmatchedSiteRule : String(patch.unmatchedSiteRule ?? ''),
       uiDensity: patch.uiDensity === undefined ? current.uiDensity : normalizeUiDensity(patch.uiDensity),
+      usePreviewEngine:
+        patch.usePreviewEngine === undefined ? current.usePreviewEngine : !!patch.usePreviewEngine,
     };
     await this.prisma.appConfig.update({
       where: { id: 'singleton' },
@@ -657,6 +668,7 @@ export class AppConfigService implements OnModuleInit {
         defaultUpstreamFolder: next.defaultUpstreamFolder,
         unmatchedSiteRule: next.unmatchedSiteRule,
         uiDensity: next.uiDensity,
+        usePreviewEngine: next.usePreviewEngine,
       },
     });
     this.cache = next;

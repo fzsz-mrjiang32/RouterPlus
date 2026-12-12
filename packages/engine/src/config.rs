@@ -36,7 +36,7 @@ impl Default for EngineConfig {
             version_code: env::var("ENGINE_VERSION_CODE")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(100),
+                .unwrap_or(101),
         }
     }
 }
@@ -57,6 +57,6 @@ mod tests {
         assert!(cfg.listen_addr.contains(':'));
         assert!(cfg.control_addr.contains(':'));
         assert!(cfg.default_upstream.starts_with("http"));
-        assert_eq!(cfg.version_code, 100);
+        assert_eq!(cfg.version_code, 101);
     }
 }

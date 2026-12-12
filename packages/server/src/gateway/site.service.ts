@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Site } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { normalizeHost, hostMatches } from '../common/route';
 
 export type SiteMatch = 'host' | 'wildcard' | 'fallback';
 
@@ -104,32 +105,11 @@ export function upstreamPathFor(site: Site, path: string): string {
   return rest === '/' ? target + '/' : target + rest;
 }
 
-/** 去掉端口、转小写；IPv6 字面量保持原样（去掉方括号） */
-export function normalizeHost(raw: string | undefined | null): string {
-  if (!raw) return '';
-  let h = String(raw).trim().toLowerCase();
-  if (h.startsWith('[')) {
-    const end = h.indexOf(']');
-    return end > 0 ? h.slice(1, end) : h;
-  }
-  const colon = h.lastIndexOf(':');
-  // 只有一个冒号才当作 host:port（多冒号是裸 IPv6）
-  if (colon > 0 && h.indexOf(':') === colon) h = h.slice(0, colon);
-  return h.replace(/\.$/, '');
-}
-
-/** 通配符 *.example.com 匹配 a.example.com，不匹配 example.com 本身（与 nginx 一致） */
-export function hostMatches(pattern: string, host: string): boolean {
-  const p = pattern.trim().toLowerCase();
-  if (!p) return false;
-  if (p === host) return true;
-  if (p.startsWith('*.')) {
-    const suffix = p.slice(1); // ".example.com"
-    return host.endsWith(suffix) && host.length > suffix.length;
-  }
-  if (p.startsWith('.')) return host.endsWith(p) && host.length > p.length;
-  return false;
-}
+/**
+ * 站点匹配口径的 host 工具统一收敛到 common/route.ts。
+ * 这里保留 re-export，避免 TLS/解析器等既有 import 路径失效。
+ */
+export { normalizeHost, hostMatches };
 
 /**
  * 站点注册表：内存快照 1.5s，写操作立即失效。

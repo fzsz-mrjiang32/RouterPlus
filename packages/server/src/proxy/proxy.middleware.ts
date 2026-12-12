@@ -60,6 +60,9 @@ import { BannedIpService } from '../traffic/banned-ip.service';
 import { WafAccessService } from '../traffic/waf-access.service';
 import { UserGroupService } from '../traffic/user-group.service';
 import type { Readable } from 'node:stream';
+// v2.0.0：预览版 engine 数据面切流（可选依赖，测试夹具未注册时降级）
+import { EngineService } from '../engine/engine.service';
+import { forwardToEngine } from '../engine/engine-forward';
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']);
 /** 控制台自己的路径前缀（不含 consolePath，后者运行时注入） */
@@ -330,6 +333,8 @@ export function createProxyMiddleware(app: INestApplication) {
   const identityMerge = resolveOptional(IdentityMergeService);
   const wafAccess = resolveOptional(WafAccessService);
   const bannedIps = resolveOptional(BannedIpService);
+  // v2.0.0：预览引擎切流依赖（缺失时按功能关闭，绝不断流）
+  const engineService = resolveOptional(EngineService);
   // RP++：Pages / Workers（可选，测试夹具未注册时按功能关闭降级）
   const pageService = resolveOptional(PageService);
   const workerService = resolveOptional(WorkerService);
@@ -444,7 +449,10 @@ export function createProxyMiddleware(app: INestApplication) {
     const errType = streamError ? (clientGone ? 'client_aborted' : classifyError(streamError).type) : null;
     const respContentType = typeof up.headers['content-type'] === 'string' ? up.headers['content-type'] : null;
 
-    await trafficService
+    // 流量落库绝不能卡在响应完成路径上：SQLite 写入（哪怕 WAL）仍需一次 fsync，
+    // 32 并发下串行排队会直接把吞吐从数百 rps 压到 ~110 rps。
+    // 这里的结果无人使用（且已有 catch），改为 fire-and-forget；日志最多晚几百毫秒可见。
+    void trafficService
       .record({
         method: ctx.method,
         path: ctx.pathOnly,
@@ -531,6 +539,22 @@ export function createProxyMiddleware(app: INestApplication) {
         return;
       }
       throw e;
+    }
+
+    // ---------- v2.0.0 预览引擎切流 ----------
+    // 开关开启且 engine 控制面健康时，把请求交给 Rust engine 数据面处理；
+    // 任何失败（二进制缺失/未就绪/转发超时）都静默降级回下面的 NestJS 内核逻辑。
+    // 功能边界：engine 仅支持 pass/mock/deny/drop，站点路由/WAF/鉴权/重写暂不生效（已向用户标注）。
+    if (engineService) {
+      try {
+        if (await engineService.shouldHandle()) {
+          const result = await forwardToEngine(req, res, engineService.dataTarget(), reqBodyBuf);
+          if (result.handled) return;
+          if (result.error) logger.warn(`engine 切流降级: ${result.error}`);
+        }
+      } catch (e) {
+        logger.warn(`engine 切流判定失败，降级内核: ${String(e instanceof Error ? e.message : e)}`);
+      }
     }
 
     const incomingHeaders = req.headers as Record<string, unknown>;
@@ -717,7 +741,7 @@ export function createProxyMiddleware(app: INestApplication) {
     // 或修改 flow.request.headers 影响后续规则/上游；旧的 __respond 顶层返回仍兼容。
     if (workerService) {
       try {
-        const worker = await workerService.matchRoute(pathOnly);
+        const worker = await workerService.matchRoute(String(req.headers.host ?? ''), pathOnly);
         if (worker) {
           const result = await workerService.run(
             { name: worker.name, script: worker.script, timeoutMs: worker.timeoutMs },
@@ -775,7 +799,7 @@ export function createProxyMiddleware(app: INestApplication) {
       // (1) Page 路由
       if (pageService) {
         try {
-          const match = await pageService.matchRoute(pathOnly);
+          const match = await pageService.matchRoute(String(req.headers.host ?? ''), pathOnly);
           if (match && servePageFile(res, pageService, match.page, match.relativePath, logger)) return;
         } catch (e) {
           logger.warn(`Page 路由处理失败，继续兜底: ${String(e)}`);
@@ -790,6 +814,7 @@ export function createProxyMiddleware(app: INestApplication) {
             name: '__default__',
             folderName,
             routePrefix: '',
+            hosts: '',
             indexFile: 'index.html',
             enabled: true,
             note: null,
@@ -1460,7 +1485,7 @@ export function createProxyMiddleware(app: INestApplication) {
             if (servePageFile(res, pageService, { ...page, folderName, indexFile }, rel, logger)) return;
           } else {
             const pseudo = {
-              id: 'folder', name: '__folder__', folderName: ref, routePrefix: '', indexFile,
+              id: 'folder', name: '__folder__', folderName: ref, routePrefix: '', hosts: '', indexFile,
               enabled: true, note: null, createdAt: new Date(), updatedAt: new Date(),
             };
             if (servePageFile(res, pageService, pseudo, pathOnly, logger)) return;

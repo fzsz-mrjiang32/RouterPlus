@@ -40,6 +40,7 @@ export const CONFIG_EXPORT_FIELDS = [
   'defaultUpstreamFolder',
   'unmatchedSiteRule',
   'uiDensity',
+  'usePreviewEngine',
 ] as const;
 
 export type ConfigField = (typeof CONFIG_EXPORT_FIELDS)[number];

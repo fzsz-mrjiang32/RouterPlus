@@ -165,8 +165,10 @@ type Config {
   otaShareCode: String!
   theme: String!
   trustedProxies: String!
+  uiDensity: String!
   unmatchedSiteRule: String!
   upstreamBase: String!
+  usePreviewEngine: Boolean!
   wafTrustedIps: String!
   wafWhitelistMode: String!
 }
@@ -345,6 +347,30 @@ type DnsZone {
   id: String!
   name: String!
   status: String!
+}
+
+type EngineStatus {
+  binaryAvailable: Boolean!
+  binaryPath: String
+  controlAddr: String!
+  enabled: Boolean!
+  healthy: Boolean!
+  lastError: String
+  listenAddr: String!
+  processPid: Int
+  processRunning: Boolean!
+  ruleCount: Int
+  stats: String
+  upstream: String
+  version: String
+  versionCode: Int
+}
+
+type EngineToggleResult {
+  enabled: Boolean!
+  healthy: Boolean!
+  message: String
+  rulesSynced: Float!
 }
 
 type ExportResult {
@@ -565,7 +591,9 @@ type Mutation {
   setApiKeyScopes(id: ID!, scopes: [String!]!): ApiKey!
   setGroupRulesEnabled(enabled: Boolean!, groupId: ID!): BatchResult!
   setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
+  setPreviewEngine(enabled: Boolean!): EngineToggleResult!
   setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
+  syncEngineRules: EngineToggleResult!
   tagIps(ips: [String!]!, tag: String): BatchResult!
   testDnsToken(apiToken: String!): [String!]!
   togglePlugin(enabled: Boolean!, id: ID!): [Plugin!]!
@@ -594,6 +622,7 @@ type Page {
   createdAt: DateTime!
   enabled: Boolean!
   folderName: String!
+  hosts: String!
   id: ID!
   indexFile: String!
   name: String!
@@ -605,6 +634,7 @@ type Page {
 input PageInput {
   enabled: Boolean
   folderName: String!
+  hosts: String
   id: ID
   indexFile: String
   name: String!
@@ -615,6 +645,7 @@ input PageInput {
 type PathCount {
   count: Int!
   path: String!
+  route: String!
 }
 
 type Plugin {
@@ -630,6 +661,22 @@ type Plugin {
   name: String!
   note: String
   version: String!
+}
+
+type PluginSearchGroup {
+  group: String!
+  hits: [PluginSearchHit!]!
+  label: String!
+  pluginId: String!
+  weight: Int!
+}
+
+type PluginSearchHit {
+  extra: String
+  id: String!
+  subtitle: String
+  title: String!
+  to: String!
 }
 
 type PortStatus {
@@ -665,6 +712,7 @@ type Query {
   dnsAccounts: [DnsAccount!]!
   dnsRecords(accountId: String!, zoneId: String!): [DnsRecord!]!
   dnsZones(accountId: String!): [DnsZone!]!
+  engineStatus: EngineStatus!
   exportBackup(passphrase: String!): String!
   exportConfig(passphrase: String!): String!
   gatewayPorts: [GatewayPort!]!
@@ -677,6 +725,7 @@ type Query {
   pages: [Page!]!
   parseStrategy(raw: String!): StrategyParseResult!
   pluginKernel: String!
+  pluginSearch(limit: Int, query: String!): [PluginSearchGroup!]!
   plugins: [Plugin!]!
   ports: [PortStatus!]!
   previewBackup(passphrase: String!, payload: String!): BackupPreview!
@@ -1073,6 +1122,7 @@ type TrafficLog {
   errorMessage: String
   errorType: String
   hitRuleIds: String
+  host: String
   httpVersion: String
   id: ID!
   kind: String
@@ -1092,6 +1142,7 @@ type TrafficLog {
   respBody: String
   respHeaders: String!
   respSize: Int
+  scheme: String
   siteId: String
   siteName: String
   status: Int!
@@ -1145,8 +1196,10 @@ input UpdateConfigInput {
   otaBaseUrl: String
   otaShareCode: String
   trustedProxies: String
+  uiDensity: String
   unmatchedSiteRule: String
   upstreamBase: String
+  usePreviewEngine: Boolean
   wafTrustedIps: String
   wafWhitelistMode: String
 }
@@ -1220,7 +1273,9 @@ type VersionInfo {
   changelog: String!
   checkedAt: DateTime
   current: String!
+  currentCode: Int!
   latest: String
+  latestCode: Int
   source: String
   updateAvailable: Boolean!
 }
@@ -1267,6 +1322,7 @@ type Worker {
   createdAt: DateTime!
   enabled: Boolean!
   execCount: Int!
+  hosts: String!
   id: ID!
   lastRunAt: DateTime
   name: String!
@@ -1279,6 +1335,7 @@ type Worker {
 
 input WorkerInput {
   enabled: Boolean
+  hosts: String
   id: ID
   name: String!
   note: String

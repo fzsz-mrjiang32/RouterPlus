@@ -28,7 +28,7 @@ import { t } from '../i18n';
 import { formatTime } from '../utils/time';
 import type { ManagedFolder, Page } from '../types';
 
-const PAGE_FIELDS = 'id name folderName routePrefix indexFile enabled note createdAt updatedAt';
+const PAGE_FIELDS = 'id name folderName routePrefix hosts indexFile enabled note createdAt updatedAt';
 
 const route = useRoute();
 
@@ -65,6 +65,7 @@ const form = reactive({
   name: '',
   folderName: '',
   routePrefix: '',
+  hosts: '',
   indexFile: 'index.html',
   enabled: true,
   note: '',
@@ -128,6 +129,7 @@ function openCreate(): void {
     name: '',
     folderName: folderOptions.value[0]?.name ?? '',
     routePrefix: '',
+    hosts: '',
     indexFile: 'index.html',
     enabled: true,
     note: '',
@@ -141,6 +143,7 @@ function openEdit(row: Page): void {
     name: row.name,
     folderName: row.folderName,
     routePrefix: row.routePrefix ?? '',
+    hosts: row.hosts ?? '',
     indexFile: row.indexFile || 'index.html',
     enabled: row.enabled,
     note: row.note ?? '',
@@ -192,6 +195,7 @@ async function save(): Promise<void> {
           name: form.name.trim(),
           folderName: form.folderName.trim(),
           routePrefix: form.routePrefix.trim(),
+          hosts: form.hosts.trim(),
           indexFile: form.indexFile.trim() || 'index.html',
           enabled: form.enabled,
           note: form.note.trim() || null,
@@ -219,6 +223,7 @@ async function toggle(row: Page): Promise<void> {
           name: row.name,
           folderName: row.folderName,
           routePrefix: row.routePrefix,
+          hosts: row.hosts,
           indexFile: row.indexFile,
           enabled: !row.enabled,
           note: row.note,
@@ -255,10 +260,16 @@ async function remove(row: Page): Promise<void> {
   }
 }
 
-/** 页面访问地址：前缀 + 索引文件（只作展示，实际由代理链路决定） */
+/** 页面访问地址：hosts + 前缀（统一 http(s)://host[:port]/path 口径，只作展示） */
 function previewUrl(row: Page): string {
   const prefix = normalizePrefix(row.routePrefix);
-  return prefix ? `${prefix}/` : '/';
+  const path = prefix ? `${prefix}/` : '/';
+  const hosts = String(row.hosts ?? '')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!hosts.length) return `*${path}`;
+  return hosts.map((h) => `https://${h}${path}`).join(', ');
 }
 
 onMounted(async () => {
@@ -317,6 +328,10 @@ onMounted(async () => {
             <dd class="mono">{{ previewUrl(row) }}</dd>
           </div>
           <div class="pc-field">
+            <dt>{{ t('rp.pages.hosts') }}</dt>
+            <dd class="mono">{{ row.hosts || '—' }}</dd>
+          </div>
+          <div class="pc-field">
             <dt>{{ t('rp.pages.folder') }}</dt>
             <dd class="mono">{{ row.folderName }}</dd>
           </div>
@@ -369,11 +384,22 @@ onMounted(async () => {
 
         <div class="field">
           <div class="label">{{ t('rp.pages.routePrefix') }}</div>
-          <el-input v-model="form.routePrefix" placeholder="/docs" class="mono" />
+          <el-input v-model="form.routePrefix" placeholder="/docs 或 example.com/docs" class="mono" />
           <div v-if="prefixConflict" class="hint hint--warn">
             {{ t('rp.pages.prefixConflict', { name: prefixConflict.name }) }}
           </div>
           <div v-else class="hint">{{ t('rp.pages.routePrefixHint') }}</div>
+        </div>
+
+        <div class="field">
+          <div class="label">{{ t('rp.pages.hosts') }}</div>
+          <el-input v-model="form.hosts" placeholder="example.com, *.example.com" class="mono" />
+          <div class="hint">{{ t('rp.pages.hostsHint') }}</div>
+        </div>
+
+        <div v-if="form.routePrefix || form.hosts" class="field">
+          <div class="label">{{ t('rp.pages.fullRoute') }}</div>
+          <span class="route-preview mono">{{ previewUrl({ hosts: form.hosts, routePrefix: form.routePrefix } as Page) }}</span>
         </div>
 
         <div class="grid-2">
@@ -471,6 +497,16 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.route-preview {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  font-size: 11.5px;
+  color: var(--accent);
+  word-break: break-all;
 }
 .pc-note {
   margin: 10px 0 0;

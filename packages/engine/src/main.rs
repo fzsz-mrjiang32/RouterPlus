@@ -40,7 +40,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "rpplus-engine 启动"
     );
 
-    let engine = Arc::new(EngineState::new(cfg.default_upstream.clone()));
     let modules = ModuleRegistry::new();
     // 内置核心能力总是装配；boeyu 是独立模块，可由 ENGINE_DISABLE_BOEYU 关闭（默认装配）。
     let enable_boeyu = std::env::var("ENGINE_DISABLE_BOEYU")
@@ -48,6 +47,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(true);
     register_default_modules(&modules, enable_boeyu);
     info!(modules = modules.snapshot().len(), "模块装配完成");
+
+    // 模块列表在启动时固化进 EngineState：数据面每个请求调 on_request 不需要取注册表锁
+    let engine = Arc::new(
+        EngineState::new(cfg.default_upstream.clone()).with_modules(modules.list()),
+    );
 
     // 数据面路由：任意方法/路径 → 代理处理器
     let data_state_root = engine.clone();

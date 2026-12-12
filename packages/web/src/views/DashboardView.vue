@@ -20,7 +20,7 @@ const STATS_FIELDS = `
   statusBuckets { s2xx s3xx s4xx s5xx sBlocked }
   series { hour total matched }
   hourly { hour total matched p95 bytesIn bytesOut }
-  topPaths { path count }
+  topPaths { path route count }
   byMethod { method count }
   byStatus { status count }
   topRules { ruleId name count }
@@ -609,7 +609,7 @@ onUnmounted(() => {
           <div class="grow">
             <div class="row">
               <span class="rank mono">{{ String(i + 1).padStart(2, '0') }}</span>
-              <span class="path mono ellipsis">/{{ p.path }}</span>
+              <span class="path mono ellipsis" :title="p.route || p.path">{{ p.route || p.path }}</span>
             </div>
             <div class="bar-track">
               <div class="bar-fill" :style="{ width: `${Math.max(2, (p.count / topMax) * 100)}%` }"></div>
@@ -770,7 +770,7 @@ onUnmounted(() => {
               <div class="grow">
                 <div class="row">
                   <span class="rank mono">{{ String(i + 1).padStart(2, '0') }}</span>
-                  <span class="path mono ellipsis">/{{ p.path }}</span>
+                  <span class="path mono ellipsis" :title="p.route || p.path">{{ p.route || p.path }}</span>
                 </div>
                 <div class="bar-track">
                   <div class="bar-fill" :style="{ width: `${Math.max(2, (p.count / topMax) * 100)}%` }"></div>

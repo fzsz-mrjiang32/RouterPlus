@@ -5,6 +5,7 @@ import type { Page } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService, resolveDataDir } from '../config/app-config.service';
 import { inferContentType } from './content-type';
+import { hostListMatches, isValidHostPattern, parseBindingRoute, splitHostPatterns } from '../common/route';
 
 export interface PageFile {
   body: Buffer;
@@ -28,10 +29,40 @@ export interface PageRoute {
 export class PageService {
   private readonly logger = new Logger(PageService.name);
 
+  /** 数据面热路径缓存：Pages 是低频写配置，路由匹配每请求都做，避免每请求一次全表查询。 */
+  private enabledCache: Page[] | null = null;
+  private enabledAt = 0;
+  private enabledLoading: Promise<Page[]> | null = null;
+  private static readonly TTL_MS = 1_500;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
   ) {}
+
+  private invalidateEnabled(): void {
+    this.enabledCache = null;
+    this.enabledAt = 0;
+  }
+
+  private async cachedEnabled(): Promise<Page[]> {
+    const now = Date.now();
+    if (this.enabledCache && now - this.enabledAt < PageService.TTL_MS) return this.enabledCache;
+    if (!this.enabledLoading) {
+      this.enabledLoading = this.prisma.page
+        .findMany({ where: { enabled: true }, orderBy: { name: 'asc' } })
+        .then((rows) => {
+          this.enabledCache = rows;
+          this.enabledAt = Date.now();
+          return rows;
+        })
+        .catch(() => this.enabledCache ?? [])
+        .finally(() => {
+          this.enabledLoading = null;
+        });
+    }
+    return this.enabledLoading;
+  }
 
   private assetsDir(): string {
     return path.join(resolveDataDir(), 'rule-assets');
@@ -55,6 +86,8 @@ export class PageService {
     name: string;
     folderName: string;
     routePrefix?: string;
+    /** 绑定主机（逗号分隔，支持 *.example.com）；空=不限主机 */
+    hosts?: string;
     indexFile?: string;
     enabled?: boolean;
     note?: string | null;
@@ -64,33 +97,58 @@ export class PageService {
     if (!name || !folderName) throw new BadRequestException('页面名称与文件夹不能为空');
     if (!/^[a-zA-Z0-9_+\-./ ]{1,80}$/.test(name)) throw new BadRequestException('页面名称含非法字符');
     if (!/^[a-zA-Z0-9_\- ]{1,120}$/.test(folderName)) throw new BadRequestException('文件夹名含非法字符');
+
+    // v2.0.0-a2：前缀输入兼容 Cloudflare 风格 `example.com/docs`；
+    // 显式 hosts 优先，未填时从 routePrefix 文本里解析出的主机回填。
+    const parsed = parseBindingRoute(input.routePrefix);
+    const hosts = this.normalizeHosts(input.hosts ?? '') || parsed.hosts.join(',');
+
     const data = {
       name,
       folderName,
-      routePrefix: normalizePrefix(input.routePrefix),
+      routePrefix: normalizePrefix(parsed.path || ''),
+      hosts,
       indexFile: String(input.indexFile || 'index.html').trim() || 'index.html',
       enabled: input.enabled !== false,
       note: input.note ?? null,
     };
-    if (input.id) {
-      return this.prisma.page.update({ where: { id: input.id }, data });
+    const saved = input.id
+      ? await this.prisma.page.update({ where: { id: input.id }, data })
+      : await this.prisma.page.create({ data });
+    this.invalidateEnabled();
+    return saved;
+  }
+
+  /** 校验并归一化 hosts；非法项直接报错 */
+  private normalizeHosts(raw: string): string {
+    const list = splitHostPatterns(raw);
+    if (list.length > 32) throw new BadRequestException('hosts 最多 32 项');
+    for (const h of list) {
+      if (!isValidHostPattern(h)) throw new BadRequestException(`hosts 含非法主机名: ${h}`);
     }
-    return this.prisma.page.create({ data });
+    return list.join(',');
   }
 
   async remove(id: string): Promise<void> {
     await this.prisma.page.delete({ where: { id } }).catch(() => undefined);
+    this.invalidateEnabled();
   }
 
   /**
-   * 找到第一个命中 routePrefix 的启用页面。
-   * routePrefix 为空表示根页面（仅当相对路径为空或没有任何更具体前缀命中时使用）。
+   * 找到第一个命中「主机 + routePrefix」的启用页面。
+   * routePrefix 为空表示不参与前缀匹配（不是「根路径兜底」）；hosts 为空表示不限主机。
+   *
+   * 兼容旧签名 `matchRoute(path)`：只传一个参数时按「不限主机」处理。
+   * 多页面命中时取最长前缀（更具体），同长度按 name 升序（cachedEnabled 已排序）。
    */
-  async matchRoute(requestPath: string): Promise<PageRoute | null> {
+  async matchRoute(hostOrPath: string, maybePath?: string): Promise<PageRoute | null> {
+    const requestPath = maybePath === undefined ? hostOrPath : maybePath;
+    const requestHost = maybePath === undefined ? '' : hostOrPath;
     const clean = `/${String(requestPath ?? '').replace(/^\/+/, '')}`.replace(/\/+$/, '');
-    const pages = await this.findEnabled();
+    const pages = await this.cachedEnabled();
     let best: { page: Page; prefix: string } | null = null;
     for (const page of pages) {
+      if (!hostListMatches(splitHostPatterns(page.hosts), requestHost)) continue;
       const prefix = normalizePrefix(page.routePrefix);
       if (!prefix) continue;
       if (clean === prefix || clean.startsWith(`${prefix}/`)) {

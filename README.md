@@ -7,7 +7,7 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a1**（整型版本号 `versionCode=100`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
+- 当前版本：**v2.0.0-a2**（整型版本号 `versionCode=101`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
 ![首页](docs/screenshots/welcome.png)
@@ -334,7 +334,28 @@ flowchart TB
 - **模块系统重来**：内置核心能力（`core.dns-cert`/`core.security`/`core.multisite`，`builtin=true`）编译进 engine；**boeyu 是独立模块**（`builtin=false`），通过统一的 `Module trait` 接入，可独立增删——删除 boeyu 模块后 engine 主干不留其能力残壳。
 - **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
 
-> **迁移状态**：v2.0.0-a1 为预览版——engine 已可独立运行并通过集成测试（转发/mock/deny/drop/统计），控制面 IPC 已就绪；当前生产数据面仍由 NestJS 承担，后续版本将把流量逐步切到 engine。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+> **迁移状态**：v2.0.0-a1 为预览版——engine 已可独立运行并通过集成测试（转发/mock/deny/drop/统计），控制面 IPC 已就绪。
+>
+> **「使用预览版引擎」开关**（设置 → 网络与 HTTPS）：打开后管理后端自动拉起 engine 子进程、把规则与默认上游热下发到控制面，并把代理流量切到 engine 数据面；关闭或 engine 不可用时自动降级回 NestJS 内核（响应头 `x-data-plane: engine` 标记走引擎的流量）。状态（进程/健康/版本/规则数/统计）在同一处展示。`ENGINE_BIN` 可指定二进制路径，`ENGINE_LISTEN`/`ENGINE_CONTROL` 可改监听地址，`USE_PREVIEW_ENGINE=1` 可作首次建库初值。
+>
+> **功能边界（务必知悉）**：预览引擎目前只实现 pass / mock / deny / drop 四种规则动作；**站点路由、WAF、鉴权、改写、流量落库暂不生效**。生产环境请保持该开关关闭；切流仅用于灰度验证引擎行为。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+
+#### 规则匹配引擎（数据面重写第一块）
+
+`packages/engine/src/rules.rs` 是按"数据面"而不是"逐行翻译"重写的第一个模块：
+
+- **不可变快照**：规则编译成 `CompiledRuleSet`，`ArcSwap` 整体替换，读路径无锁；
+- **预编译**：glob 加载时编译成 `Regex`；精确/前缀走字符串比较，不进正则；
+- **首段索引 + 字面前后缀预筛**：`/api/*`、`/api/*.js` 进 `api` 桶；`*.js` 先比后缀再跑正则；
+- **热路径零分配**：路径切片归一化、首段栈上小写、命中缓冲跨请求复用、id 用 `Arc<str>`。
+
+实测（纯匹配，同机）：1000 条规则 TS 约 **220 µs/req**，Rust 约 **2.6 µs/req**（约 85x）；
+5000 条规则约 **159x**。索引相对线性扫描在真实分布下 1.8–2.3x，WAF 通配分布下无收益——
+这正是"先测量再优化"的依据，详见 [docs/data-plane-migration.md](docs/data-plane-migration.md)。
+
+**语义保真**：`scripts/gen-rule-parity.mjs` 用 TS 实现跑 316 条规则 × 572 条请求生成夹具，
+`packages/engine/tests/rule_parity.rs` 逐条比对 Rust 结果；另有测试断言索引与全量扫描结果一致。
+命令：`pnpm bench:engine`、`pnpm bench:rules`、`pnpm gen:rule-parity`。
 
 ### v1.x：单进程架构（当前生产数据面）
 
@@ -414,11 +435,12 @@ Page 把一个托管文件夹声明为静态站点根，与规则一起并入路
 | --- | --- |
 | `name` | 页面名称（唯一） |
 | `folderName` | 绑定的文件管理文件夹名 |
-| `routePrefix` | 路由前缀，如 `/docs`；留空作为根页面 |
+| `routePrefix` | 路由前缀，如 `/docs`；也可填 `example.com/docs`（自动拆分 host 与路径）；留空不参与前缀匹配 |
+| `hosts` | 绑定主机，逗号分隔，支持 `*.example.com`；留空=不限主机 |
 | `indexFile` | 目录入口文件名，默认 `index.html` |
 | `enabled` | 是否启用 |
 
-命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先尝试各 Page 的 `routePrefix`，再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探；≥1MB 的文件走流式回源（`createReadStream().pipe`），不整体占用内存。
+命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先按「Host + `routePrefix`」尝试各 Page（多命中取最长前缀），再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探；≥1MB 的文件走流式回源（`createReadStream().pipe`），不整体占用内存。
 
 ## Workers（脚本运行时）
 
@@ -449,9 +471,11 @@ addEventListener('request', async (flow) => {
 });
 ```
 
+Worker 绑定的是「Host + 路径」：编辑页可分别填 `hosts`（逗号分隔，支持 `*.example.com`，留空=不限主机）与 `route`（glob，如 `/api/*`），也可直接填 Cloudflare 风格的 `example.com/api/*`（保存时自动拆分）。多命中时取最具体的路由（最长 route）。脚本在 **worker_threads 线程池**中执行，同步重计算不会阻塞主事件循环。
+
 被 `mount` 到路径的 Worker 在请求链中执行：`flow.kill()` 断开、`flow.response` 短路回包、对 `flow.request.headers` 的改写会带入后续规则与上游。在列表里点「试运行」可查看返回值、日志、耗时与完整 flow 快照。每个 Worker 记录 `execCount`、`lastRunAt`，超时毫秒数可在编辑页配置（0=全局默认 2000ms）。
 
-**执行边界**：`node:vm` 沙箱，不注入 `require` / `process` / `Buffer`；`codeGeneration` 关闭（`eval` / `new Function` 不可用）；总超时（默认 2s，可配）覆盖同步死循环与 async 等待；脚本上限 256KB。这套沙箱**面向管理员自写脚本，只防手滑、不防恶意**——不要运行来源不可信的脚本。详见[已知限制](#已知限制)。
+**执行边界**：`node:vm` 沙箱（跑在独立 worker 线程里，超时会回收线程），不注入 `require` / `process` / `Buffer`；`codeGeneration` 关闭（`eval` / `new Function` 不可用）；总超时（默认 2s，可配）覆盖同步死循环与 async 等待；脚本上限 256KB。这套沙箱**面向管理员自写脚本，只防手滑、不防恶意**——不要运行来源不可信的脚本。详见[已知限制](#已知限制)。
 
 ## 资源占用
 
@@ -463,9 +487,12 @@ addEventListener('request', async (flow) => {
 ```bash
 pnpm -r lint       # eslint + vue-tsc
 pnpm -r test       # Node 侧测试（server + web）
-pnpm test:engine   # Rust engine 单测 + 集成测试（cargo test）
+pnpm test:engine   # Rust engine 单测 + 集成测试 + TS/Rust 语义对照（cargo test）
 pnpm build         # web + server
 pnpm build:engine  # Rust engine release 构建（cargo build --release）
+pnpm bench:engine  # 规则匹配基准（索引 vs 线性，两种规则分布）
+pnpm bench:rules   # TS 规则匹配基准（迁移对照，需先 build server）
+pnpm gen:rule-parity # 重新生成 TS→Rust 语义对照夹具（改了 TS 匹配逻辑后必跑）
 ```
 
 > engine 需要 Rust 工具链（rustc/cargo ≥ 1.70，推荐 rustup）。`pnpm build` 不含 engine，避免无 Rust 环境时卡住 web/server 构建；发版前需另跑 `pnpm build:engine`。
@@ -488,10 +515,12 @@ RouterPlus/
 ├─ packages/engine/          v2 核心 engine（Rust + tokio，三层架构数据面）
 │  ├─ src/config.rs         启动配置（env + 控制面热下发）
 │  ├─ src/proxy.rs          HTTP 转发 + 规则动作（pass/mock/deny/drop）
+│  ├─ src/rules.rs          规则匹配引擎（不可变快照/预编译/首段索引/零分配）
 │  ├─ src/stats.rs          线程安全统计（全局计数 + 按 host/规则/IP/延迟）
 │  ├─ src/module.rs         Module trait（内置 core.* + 独立 boeyu）
 │  ├─ src/ipc.rs            控制面（规则下发 / 统计 / 模块快照）
-│  └─ tests/                转发与规则动作集成测试
+│  ├─ examples/             规则匹配基准（索引 vs 线性）
+│  └─ tests/                转发/规则动作集成测试 + TS↔Rust 语义对照
 ├─ packages/server/
 │  ├─ config/protocol.yaml   协议单一事实源（路径、字段、信封）
 │  ├─ prisma/                schema + 迁移 + seed
@@ -531,7 +560,7 @@ RouterPlus/
 - **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。Pages 的静态文件不受此限（≥1MB 走流式）。
 - **缓存只服务匿名 GET**：站点开启响应缓存后，带 `Authorization` / `Cookie` 的请求、响应带 `Vary` 的、请求声明 `no-store`/`no-cache` 的一律不进缓存。
 - **控制台 API 需要 HMAC 签名**：用 `curl` 直接调 `/graphql` 会返回 401。脚本化调用请参考 `src/auth/hmac.middleware.ts` 的签名协议，或临时设 `HMAC_ENFORCE=0` 排障。
-- **Workers 沙箱只防手滑、不防恶意**：`node:vm` 不注入 `require` / `process` / `Buffer`，`codeGeneration` 关闭，总超时可配（默认 2s）。支持 async 与受控 `fetch`（禁私网、3s、512KB），但没有定时器/文件系统，也不是完整 Node 运行时——请只运行自己写的脚本。
+- **Workers 沙箱只防手滑、不防恶意**：脚本在独立 worker 线程的 `node:vm` 中执行，不注入 `require` / `process` / `Buffer`，`codeGeneration` 关闭，总超时可配（默认 2s）。支持 async 与受控 `fetch`（禁私网、3s、512KB），但没有定时器/文件系统，也不是完整 Node 运行时——请只运行自己写的脚本。
 - **Workers 无跨实例共享**：KV 已持久化（单库内重启不丢，上限 200 键、字符串值），但多副本部署时不共享；`fetch` 与钩子均受超时约束。
 - **Pages 仅做静态文件**：不提供 SSR、目录浏览或模板渲染；入口文件由 `indexFile` 指定；asset 平铺在 `data/rule-assets`，按 `folderName` + 文件名两级查找。大文件（≥1MB）已改为流式回源，不整体读入内存。
 - **未匹配站点规则支持独立 action + 条件 DSL**：可使用 `action`（`mock` / `block` / `redirect` / `passthrough`）、`condition`（与规则引擎同款条件 DSL）、`status` / `body` / `headers`；**但不执行 rewrite 步骤链**（那类改写请用正式规则）。解析失败会记录警告并继续走默认兜底。

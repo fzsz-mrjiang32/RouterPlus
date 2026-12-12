@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma, Rule } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { isRuleMatch } from '../common/rule-match';
 import { normalizeRulePath } from '../common/path';
 import { ruleInScope, ruleInUserGroupScope } from '../common/rule-scope';
 import { redactObject } from '../common/redact';
+import { EngineService } from '../engine/engine.service';
 
 /**
  * 写库前统一补前导斜杠（v0.10.1 路径语义）。
@@ -36,11 +37,37 @@ export class RulesService {
   private cache: Rule[] = [];
   private cachedAt = 0;
   private static readonly TTL = 1_500;
+  /** 规则写入后的 engine 同步去抖定时器（合并连续保存，避免每次保存都打一次控制面） */
+  private engineSyncTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /**
+     * v2.0.0-a2：规则写操作后自动把新规则集推给预览版 engine。
+     * Optional：单测按位构造（new RulesService(prisma)）与裁剪部署都不受影响。
+     */
+    @Optional() private readonly engine?: EngineService,
+  ) {}
 
   invalidate(): void {
     this.cachedAt = 0;
+    this.scheduleEngineSync();
+  }
+
+  /**
+   * 规则变更 → 300ms 去抖后自动下发（仅当预览引擎开关打开）。
+   * 之前必须到设置页点「同步规则」才生效，用户改完规则忘了点就会以为规则没起作用。
+   */
+  private scheduleEngineSync(): void {
+    if (!this.engine || this.engineSyncTimer) return;
+    this.engineSyncTimer = setTimeout(() => {
+      this.engineSyncTimer = null;
+      void this.engine!
+        .isEnabled()
+        .then((on) => (on ? this.engine!.syncRules() : undefined))
+        .catch((e) => this.logger.debug(`engine 自动同步规则失败: ${String(e)}`));
+    }, 300);
+    this.engineSyncTimer.unref?.();
   }
 
   /**

@@ -8,6 +8,10 @@ export interface TrafficRow {
   ts: string;
   method: string;
   path: string;
+  /** 入站协议（v2.0.0-a2；历史行可能为 null） */
+  scheme?: string | null;
+  /** 入站 Host 头原值，可能含端口（v2.0.0-a2；历史行可能为 null） */
+  host?: string | null;
   query: string | null;
   reqHeaders: string;
   reqBody: string | null;
@@ -311,7 +315,8 @@ export interface Stats {
   series: StatsBucket[];
   /** 按小时明细，最多 24 桶 */
   hourly: HourlyBucket[];
-  topPaths: Array<{ path: string; count: number }>;
+  /** Top 路径：path=裸路径（筛选用），route=统一表示 http(s)://host[:port]/path（展示用） */
+  topPaths: Array<{ path: string; route: string; count: number }>;
 }
 
 /** 数据库大小（设置 → 统计） */
@@ -866,6 +871,8 @@ export interface ConfigModel {
   unmatchedSiteRule: string;
   /** v1.0.1 控件尺寸档位：compact / cozy / large */
   uiDensity: UiDensity;
+  /** v2.0.0：是否使用预览版 Rust engine 数据面（默认关闭） */
+  usePreviewEngine: boolean;
 }
 
 /** RP++ 静态页面 */
@@ -874,6 +881,8 @@ export interface Page {
   name: string;
   folderName: string;
   routePrefix: string;
+  /** 绑定主机（逗号分隔，支持 *.example.com）；空=不限主机 */
+  hosts: string;
   indexFile: string;
   enabled: boolean;
   note: string | null;
@@ -887,6 +896,8 @@ export interface Worker {
   name: string;
   script: string;
   route: string;
+  /** 绑定主机（逗号分隔，支持 *.example.com）；空=不限主机 */
+  hosts: string;
   enabled: boolean;
   execCount: number;
   lastRunAt: string | null;

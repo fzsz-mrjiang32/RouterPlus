@@ -13,6 +13,7 @@ import { persistableDeviceKey, sanitizeIdentityValue } from '../common/identity-
 import { evaluateCrawler, normalizeCrawlerOptions, type CrawlerContext } from './crawler.service';
 import { CrawlerAutoBanService } from './crawler-autoban.service';
 import { PluginKernelService } from '../plugins/kernel/plugin-kernel.service';
+import { formatRoute, hostHeaderOf, inferScheme, type RouteScheme } from '../common/route';
 
 /**
  * 爬虫标记缓存（v0.10.3）。
@@ -60,6 +61,10 @@ export class CrawlerMarkCache {
 export interface RecordInput {
   method: string;
   path: string;
+  /** 入站协议；缺省由 record 从 reqHeaders/listenPort 推断（v2.0.0-a2） */
+  scheme?: RouteScheme | string | null;
+  /** 入站 Host 头原值（可含端口）；缺省由 reqHeaders 推断（v2.0.0-a2） */
+  host?: string | null;
   query: string | null;
   reqHeaders: Record<string, unknown>;
   reqBody: Buffer | null;
@@ -258,7 +263,12 @@ export interface StatsSnapshot {
   statusBuckets: StatusBuckets;
   series: Array<{ hour: Date; total: number; matched: number }>;
   hourly: HourlyBucket[];
-  topPaths: Array<{ path: string; count: number }>;
+  /**
+   * Top 路径（按次数倒序，最多 10 项）。
+   * - `path`：裸路径，保留给流量页筛选（筛选仍按 path 列做 contains）；
+   * - `route`：统一表示 `http(s)://host[:port]/path`，统计页直接展示这一列（v2.0.0-a2）。
+   */
+  topPaths: Array<{ path: string; route: string; count: number }>;
   /** 请求方法分布（按次数倒序，最多 8 项）——概览「统计」子页用 */
   byMethod: Array<{ method: string; count: number }>;
   /** 状态码精确分布（按次数倒序，最多 10 项；不含 status=0 的脏数据） */
@@ -424,6 +434,18 @@ export function resolveMatchMode(f: TrafficFilter): string | null {
 @Injectable()
 export class TrafficService implements OnModuleInit {
   private readonly logger = new Logger(TrafficService.name);
+
+  /**
+   * 统计快照短 TTL 缓存（v2.0.0-a2 性能）。
+   *
+   * SSE 每 3s 推一帧、每个已登录控制台各一条连接，`stats()` 会把窗口内**全部**
+   * 流量行拉进内存再聚合。多标签页 = 多次全表扫描。缓存 2.5s + 单飞后，
+   * 同一窗口在 TTL 内只算一次，N 个连接共享同一份快照。
+   * TTL 略小于推送间隔，保证每帧数据仍会前进。
+   */
+  private statsCache: { key: string; at: number; value: StatsSnapshot } | null = null;
+  private statsLoading: { key: string; promise: Promise<StatsSnapshot> } | null = null;
+  private static readonly STATS_TTL_MS = 2_500;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -604,10 +626,26 @@ export class TrafficService implements OnModuleInit {
       // 评分失败绝不能影响落库 → 整段 try/catch 兜底为 null。
       const crawler = await this.evaluateCrawlerFor(input, respBody, binary, geo);
 
+      // v2.0.0-a2：入站协议 + Host。显式传入优先；否则从请求头/监听端口推断，
+      // 保证历史调用点（未改签名）也能得到统一路由所需的两个字段。
+      // `timingInboundTlsMs` 非 null 说明入站确实走了 TLS（含非 443 端口），比端口推断可靠。
+      const scheme: RouteScheme =
+        input.scheme === 'https' || input.scheme === 'http'
+          ? input.scheme
+          : input.timingInboundTlsMs != null
+            ? 'https'
+            : inferScheme(input.reqHeaders, input.listenPort);
+      const host =
+        String(input.host ?? '').trim() ||
+        hostHeaderOf(input.reqHeaders) ||
+        [input.listenIp, input.listenPort].filter(Boolean).join(':');
+
       const row = await this.prisma.trafficLog.create({
         data: {
           method: input.method,
           path: input.path,
+          scheme,
+          host: host || null,
           query: input.query,
           reqHeaders: toJsonText(maskHeaders ? redactHeaders(input.reqHeaders) : input.reqHeaders),
           reqBody: reqRedacted,
@@ -881,10 +919,41 @@ export class TrafficService implements OnModuleInit {
   }
 
   async stats(rangeHours = 24, minSamples = MIN_SAMPLES_FOR_ERROR_RATE): Promise<StatsSnapshot> {
+    const key = `${rangeHours}:${minSamples}`;
+    const now = Date.now();
+    if (this.statsCache && this.statsCache.key === key && now - this.statsCache.at < TrafficService.STATS_TTL_MS) {
+      return this.statsCache.value;
+    }
+    // 单飞：TTL 到期瞬间多个 SSE 连接同时进来，只让一个去扫库
+    if (this.statsLoading && this.statsLoading.key === key) return this.statsLoading.promise;
+    const promise = this.computeStats(rangeHours, minSamples)
+      .then((value) => {
+        this.statsCache = { key, at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        if (this.statsLoading?.promise === promise) this.statsLoading = null;
+      });
+    this.statsLoading = { key, promise };
+    return promise;
+  }
+
+  private async computeStats(rangeHours: number, minSamples: number): Promise<StatsSnapshot> {
     const from = new Date(Date.now() - rangeHours * 3600 * 1000);
     const logs = await this.prisma.trafficLog.findMany({
       where: { ts: { gte: from } },
-      select: { ts: true, method: true, matchedRuleId: true, durationMs: true, status: true, path: true, reqSize: true, respSize: true },
+      select: {
+        ts: true,
+        method: true,
+        matchedRuleId: true,
+        durationMs: true,
+        status: true,
+        path: true,
+        scheme: true,
+        host: true,
+        reqSize: true,
+        respSize: true,
+      },
       orderBy: { ts: 'asc' },
     });
 
@@ -959,20 +1028,25 @@ export class TrafficService implements OnModuleInit {
         };
       });
 
-    const pathCount = new Map<string, number>();
+    // Top 路径按「完整路由」聚合：http(s)://host[:port]/path。
+    // 同一 /api 在 a.com 与 b.com 下是两条路由，不再被合并成一条裸路径。
+    // 历史行缺 scheme/host 时 formatRoute 退化为裸路径（无法凭空恢复域名）。
+    const pathCount = new Map<string, { path: string; route: string; count: number }>();
     const methodCount = new Map<string, number>();
     const statusCount = new Map<number, number>();
     const ruleCount = new Map<string, number>();
     for (const l of logs) {
-      pathCount.set(l.path, (pathCount.get(l.path) ?? 0) + 1);
+      const route = formatRoute(l.scheme === 'https' ? 'https' : 'http', l.host ?? '', l.path);
+      const entry = pathCount.get(route);
+      if (entry) entry.count += 1;
+      else pathCount.set(route, { path: l.path, route, count: 1 });
       const m = String(l.method ?? '').toUpperCase() || 'UNKNOWN';
       methodCount.set(m, (methodCount.get(m) ?? 0) + 1);
       // status=0 是未完成态（客户端中断等），不参与状态码分布，避免出现「0 码」桶
       if (l.status > 0) statusCount.set(l.status, (statusCount.get(l.status) ?? 0) + 1);
       if (l.matchedRuleId) ruleCount.set(l.matchedRuleId, (ruleCount.get(l.matchedRuleId) ?? 0) + 1);
     }
-    const topPaths = Array.from(pathCount.entries())
-      .map(([path, count]) => ({ path, count }))
+    const topPaths = Array.from(pathCount.values())
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 

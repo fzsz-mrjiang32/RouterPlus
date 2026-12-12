@@ -27,9 +27,12 @@ import {
   UpdateConfigInput,
   VersionInfoModel,
   LicenseInfoModel,
+  EngineStatusModel,
+  EngineToggleResultModel,
 } from './types';
 import { VersionService } from '../version/version.service';
 import { LicenseService } from '../version/license.service';
+import { EngineService } from '../engine/engine.service';
 
 type ResolverContext = { req?: Request };
 
@@ -68,6 +71,7 @@ function toConfigModel(c: AppConfigView): ConfigModel {
     defaultUpstreamFolder: c.defaultUpstreamFolder,
     unmatchedSiteRule: c.unmatchedSiteRule,
     uiDensity: c.uiDensity,
+    usePreviewEngine: c.usePreviewEngine,
   };
 }
 
@@ -88,6 +92,7 @@ export class ConfigResolver {
      * 否则「设置改了权重/阈值，流量页分数不变」——CrawlerService 里有 5s TTL 缓存。
      */
     private readonly crawler: CrawlerService,
+    private readonly engine: EngineService,
   ) {}
 
   @Query(() => ConfigModel)
@@ -97,6 +102,7 @@ export class ConfigResolver {
 
   @Mutation(() => ConfigModel)
   async updateConfig(@Args('input', { type: () => UpdateConfigInput }) input: UpdateConfigInput): Promise<ConfigModel> {
+    const before = await this.appConfig.get();
     let c: AppConfigView;
     try {
       c = await this.appConfig.update({
@@ -126,6 +132,7 @@ export class ConfigResolver {
         defaultUpstreamFolder: input.defaultUpstreamFolder,
         unmatchedSiteRule: input.unmatchedSiteRule,
         uiDensity: input.uiDensity as 'compact' | 'cozy' | 'large' | undefined,
+        usePreviewEngine: input.usePreviewEngine,
       });
     } catch (e) {
       // 规范化函数抛的是普通 Error（地址非法 / 字符不在白名单），转成 400 语义
@@ -135,7 +142,86 @@ export class ConfigResolver {
     this.versionService.clearCache();
     // v0.11.7：智能反爬参数可能变了，实时评分缓存立即失效（改完设置立刻生效）
     this.crawler.invalidateOptions();
+    // v2.0.0：预览引擎开关翻转 → 启停 engine 进程并同步规则/上游
+    if (input.usePreviewEngine !== undefined && input.usePreviewEngine !== before.usePreviewEngine) {
+      if (c.usePreviewEngine) {
+        const st = await this.engine.start();
+        if (st.healthy) await this.engine.syncConfig();
+      } else {
+        await this.engine.stop();
+      }
+    } else if (c.usePreviewEngine && input.upstreamBase !== undefined && input.upstreamBase !== before.upstreamBase) {
+      // 已启用引擎且上游变了 → 热下发新上游
+      await this.engine.syncUpstream();
+    }
     return toConfigModel(c);
+  }
+
+  /** v2.0.0：engine 运行状态（设置页展示进程/健康/版本/统计） */
+  @Query(() => EngineStatusModel)
+  async engineStatus(): Promise<EngineStatusModel> {
+    const s = await this.engine.status(true);
+    return {
+      enabled: s.enabled,
+      binaryAvailable: s.binaryAvailable,
+      binaryPath: s.binaryPath,
+      processRunning: s.processRunning,
+      processPid: s.processPid,
+      healthy: s.healthy,
+      version: s.health?.version ?? null,
+      versionCode: s.health?.versionCode ?? null,
+      ruleCount: s.health?.rules ?? null,
+      upstream: s.health?.upstream ?? null,
+      stats: s.stats ? JSON.stringify(s.stats) : null,
+      lastError: s.lastError,
+      listenAddr: s.listenAddr,
+      controlAddr: s.controlAddr,
+    };
+  }
+
+  /** v2.0.0：把当前 DB 规则与上游重新下发到 engine（规则变更后手动刷新用） */
+  @Mutation(() => EngineToggleResultModel)
+  async syncEngineRules(): Promise<EngineToggleResultModel> {
+    const s = await this.engine.status(false);
+    if (!s.healthy) {
+      return { enabled: s.enabled, healthy: false, rulesSynced: 0, message: 'engine 未运行，无需同步' };
+    }
+    const synced = await this.engine.syncConfig();
+    return {
+      enabled: s.enabled,
+      healthy: true,
+      rulesSynced: synced.rules,
+      message: `已同步 ${synced.rules} 条规则${synced.upstream ? '' : '（上游下发失败）'}`,
+    };
+  }
+
+  /**
+   * v2.0.0：显式切换预览引擎（设置页开关专用）。
+   * 与 updateConfig 分开：这里保证「先启停+同步，再回状态」，UI 一次拿到结果。
+   */
+  @Mutation(() => EngineToggleResultModel)
+  async setPreviewEngine(@Args('enabled') enabled: boolean): Promise<EngineToggleResultModel> {
+    const before = await this.appConfig.get();
+    if (before.usePreviewEngine !== enabled) {
+      await this.appConfig.update({ usePreviewEngine: enabled });
+    }
+    let healthy = false;
+    let rulesSynced = 0;
+    let message: string | null = null;
+    if (enabled) {
+      const st = await this.engine.start();
+      healthy = st.healthy;
+      if (healthy) {
+        const synced = await this.engine.syncConfig();
+        rulesSynced = synced.rules;
+      }
+      if (!st.binaryAvailable) message = '未找到 engine 二进制，请先构建或设置 ENGINE_BIN；已回退到稳定内核';
+      else if (!healthy) message = st.lastError ?? 'engine 未就绪，已回退到稳定内核';
+    } else {
+      await this.engine.stop();
+      message = '已切回稳定内核（NestJS）';
+    }
+    return { enabled, healthy, rulesSynced, message };
   }
 
   /**

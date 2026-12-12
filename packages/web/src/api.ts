@@ -614,7 +614,7 @@ export async function exportTrafficResponses(filter: TrafficFilter): Promise<str
  * 流量字段投影：列表默认不取爬虫字段（避免每行一次标记库查询），
  * 打开「显示爬虫分数」或加载详情时才补上。
  */
-const TRAFFIC_CORE_FIELDS = `id ts method path query status
+const TRAFFIC_CORE_FIELDS = `id ts method path scheme host query status
   durationMs matchedRuleId matchedRuleName matchedRules upstreamUrl contentType bodyIsBinary
   timingRuleMs timingUpstreamMs timingBodyMs reqSize respSize errorType errorMessage
   clientIp clientIpGeo upstreamIp upstreamPort listenIp listenPort egressIp egressIpGeo upstreamIpGeo httpVersion tlsVersion

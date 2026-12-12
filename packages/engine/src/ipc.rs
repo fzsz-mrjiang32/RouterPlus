@@ -27,6 +27,7 @@ pub fn control_router(state: ControlState) -> Router {
         .route("/stats", get(stats))
         .route("/modules", get(modules))
         .route("/rules", post(set_rules).get(get_rules))
+        .route("/upstream", post(set_upstream).get(get_upstream))
         .with_state(state)
 }
 
@@ -36,7 +37,26 @@ async fn health(State(s): State<ControlState>) -> Json<Value> {
         "engine": "rpplus-engine",
         "version": s.version,
         "versionCode": s.version_code,
+        "rules": s.engine.rule_count(),
+        "upstream": s.engine.default_upstream(),
     }))
+}
+
+/// 下发默认上游地址。管理后端在切换引擎/配置变更时调用。
+async fn set_upstream(State(s): State<ControlState>, Json(body): Json<Value>) -> Json<Value> {
+    let upstream = body.get("upstream").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if upstream.is_empty() {
+        return Json(json!({"ok": false, "error": "upstream 不能为空"}));
+    }
+    if !(upstream.starts_with("http://") || upstream.starts_with("https://")) {
+        return Json(json!({"ok": false, "error": "upstream 必须是 http/https 地址"}));
+    }
+    s.engine.set_default_upstream(upstream);
+    Json(json!({"ok": true, "upstream": s.engine.default_upstream()}))
+}
+
+async fn get_upstream(State(s): State<ControlState>) -> Json<Value> {
+    Json(json!({"upstream": s.engine.default_upstream()}))
 }
 
 async fn stats(State(s): State<ControlState>) -> Json<StatsSnapshot> {
@@ -57,13 +77,8 @@ async fn set_rules(State(s): State<ControlState>, Json(rules): Json<Vec<Rule>>) 
 }
 
 async fn get_rules(State(s): State<ControlState>) -> Json<Value> {
-    let rules = s
-        .engine
-        .rules
-        .read()
-        .map(|r| (*r.rules).clone())
-        .unwrap_or_default();
-    Json(json!({"rules": rules}))
+    let snapshot = s.engine.rules.load();
+    Json(json!({ "rules": snapshot.rules() }))
 }
 
 #[cfg(test)]
@@ -77,8 +92,8 @@ mod tests {
         ControlState {
             engine: Arc::new(EngineState::new("http://upstream".into())),
             modules: ModuleRegistry::new(),
-            version: "2.0.0-a1".into(),
-            version_code: 100,
+            version: "2.0.0-a2".into(),
+            version_code: 101,
         }
     }
 
@@ -91,8 +106,8 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
-        let v: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(v["versionCode"], 100);
+        let         v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["versionCode"], 101);
     }
 
     #[tokio::test]
@@ -122,5 +137,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn upstream_set_accepts_http_and_rejects_invalid() {
+        // 控制面下发上游：合法 http/https 接受，非法协议拒绝。
+        let app = control_router(test_state());
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/upstream")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"upstream":"https://s.boeyu.com"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["upstream"], "https://s.boeyu.com");
+
+        // 非法协议应拒绝且不改动现值
+        let app = control_router(test_state());
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/upstream")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"upstream":"ftp://bad"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], false);
     }
 }

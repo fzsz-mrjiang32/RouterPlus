@@ -10,4 +10,5 @@ pub mod config;
 pub mod ipc;
 pub mod module;
 pub mod proxy;
+pub mod rules;
 pub mod stats;

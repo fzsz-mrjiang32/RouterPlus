@@ -1,6 +1,6 @@
 [package]
 name = "rpplus-engine"
-version = "2.0.0-a1"
+version = "2.0.0-a2"
 edition = "2021"
 description = "RouterPlus++ core engine: high-concurrency proxy data plane (tokio)"
 license = "GPL-3.0-or-later"
@@ -10,6 +10,9 @@ tokio = { version = "1", features = ["full", "rt-multi-thread", "macros", "signa
 axum = "0.7"
 hyper = { version = "1", features = ["full"] }
 hyper-util = { version = "0.1", features = ["full"] }
+# HTTPS 上游转发：默认上游是 https://s.boeyu.com，纯 HTTP client 会 502。
+# webpki-roots 自带 Mozilla 根证书（不依赖系统证书库，容器/嵌入式一致）；ring 避免引入 aws-lc 的 C 构建链。
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "tls12", "webpki-tokio", "ring"] }
 http-body-util = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,6 +20,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 bytes = "1"
 rand = "0.8"
+arc-swap = "1"
+regex = "1"
+http-body = "1"
 
 [dev-dependencies]
+futures-util = "0.3.34"
 tower = { version = "0.4", features = ["util"] }

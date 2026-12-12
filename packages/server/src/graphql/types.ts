@@ -115,6 +115,10 @@ export class TrafficLogModel {
   @Field(() => Date) ts!: Date;
   @Field() method!: string;
   @Field() path!: string;
+  /** 入站协议 http/https（v2.0.0-a2；历史行可能为 null） */
+  @Field(() => String, { nullable: true }) scheme?: string | null;
+  /** 入站 Host 头原值，可能含端口（v2.0.0-a2；历史行可能为 null） */
+  @Field(() => String, { nullable: true }) host?: string | null;
   @Field(() => String, { nullable: true }) query?: string | null;
   @Field(() => String) reqHeaders!: string;
   @Field(() => String, { nullable: true }) reqBody?: string | null;
@@ -280,6 +284,36 @@ export class ConfigModel {
   @Field() unmatchedSiteRule!: string;
   /** 控件尺寸档位（v1.0.1）：compact / cozy / large，仅前端 CSS 变量使用 */
   @Field() uiDensity!: string;
+  /** v2.0.0：是否使用预览版 Rust engine 数据面（默认关闭=走 NestJS 内核） */
+  @Field() usePreviewEngine!: boolean;
+}
+
+/** v2.0.0：预览版 engine 运行状态 */
+@ObjectType('EngineStatus')
+export class EngineStatusModel {
+  @Field() enabled!: boolean;
+  @Field() binaryAvailable!: boolean;
+  @Field(() => String, { nullable: true }) binaryPath?: string | null;
+  @Field() processRunning!: boolean;
+  @Field(() => Int, { nullable: true }) processPid?: number | null;
+  @Field() healthy!: boolean;
+  @Field(() => String, { nullable: true }) version?: string | null;
+  @Field(() => Int, { nullable: true }) versionCode?: number | null;
+  @Field(() => Int, { nullable: true }) ruleCount?: number | null;
+  @Field(() => String, { nullable: true }) upstream?: string | null;
+  @Field(() => String, { nullable: true }) stats?: string | null;
+  @Field(() => String, { nullable: true }) lastError?: string | null;
+  @Field() listenAddr!: string;
+  @Field() controlAddr!: string;
+}
+
+/** v2.0.0：切换预览引擎的结果 */
+@ObjectType('EngineToggleResult')
+export class EngineToggleResultModel {
+  @Field() enabled!: boolean;
+  @Field() healthy!: boolean;
+  @Field() rulesSynced!: number;
+  @Field(() => String, { nullable: true }) message?: string | null;
 }
 
 /** 数据库表占用（设置 → 统计的饼图） */
@@ -308,7 +342,10 @@ export class StatsBucketModel {
 
 @ObjectType('PathCount')
 export class PathCountModel {
+  /** 裸路径（流量页筛选仍按 path 列做 contains） */
   @Field() path!: string;
+  /** 统一路由表示 http(s)://host[:port]/path（统计页展示这一列） */
+  @Field() route!: string;
   @Field(() => Int) count!: number;
 }
 
@@ -736,6 +773,8 @@ export class UpdateConfigInput {
   @Field(() => String, { nullable: true }) unmatchedSiteRule?: string;
   /** 控件尺寸档位（v1.0.1）：compact / cozy / large；非法值回退 cozy */
   @Field(() => String, { nullable: true }) uiDensity?: string;
+  /** v2.0.0：是否使用预览版 Rust engine 数据面 */
+  @Field(() => Boolean, { nullable: true }) usePreviewEngine?: boolean;
 }
 
 /* ------------------------------ v0.9.0 增量类型 ------------------------------ */
@@ -1022,6 +1061,8 @@ export class PageModel {
   @Field() name!: string;
   @Field() folderName!: string;
   @Field() routePrefix!: string;
+  /** 绑定的主机名（逗号分隔，支持 *.example.com）；空=不限主机（v2.0.0-a2） */
+  @Field() hosts!: string;
   @Field() indexFile!: string;
   @Field() enabled!: boolean;
   @Field(() => String, { nullable: true }) note?: string | null;
@@ -1035,6 +1076,7 @@ export class PageInput {
   @Field() name!: string;
   @Field() folderName!: string;
   @Field(() => String, { nullable: true }) routePrefix?: string;
+  @Field(() => String, { nullable: true }) hosts?: string;
   @Field(() => String, { nullable: true }) indexFile?: string;
   @Field(() => Boolean, { nullable: true }) enabled?: boolean;
   @Field(() => String, { nullable: true }) note?: string;
@@ -1069,6 +1111,8 @@ export class WorkerModel {
   @Field() name!: string;
   @Field() script!: string;
   @Field() route!: string;
+  /** 绑定的主机名（逗号分隔，支持 *.example.com）；空=不限主机（v2.0.0-a2） */
+  @Field() hosts!: string;
   @Field() enabled!: boolean;
   @Field(() => Int) execCount!: number;
   @Field(() => Date, { nullable: true }) lastRunAt?: Date | null;
@@ -1085,6 +1129,7 @@ export class WorkerInput {
   @Field() name!: string;
   @Field() script!: string;
   @Field(() => String, { nullable: true }) route?: string;
+  @Field(() => String, { nullable: true }) hosts?: string;
   @Field(() => Boolean, { nullable: true }) enabled?: boolean;
   @Field(() => Int, { nullable: true }) timeoutMs?: number;
   @Field(() => String, { nullable: true }) note?: string;

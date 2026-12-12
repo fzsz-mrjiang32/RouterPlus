@@ -306,6 +306,10 @@ model TrafficLog {
   ts            DateTime @default(now())
   method        String
   path          String
+  /// v2.0.0-a2：入站协议（http/https）。与 host 一起把内部路径统一表示为 http(s)://host[:port]/path。
+  scheme        String?
+  /// v2.0.0-a2：入站 Host 头原值（可能含端口，如 a.example.com:8443）；用于统计按完整路由聚合。
+  host          String?
   query         String?
   reqHeaders    String
   reqBody       String?
@@ -581,6 +585,9 @@ model AppConfig {
   /// 控件尺寸档位（v1.0.1）：compact=紧凑 / cozy=标准（默认）/ large=宽松。
   /// 只影响前端按钮与输入框高度（style.css 的 --ctl-h 令牌），不影响后端行为。
   uiDensity           String   @default("cozy")
+  /// v2.0.0：使用预览版 Rust engine 作为数据面（默认关闭=仍走 NestJS 内核）。
+  /// 打开时代理请求交给 engine 处理（仅 pass/mock/deny/drop），engine 不可用自动降级回内核。
+  usePreviewEngine    Boolean  @default(false)
   updatedAt           DateTime @updatedAt
 }
 
@@ -592,6 +599,8 @@ model Page {
   folderName  String
   /// 入站路由前缀（如 /docs），空=根路径
   routePrefix String   @default("")
+  /// v2.0.0-a2：绑定的主机名（逗号分隔，支持 *.example.com）；空=不限制主机（兼容旧数据）
+  hosts       String   @default("")
   /// 目录索引文件（默认 index.html）
   indexFile   String   @default("index.html")
   enabled     Boolean  @default(true)
@@ -610,6 +619,8 @@ model Worker {
   script     String    @default("")
   /// 挂载路径（glob，如 /api/*）；空=仅手动试运行
   route      String    @default("")
+  /// v2.0.0-a2：绑定的主机名（逗号分隔，支持 *.example.com）；空=不限制主机（兼容旧数据）
+  hosts      String    @default("")
   enabled    Boolean   @default(true)
   /// 累计执行次数
   execCount  Int       @default(0)

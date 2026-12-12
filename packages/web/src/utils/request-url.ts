@@ -52,9 +52,12 @@ function hostHasPort(host: string): boolean {
  */
 export function requestUrlParts(row: Pick<
   TrafficRow,
-  'reqHeaders' | 'path' | 'query' | 'listenIp' | 'listenPort' | 'tlsVersion'
+  'reqHeaders' | 'path' | 'query' | 'listenIp' | 'listenPort' | 'tlsVersion' | 'scheme' | 'host'
 >): RequestUrlParts {
-  const headerHost = hostFromHeaders(row.reqHeaders);
+  // v2.0.0-a2：优先用落库的 scheme/host（真实入站口径）；
+  // 历史行没有这两列时再回退到「Host 头 + 端口/TLS 推断」。
+  const storedHost = String(row.host ?? '').trim();
+  const headerHost = storedHost || hostFromHeaders(row.reqHeaders);
   let host = headerHost;
   if (!host) {
     const ip = String(row.listenIp ?? '').trim();
@@ -63,7 +66,10 @@ export function requestUrlParts(row: Pick<
   }
 
   const port = typeof row.listenPort === 'number' && row.listenPort > 0 ? row.listenPort : 0;
-  const https = Boolean(row.tlsVersion) || port === 443 || /(^|:)443$/.test(host);
+  const storedScheme = row.scheme === 'https' || row.scheme === 'http' ? row.scheme : '';
+  const https = storedScheme
+    ? storedScheme === 'https'
+    : Boolean(row.tlsVersion) || port === 443 || /(^|:)443$/.test(host);
   const scheme = https ? 'https' : 'http';
   // Host 头已含端口就不再追加 listenPort（避免 host:8080:8080）
   const hostWithPort = hostHasPort(host) || !port ? host : `${host}:${port}`;
@@ -82,7 +88,7 @@ export function requestUrlParts(row: Pick<
 /** 完整 URL 展示文本（方括号内索引主体 + ? 查询串） */
 export function requestUrlText(row: Pick<
   TrafficRow,
-  'reqHeaders' | 'path' | 'query' | 'listenIp' | 'listenPort' | 'tlsVersion'
+  'reqHeaders' | 'path' | 'query' | 'listenIp' | 'listenPort' | 'tlsVersion' | 'scheme' | 'host'
 >): string {
   return requestUrlParts(row).display;
 }

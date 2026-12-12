@@ -1,40 +1,63 @@
-//! 代理数据面（阶段1骨架 → 阶段2迁移完整逻辑）。
+//! 代理数据面。
 //!
-//! 热路径设计：请求上下文尽量少分配，统计只碰原子计数；规则匹配在阶段2从
-//! TS 的 common/rule-match.ts 迁移过来，保持行为一致。
+//! 热路径设计要点（都是压测后按数据改的，不是预设）：
+//! - 规则集是不可变快照，`ArcSwap` 整体替换，读路径无锁；
+//! - 请求上下文里的 host / 命中规则 id 用 `Arc<str>`，跨闭包共享只加引用计数；
+//! - 请求头用 `mem::take` 移动而非克隆，hop-by-hop 判断直接读 `HeaderName`（本就小写）；
+//! - 响应字节与延迟在**响应体流结束时**结算，而不是写完响应头就记；
+//! - 统计走原子 + 分片，不抢同一把锁。
 
-use crate::stats::{Direction, Outcome, Stats};
+use crate::module::Module;
+use crate::rules::{CompiledRuleSet, MatchOutcome};
+use crate::stats::{Dimension, Direction, Outcome, Stats};
+use arc_swap::ArcSwap;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, Uri};
 use axum::response::Response;
+use bytes::Bytes;
+use http_body::{Frame, SizeHint};
+use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use serde::{Deserialize, Serialize};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
+use std::time::Instant;
+
+// 规则类型定义在 rules 模块；这里 re-export，保持既有调用点（ipc.rs / 集成测试）不变。
+pub use crate::rules::{Rule, RuleAction};
 
 /// 共享的 HTTP 客户端（连接池复用，tokio 多线程下并发安全）。
-pub type HttpForwardClient = Client<hyper_util::client::legacy::connect::HttpConnector, Body>;
+/// 用 rustls + webpki 根证书：同时支持 http/https 上游，容器内不依赖系统 CA 包。
+pub type HttpForwardClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Body>;
 
 pub fn build_client() -> HttpForwardClient {
-    Client::builder(TokioExecutor::new()).build_http()
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    Client::builder(TokioExecutor::new()).build(https)
 }
 
-/// 请求上下文：模块 on_request 钩子可读写（阶段3）。
+/// 请求上下文：模块 on_request 钩子可读写。
 #[derive(Debug, Clone)]
 pub struct RequestContext {
     pub method: String,
     pub path: String,
     pub query: String,
-    pub host: String,
+    /// 用 Arc<str> 而非 String：下游统计/日志共享时只加引用计数
+    pub host: Arc<str>,
     pub client_ip: String,
-    /// 命中的规则 id（阶段2填充）
-    pub matched_rules: Vec<String>,
+    /// 命中的规则 id（Arc 共享，热路径不复制字符串）
+    pub matched_rules: Vec<Arc<str>>,
     /// 是否丢弃（blackhole，对应 TS 的 drop silent）
     pub drop: bool,
     /// 是否拒绝（403，对应 TS 的 status403）
     pub deny: bool,
     /// Mock 响应（status, body），对应 TS 的 mock 动作
-    pub mock: Option<(u16, String)>,
+    pub mock: Option<(u16, Arc<str>)>,
 }
 
 impl RequestContext {
@@ -43,12 +66,12 @@ impl RequestContext {
         let uri: &Uri = req.uri();
         let path = uri.path().to_string();
         let query = uri.query().unwrap_or("").to_string();
-        let host = req
+        let host: Arc<str> = req
             .headers()
             .get("host")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
-            .to_string();
+            .into();
         let client_ip = String::new(); // 阶段2：从 connect info / X-Forwarded-For 解析
         Self {
             method,
@@ -64,85 +87,16 @@ impl RequestContext {
     }
 }
 
-/// 规则（阶段2从 TS Rule 对齐）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Rule {
-    pub id: String,
-    pub match_method: String,
-    pub match_path: String,
-    pub action: RuleAction,
-    #[serde(default)]
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum RuleAction {
-    Pass,
-    Drop,
-    Deny,
-    Mock { status: u16, body: String },
-}
-
-impl Default for RuleAction {
-    fn default() -> Self {
-        RuleAction::Pass
-    }
-}
-
-/// 规则集：控制面热下发，Arc 共享给 worker（写时替换整个 Arc，读无锁）。
-#[derive(Debug, Clone, Default)]
-pub struct RuleSet {
-    pub rules: Arc<Vec<Rule>>,
-}
-
-impl RuleSet {
-    pub fn replace(&mut self, rules: Vec<Rule>) {
-        self.rules = Arc::new(rules);
-    }
-
-    /// 阶段2：完整路径匹配（glob/正则/条件 DSL）；阶段1先用精确+前缀。
-    pub fn match_request(&self, ctx: &mut RequestContext) {
-        for rule in self.rules.iter() {
-            if !rule.enabled {
-                continue;
-            }
-            if rule.match_method != "*"
-                && !rule.match_method.eq_ignore_ascii_case(&ctx.method)
-            {
-                continue;
-            }
-            if path_matches(&rule.match_path, &ctx.path) {
-                ctx.matched_rules.push(rule.id.clone());
-                match &rule.action {
-                    RuleAction::Drop => ctx.drop = true,
-                    RuleAction::Deny => ctx.deny = true,
-                    RuleAction::Mock { status, body } => {
-                        ctx.mock = Some((*status, body.clone()));
-                    }
-                    RuleAction::Pass => {}
-                }
-            }
-        }
-    }
-}
-
-fn path_matches(pattern: &str, path: &str) -> bool {
-    if pattern == "*" || pattern == "/" {
-        return pattern == "*" || path == "/";
-    }
-    if let Some(prefix) = pattern.strip_suffix("/*") {
-        return path == prefix || path.starts_with(&format!("{}/", prefix));
-    }
-    pattern == path
-}
-
 /// 共享的引擎运行状态（worker 间共享）。
 #[derive(Clone)]
 pub struct EngineState {
     pub stats: Stats,
-    pub rules: Arc<std::sync::RwLock<RuleSet>>,
-    pub default_upstream: String,
+    /// 规则快照：不可变，整体替换；读路径无锁。
+    pub rules: Arc<ArcSwap<CompiledRuleSet>>,
+    /// 默认上游：控制面可热下发（整体替换，读路径无锁）。
+    default_upstream: Arc<ArcSwap<String>>,
+    /// 模块快照：注册完成后固定，热路径只读，不取锁。
+    modules: Arc<[Arc<dyn Module>]>,
     pub client: HttpForwardClient,
 }
 
@@ -150,7 +104,8 @@ impl std::fmt::Debug for EngineState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EngineState")
             .field("stats", &self.stats)
-            .field("default_upstream", &self.default_upstream)
+            .field("default_upstream", &self.default_upstream())
+            .field("modules", &self.modules.len())
             .finish_non_exhaustive()
     }
 }
@@ -159,23 +114,127 @@ impl EngineState {
     pub fn new(default_upstream: String) -> Self {
         Self {
             stats: Stats::new(),
-            rules: Arc::new(std::sync::RwLock::new(RuleSet::default())),
-            default_upstream,
+            // 不可变快照：控制面整体替换，读路径无锁（ArcSwap::load 只做一次原子读）
+            rules: Arc::new(ArcSwap::from_pointee(CompiledRuleSet::default())),
+            default_upstream: Arc::new(ArcSwap::from_pointee(default_upstream)),
+            modules: Arc::from(Vec::new()),
             client: build_client(),
         }
     }
 
+    /// 装配数据面模块（启动时一次，之后只读）。
+    pub fn with_modules(mut self, modules: Vec<Arc<dyn Module>>) -> Self {
+        self.modules = Arc::from(modules);
+        self
+    }
+
+    pub fn module_count(&self) -> usize {
+        self.modules.len()
+    }
+
+    /// 热更新规则：编译成新快照后原子替换（旧快照由最后一个读者释放）。
     pub fn replace_rules(&self, rules: Vec<Rule>) {
-        if let Ok(mut rs) = self.rules.write() {
-            rs.replace(rules);
+        self.rules.store(Arc::new(CompiledRuleSet::compile(rules)));
+    }
+
+    /// 控制面热更新默认上游地址。
+    pub fn set_default_upstream(&self, upstream: String) {
+        self.default_upstream.store(Arc::new(upstream));
+    }
+
+    /// 读取默认上游快照（无锁）。
+    pub fn default_upstream(&self) -> String {
+        self.default_upstream.load().as_ref().clone()
+    }
+
+    /// 当前规则条数。
+    pub fn rule_count(&self) -> usize {
+        self.rules.load().len()
+    }
+}
+
+/// 响应体计量：按**实际流经**的字节累加，并在流结束/中断时结算延迟。
+///
+/// 早期实现用 `Content-Length` 估算字节、在 `handle_request` 返回时记延迟，
+/// 两个口径都不对：chunked 响应字节数恒为 0；延迟只等于 TTFB，不含下载耗时。
+struct AccountingBody {
+    inner: hyper::body::Incoming,
+    stats: Stats,
+    /// 命中规则（Arc 克隆，零字符串复制）
+    rules: Vec<Arc<str>>,
+    host: Arc<str>,
+    started: Instant,
+    bytes: u64,
+    settled: bool,
+}
+
+impl AccountingBody {
+    fn settle(&mut self, error: bool) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        self.stats.add_bytes(Direction::Out, self.bytes);
+        self.stats
+            .record_latency_us(self.started.elapsed().as_micros() as u64);
+        for r in &self.rules {
+            self.stats
+                .record_dim(Dimension::Rule, r, self.bytes, error);
+        }
+        if !self.host.is_empty() {
+            self.stats
+                .record_dim(Dimension::Host, &self.host, self.bytes, error);
         }
     }
 }
 
-/// 数据面主处理器：匹配规则 → 决定动作 → 转发/丢弃/拒绝/mock。
-/// 延迟记录 guard：无论从哪个分支返回，Drop 时都统计一次耗时（阶段3细化）。
+impl http_body::Body for AccountingBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        match Pin::new(&mut this.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                if let Some(d) = frame.data_ref() {
+                    this.bytes += d.len() as u64;
+                }
+                Poll::Ready(Some(Ok(frame)))
+            }
+            Poll::Ready(Some(Err(e))) => {
+                this.settle(true);
+                Poll::Ready(Some(Err(e)))
+            }
+            Poll::Ready(None) => {
+                this.settle(false);
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl Drop for AccountingBody {
+    fn drop(&mut self) {
+        // 客户端提前断开 / 响应被丢弃：也要结算，否则这部分请求不进统计
+        self.settle(false);
+    }
+}
+
+/// 非转发分支（drop / deny / mock）的耗时结算。
 struct LatencyGuard<'a> {
-    started: std::time::Instant,
+    started: Instant,
     stats: &'a Stats,
 }
 impl Drop for LatencyGuard<'_> {
@@ -189,47 +248,50 @@ pub async fn handle_request(
     state: Arc<EngineState>,
     req: Request<Body>,
 ) -> Result<Response, StatusCode> {
-    let _latency = LatencyGuard {
-        started: std::time::Instant::now(),
-        stats: &state.stats,
-    };
+    let started = Instant::now();
     state.stats.inc_requests();
     let mut ctx = RequestContext::from_request(&req);
+    // 请求体字节：Content-Length 只能作为下界（chunked 请求为 0），
+    // 精确值需要包一层计量体，代价是每个请求多一次 poll 包装，暂不做（入站方向通常很小）。
     let req_bytes = content_len(req.headers());
     state.stats.add_bytes(Direction::In, req_bytes);
 
+    // 规则匹配：加载快照（一次原子读，无锁）→ 索引匹配 → 写回上下文。
     {
-        let rs = state.rules.read().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        rs.match_request(&mut ctx);
+        let snapshot = state.rules.load();
+        let mut outcome = MatchOutcome::default();
+        snapshot.evaluate(&ctx.method, &ctx.path, &mut outcome);
+        ctx.matched_rules = outcome.matched;
+        ctx.drop = outcome.drop;
+        ctx.deny = outcome.deny;
+        ctx.mock = outcome.mock;
     }
-    let record_dims = |s: &EngineState, out_bytes: u64, is_err: bool| {
-        for r in &ctx.matched_rules {
-            s.stats
-                .record_dim(crate::stats::Dimension::Rule, r, out_bytes, is_err);
-        }
-        if !ctx.host.is_empty() {
-            s.stats.record_dim(
-                crate::stats::Dimension::Host,
-                &ctx.host,
-                req_bytes + out_bytes,
-                is_err,
-            );
-        }
-    };
 
-    // 第6条对齐：drop = 真正不响应。阶段2用 444（NGINX no-response 约定）占位；
-    // 真正的"挂起连接不返回任何字节"在 TCP 层由控制面下发（见 module/README 阶段2说明）。
+    // 模块钩子：让独立模块（如 boeyu）在规则之后、转发之前介入。
+    for m in state.modules.iter() {
+        m.on_request(&mut ctx);
+    }
+
     if ctx.drop {
+        let _latency = LatencyGuard {
+            started,
+            stats: &state.stats,
+        };
         state.stats.outcome(Outcome::Dropped);
-        record_dims(&state, 0, false);
+        record_dims(&state.stats, &ctx, 0, false);
+        // 第6条对齐：drop = 真正不响应。用 444（NGINX no-response 约定）占位。
         return Ok(Response::builder()
             .status(StatusCode::from_u16(444).unwrap_or(StatusCode::IM_A_TEAPOT))
             .body(Body::empty())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
     }
     if ctx.deny {
+        let _latency = LatencyGuard {
+            started,
+            stats: &state.stats,
+        };
         state.stats.outcome(Outcome::Blocked);
-        record_dims(&state, 0, false);
+        record_dims(&state.stats, &ctx, 0, false);
         return Ok(Response::builder()
             .status(StatusCode::FORBIDDEN)
             .header("content-type", "text/plain; charset=utf-8")
@@ -237,78 +299,112 @@ pub async fn handle_request(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
     }
     if let Some((status, body)) = ctx.mock.clone() {
+        let _latency = LatencyGuard {
+            started,
+            stats: &state.stats,
+        };
         state.stats.outcome(Outcome::Mocked);
         let bytes = body.len() as u64;
         state.stats.add_bytes(Direction::Out, bytes);
-        record_dims(&state, bytes, false);
+        record_dims(&state.stats, &ctx, bytes, false);
         return Response::builder()
             .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
-            .body(Body::from(body))
+            .body(Body::from(body.to_string()))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     // 真实转发到上游（连接池复用）。保留方法/路径/查询/请求头，去掉 hop-by-hop 头。
-    // 必须在 req.into_body() 之前快照请求头。
-    let req_headers_snapshot = snapshot_headers(req.headers());
-    let upstream = join_url(&state.default_upstream, &ctx.path, &ctx.query);
-    let upstream_uri: Uri = upstream
-        .parse()
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    // 请求头整体移动而非克隆：省掉每请求 N 次 HeaderName/Value 复制。
+    let mut req = req;
+    let in_headers: HeaderMap = std::mem::take(req.headers_mut());
+    let body = req.into_body();
+    let upstream_snapshot = state.default_upstream.load();
+    let upstream = join_url(&upstream_snapshot, &ctx.path, &ctx.query);
+    let upstream_uri: Uri = upstream.parse().map_err(|_| StatusCode::BAD_GATEWAY)?;
     let mut out_req = Request::builder()
         .method(ctx.method.as_str())
         .uri(upstream_uri)
-        .body(req.into_body())
+        .body(body)
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
     {
         let out_headers = out_req.headers_mut();
-        for (k, v) in req_headers_snapshot {
-            if !is_hop_by_hop(k.as_str()) {
-                out_headers.insert(k, v);
+        out_headers.reserve(in_headers.len());
+        for (k, v) in in_headers {
+            match k {
+                Some(k) if !is_hop_by_hop(k.as_str()) => {
+                    out_headers.insert(k, v);
+                }
+                _ => {}
             }
         }
     }
 
     match state.client.request(out_req).await {
         Ok(up_resp) => {
-            let status = up_resp.status();
-            let resp_bytes = content_len(up_resp.headers());
-            state.stats.outcome(if status.is_success() {
+            let (parts, up_body) = up_resp.into_parts();
+            let ok = parts.status.is_success();
+            state.stats.outcome(if ok {
                 Outcome::Forwarded
             } else {
                 Outcome::Error
             });
-            state.stats.add_bytes(Direction::Out, resp_bytes);
-            record_dims(&state, resp_bytes, !status.is_success());
-            // hyper Incoming → axum Body（两者同底 http_body::Body trait）
-            Ok(up_resp.map(Body::new))
+            // 字节数与延迟在响应体流结束时结算（见 AccountingBody）
+            let accounted = AccountingBody {
+                inner: up_body,
+                stats: state.stats.clone(),
+                rules: ctx.matched_rules.clone(),
+                host: ctx.host.clone(),
+                started,
+                bytes: 0,
+                settled: false,
+            };
+            // 回写上游响应头（同样过滤 hop-by-hop，由本端重新协商分块/长度）
+            let mut resp = Response::new(Body::new(accounted));
+            *resp.status_mut() = parts.status;
+            let out_headers = resp.headers_mut();
+            out_headers.reserve(parts.headers.len());
+            for (k, v) in parts.headers {
+                if let Some(k) = k {
+                    if !is_hop_by_hop(k.as_str()) {
+                        out_headers.insert(k, v);
+                    }
+                }
+            }
+            Ok(resp)
         }
         Err(e) => {
+            let _latency = LatencyGuard {
+                started,
+                stats: &state.stats,
+            };
             tracing::warn!("转发到上游失败: {e}");
             state.stats.outcome(Outcome::Error);
-            record_dims(&state, 0, true);
+            record_dims(&state.stats, &ctx, 0, true);
             Err(StatusCode::BAD_GATEWAY)
         }
     }
 }
 
-/// 在消费 req body 前快照请求头（借用检查需要）。
-/// 说明：由 handle_request 在 `req.into_body()` 之前调用。
-type HeaderSnapshot = Vec<(axum::http::HeaderName, axum::http::HeaderValue)>;
-fn snapshot_headers(headers: &HeaderMap) -> HeaderSnapshot {
-    headers
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
+/// 非流式分支的维度统计（转发分支由 AccountingBody 在流结束时记录）。
+fn record_dims(stats: &Stats, ctx: &RequestContext, out_bytes: u64, is_err: bool) {
+    for r in &ctx.matched_rules {
+        stats.record_dim(Dimension::Rule, r, out_bytes, is_err);
+    }
+    if !ctx.host.is_empty() {
+        stats.record_dim(Dimension::Host, &ctx.host, out_bytes, is_err);
+    }
 }
 
+/// 单次拼接上游 URL（一次分配，按需预留容量）。
 fn join_url(base: &str, path: &str, query: &str) -> String {
     let base = base.trim_end_matches('/');
-    let path = if path.starts_with('/') {
-        path.to_string()
-    } else {
-        format!("/{}", path)
-    };
-    let mut url = format!("{}{}", base, path);
+    let slash = usize::from(!path.starts_with('/'));
+    let mut url = String::with_capacity(base.len() + path.len() + query.len() + 2 + slash);
+    url.push_str(base);
+    if slash == 1 {
+        url.push('/');
+    }
+    url.push_str(path);
     if !query.is_empty() {
         url.push('?');
         url.push_str(query);
@@ -316,9 +412,10 @@ fn join_url(base: &str, path: &str, query: &str) -> String {
     url
 }
 
+/// `HeaderName` 在 http crate 内部始终是小写，直接比 `as_str()`，不需要再 lowercase。
 fn is_hop_by_hop(name: &str) -> bool {
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        name,
         "connection"
             | "keep-alive"
             | "proxy-authenticate"
@@ -354,35 +451,41 @@ mod tests {
     }
 
     #[test]
-    fn path_match_exact_and_prefix() {
-        assert!(path_matches("/a/b", "/a/b"));
-        assert!(!path_matches("/a/b", "/a/c"));
-        assert!(path_matches("/api/*", "/api/v1"));
-        assert!(path_matches("/api/*", "/api"));
-        assert!(!path_matches("/api/*", "/other"));
-        assert!(path_matches("*", "/anything"));
-    }
-
-    #[test]
-    fn ruleset_sets_drop_and_deny() {
-        let mut rs = RuleSet::default();
-        rs.replace(vec![
+    fn engine_state_replaces_rules_as_snapshot() {
+        let state = EngineState::new("http://127.0.0.1:1".into());
+        state.replace_rules(vec![
             rule("r1", "GET", "/drop", RuleAction::Drop),
             rule("r2", "*", "/deny", RuleAction::Deny),
         ]);
-        let mut ctx = RequestContext {
-            method: "GET".into(),
-            path: "/drop".into(),
-            query: String::new(),
-            host: String::new(),
-            client_ip: String::new(),
-            matched_rules: vec![],
-            drop: false,
-            deny: false,
-            mock: None,
-        };
-        rs.match_request(&mut ctx);
-        assert!(ctx.drop);
-        assert_eq!(ctx.matched_rules, vec!["r1"]);
+        assert_eq!(state.rule_count(), 2);
+
+        let snapshot = state.rules.load();
+        let mut out = MatchOutcome::default();
+        snapshot.evaluate("GET", "/drop", &mut out);
+        assert!(out.drop);
+        assert_eq!(out.matched.len(), 1);
+        assert_eq!(out.matched[0].as_ref(), "r1");
+
+        // 整体替换后旧快照不再生效
+        state.replace_rules(vec![]);
+        assert_eq!(state.rule_count(), 0);
+    }
+
+    #[test]
+    fn join_url_handles_slash_and_query() {
+        assert_eq!(join_url("https://u.example/", "/a", ""), "https://u.example/a");
+        assert_eq!(join_url("https://u.example", "a", "x=1"), "https://u.example/a?x=1");
+        assert_eq!(join_url("https://u.example", "/", ""), "https://u.example/");
+    }
+
+    #[test]
+    fn hop_by_hop_is_lowercase_insensitive_via_header_name() {
+        // HeaderName 保证小写；这里直接验证判定表本身
+        for h in ["connection", "transfer-encoding", "upgrade", "host"] {
+            assert!(is_hop_by_hop(h), "{h} 应为 hop-by-hop");
+        }
+        for h in ["content-type", "x-forwarded-for", "cookie"] {
+            assert!(!is_hop_by_hop(h), "{h} 应透传");
+        }
     }
 }

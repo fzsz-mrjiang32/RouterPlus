@@ -82,6 +82,8 @@ import { PageService } from './rules/page.service';
 import { WorkerService } from './traffic/worker.service';
 import { ResourceService } from './gateway/resource.service';
 import { RpplusResolver } from './graphql/rpplus.resolver';
+// v2.0.0：Rust engine 数据面生命周期管理
+import { EngineService } from './engine/engine.service';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -196,6 +198,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     WorkerService,
     ResourceService,
     RpplusResolver,
+    // v2.0.0：预览版 engine 数据面（进程生命周期 + 规则/上游同步）
+    EngineService,
   ],
 })
 export class AppModule implements NestModule {

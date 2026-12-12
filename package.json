@@ -1,6 +1,6 @@
 {
   "name": "routerplus",
-  "version": "2.0.0-a1",
+  "version": "2.0.0-a2",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "routerplus contributors",
@@ -15,6 +15,9 @@
     "build": "pnpm --filter web build && pnpm --filter server build",
     "build:engine": "cd packages/engine && cargo build --release",
     "test:engine": "cd packages/engine && cargo test",
+    "bench:engine": "cd packages/engine && cargo run --release --example bench_rule_match",
+    "bench:rules": "node scripts/bench-rule-match.mjs",
+    "gen:rule-parity": "node scripts/gen-rule-parity.mjs",
     "start": "bash scripts/start.sh",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",

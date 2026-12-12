@@ -58,6 +58,14 @@ impl ModuleRegistry {
             .unwrap_or(false)
     }
 
+    /// 取模块列表快照，供数据面在启动时固化（之后热路径不再取锁）。
+    pub fn list(&self) -> Vec<Arc<dyn Module>> {
+        self.modules
+            .read()
+            .map(|v| v.clone())
+            .unwrap_or_default()
+    }
+
     /// 控制面快照。
     pub fn snapshot(&self) -> Vec<ModuleInfo> {
         self.modules

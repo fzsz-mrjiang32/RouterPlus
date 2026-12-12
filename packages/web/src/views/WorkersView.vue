@@ -42,7 +42,7 @@ async function focusWorker(): Promise<void> {
 
 watch(() => route.query.focus, () => void focusWorker());
 
-const WORKER_FIELDS = 'id name script route enabled execCount lastRunAt timeoutMs note createdAt updatedAt';
+const WORKER_FIELDS = 'id name script route hosts enabled execCount lastRunAt timeoutMs note createdAt updatedAt';
 
 const workers = ref<Worker[]>([]);
 const loading = ref(false);
@@ -50,7 +50,7 @@ const dialogOpen = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
 
-const form = ref({ name: '', script: '', route: '', enabled: true, timeoutMs: 0, note: '' });
+const form = ref({ name: '', script: '', route: '', hosts: '', enabled: true, timeoutMs: 0, note: '' });
 const runOpen = ref(false);
 const running = ref(false);
 const runInput = ref('');
@@ -99,13 +99,21 @@ async function loadResource(): Promise<void> {
 
 function openCreate(): void {
   editingId.value = null;
-  form.value = { name: '', script: DEFAULT_SCRIPT, route: '', enabled: true, timeoutMs: 0, note: '' };
+  form.value = { name: '', script: DEFAULT_SCRIPT, route: '', hosts: '', enabled: true, timeoutMs: 0, note: '' };
   dialogOpen.value = true;
 }
 
 function openEdit(w: Worker): void {
   editingId.value = w.id;
-  form.value = { name: w.name, script: w.script, route: w.route, enabled: w.enabled, timeoutMs: w.timeoutMs ?? 0, note: w.note ?? '' };
+  form.value = {
+    name: w.name,
+    script: w.script,
+    route: w.route,
+    hosts: w.hosts ?? '',
+    enabled: w.enabled,
+    timeoutMs: w.timeoutMs ?? 0,
+    note: w.note ?? '',
+  };
   dialogOpen.value = true;
 }
 
@@ -120,6 +128,7 @@ async function save(): Promise<void> {
           name: form.value.name,
           script: form.value.script,
           route: form.value.route,
+          hosts: form.value.hosts,
           enabled: form.value.enabled,
           timeoutMs: form.value.timeoutMs,
           note: form.value.note,
@@ -192,6 +201,17 @@ async function doRun(): Promise<void> {
   }
 }
 
+/** 绑定展示：hosts + route → https://host/path（hosts 为空时显示 *） */
+function routeLabel(hosts: string, route: string): string {
+  const list = String(hosts ?? '')
+    .split(/[\s,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const p = String(route ?? '').trim();
+  if (!list.length) return `*${p || '/*'}`;
+  return list.map((h) => `https://${h}${p || '/*'}`).join(', ');
+}
+
 function formatFlow(json: string): string {
   try {
     return JSON.stringify(JSON.parse(json), null, 2);
@@ -250,7 +270,7 @@ onMounted(async () => {
         <div class="worker-main">
           <div class="worker-head">
             <span class="worker-name">{{ w.name }}</span>
-            <span class="route mono" v-if="w.route">{{ w.route }}</span>
+            <span class="route mono" v-if="w.route || w.hosts">{{ routeLabel(w.hosts, w.route) }}</span>
             <span class="pill" :class="w.enabled ? 'pill--ok' : 'pill--warn'">{{ w.enabled ? t('rp.workers.onLabel') : t('rp.workers.offLabel') }}</span>
           </div>
           <p v-if="w.note" class="worker-note">{{ w.note }}</p>
@@ -278,6 +298,15 @@ onMounted(async () => {
         <label>{{ t('rp.workers.route') }}</label>
         <el-input v-model="form.route" class="mono" :placeholder="t('rp.workers.routeHint')" />
         <span class="hint">{{ t('rp.workers.routeHint') }}</span>
+      </div>
+      <div class="form-field">
+        <label>{{ t('rp.workers.hosts') }}</label>
+        <el-input v-model="form.hosts" class="mono" placeholder="example.com, *.example.com" />
+        <span class="hint">{{ t('rp.workers.hostsHint') }}</span>
+      </div>
+      <div class="form-field" v-if="form.route || form.hosts">
+        <label>{{ t('rp.workers.fullRoute') }}</label>
+        <span class="route-preview mono">{{ routeLabel(form.hosts, form.route) }}</span>
       </div>
       <div class="form-field">
         <label>{{ t('rp.workers.script') }}</label>
@@ -448,6 +477,16 @@ onMounted(async () => {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.route-preview {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  font-size: 11.5px;
+  color: var(--accent);
+  word-break: break-all;
 }
 .run-duration {
   margin-top: 8px;
