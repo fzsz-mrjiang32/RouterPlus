@@ -7,7 +7,7 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v1.0.4**（流量详情补全监听/域名/IP属地/协议、仓库动态限高取前 20 条、路径展示完整 URL、boeyu 模块解耦（插件清单只留 boeyu）、流量自动刷新、999 改「拒绝访问」且 drop 真正不响应、首页链路插画；含 v1.0.1~v1.0.3 的全部 OTA 自愈修复）
+- 当前版本：**v2.0.0-a1**（整型版本号 `versionCode=100`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
 ![首页](docs/screenshots/welcome.png)
@@ -122,9 +122,9 @@
 - 生成时自动换 `randomNum`（不换设备不会重新应用）、补 `networkMode` 缺省、去重组件、重排桌面图标 `order`
 - 差异视图只列真正变化的字段；问题面板分 `ERR` / `WARN` 两档
 
-字段依据见 [docs/strategy-schema.md](docs/strategy-schema.md)；历史逆向纠正与改动清单见 [docs/strategy-v0.9.8.md](docs/strategy-v0.9.8.md)。历史策略排查（只读）：`pnpm --filter server audit:strategy`，重点找 `state=1` 却带 `componentCode` 的记录。
+字段依据见 [docs/strategy-schema.md](docs/strategy-schema.md)（历史逆向纠正已并入该文档）。历史策略排查（只读）：`pnpm --filter server audit:strategy`，重点找 `state=1` 却带 `componentCode` 的记录。
 
-> 策略编辑器与会话页属于 **boeyu 模块**。在「设置 → 插件」关闭 `identity.boeyu` 后，二者从导航与路由中一并消失。
+> 策略编辑器与会话页由 **boeyu 模块**提供（boeyu 是独立模块，非内置核心能力）。v1.0.4 起页面入口不再随模块开关隐藏；删除 boeyu 模块后其能力从内核消失，主干不留功能残壳。
 
 ### 网关
 
@@ -312,6 +312,32 @@ curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 
 ## 架构
 
+### v2.0.0-a1：三层架构（预览）
+
+从 v2.0.0-a1 起改为三层，数据面用 Rust 核心 engine（tokio 多线程高并发）承载：
+
+```mermaid
+flowchart TB
+  WEB[管理前端 Vue 3] -->|GraphQL/REST| BE[管理后端 NestJS<br/>控制面：认证/配置/规则CRUD/流量查询]
+  BE -->|本地 IPC 下发规则/拉统计| ENG[核心 engine Rust+tokio<br/>数据面：转发/规则/WAF/统计]
+  CLIENT[客户端/设备] -->|HTTP| ENG
+  ENG -->|透传 正常TLS校验| UP[上游服务]
+  ENG -->|流量事件/统计| BE
+  BE --> DB[(SQLite)]
+```
+
+- **管理前端**：`packages/web`（Vue 3），只做展示与操作，不碰数据面。
+- **管理后端**：`packages/server`（NestJS），控制面——认证、配置、规则 CRUD、流量查询、OTA。
+- **核心 engine**：`packages/engine`（Rust + tokio，多线程），数据面——HTTP 转发、规则动作（pass/mock/deny/drop）、细粒度统计（按 host/规则/IP + 延迟）。
+  - 启动：`pnpm build:engine && bash scripts/start-engine.sh --daemon`（数据面默认 `:18080`，控制面 `:19090`，均可用 `ENGINE_LISTEN`/`ENGINE_CONTROL` 改）。
+  - 验证：`curl http://127.0.0.1:19090/health`（含 `versionCode`）、`/modules`（模块与能力）、`/stats`（多维统计）。
+- **模块系统重来**：内置核心能力（`core.dns-cert`/`core.security`/`core.multisite`，`builtin=true`）编译进 engine；**boeyu 是独立模块**（`builtin=false`），通过统一的 `Module trait` 接入，可独立增删——删除 boeyu 模块后 engine 主干不留其能力残壳。
+- **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
+
+> **迁移状态**：v2.0.0-a1 为预览版——engine 已可独立运行并通过集成测试（转发/mock/deny/drop/统计），控制面 IPC 已就绪；当前生产数据面仍由 NestJS 承担，后续版本将把流量逐步切到 engine。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+
+### v1.x：单进程架构（当前生产数据面）
+
 ```mermaid
 flowchart LR
   CLIENT[客户端 / 设备] -->|HTTP| GW[NestJS 网关<br/>规则引擎 + 反向代理]
@@ -435,12 +461,16 @@ addEventListener('request', async (flow) => {
 ## 开发
 
 ```bash
-pnpm -r lint     # eslint + vue-tsc
-pnpm -r test     # 1030 个用例通过 / 1 跳过，87 个文件（含 RP++ 沙箱/IP 等用例）
-pnpm build       # web + server
+pnpm -r lint       # eslint + vue-tsc
+pnpm -r test       # Node 侧测试（server + web）
+pnpm test:engine   # Rust engine 单测 + 集成测试（cargo test）
+pnpm build         # web + server
+pnpm build:engine  # Rust engine release 构建（cargo build --release）
 ```
 
-测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹、Pages 路径防逃逸、Workers 沙箱与超时、资源占用等模块，除少量本地 http server 外不依赖数据库与外网。
+> engine 需要 Rust 工具链（rustc/cargo ≥ 1.70，推荐 rustup）。`pnpm build` 不含 engine，避免无 Rust 环境时卡住 web/server 构建；发版前需另跑 `pnpm build:engine`。
+
+测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹、Pages 路径防逃逸、Workers 沙箱与超时、资源占用等模块；engine 侧覆盖转发/mock/deny/drop、多维统计、模块装配（内置 vs boeyu 独立）。除少量本地 http server 外不依赖数据库与外网。
 
 改了 `prisma/schema.prisma` 之后要新建迁移：
 
@@ -455,6 +485,13 @@ pnpm --filter server exec prisma migrate dev --name <名字>
 ```
 RouterPlus/
 ├─ packages/cli/             设备协议 CLI（登录 / 保活 / 踢线）
+├─ packages/engine/          v2 核心 engine（Rust + tokio，三层架构数据面）
+│  ├─ src/config.rs         启动配置（env + 控制面热下发）
+│  ├─ src/proxy.rs          HTTP 转发 + 规则动作（pass/mock/deny/drop）
+│  ├─ src/stats.rs          线程安全统计（全局计数 + 按 host/规则/IP/延迟）
+│  ├─ src/module.rs         Module trait（内置 core.* + 独立 boeyu）
+│  ├─ src/ipc.rs            控制面（规则下发 / 统计 / 模块快照）
+│  └─ tests/                转发与规则动作集成测试
 ├─ packages/server/
 │  ├─ config/protocol.yaml   协议单一事实源（路径、字段、信封）
 │  ├─ prisma/                schema + 迁移 + seed
@@ -484,7 +521,7 @@ RouterPlus/
 **架构约束（无法在应用层消除）**
 
 - **明文 HTTP 是设计前提**：客户端只在服务器地址不是 `https://` 时才跳过证书校验，所以中间层必须是明文。这也是它不适合长期暴露公网的原因。
-- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Worker 的 KV 虽已持久化到 SQLite，但仍绑定单库、不跨实例共享。
+- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Worker 的 KV 虽已持久化到 SQLite，但仍绑定单库、不跨实例共享。v2 三层架构中 engine 是独立进程，但**管理后端仍单实例、SQLite 仍单库**——多进程不解决库的水平扩展问题。
 - **不做 WebSocket 代理**：升级请求一律断开，站点级「阻止 WebSocket」开关只影响日志。同理 HTTP/2 只存配置不下发（界面已改为只读的能力说明）。
 
 **仍需注意的行为边界**

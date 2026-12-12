@@ -754,19 +754,31 @@ fi
 # 旧代码目录仍保留到重启验证通过，失败时可供人工还原。
 SWAPPED=0
 
-# ---- 7. 重启服务（硬性验证：进程 PID 必须变化 + /health 上报版本必须等于目标版本；失败 pkill -9 兜底拉起） ----
+# ---- 7. 重启服务（硬性验证：进程 PID 必须变化 + /health 上报版本必须匹配目标；失败 pkill -9 兜底拉起） ----
 # 背景（v0.9.3 事故）：仅解包成功不足以判定更新完成——旧进程若未被真正重启，
 # 会继续用内存里的旧 GraphQL schema 服务新静态文件，表现为新功能报 Unknown type。
+# 第2条（v2.0.0-a1）：版本匹配改为按整型 versionCode——展示版本含 -a1 等预发布后缀，
+# 字典序比较会误判（2.0.0-a1 > 2.0.0 之类）；老包无 versionCode 时回退字符串比较。
 PORT="$(grep -oE 'HTTP_PORT="?[0-9]+' "$INSTALL_DIR/.env" 2>/dev/null | grep -oE '[0-9]+' || true)"
 PORT="${PORT:-8080}"
 TARGET_VER="${OTA_EXPECTED_VERSION:-}"
+TARGET_VER_CODE="${OTA_EXPECTED_VERSION_CODE:-0}"
 # 服务没在跑时 pgrep 返回 1，配合 set -o pipefail 会让整个赋值失败并触发 ERR 回滚
 pids_of() { (pgrep -f 'dist/main.js' 2>/dev/null || true) | sort | tr '\n' ' '; }
-health_ver() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" 2>/dev/null || true; }
+health_body() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null || true; }
+health_ver() { health_body | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" 2>/dev/null; }
+health_ver_code() { health_body | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const v=JSON.parse(d).versionCode;console.log(Number.isInteger(v)?v:0)}catch{console.log(0)}})" 2>/dev/null; }
 health_ok() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
 verify_restart() {
   # 就绪 + PID 变化 + 版本匹配（旧版本无 /health.version 字段时视为不匹配，强制走兜底）
   health_ok || return 1
+  # 第2条：目标与新进程都带 versionCode 时，只比整数
+  if [ "$TARGET_VER_CODE" -gt 0 ] 2>/dev/null; then
+    local cur_code; cur_code="$(health_ver_code)"
+    [ "$cur_code" = "$TARGET_VER_CODE" ] || return 1
+    return 0
+  fi
+  # 回退：老包只有展示版本字符串
   local cur; cur="$(health_ver)"
   [ -n "$cur" ] || return 1
   if [ -n "$TARGET_VER" ] && [ "$cur" != "$TARGET_VER" ]; then return 1; fi
@@ -813,7 +825,7 @@ if [ "$RESTART_OK" != 1 ]; then
   done
 fi
 if [ "$RESTART_OK" = 1 ]; then
-  log "重启验证通过：运行版本 $(health_ver)（目标 ${TARGET_VER:-未知}）"
+  log "重启验证通过：运行版本 $(health_ver) code=$(health_ver_code)（目标 ${TARGET_VER:-未知} code=${TARGET_VER_CODE:-0}）"
   if [ -n "$OLD_DIR" ] && [ -d "$OLD_DIR" ]; then
     log "清理旧代码目录（$(basename "$OLD_DIR")）…"
     rm -rf "$OLD_DIR" || log "警告：旧目录删除失败，可手工 rm -rf $OLD_DIR"

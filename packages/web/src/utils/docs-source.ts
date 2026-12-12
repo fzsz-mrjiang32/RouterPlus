@@ -22,9 +22,7 @@ export const DOC_ENTRIES: DocEntry[] = [
   { id: 'deployment', title: '部署指南', file: 'deployment.md' },
   { id: 'start', title: '快速开始', file: 'client-protocol.md' },
   { id: 'strategy-schema', title: '策略结构', file: 'strategy-schema.md' },
-  { id: 'strategy-v098', title: '策略 0.9.8', file: 'strategy-v0.9.8.md' },
   { id: 'api-keys', title: 'API 密钥', file: 'api-keys.md' },
-  { id: 'ota-v099', title: 'OTA 0.9.9', file: 'ota-v0.9.9.md' },
 ];
 
 const RAW_BASE = 'https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/docs/';

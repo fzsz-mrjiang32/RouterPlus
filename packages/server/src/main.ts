@@ -9,7 +9,7 @@ import type { ErrorRequestHandler, NextFunction, Request, Response } from 'expre
 import cookieParser from 'cookie-parser';
 
 import { AppModule } from './app.module';
-import { BUILD_VERSION } from './version/build-version';
+import { BUILD_VERSION, BUILD_VERSION_CODE } from './version/build-version';
 import { PrismaService } from './prisma/prisma.service';
 import { ensureSeed } from './seed/bootstrap';
 import { createProxyMiddleware } from './proxy/proxy.middleware';
@@ -130,6 +130,7 @@ async function bootstrap(): Promise<void> {
       ok: true,
       ts: new Date().toISOString(),
       version: BUILD_VERSION,
+      versionCode: BUILD_VERSION_CODE,
       consolePath,
       consolePort,
       httpPort: port,

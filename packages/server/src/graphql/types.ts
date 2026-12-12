@@ -520,6 +520,9 @@ export class VersionInfoModel {
   @Field(() => Date, { nullable: true }) checkedAt?: Date | null;
   /** 本次检查用的更新源；null = 未配置（前端提示去设置页填写） */
   @Field(() => String, { nullable: true }) source?: string | null;
+  /** 第2条：整型版本号，OTA 判据 */
+  @Field(() => Int) currentCode!: number;
+  @Field(() => Int, { nullable: true }) latestCode?: number | null;
 }
 
 @ObjectType('LicenseInfo')

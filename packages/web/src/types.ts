@@ -222,6 +222,9 @@ export interface VersionInfo {
   checkedAt: string | null;
   /** 本次检查使用的更新源；null = 未配置（在线更新关闭） */
   source?: string | null;
+  /** 第2条：整型版本号，OTA 判据 */
+  currentCode: number;
+  latestCode?: number | null;
 }
 
 /** 许可证信息（GraphQL `LicenseInfo`，关于页展示） */

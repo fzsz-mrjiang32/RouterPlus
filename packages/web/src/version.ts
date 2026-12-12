@@ -10,8 +10,15 @@
  * 这里的兜底值只在「构建期注入缺失」时生效（例如单测环境），不代表真实版本。
  */
 declare const __APP_VERSION__: string | undefined;
+declare const __APP_VERSION_CODE__: number | undefined;
 
 export const APP_VERSION: string =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim()
     ? `v${__APP_VERSION__.trim().replace(/^v/i, '')}`
     : 'v0.0.0-dev';
+
+/** 构建期注入的整型版本号：前端展示/诊断用，OTA 判据在后端按后端烘焙值比较。 */
+export const APP_VERSION_CODE: number =
+  typeof __APP_VERSION_CODE__ === 'number' && Number.isInteger(__APP_VERSION_CODE__)
+    ? __APP_VERSION_CODE__
+    : 0;

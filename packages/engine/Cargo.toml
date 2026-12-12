@@ -1,0 +1,22 @@
+[package]
+name = "rpplus-engine"
+version = "2.0.0-a1"
+edition = "2021"
+description = "RouterPlus++ core engine: high-concurrency proxy data plane (tokio)"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+tokio = { version = "1", features = ["full", "rt-multi-thread", "macros", "signal"] }
+axum = "0.7"
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+bytes = "1"
+rand = "0.8"
+
+[dev-dependencies]
+tower = { version = "0.4", features = ["util"] }

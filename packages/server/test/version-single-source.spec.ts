@@ -16,10 +16,16 @@ import path from 'node:path';
 const ROOT = path.resolve(__dirname, '../../..');
 
 describe('版本号单一真相', () => {
-  it('根 version.json 可解析且形如 x.y.z', () => {
-    const v = JSON.parse(readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version;
-    expect(typeof v).toBe('string');
-    expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  it('根 version.json 可解析且形如 x.y.z（可带预发布后缀，如 2.0.0-a1）', () => {
+    const parsed = JSON.parse(readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
+    expect(typeof parsed.version).toBe('string');
+    expect(parsed.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+  });
+
+  it('根 version.json 含正整数 versionCode（第2条：OTA 整型判据）', () => {
+    const parsed = JSON.parse(readFileSync(path.join(ROOT, 'version.json'), 'utf8'));
+    expect(Number.isInteger(parsed.versionCode)).toBe(true);
+    expect(parsed.versionCode).toBeGreaterThan(0);
   });
 
   it('packages/server/version.json 不存在（避免两份不同步）', () => {

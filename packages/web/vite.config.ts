@@ -15,20 +15,31 @@ const target = process.env.VITE_API_TARGET ?? 'http://localhost:8080';
  * 这里在构建期把同一个值注入前端，杜绝「前端手写常量忘改」。
  * 读不到时注入空串，version.ts 会回退到 v0.0.0-dev 便于识别。
  */
-function readRepoVersion(): string {
+interface RepoVersion {
+  display: string;
+  code: number;
+}
+
+function readRepoVersion(): RepoVersion {
   try {
     const raw = readFileSync(resolve(configDir, '../../version.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    return typeof parsed.version === 'string' ? parsed.version.trim() : '';
+    const parsed = JSON.parse(raw) as { version?: unknown; versionCode?: unknown };
+    return {
+      display: typeof parsed.version === 'string' ? parsed.version.trim() : '',
+      code: Number.isInteger(parsed.versionCode) ? (parsed.versionCode as number) : 0,
+    };
   } catch {
-    return '';
+    return { display: '', code: 0 };
   }
 }
+
+const repoVersion = readRepoVersion();
 
 export default defineConfig({
   plugins: [vue()],
   define: {
-    __APP_VERSION__: JSON.stringify(readRepoVersion()),
+    __APP_VERSION__: JSON.stringify(repoVersion.display),
+    __APP_VERSION_CODE__: JSON.stringify(repoVersion.code),
   },
   // 相对路径：打包后资源按当前目录解析，控制台前缀可随时改（/_console、/x9f2...）
   base: './',

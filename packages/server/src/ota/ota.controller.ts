@@ -35,6 +35,7 @@ export function buildOtaWrapperScript(
   version: string,
   sourceUrl = '',
   shareCode = '',
+  versionCode = 0,
 ): string {
   return `#!/bin/bash
 set -euo pipefail
@@ -45,6 +46,8 @@ sleep 2
 # project.b64 sha256 来自权威源的 manifest，由 update.sh 在解包前校验
 export OTA_PROJECT_SHA256='${projectSha}'
 export OTA_EXPECTED_VERSION='${version}'
+# 第2条：整型版本号是更新判据与重启校验依据（展示版本含 -a1 等后缀不适合比较）
+export OTA_EXPECTED_VERSION_CODE='${versionCode}'
 export OTA_SOURCE_URL='${sourceUrl}'
 export OTA_SHARE_CODE='${shareCode}'
 # 后台进程没有终端：关掉下载源交互，直接走「直连 → 镜像」自动切换
@@ -59,6 +62,8 @@ echo "=== OTA 完成 $(date) ==="
 /** manifest.json 的形状（v0.11.8.1：不再验签，signature 仅兼容旧包、可选忽略） */
 interface OtaManifest {
   version: string;
+  /** 第2条：整型版本号，OTA 判据；老包可能没有，兼容回退到 version 字符串 */
+  versionCode?: number;
   generatedAt: string;
   files: Record<string, string>;
   signature?: string;
@@ -191,7 +196,15 @@ export class OtaController {
     writeFileSync(scriptPath, updateSh, { mode: 0o600 });
     writeFileSync(
       wrapperPath,
-      buildOtaWrapperScript(scriptPath, logFile, projectSha, manifest.version, source.baseUrl, source.shareCode),
+      buildOtaWrapperScript(
+        scriptPath,
+        logFile,
+        projectSha,
+        manifest.version,
+        source.baseUrl,
+        source.shareCode,
+        Number.isInteger(manifest.versionCode) ? (manifest.versionCode as number) : 0,
+      ),
       { mode: 0o600 },
     );
 
@@ -199,7 +212,12 @@ export class OtaController {
     const child = spawn('bash', [wrapperPath], {
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env, OTA_PROJECT_SHA256: projectSha, OTA_EXPECTED_VERSION: manifest.version },
+      env: {
+        ...process.env,
+        OTA_PROJECT_SHA256: projectSha,
+        OTA_EXPECTED_VERSION: manifest.version,
+        OTA_EXPECTED_VERSION_CODE: String(Number.isInteger(manifest.versionCode) ? manifest.versionCode : 0),
+      },
     });
     // spawn 失败（如 bash 缺失/权限问题）不再静默：记录到应用日志便于排障
     child.on('error', (err) => {

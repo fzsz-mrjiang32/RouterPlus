@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tryResolveRepoPath } from '../common/paths';
 import { AppConfigService } from '../config/app-config.service';
-import { BUILD_VERSION } from './build-version';
+import { BUILD_VERSION, BUILD_VERSION_CODE } from './build-version';
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_VERSION = '0.7.3';
@@ -16,10 +16,14 @@ export interface VersionInfo {
   checkedAt: Date | null;
   /** 本次检查实际使用的更新源；未配置时为 null，前端据此提示去设置页填写 */
   source: string | null;
+  /** 第2条：整型版本号——展示版本含预发布后缀(2.0.0-a1)，OTA 判据只用这个整数 */
+  currentCode: number;
+  latestCode: number | null;
 }
 
 interface RemoteVersion {
   version?: string;
+  versionCode?: number;
   changelog?: string;
 }
 
@@ -64,6 +68,18 @@ export class VersionService {
     }
   }
 
+  /** 第2条：当前进程构建时的整型版本号。与 current() 同理，优先用烘焙值。 */
+  currentCode(): number {
+    if (Number.isInteger(BUILD_VERSION_CODE) && BUILD_VERSION_CODE > 0) return BUILD_VERSION_CODE;
+    // 兜底：烘焙缺失时读磁盘 version.json（老构建可能没有 BUILD_VERSION_CODE）
+    try {
+      const parsed = JSON.parse(readFileSync(this.versionFile(), 'utf8')) as { versionCode?: unknown };
+      return Number.isInteger(parsed.versionCode) ? (parsed.versionCode as number) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   private async fetchLatest(): Promise<RemoteVersion | null> {
     const source = await this.appConfig.getOtaSource();
     if (!source) {
@@ -83,7 +99,11 @@ export class VersionService {
           if (res.status === 404) continue;
           if (!res.ok) return null;
           const data = (await res.json()) as RemoteVersion;
-          return typeof data.version === 'string' && data.version.trim() ? data : null;
+          // 第2条：新版源带 versionCode（整型判据）；旧源只有 version 字符串也要兼容。
+          // 若两边都没有，视为无效版本信息。
+          const hasCode = Number.isInteger(data.versionCode);
+          const hasVersion = typeof data.version === 'string' && data.version.trim().length > 0;
+          return hasCode || hasVersion ? data : null;
         }
         return null;
       } finally {
@@ -129,20 +149,39 @@ export class VersionService {
     const remote = await this.fetchCached();
     const current = this.current();
     const latest = remote?.version ?? null;
+    const currentCode = this.currentCode();
+    const latestCode = Number.isInteger(remote?.versionCode) ? (remote!.versionCode as number) : null;
     const source = await this.appConfig.getOtaSource();
+    const updateAvailable = isUpdateAvailable(currentCode, latestCode, latest, current);
     return {
       current,
       latest,
-      updateAvailable: !!latest && compareVersions(latest, current) > 0,
+      updateAvailable,
       changelog: typeof remote?.changelog === 'string' ? remote.changelog : '',
       checkedAt: remote ? new Date() : null,
       source: source?.baseUrl ?? null,
+      currentCode,
+      latestCode,
     };
   }
 }
 
-/** 简单语义化版本比较：0.4.1 > 0.4.0；无法解析时按字符串比较 */
-function compareVersions(a: string, b: string): number {
+/**
+ * 第2条：更新判据——优先用整型 versionCode；两端都有 code 时只比整数
+ *（展示版本含 -a1 等预发布后缀不适用字典序）。任一端缺 code 时回退语义版本字符串比较。
+ */
+export function isUpdateAvailable(
+  currentCode: number,
+  latestCode: number | null,
+  latest: string | null,
+  current: string,
+): boolean {
+  if (currentCode > 0 && latestCode !== null) return latestCode > currentCode;
+  return !!latest && compareVersions(latest, current) > 0;
+}
+
+/** 简单语义化版本比较：0.4.1 > 0.4.0；仅用于兼容无 versionCode 的老源 */
+export function compareVersions(a: string, b: string): number {
   const pa = a.split('.').map((x) => Number.parseInt(x, 10) || 0);
   const pb = b.split('.').map((x) => Number.parseInt(x, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {

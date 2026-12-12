@@ -13,3 +13,5 @@ project.b64
 .codebuddy/
 *.db-journal
 packages/server/data/
+# Rust engine 构建产物（Cargo.lock 提交以保证可复现构建）
+packages/engine/target/

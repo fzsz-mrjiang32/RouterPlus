@@ -319,7 +319,18 @@ const greeting = computed(() => t('welcome.greeting'));
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
   gap: 20px;
-  align-items: start;
+  /* 对齐：两栏等高，顶部与底部齐平（第1条：仓库动态与左边容器对齐） */
+  align-items: stretch;
+}
+/* 对齐：左栏也用与仓库动态一致的容器样式，两栏成为并排的一对 */
+.quick-section {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 .section-head {
   display: flex;
@@ -425,6 +436,8 @@ const greeting = computed(() => t('welcome.greeting'));
 
 /* 仓库动态卡 */
 .repo-section {
+  display: flex;
+  flex-direction: column;
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -447,8 +460,9 @@ const greeting = computed(() => t('welcome.greeting'));
   display: flex;
   flex-direction: column;
   gap: 2px;
-  /* 第2条：容器限高，多内容上下滑动；默认只取前 20 条（见 useRepoActivity） */
-  max-height: 460px;
+  /* 桌面：flex 填充两栏对齐后的剩余高度；默认只取前 20 条（见 useRepoActivity） */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -534,7 +548,11 @@ const greeting = computed(() => t('welcome.greeting'));
   .main-grid {
     grid-template-columns: 1fr;
   }
-  /* 手机：单列后仓库动态自然位于页面最下面 */
+  /* 手机：单列后仓库动态自然位于页面最下面；恢复限高滚动 */
+  .repo-list {
+    flex: none;
+    max-height: 460px;
+  }
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -28,10 +28,18 @@ function arg(name, fallback = '') {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
-const version = arg('version') || JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8')).version;
-// 允许 semver 预发布后缀（如 0.11.8-rc1 / 0.11.8-rc.1），同时保持纯三段兼容。
+const versionFile = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8'));
+const version = arg('version') || versionFile.version;
+// 允许 semver 预发布后缀（如 0.11.8-rc1 / 2.0.0-a1），同时保持纯三段兼容。
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   console.error(`版本号不合法: ${version}`);
+  process.exit(1);
+}
+// 第2条：整型版本号是 OTA 更新的唯一判据；缺失时拒绝打包，避免发布出无法判断新旧的包。
+const versionCodeArg = arg('version-code');
+const versionCode = versionCodeArg ? Number.parseInt(versionCodeArg, 10) : versionFile.versionCode;
+if (!Number.isInteger(versionCode) || versionCode <= 0) {
+  console.error(`整型版本号 versionCode 不合法: ${versionCode}（version.json 需含正整数 versionCode）`);
   process.exit(1);
 }
 
@@ -50,12 +58,19 @@ for (const rel of ['packages/server/dist/main.js', 'packages/web/dist/index.html
     process.exit(1);
   }
 }
+// 三层架构：Rust engine 二进制（release）必须进包，否则数据面起不来。
+const engineBin = 'packages/engine/target/release/rpplus-engine';
+if (!existsSync(path.join(root, engineBin))) {
+  console.error(`缺少 ${engineBin} —— 先执行 pnpm build:engine 再打包`);
+  process.exit(1);
+}
 
 try {
-  // 先出未压缩 tar，再把 dist 追加进去，最后统一 gzip：
+  // 先出未压缩 tar，再把 dist + engine 二进制追加进去，最后统一 gzip：
   // tar --append 不能直接作用于压缩包，且二次 tar -czf 会覆盖前一个包。
   execFileSync('git', ['archive', '--format=tar', '-o', rawTar, 'HEAD'], { cwd: root, stdio: 'inherit' });
   execFileSync('tar', ['-rf', rawTar, '-C', root, 'packages/server/dist', 'packages/web/dist'], { stdio: 'inherit' });
+  execFileSync('tar', ['-rf', rawTar, '-C', root, engineBin], { stdio: 'inherit' });
   execFileSync('bash', ['-c', `gzip -9 -c ${JSON.stringify(rawTar)} > ${JSON.stringify(tarPath)}`], { stdio: 'inherit' });
 } catch {
   console.error('打包失败：请在 git 仓库内执行，且至少有一次提交');
@@ -92,8 +107,9 @@ const updateSha = sha256(readFileSync(scriptDst));
 const projectSha = sha256(Buffer.from(b64, 'utf8'));
 const generatedAt = new Date().toISOString();
 
-// 不再含 signature 字段；运行端靠权威源 + sha256 一致性保证安全
-const manifest = { version, generatedAt, files: { 'update.sh': updateSha, 'project.b64': projectSha } };
+// 不再含 signature 字段；运行端靠权威源 + sha256 一致性保证安全。
+// 第2条：加入 versionCode（整型）——运行端据此判断新旧，不再解析展示版本字符串。
+const manifest = { version, versionCode, generatedAt, files: { 'update.sh': updateSha, 'project.b64': projectSha } };
 const manifestPath = path.join(outDir, 'manifest.json');
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
@@ -104,6 +120,7 @@ const ok =
 
 const release = `# rpplus ${version}
 
+- 展示版本：\`${version}\` · 整型版本号：\`${versionCode}\`（OTA 按此判断新旧）
 - 产物：\`project.b64\` / \`update.sh\` / \`manifest.json\`
 - 更新源：GitHub / gh-proxy 权威域名（运行端白名单校验，无需签名密钥）
 - sha256：
@@ -134,7 +151,7 @@ const release = `# rpplus ${version}
 writeFileSync(path.join(outDir, 'RELEASE.md'), release);
 
 console.log('');
-console.log(`版本      ${version}`);
+console.log(`版本      ${version} (versionCode=${versionCode})`);
 console.log(`产物目录  ${outDir}`);
 console.log(`update.sh ${updateSha}`);
 console.log(`project   ${projectSha}`);
