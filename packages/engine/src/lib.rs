@@ -5,10 +5,12 @@
 //! - `stats`：线程安全统计（细粒度多维）
 //! - `module`：Module trait（内置核心能力 + 独立 boeyu 模块）
 //! - `ipc`：控制面（管理后端 ↔ engine）
+//! - `sites`：站点路由（按 Host + 路径前缀选上游，Balanced/Full 档位能力）
 
 pub mod config;
 pub mod ipc;
 pub mod module;
 pub mod proxy;
 pub mod rules;
+pub mod sites;
 pub mod stats;

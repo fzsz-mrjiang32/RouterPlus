@@ -197,3 +197,104 @@ async fn counts_actual_streamed_bytes_and_full_latency() {
     assert_eq!(c.latency_count, 1, "读完响应体后结算一次");
     assert_eq!(c.forwarded, 1);
 }
+
+// ============ v2.0.0-a3：站点路由集成测试 ============
+
+use rpplus_engine::config::TierCapabilities;
+use rpplus_engine::sites::SiteRoute;
+
+/// 假上游：回显路径，带一个标识头区分命中了哪个站点上游。
+/// 用 axum State 传 tag，避免闭包 handler 的类型推断问题。
+async fn tagged_upstream_handler(
+    axum::extract::State(tag): axum::extract::State<&'static str>,
+    req: Request<Body>,
+) -> impl IntoResponse {
+    let path = req.uri().path().to_string();
+    (
+        StatusCode::OK,
+        [("x-upstream-tag", tag)],
+        Json(json!({"path": path})),
+    )
+}
+
+async fn spawn_tagged_upstream(tag: &'static str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/*path", any(tagged_upstream_handler))
+        .with_state(tag);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    addr
+}
+
+fn site(hosts: &str, src: &str, port: u16) -> SiteRoute {
+    SiteRoute {
+        server_names: hosts.into(),
+        source_path: src.into(),
+        target_scheme: "http".into(),
+        target_host: "127.0.0.1".into(),
+        target_port: port,
+        target_path: "".into(),
+        preserve_host: false,
+    }
+}
+
+#[tokio::test]
+async fn site_routing_picks_upstream_by_host_and_path() {
+    let default = spawn_tagged_upstream("default").await;
+    let a_up = spawn_tagged_upstream("site-a").await;
+    let b_up = spawn_tagged_upstream("site-b").await;
+    let state = Arc::new(
+        EngineState::new(format!("http://{}", default)).with_capabilities(TierCapabilities {
+            site_routing: true,
+            waf: true,
+            rewrite: true,
+            worker: true,
+            traffic_log: true,
+        }),
+    );
+    state.replace_sites(vec![
+        site("a.example.com", "", a_up.port()),
+        site("b.example.com", "/b", b_up.port()),
+    ]);
+
+    // Host a → site-a
+    let req = Request::builder()
+        .uri("http://any/x")
+        .header("host", "a.example.com")
+        .body(Body::empty()).unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-upstream-tag"], "site-a");
+
+    // Host b + 前缀 /b → site-b（路径前缀剥离由 sites 单测覆盖）
+    let req = Request::builder()
+        .uri("http://any/b/hello")
+        .header("host", "b.example.com")
+        .body(Body::empty()).unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-upstream-tag"], "site-b");
+
+    // 未知 Host、无兜底站点 → 默认上游
+    let req = Request::builder()
+        .uri("http://any/unknown")
+        .header("host", "nobody.example.com")
+        .body(Body::empty()).unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-upstream-tag"], "default");
+}
+
+#[tokio::test]
+async fn site_routing_disabled_falls_back_to_default_upstream() {
+    let default = spawn_tagged_upstream("default").await;
+    let a_up = spawn_tagged_upstream("site-a").await;
+    // 默认 EngineState（Lite）：site_routing=false，即使下发了站点也忽略
+    let state = engine_state(default);
+    state.replace_sites(vec![site("a.example.com", "", a_up.port())]);
+
+    let req = Request::builder()
+        .uri("http://any/x")
+        .header("host", "a.example.com")
+        .body(Body::empty()).unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-upstream-tag"], "default");
+}

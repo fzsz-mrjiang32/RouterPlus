@@ -5,6 +5,7 @@
 
 use crate::module::ModuleRegistry;
 use crate::proxy::{EngineState, Rule};
+use crate::sites::SiteRoute;
 use crate::stats::StatsSnapshot;
 use axum::extract::State;
 use axum::routing::{get, post};
@@ -30,6 +31,7 @@ pub fn control_router(state: ControlState) -> Router {
         .route("/modules", get(modules))
         .route("/rules", post(set_rules).get(get_rules))
         .route("/upstream", post(set_upstream).get(get_upstream))
+        .route("/sites", post(set_sites).get(get_sites))
         .with_state(state)
 }
 
@@ -41,6 +43,8 @@ async fn health(State(s): State<ControlState>) -> Json<Value> {
         "versionCode": s.version_code,
         "tier": s.tier,
         "rules": s.engine.rule_count(),
+        "sites": s.engine.site_count(),
+        "siteRouting": s.engine.capabilities().site_routing,
         "upstream": s.engine.default_upstream(),
     }))
 }
@@ -82,6 +86,17 @@ async fn set_rules(State(s): State<ControlState>, Json(rules): Json<Vec<Rule>>) 
 async fn get_rules(State(s): State<ControlState>) -> Json<Value> {
     let snapshot = s.engine.rules.load();
     Json(json!({ "rules": snapshot.rules() }))
+}
+
+/// v2.0.0-a3：下发站点路由表（控制面 → engine）。整体替换，热生效。
+async fn set_sites(State(s): State<ControlState>, Json(sites): Json<Vec<SiteRoute>>) -> Json<Value> {
+    let n = sites.len();
+    s.engine.replace_sites(sites);
+    Json(json!({"ok": true, "sites": n}))
+}
+
+async fn get_sites(State(s): State<ControlState>) -> Json<Value> {
+    Json(json!({ "sites": s.engine.site_count() }))
 }
 
 #[cfg(test)]

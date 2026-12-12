@@ -7,8 +7,10 @@
 //! - 响应字节与延迟在**响应体流结束时**结算，而不是写完响应头就记；
 //! - 统计走原子 + 分片，不抢同一把锁。
 
+use crate::config::TierCapabilities;
 use crate::module::Module;
 use crate::rules::{CompiledRuleSet, MatchOutcome};
+use crate::sites::{site_upstream_base, upstream_path_for, SiteRoute, SiteRouteSet};
 use crate::stats::{Dimension, Direction, Outcome, Stats};
 use arc_swap::ArcSwap;
 use axum::body::Body;
@@ -93,10 +95,14 @@ pub struct EngineState {
     pub stats: Stats,
     /// 规则快照：不可变，整体替换；读路径无锁。
     pub rules: Arc<ArcSwap<CompiledRuleSet>>,
+    /// 站点路由快照：不可变，整体替换；读路径无锁（Balanced/Full 档位生效）。
+    pub sites: Arc<ArcSwap<SiteRouteSet>>,
     /// 默认上游：控制面可热下发（整体替换，读路径无锁）。
     default_upstream: Arc<ArcSwap<String>>,
     /// 模块快照：注册完成后固定，热路径只读，不取锁。
     modules: Arc<[Arc<dyn Module>]>,
+    /// v2.0.0-a3：档位能力开关（决定站点路由等能力是否在数据面真正生效）。
+    capabilities: TierCapabilities,
     pub client: HttpForwardClient,
 }
 
@@ -105,6 +111,8 @@ impl std::fmt::Debug for EngineState {
         f.debug_struct("EngineState")
             .field("stats", &self.stats)
             .field("default_upstream", &self.default_upstream())
+            .field("sites", &self.sites.load().len())
+            .field("capabilities", &self.capabilities)
             .field("modules", &self.modules.len())
             .finish_non_exhaustive()
     }
@@ -116,8 +124,18 @@ impl EngineState {
             stats: Stats::new(),
             // 不可变快照：控制面整体替换，读路径无锁（ArcSwap::load 只做一次原子读）
             rules: Arc::new(ArcSwap::from_pointee(CompiledRuleSet::default())),
+            sites: Arc::new(ArcSwap::from_pointee(SiteRouteSet::default())),
             default_upstream: Arc::new(ArcSwap::from_pointee(default_upstream)),
             modules: Arc::from(Vec::new()),
+            // 默认 Lite：站点路由等进阶能力关闭，兼容旧调用点（测试/ipc 夹具）。
+            // 生产由 main.rs 用 cfg.capabilities() 覆盖为真实档位能力。
+            capabilities: TierCapabilities {
+                site_routing: false,
+                waf: false,
+                rewrite: false,
+                worker: false,
+                traffic_log: false,
+            },
             client: build_client(),
         }
     }
@@ -126,6 +144,27 @@ impl EngineState {
     pub fn with_modules(mut self, modules: Vec<Arc<dyn Module>>) -> Self {
         self.modules = Arc::from(modules);
         self
+    }
+
+    /// 注入档位能力开关（main.rs 启动时调用一次）。
+    pub fn with_capabilities(mut self, capabilities: TierCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// 当前档位能力（只读）。
+    pub fn capabilities(&self) -> TierCapabilities {
+        self.capabilities
+    }
+
+    /// 热更新站点路由：编译成新快照后原子替换。
+    pub fn replace_sites(&self, routes: Vec<SiteRoute>) {
+        self.sites.store(Arc::new(SiteRouteSet::compile(routes)));
+    }
+
+    /// 当前站点条数。
+    pub fn site_count(&self) -> usize {
+        self.sites.load().len()
     }
 
     pub fn module_count(&self) -> usize {
@@ -318,8 +357,20 @@ pub async fn handle_request(
     let mut req = req;
     let in_headers: HeaderMap = std::mem::take(req.headers_mut());
     let body = req.into_body();
-    let upstream_snapshot = state.default_upstream.load();
-    let upstream = join_url(&upstream_snapshot, &ctx.path, &ctx.query);
+    // v2.0.0-a3 站点路由：档位开启 site_routing 且快照命中站点时，按站点上游 + 重写路径转发；
+    // 否则回落默认上游（Lite 档位 / 无匹配站点，行为与旧版完全一致）。
+    let (upstream_base, effective_path) = if state.capabilities.site_routing {
+        match state.sites.load().resolve(&ctx.host, &ctx.path) {
+            Some(site) => (
+                site_upstream_base(site),
+                upstream_path_for(site, &ctx.path),
+            ),
+            None => (state.default_upstream(), ctx.path.clone()),
+        }
+    } else {
+        (state.default_upstream(), ctx.path.clone())
+    };
+    let upstream = join_url(&upstream_base, &effective_path, &ctx.query);
     let upstream_uri: Uri = upstream.parse().map_err(|_| StatusCode::BAD_GATEWAY)?;
     let mut out_req = Request::builder()
         .method(ctx.method.as_str())

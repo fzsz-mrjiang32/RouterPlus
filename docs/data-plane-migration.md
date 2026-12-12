@@ -390,8 +390,9 @@ pnpm --filter web build
 - **端口接管**：切档先停旧进程并等端口释放，再起新进程；**失败回退**：新档位不健康或管理后端自检失败时自动回退上一个可用档位；
 - 新增 `switchEngineTier` GraphQL mutation 与设置页档位下拉（展示当前实际运行档位，预览档位有醒目标记）。
 
-> 边界：Rust Balanced/Full 的高阶能力（站点路由/WAF/改写/Worker/流量落库）目前只有能力开关与健康上报，
-> 具体数据面实现在逐档补齐中；未实现的能力由代理层安全降级回 Nest 内核。生产请用 Nest [Production]。
+> 边界：Rust Balanced/Full 的高阶能力在 a3 里逐项落地，**站点路由已实现（见第 11 章）**；
+> WAF / 改写 / Worker / 流量落库仍只有能力开关与健康上报，数据面实现继续逐档补齐；
+> 未实现的能力由代理层安全降级回 Nest 内核。生产请用 Nest [Production]。
 
 ### 10.3 规则匹配索引（非通配 O(1)）
 
@@ -421,3 +422,45 @@ pnpm --filter engine test                                  # 31+5+2 通过
 pnpm --filter web build                                    # 通过
 node scripts/bench-rule-match.mjs                          # 规则匹配基准
 ```
+
+---
+
+## 11. a3 后续：站点路由闭环 + 仓库动态按时间排序
+
+### 11.1 站点路由（Rust 数据面真实落地）
+
+a3 发布后把「站点路由」从能力开关升级为**数据面真实实现**，Balanced/Full 档位生效，Lite 档位不生效。
+
+**Rust 侧**（`packages/engine/src/sites.rs`）：
+
+- `SiteRouteSet` 不可变快照（`ArcSwap` 整体替换，读路径无锁），控制面 `/sites` 端点热下发；
+- 匹配语义逐字对齐 Nest `gateway/site.service.ts` + `common/route.ts`：
+  1. 精确域名 → 2. 通配域名（`*.example.com` / `.example.com`，不匹配裸域）→ 3. 兜底站点（无域名）；
+  同优先级内 `sourcePath` 更长者优先；`normalizeHost` 去端口/小写/去尾点、IPv6 去方括号。
+- 路径重写 `upstreamPathFor`：`/fzsz/a/b` + sourcePath=`/fzsz` + targetPath=`/boeyuLogs` → `/boeyuLogs/a/b`，
+  只在目录边界剥离前缀（`/fzsz` 不吞 `/fzsz2`）。
+- `EngineState` 注入 `TierCapabilities`：仅 `site_routing=true` 时按站点选上游，否则回落默认上游（Lite 行为不变）。
+- `/health` 新增 `sites` 条数与 `siteRouting` 布尔，便于管理后端校验档位能力真的生效。
+
+**控制面侧**（`packages/server/src/engine/site-map.ts` + `engine.service.ts` + `gateway/site.service.ts`）：
+
+- `toEngineSites()` 纯映射（与 `rule-map.ts` 同模式），`EngineService.syncSites()` 纳入 `syncConfig()`；
+- **边界**：`upstreamKind=page/folder` 的站点需要本地文件服务，Rust 数据面不支持，映射时过滤掉，
+  这类站点留在 nest 稳定档位；只有 url 类型站点下发给 engine。
+- `SiteService` 站点写操作（create/update/remove/toggle）后 300ms 去抖自动下发站点路由，
+  与规则写操作的同步模式一致，避免"改完站点忘了点同步"。
+
+验证：
+
+- engine 单测 6 个（host 归一/通配/优先级/路径边界/重写）+ 集成测试 2 个（按 Host 选上游、Lite 回落默认）；
+- server `site-map.spec.ts` 3 个（映射/端口回退/page-folder 过滤）；
+- 运行时冒烟：`ENGINE_TIER=full` → health `siteRouting=true`，下发站点后 `sites=1`；`lite` → `siteRouting=false`。
+
+### 11.2 仓库动态按时间排序
+
+首页「仓库动态」（`composables/useRepoActivity.ts`）旧实现把 release 与 commit 直接拼接
+（`[...releases, ...commits]`），导致**所有发布永远堆在提交上面**，与每条动态自带的时间无关。
+
+- 抽取纯函数 `utils/repo-activity.ts::sortByTimeDesc`，按 `at` 倒序混排，无效时间排最后、不改原数组；
+- 拉取合并结果与 localStorage 缓存兜底读取都走同一排序（旧缓存的分区顺序也被重新打散）；
+- `repo-activity-sort.spec.ts` 3 个测试钉住混排/无效时间/缓存重排语义。

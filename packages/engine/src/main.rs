@@ -49,8 +49,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!(modules = modules.snapshot().len(), "模块装配完成");
 
     // 模块列表在启动时固化进 EngineState：数据面每个请求调 on_request 不需要取注册表锁
+    // v2.0.0-a3：同时注入档位能力开关，站点路由等进阶能力在 Balanced/Full 才真正生效
     let engine = Arc::new(
-        EngineState::new(cfg.default_upstream.clone()).with_modules(modules.list()),
+        EngineState::new(cfg.default_upstream.clone())
+            .with_capabilities(cfg.capabilities())
+            .with_modules(modules.list()),
     );
 
     // 数据面路由：任意方法/路径 → 代理处理器

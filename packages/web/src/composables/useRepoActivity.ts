@@ -1,4 +1,5 @@
 import { onMounted, ref } from 'vue';
+import { sortByTimeDesc } from '../utils/repo-activity';
 
 /**
  * RP++ 首页「仓库动态」数据源：GitHub 公开 API（无需 token）。
@@ -55,7 +56,8 @@ function readCache(): RepoActivityItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as CachedActivity;
     if (!parsed || !Array.isArray(parsed.items) || Date.now() - parsed.at > CACHE_TTL_MS) return [];
-    return parsed.items;
+    // 旧缓存是「发布在前、提交在后」的分区顺序，读取时按时间重排以保持一致
+    return sortByTimeDesc(parsed.items);
   } catch {
     return [];
   }
@@ -129,8 +131,8 @@ export function useRepoActivity() {
           })
         : [];
 
-      // release 在前、commit 在后，合并后只保留前 20 条（容器限高，其余滚动查看）
-      items.value = [...releases, ...commits].slice(0, REPO_ACTIVITY_LIMIT);
+      // 发布与提交按时间统一倒序混排（不再发布全堆在提交上面），再取前 20 条（容器限高，其余滚动查看）
+      items.value = sortByTimeDesc([...releases, ...commits]).slice(0, REPO_ACTIVITY_LIMIT);
       if (items.value.length > 0) {
         writeCache(items.value); // 成功拉取即更新本地缓存
         error.value = false;

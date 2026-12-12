@@ -383,11 +383,43 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** 同步上游 + 规则（切换/配置变更时调用） */
-  async syncConfig(): Promise<{ upstream: boolean; rules: number }> {
+  /**
+   * DB 站点 → engine SiteRoute 热下发（v2.0.0-a3）。
+   * 只下发 url 类型上游（page/folder 需本地文件服务，engine 数据面不支持）。
+   * 是否真正启用由 engine 侧档位能力开关（site_routing）决定，下发本身幂等。
+   */
+  async syncSites(): Promise<number> {
+    try {
+      const sites = await this.prisma.site.findMany({
+        where: { enabled: true },
+        orderBy: [{ orderNo: 'asc' }, { createdAt: 'asc' }],
+      });
+      const mapped = toEngineSites(sites);
+      const res = await this.controlFetch(
+        '/sites',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(mapped),
+        },
+        SYNC_TIMEOUT_MS,
+      );
+      if (!res.ok) {
+        this.logger.warn(`下发站点路由失败: HTTP ${res.status}`);
+        return 0;
+      }
+      return mapped.length;
+    } catch (e) {
+      this.logger.warn(`下发站点路由失败: ${String(e instanceof Error ? e.message : e)}`);
+      return 0;
+    }
+  }
+
+  /** 同步上游 + 规则 + 站点（切换/配置变更时调用） */
+  async syncConfig(): Promise<{ upstream: boolean; rules: number; sites: number }> {
     const upstream = await this.syncUpstream();
-    const rules = await this.syncRules();
-    return { upstream, rules };
+    const [rules, sites] = await Promise.all([this.syncRules(), this.syncSites()]);
+    return { upstream, rules, sites };
   }
 
   /** 完整状态快照 */
@@ -431,7 +463,10 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 }
 
-// 规则映射抽到 rule-map.ts（纯函数，脚本/对照测试共用同一份实现）
+// 规则/站点映射抽到纯函数模块（脚本/对照测试共用同一份实现）
 import { toEngineRules } from './rule-map';
+import { toEngineSites } from './site-map';
 export { toEngineRules } from './rule-map';
+export { toEngineSites } from './site-map';
 export type { EngineRuleAction, EngineRulePayload } from './rule-map';
+export type { EngineSitePayload, EngineSiteSource } from './site-map';

@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { Site } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import type { EngineService } from '../engine/engine.service';
 import { normalizeHost, hostMatches } from '../common/route';
 
 export type SiteMatch = 'host' | 'wildcard' | 'fallback';
@@ -121,11 +122,31 @@ export class SiteService {
   private cache: Site[] = [];
   private cachedAt = 0;
   private static readonly TTL = 1_500;
+  /** 站点变更后的 engine 同步去抖定时器（合并连续编辑） */
+  private engineSyncTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** v2.0.0-a3：站点写操作后自动把站点路由推给 engine（Optional，兼容按位构造单测）。 */
+    @Optional() private readonly engine?: EngineService,
+  ) {}
 
   invalidate(): void {
     this.cachedAt = 0;
+    this.scheduleEngineSync();
+  }
+
+  /** 站点变更 → 300ms 去抖后下发站点路由（仅当非 nest 档位启用 engine）。 */
+  private scheduleEngineSync(): void {
+    if (!this.engine || this.engineSyncTimer) return;
+    this.engineSyncTimer = setTimeout(() => {
+      this.engineSyncTimer = null;
+      void this.engine!
+        .isEnabled()
+        .then((on) => (on ? this.engine!.syncSites() : undefined))
+        .catch(() => undefined);
+    }, 300);
+    this.engineSyncTimer.unref?.();
   }
 
   async enabledSites(): Promise<Site[]> {
