@@ -704,7 +704,7 @@ onUnmounted(() => {
               <div class="grow">
                 <div class="row">
                   <i class="dot" :class="statusCls(st.status)"></i>
-                  <span class="path mono">{{ st.status === 999 ? t('dashboard.blocked') : st.status }}</span>
+                  <span class="path mono">{{ st.status === 999 ? t('common.accessDenied') : st.status }}</span>
                 </div>
                 <div class="bar-track">
                   <div class="bar-fill" :class="statusCls(st.status)" :style="{ width: `${Math.max(2, (st.count / statusMax) * 100)}%` }"></div>

@@ -270,8 +270,11 @@ onMounted(load);
     <div v-else-if="kernel" class="kernel card">
       <div class="kernel-row">
         <span class="tag">{{ t('plugins.builtin') }} {{ kernel.builtin }}</span>
-        <span class="tag">{{ t('plugins.external') }} {{ kernel.external }}</span>
         <span class="tag" :class="kernel.ready ? 'tag--ok' : ''">{{ kernel.ready ? t('plugins.kernelReady') : t('plugins.kernelNotReady') }}</span>
+      </div>
+      <!-- 第4条：功能由模块提供——展示模块声明的能力（删除模块即能力消失） -->
+      <div v-if="kernel.capabilities?.length" class="kernel-row kernel-caps">
+        <span class="tag tag--hook mono" v-for="cap in kernel.capabilities" :key="cap">{{ cap }}</span>
       </div>
 
       <div class="kernel-grid">

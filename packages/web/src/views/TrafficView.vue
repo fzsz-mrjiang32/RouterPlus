@@ -17,7 +17,8 @@ import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
 import { formatMs, formatTime } from '../utils/time';
 import { truncateIdentity } from '../utils/identity-display';
-import { pathText, sizeText } from '../utils/traffic-display';
+import { sizeText, statusText } from '../utils/traffic-display';
+import { requestUrlText } from '../utils/request-url';
 import { parseRuleTrace } from '../utils/rule-trace';
 import { blockReasonOf, blockSourceLabel, blockSummary } from '../utils/block-reason';
 import type { TrafficFilter, TrafficRow } from '../types';
@@ -478,6 +479,43 @@ function observeSentinel(): void {
 
 watch(sentinel, () => observeSentinel());
 
+/* ------------------------------- 自动刷新 -------------------------------
+ * 第5条：默认关闭的自动刷新开关。开启后按固定间隔整页重拉；
+ * - 页面切到后台（visibilityState=hidden）暂停，回到前台补一次；
+ * - 正在加载 / 抽屉打开 / 正在下拉时不打断，跳过本轮；
+ * - 开关状态持久化到 localStorage，下次进入沿用用户选择。
+ */
+const AUTO_REFRESH_KEY = 'rpplus.traffic.autoRefresh';
+const AUTO_REFRESH_MS = 5000;
+const autoRefresh = ref(false);
+let autoTimer: number | undefined;
+
+function applyAutoRefresh(): void {
+  window.clearInterval(autoTimer);
+  autoTimer = undefined;
+  if (!autoRefresh.value) return;
+  autoTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden') return;
+    if (loading.value || loadingMore.value || drawerOpen.value || tracking) return;
+    void load(true);
+  }, AUTO_REFRESH_MS);
+}
+
+function toggleAutoRefresh(): void {
+  autoRefresh.value = !autoRefresh.value;
+  try {
+    localStorage.setItem(AUTO_REFRESH_KEY, autoRefresh.value ? '1' : '0');
+  } catch {
+    /* localStorage 不可用时仍可在本次会话内生效 */
+  }
+  applyAutoRefresh();
+}
+
+function onVisibilityChange(): void {
+  // 回到前台且自动刷新开启：立即补一次，避免长时间后台后列表停在旧数据
+  if (document.visibilityState === 'visible' && autoRefresh.value && !drawerOpen.value) void load(true);
+}
+
 let timer: number | undefined;
 onMounted(async () => {
   // 概览页 Top 路径点击跳转：?path=xxx 预置到搜索框（搜索框默认就是路径语义）
@@ -518,9 +556,19 @@ onMounted(async () => {
   await load(true);
   observeSentinel();
   timer = window.setInterval(() => void probe(), 10000);
+  // 自动刷新：读取上次选择（默认关闭），前台可见时启动
+  try {
+    autoRefresh.value = localStorage.getItem(AUTO_REFRESH_KEY) === '1';
+  } catch {
+    autoRefresh.value = false;
+  }
+  applyAutoRefresh();
+  document.addEventListener('visibilitychange', onVisibilityChange);
 });
 onUnmounted(() => {
   window.clearInterval(timer);
+  window.clearInterval(autoTimer);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
   io?.disconnect();
 });
 </script>
@@ -531,6 +579,17 @@ onUnmounted(() => {
       <template #actions>
         <span v-if="lastUpdated" class="mono muted only-desktop">{{ clock(lastUpdated.toISOString()) }}</span>
         <span class="pill">{{ totalLabel }}</span>
+        <button
+          class="btn auto-refresh-btn"
+          :class="{ on: autoRefresh }"
+          type="button"
+          :title="t('traffic.autoRefreshHint')"
+          :aria-pressed="autoRefresh"
+          @click="toggleAutoRefresh"
+        >
+          <LucideIcon name="refresh-cw" :size="14" />
+          {{ autoRefresh ? t('traffic.autoRefreshOn') : t('traffic.autoRefreshOff') }}
+        </button>
         <button class="btn" :disabled="loading" @click="load(true)">
           <LucideIcon name="refresh-cw" :size="14" :class="{ spin: loading }" />
           {{ loading ? t('traffic.refreshing') : t('traffic.refresh') }}
@@ -655,14 +714,15 @@ onUnmounted(() => {
             <span v-if="row.clientIpGeo" class="geo muted">{{ row.clientIpGeo }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('traffic.path')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="t('traffic.path')" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="mono path-cell" :title="pathText(row.path)">{{ pathText(row.path) }}</span>
+            <!-- 第3条：完整 URL —— [ http://host/path ]? query -->
+            <span class="mono path-cell" :title="requestUrlText(row)">{{ requestUrlText(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="t('traffic.status')" min-width="60">
           <template #default="{ row }">
-            <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
+            <span class="pill" :class="statusClass(row.status)">{{ statusText(row.status, t('common.accessDenied')) }}</span>
             <!-- v0.11.7：999 / 403 等被拦截的行直接给出原因，不再只有一个光秃秃的 999 -->
             <span
               v-if="blockReasonOf(row)"
@@ -719,7 +779,7 @@ onUnmounted(() => {
       <div v-for="row in rows" :key="row.id" class="t-card" @click="open(row)">
         <div class="t-line1">
           <span class="pill pill--mono">{{ row.method }}</span>
-          <span class="mono t-path ellipsis" :title="pathText(row.path)">{{ pathText(row.path) }}</span>
+          <span class="mono t-path ellipsis" :title="requestUrlText(row)">{{ requestUrlText(row) }}</span>
           <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
           <span
             v-if="blockReasonOf(row)"
@@ -1074,6 +1134,11 @@ onUnmounted(() => {
 .pull-text {
   font-size: 11.5px;
   color: var(--muted);
+}
+.auto-refresh-btn.on {
+  color: var(--accent);
+  border-color: var(--accent-24, var(--accent));
+  background: var(--accent-8, transparent);
 }
 .spin {
   animation: spin 0.9s linear infinite;

@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue';
 /**
  * RP++ 首页「仓库动态」数据源：GitHub 公开 API（无需 token）。
  *
- * - 拉取最新 3 条 release + 最新 5 条 commit；
+ * - 默认取前 20 条活动（release + commit 合并后截断），避免一次铺满整页；
  * - 浏览器直连 api.github.com（公开接口，匿名 60 次/小时足够）；
  * - 完全离线 / 网络失败时回退到 localStorage 里上次成功的结果（RP++ 缓存兜底），
  *   连缓存也没有才显示「暂无动态」，绝不影响首页其它功能；
@@ -34,8 +34,11 @@ export interface CommitItem {
 
 export type RepoActivityItem = ReleaseItem | CommitItem;
 
-const RELEASES_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=3`;
-const COMMITS_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits?per_page=5`;
+/** 默认只取前 20 条活动：容器限高 + 上下滚动（见 WelcomeView 的 .repo-list） */
+export const REPO_ACTIVITY_LIMIT = 20;
+
+const RELEASES_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=${REPO_ACTIVITY_LIMIT}`;
+const COMMITS_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits?per_page=${REPO_ACTIVITY_LIMIT}`;
 
 /** 本地缓存：网络失败时兜底展示上次成功结果（含时间戳，24h 有效） */
 const CACHE_KEY = 'rpplus.repo-activity.v1';
@@ -126,7 +129,8 @@ export function useRepoActivity() {
           })
         : [];
 
-      items.value = [...releases, ...commits];
+      // release 在前、commit 在后，合并后只保留前 20 条（容器限高，其余滚动查看）
+      items.value = [...releases, ...commits].slice(0, REPO_ACTIVITY_LIMIT);
       if (items.value.length > 0) {
         writeCache(items.value); // 成功拉取即更新本地缓存
         error.value = false;

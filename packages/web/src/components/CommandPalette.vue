@@ -30,13 +30,11 @@ import { useRouter } from 'vue-router';
 import { gql, listManagedFiles } from '../api';
 import { t } from '../i18n';
 import LucideIcon from './LucideIcon.vue';
-import { usePluginsStore } from '../stores/plugins';
 
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>();
 
 const router = useRouter();
-const plugins = usePluginsStore();
 
 /** 一条命中项（静态与动态索引统一结构） */
 interface Hit {
@@ -437,13 +435,8 @@ watch(keyword, (q) => {
   schedulePluginSearch(q);
 });
 
-// 插件开关变化后，插件分组的结果可能失效（关掉的插件不该再出现在搜索里）
-watch(
-  () => plugins.boeyuEnabled,
-  () => {
-    pluginHits.value = [];
-  },
-);
+// 第4条：页面入口不再随 boeyu 开关隐藏；插件搜索结果由后端按启用状态过滤，
+// 这里不再监听 boeyuEnabled 主动清空（避免误伤正在输入的搜索）。
 
 onBeforeUnmount(() => window.clearTimeout(pluginTimer));
 </script>

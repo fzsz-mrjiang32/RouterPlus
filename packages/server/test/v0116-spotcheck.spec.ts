@@ -156,11 +156,12 @@ describe('抽检 2：概览流量按小时字节数（条形图数据源）', ()
 
 // ---------------------------------------------------------------- 插件内置与切点
 
-describe('抽检 3：插件全内置 + 真实切点', () => {
-  it('除 boeyu 外全部内嵌，且清单里标了 builtin', () => {
-    const external = PLUGIN_DEFS.filter((d) => !d.builtin).map((d) => d.id);
-    expect(external).toEqual(['identity.boeyu']);
-    expect(PLUGIN_DEFS.filter((d) => d.builtin).length).toBe(PLUGIN_DEFS.length - 1);
+describe('抽检 3：插件清单收敛为 boeyu + 真实切点', () => {
+  // 第4条：原 6 个内置模块能力已写进内核，插件清单只剩 boeyu 一个模块；
+  // boeyu 不再是「外部插件」概念——它与核心能力一样随代码分发。
+  it('插件清单只有 boeyu，且不再区分内置/外部', () => {
+    expect(PLUGIN_DEFS.map((d) => d.id)).toEqual(['identity.boeyu']);
+    expect(PLUGIN_DEFS.filter((d) => d.builtin)).toHaveLength(1);
   });
 
   it('每个插件都有 UI binder 字段或明确不需要配置', () => {

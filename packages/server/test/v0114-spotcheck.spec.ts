@@ -208,25 +208,27 @@ describe('抽检 4：概览流量消耗量统计', () => {
 // ---------------------------------------------------------------- 插件内核
 
 describe('抽检 5：插件系统内核化', () => {
-  it('7 个插件全部来自内核清单（6 内嵌 + 1 外部 boeyu）', () => {
+  // 第4条：插件清单收敛为只有 boeyu 一个模块（原 6 个内置模块能力已写进内核）
+  it('插件清单只有 boeyu 一个模块，且声明它提供的能力', () => {
     const ids = PLUGIN_DEFS.map((d) => d.id);
-    expect(PLUGIN_DEFS).toHaveLength(7);
-    expect(ids).toContain('identity.boeyu');
-    expect(ids.filter((id) => id !== 'identity.boeyu')).toHaveLength(6);
+    expect(PLUGIN_DEFS).toHaveLength(1);
+    expect(ids).toEqual(['identity.boeyu']);
   });
 
-  it('内核快照暴露切点与订阅，且 UI 字段来自 binder', () => {
+  it('内核快照暴露切点/订阅/能力，核心能力打点仍在，UI 字段来自 binder', () => {
     const kernel = new PluginKernelService();
     kernel.onModuleInit();
     const snap = kernel.snapshot();
     expect(snap.ready).toBe(true);
-    expect(snap.builtin).toBe(6);
+    expect(snap.builtin).toBe(0);
     expect(snap.external).toBe(1);
+    expect(snap.capabilities).toContain('strategy.editor');
     expect(snap.hookPoints.length).toBeGreaterThan(0);
     expect(snap.hooks.some((h) => h.plugins.length > 0)).toBe(true);
-    const dns = PLUGIN_DEFS.find((d) => d.id === 'dns.cloudflare')!;
-    expect(dns.fields.map((f) => f.key)).toEqual(['defaultProxied', 'defaultTtl']);
-    expect(dns.fields[0].type).toBe('boolean');
+    // 原 dns 内置模块字段已不在插件清单；boeyu 的字段来自 binder
+    const boeyu = PLUGIN_DEFS.find((d) => d.id === 'identity.boeyu')!;
+    expect(boeyu.fields.map((f) => f.key)).toEqual(['parseLogin', 'parseStrategy', 'ttlHours']);
+    expect(boeyu.fields[0].type).toBe('boolean');
   });
 
   it('hook 真的会被业务切点触发：ban:applied 打点 + 广播 ipban:observed', async () => {

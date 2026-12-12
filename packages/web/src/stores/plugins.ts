@@ -6,12 +6,11 @@ import type { PluginInfo } from '../types';
 /**
  * 插件启用状态（全局单一来源）。
  *
- * RP++ 需求：策略编辑器 / 会话归入 boeyu 模块——关闭 `identity.boeyu`
- * 后，这些入口必须从导航、主页快捷入口与路由里消失。为了让所有入口
- * 共享同一份状态（且插件页切换开关后立刻生效），这里用 Pinia 缓存插件清单：
+ * 第4条：不再用插件开关门控页面——功能由模块通过能力声明提供，入口常驻。
+ * 这里仍缓存插件清单供插件页与全局搜索使用：
  * - AppShell 在挂载时 load() 一次；
  * - 插件页 toggle/saveConfig 后调用 setAll() 同步；
- * - boeyuEnabled 是派生属性，任何入口都读它，杜绝多份状态漂移。
+ * - boeyuEnabled 仅为兼容保留（如需展示模块是否启用），不再控制任何页面入口。
  */
 const PLUGIN_FIELDS = 'id name version enabled config capabilities description builtin hooks listens note';
 

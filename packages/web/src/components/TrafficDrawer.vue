@@ -29,6 +29,8 @@ import {
   sizeText,
   statusText,
 } from '../utils/traffic-display';
+import { requestUrlParts, requestUrlText } from '../utils/request-url';
+import { hostOf, listenAddrOf } from '../utils/traffic-links';
 import type { HeaderPair, TrafficRow } from '../types';
 
 import ReplayPanel from './ReplayPanel.vue';
@@ -100,12 +102,14 @@ function jumpToRulesPrefill(): void {
   const body = row.bodyIsBinary ? '' : prettyText(row.respBody);
   // URL query 有长度上限：超过 60KB 就只预填匹配侧，避免整页跳转失败
   const withBody = body.length > 0 && body.length <= 60_000;
+  const url = requestUrlParts(row);
   const payload: Record<string, unknown> = {
-    name: `${row.method} /${row.path}`.slice(0, 120),
+    name: `${row.method} ${url.base}`.slice(0, 120),
     matchMethod: row.kind === 'auth' ? '*' : row.method,
-    // v0.10.1：规则路径一律带前导斜杠（流量 path 本身不带，这里补上）
+    // matchPath 保持裸路径——规则引擎按 normalizePath 匹配，填完整 URL 会失配。
+    // 第3条：完整 URL（含 host/query）写入 name/note 供检索，索引主体即 url.base。
     matchPath: `/${String(row.path ?? '').replace(/^\/+/, '')}`,
-    note: `由流量详情预填（${formatTime(row.ts)} · ${row.clientIp || '-'}）`.slice(0, 500),
+    note: `由流量详情预填（${formatTime(row.ts)} · ${row.clientIp || '-'} · ${url.absolute}）`.slice(0, 500),
     // 有响应体时直接落到 mock 动作，用户保存即可用
     ...(withBody ? { action: 'mock', mockStatus: row.status > 0 ? row.status : 200, mockBody: body } : {}),
   };
@@ -401,6 +405,28 @@ async function confirmBan(): Promise<void> {
 }
 
 /* ------------------------------ 头 / 体展示 ------------------------------ */
+/** 第3条：完整请求 URL（[ http://host/path ]? query），详情头部 / 请求行共用 */
+const fullUrl = computed(() => (props.row ? requestUrlText(props.row) : ''));
+/**
+ * 第1条：链路字段常驻展示——
+ * - 域名：Host 头；监听：listenIp:listenPort；IP属地：clientIpGeo；
+ * - 协议：有 httpVersion 显示 HTTP/x，否则按 TLS 推断，绝不再显示光秃秃的「HTTP/—」。
+ * 这些值在客户端/源站两个 hop 里都可见，不再只藏在总览卡里。
+ */
+const inboundDomain = computed(() => (props.row ? hostOf(props.row) : ''));
+const listenAddress = computed(() => (props.row ? listenAddrOf(props.row) : ''));
+const clientGeo = computed(() => geoText(props.row?.clientIpGeo));
+const protocolText = computed(() => {
+  const row = props.row;
+  if (!row) return '—';
+  const ver = String(row.httpVersion ?? '').trim();
+  const tls = String(row.tlsVersion ?? '').trim();
+  if (ver && tls) return `HTTP/${ver} · ${tls}`;
+  if (ver) return `HTTP/${ver}`;
+  if (tls) return `HTTPS · ${tls}`;
+  // 没有版本字段时按是否有 TLS 给出稳妥的文本，不暴露破折号口径
+  return tls ? 'HTTPS' : 'HTTP';
+});
 const reqHeaders = computed(() => parseHeaderPairs(props.row?.reqHeaders));
 const respHeaders = computed(() => parseHeaderPairs(props.row?.respHeaders));
 
@@ -530,8 +556,8 @@ const upstreamHost = computed(() => {
       <div v-if="row" class="dhead">
         <span class="pill pill--mono">{{ row.method }}</span>
         <span v-if="row.kind === 'auth'" class="mono dpath">{{ t('traffic.authRequest') }}</span>
-        <span v-else class="mono dpath ellipsis">/{{ row.path }}</span>
-        <span class="pill" :class="statusClass">{{ statusText(row.status) }}</span>
+        <span v-else class="mono dpath ellipsis" :title="fullUrl">{{ fullUrl }}</span>
+        <span class="pill" :class="statusClass">{{ statusText(row.status, t('common.accessDenied')) }}</span>
         <span class="mono muted">{{ formatTime(row.ts) }}</span>
         <!-- v0.11.7：流量 ID（点一下复制，可粘到流量页筛选弹窗精确回查） -->
         <button class="tid-chip mono" type="button" :title="t('traffic.copyId')" @click="copyTrafficId">
@@ -623,7 +649,6 @@ const upstreamHost = computed(() => {
           <div class="conn-cell">
             <span class="label">{{ t('detail.client') }}</span>
             <span class="mono">{{ row.clientIp || t('common.none') }}</span>
-            <span v-if="geoText(row.clientIpGeo)" class="geo mono muted">{{ geoText(row.clientIpGeo) }}</span>
             <el-button
               v-if="row.clientIp"
               link
@@ -644,8 +669,20 @@ const upstreamHost = computed(() => {
             </span>
           </div>
           <div class="conn-cell">
+            <span class="label">{{ t('overview.domain') }}</span>
+            <span class="mono">{{ inboundDomain || t('common.none') }}</span>
+          </div>
+          <div class="conn-cell">
+            <span class="label">{{ t('overview.listen') }}</span>
+            <span class="mono">{{ listenAddress || t('common.none') }}</span>
+          </div>
+          <div class="conn-cell">
+            <span class="label">{{ t('overview.geo') }}</span>
+            <span class="mono">{{ clientGeo || t('common.none') }}</span>
+          </div>
+          <div class="conn-cell">
             <span class="label">{{ t('detail.protocol') }}</span>
-            <span class="mono">HTTP/{{ row.httpVersion || t('common.none') }}<template v-if="row.tlsVersion"> · {{ row.tlsVersion }}</template></span>
+            <span class="mono">{{ protocolText }}</span>
           </div>
           <div class="conn-cell">
             <span class="label">{{ t('detail.identity') }}</span>
@@ -655,7 +692,7 @@ const upstreamHost = computed(() => {
             <span class="label">{{ t('detail.requestLine') }}</span>
             <span class="mono">
               <template v-if="row.kind === 'auth'">{{ t('traffic.authRequest') }}</template>
-              <template v-else>{{ row.method }} /{{ row.path }}{{ row.query ? `?${row.query}` : '' }}</template>
+              <template v-else>{{ row.method }} {{ fullUrl }}</template>
               <span class="muted"> · {{ sizeText(row.respSize) }}</span>
             </span>
           </div>
@@ -747,7 +784,7 @@ const upstreamHost = computed(() => {
             >
               <span class="hist-dot" aria-hidden="true"></span>
               <span class="mono hist-time">{{ formatTime(item.ts) }}</span>
-              <span class="pill pill--mono hist-status" :class="item.status >= 400 ? 'pill--bad' : 'pill--ok'">{{ statusText(item.status) }}</span>
+              <span class="pill pill--mono hist-status" :class="item.status >= 400 ? 'pill--bad' : 'pill--ok'">{{ statusText(item.status, t('common.accessDenied')) }}</span>
               <span class="mono muted hist-ms">{{ item.durationMs }}ms</span>
               <span class="mono muted hist-size">{{ sizeText(item.respSize) }}</span>
             </button>
@@ -785,7 +822,7 @@ const upstreamHost = computed(() => {
             <div class="compare-title">{{ side.label }}</div>
             <template v-if="side.row">
               <div class="compare-line mono">{{ side.row.method }} /{{ side.row.path }}</div>
-              <div class="compare-line mono">{{ t('detail.status') }}: {{ statusText(side.row.status) }}</div>
+              <div class="compare-line mono">{{ t('detail.status') }}: {{ statusText(side.row.status, t('common.accessDenied')) }}</div>
               <div class="compare-line mono">{{ t('detail.duration') }}: {{ side.row.durationMs }}ms</div>
               <div class="compare-line mono">{{ t('detail.size') }}: {{ sizeText(side.row.respSize) }}</div>
               <div class="compare-label">{{ t('detail.respBody') }}</div>

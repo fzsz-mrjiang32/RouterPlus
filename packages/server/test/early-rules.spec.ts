@@ -214,9 +214,10 @@ describe('sanitizeRedirectTarget', () => {
 });
 
 describe('drop', () => {
-  it('silent：直接断连，不写响应，落库 status=999（丢弃约定码）/ errorType=dropped', async () => {
+  it('silent：保持连接不响应（黑洞），不写响应，落库 status=999（丢弃约定码）/ errorType=dropped', async () => {
     const { res, req, record } = await run([makeRule({ action: 'drop', dropMode: 'silent' })]);
-    expect(req.socket.destroyed).toBe(true);
+    // 第6条：silent 改为真正「不响应」——连接保持打开，不主动 destroy、不回 RST
+    expect(req.socket.destroyed).toBe(false);
     expect(req.socket.reset).toBe(false);
     expect(res.ended).toBe(false);
     expect(record).toHaveBeenCalledTimes(1);
@@ -296,7 +297,7 @@ describe('动作优先级', () => {
       makeRule({ id: 'b', action: 'block' }),
       makeRule({ id: 'd', action: 'drop' }),
     ]);
-    expect(req.socket.destroyed).toBe(true);
+    expect(req.socket.destroyed).toBe(false);
     expect(res.ended).toBe(false);
     expect((record.mock.calls[0][0] as { note: string }).note).toBe('drop:d');
   });
@@ -381,12 +382,12 @@ describe('条件 DSL 在代理层的判定', () => {
         condition: '{"op":"pred","field":"method","cmp":"eq","value":"GET"}',
       }),
     ]);
-    expect(req.socket.destroyed).toBe(true);
+    expect(req.socket.destroyed).toBe(false);
   });
 
   it('条件写坏（非法 JSON）按恒真处理，不会断流', async () => {
     const { req } = await run([makeRule({ action: 'drop', condition: '{oops' })]);
-    expect(req.socket.destroyed).toBe(true);
+    expect(req.socket.destroyed).toBe(false);
   });
 
   it('响应期条件在请求期不参与判定，动作不会被误杀', async () => {

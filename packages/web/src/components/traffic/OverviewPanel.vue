@@ -60,6 +60,10 @@ const nodes = computed<NodeView[]>(() => {
   const dash = t('common.none');
   const user = row.userName || row.deviceKey || dash;
   const userPending = isPendingDeviceIdentity(user);
+  // 第1条：协议常驻展示——有 httpVersion 用 HTTP/x，否则按 TLS 推断，不显示破折号
+  const ver = String(row.httpVersion ?? '').trim();
+  const tls = String(row.tlsVersion ?? '').trim();
+  const protocol = ver && tls ? `HTTP/${ver} · ${tls}` : ver ? `HTTP/${ver}` : tls ? `HTTPS · ${tls}` : 'HTTP';
   const list: NodeView[] = [
     {
       // 本机（入站）：完整域名 + 监听 IP:端口 + 客户端 IP/属地 + 延迟/响应码/用户
@@ -70,10 +74,11 @@ const nodes = computed<NodeView[]>(() => {
       rows: [
         { label: t('overview.domain'), text: hostOf(row) || dash },
         { label: t('overview.listen'), text: listenAddrOf(row) || dash },
+        { label: t('detail.protocol'), text: protocol },
         { label: t('overview.ip'), text: row.clientIp || dash },
         { label: t('overview.geo'), text: geoText(row.clientIpGeo) || dash },
         { label: t('overview.latency'), text: formatMs(row.durationMs) },
-        { label: t('overview.status'), text: statusText(row.status) },
+        { label: t('overview.status'), text: statusText(row.status, t('common.accessDenied')) },
         { label: t('overview.user'), text: user, pending: userPending },
       ],
     },
@@ -87,9 +92,10 @@ const nodes = computed<NodeView[]>(() => {
         { label: t('overview.egressIp'), text: egressIpOf(row) || dash },
         { label: t('overview.egressGeo'), text: egressGeoOf(row, geoText) || dash },
         { label: t('overview.port'), text: row.listenPort ? String(row.listenPort) : dash },
+        { label: t('detail.protocol'), text: protocol },
         { label: t('overview.upstreamDomain'), text: originHostOf(row) || dash },
         { label: t('overview.latency'), text: formatMs(row.timingRuleMs) },
-        { label: t('overview.status'), text: statusText(row.status) },
+        { label: t('overview.status'), text: statusText(row.status, t('common.accessDenied')) },
         { label: t('overview.user'), text: user, pending: userPending },
       ],
     },
@@ -105,9 +111,10 @@ const nodes = computed<NodeView[]>(() => {
         { label: t('overview.upstreamDomain'), text: originHostOf(row) || dash },
         { label: t('overview.resolvedIp'), text: originIpOf(row) || dash },
         { label: t('overview.port'), text: originPortOf(row) || dash },
+        { label: t('detail.protocol'), text: protocol },
         { label: t('overview.geo'), text: originGeoOf(row, geoText) || dash },
         { label: t('overview.latency'), text: formatMs(row.timingUpstreamMs) },
-        { label: t('overview.status'), text: statusText(row.status) },
+        { label: t('overview.status'), text: statusText(row.status, t('common.accessDenied')) },
         { label: t('overview.user'), text: dash },
       ],
     });

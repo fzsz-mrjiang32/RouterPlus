@@ -88,8 +88,8 @@ onMounted(() => {
   } catch {
     /* localStorage 不可用时忽略 */
   }
-  // RP++：拉插件状态，用于按 boeyu 模块开关门控「策略编辑器 / 会话」入口
-  void plugins.loadAndSync();
+  // 第4条：拉插件状态用于插件页展示；入口不再按模块开关隐藏
+  void plugins.load();
   // v0.10.4：长按拖拽门限存库（设置-外观 可调）。登录后拉一次灌进全局镜像，
   // 让规则 / 规则组列表按用户设定的手感起手；失败保持默认 120ms，不影响任何功能。
   void fetchConfig()

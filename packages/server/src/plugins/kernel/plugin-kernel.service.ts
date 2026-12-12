@@ -2,8 +2,9 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ALL_PLUGINS, BUILTIN_PLUGINS, EXTERNAL_PLUGINS } from '../builtin';
 import { PluginEventBus, type PluginEvent } from './event-bus';
 import { HookRegistry } from './hook-registry';
-import type { BuiltinPluginModule, HookPoint, PluginEventName, PluginHookApi } from './types';
-import { HOOK_POINTS } from './types';
+import { CORE_HOOKS } from './core-capabilities';
+import type { BuiltinPluginModule, HookPoint, ModuleCapability, PluginEventName, PluginHookApi } from './types';
+import { HOOK_POINTS, MODULE_CAPABILITIES } from './types';
 
 /**
  * v0.11.4 插件内核。
@@ -43,7 +44,24 @@ export class PluginKernelService implements OnModuleInit {
     return EXTERNAL_PLUGINS.length;
   }
 
+  /**
+   * 第4条：能力查询——某能力当前是否由已装配的模块提供。
+   * 主干/前端只认能力 key，不认插件 id；删除模块即能力消失，无残留功能。
+   */
+  provides(capability: ModuleCapability): boolean {
+    return ALL_PLUGINS.some((mod) => (mod.provides ?? []).includes(capability));
+  }
+
+  /** 当前全部可用能力（去重） */
+  capabilities(): ModuleCapability[] {
+    const installed = new Set<ModuleCapability>();
+    for (const mod of ALL_PLUGINS) for (const cap of mod.provides ?? []) installed.add(cap);
+    return [...installed];
+  }
+
   onModuleInit(): void {
+    // 第4条：核心能力（原 6 个「内置模块」的打点）直接注册进内核，不再伪装成插件
+    for (const core of CORE_HOOKS) this.hooks.registerModule(core.id, core.hooks);
     for (const mod of ALL_PLUGINS) {
       this.hooks.registerModule(mod.id, mod.hooks);
       // 约定：模块声明 listens 的事件，内核注册一个空订阅占位，
@@ -55,11 +73,11 @@ export class PluginKernelService implements OnModuleInit {
     this.ready = true;
     void this.events.emit('kernel:ready', {
       total: ALL_PLUGINS.length,
-      builtin: BUILTIN_PLUGINS.length,
-      external: EXTERNAL_PLUGINS.length,
+      core: CORE_HOOKS.length,
+      capabilities: this.capabilities(),
     });
     this.logger.log(
-      `插件内核就绪：${BUILTIN_PLUGINS.length} 个内嵌 + ${EXTERNAL_PLUGINS.length} 个外部协议插件`,
+      `插件内核就绪：${CORE_HOOKS.length} 项核心能力 + ${ALL_PLUGINS.length} 个模块（${this.capabilities().join(', ') || '无'}）`,
     );
   }
 
@@ -81,6 +99,10 @@ export class PluginKernelService implements OnModuleInit {
     builtin: number;
     external: number;
     hookPoints: readonly string[];
+    /** 第4条：当前装配的模块提供的能力清单 */
+    capabilities: ModuleCapability[];
+    /** 全部已知能力（用于前端展示「已装配 / 未装配」） */
+    allCapabilities: readonly ModuleCapability[];
     hooks: Array<{ point: HookPoint; plugins: string[] }>;
     events: Array<{ event: string; subscribers: string[] }>;
     recent: PluginEvent[];
@@ -91,6 +113,8 @@ export class PluginKernelService implements OnModuleInit {
       builtin: BUILTIN_PLUGINS.length,
       external: EXTERNAL_PLUGINS.length,
       hookPoints: HOOK_POINTS,
+      capabilities: this.capabilities(),
+      allCapabilities: MODULE_CAPABILITIES,
       hooks: this.hooks.snapshot(),
       events: this.events.snapshot(),
       recent: this.events.recentEvents(20),

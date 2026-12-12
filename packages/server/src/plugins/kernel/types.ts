@@ -30,6 +30,29 @@ export const HOOK_POINTS: readonly HookPoint[] = [
   'crawler:scored',
 ];
 
+/**
+ * 第4条：模块能力（capability）。
+ *
+ * 过去「某个功能属于哪个模块」靠前端硬编码（关掉 identity.boeyu 就隐藏策略/会话），
+ * 这是把「模块」当页面开关的奇怪逻辑。现在反过来：**功能由模块自身声明提供**，
+ * 主干/前端只问内核「当前装了哪些能力」，不再认识具体插件 id。
+ *
+ * 新增能力只改模块自己的 `capabilities` 声明，主干零改动。
+ */
+export type ModuleCapability =
+  | 'identity.boeyu'
+  | 'strategy.editor'
+  | 'sessions'
+  | 'device-id-hints';
+
+/** 全部能力枚举（内核快照与前端展示用） */
+export const MODULE_CAPABILITIES: readonly ModuleCapability[] = [
+  'identity.boeyu',
+  'strategy.editor',
+  'sessions',
+  'device-id-hints',
+];
+
 /** 插件事件名：约定 `域:动作`，内核不校验具体值 */
 export type PluginEventName = string;
 
@@ -79,7 +102,14 @@ export interface BuiltinPluginModule {
   external?: boolean;
   version: string;
   description: string;
+  /** 能力标签：identity / dns / certificate / proxy（展示用） */
   capabilities: string[];
+  /**
+   * 第4条：本模块**提供**的功能（能力声明）。
+   * 与 capabilities 的区别：capabilities 是分类标签，provides 是可通过内核查询的
+   * 实际能力 key；删除模块后这些能力从内核消失，主干据此降级，不留功能残壳。
+   */
+  provides?: readonly ModuleCapability[];
   defaultEnabled: boolean;
   defaultConfig: Record<string, unknown>;
   /** UI binder：声明式表单 */

@@ -5,13 +5,12 @@
  * - 常用页面快捷入口：按浏览频率（localStorage）排序，点得越多越靠前；
  * - 仓库动态：GitHub 公开 API 拉 Release + Commit，桌面在快捷列表右侧、手机在页面最下方；
  * - 一言问候语：浏览器直接请求 hitokoto，失败回退本地预置，绝不因外网不可达留白；
- * - boeyu 模块门控：策略编辑器 / 会话入口随 identity.boeyu 插件关闭而消失。
+ * - 第4条：快捷入口不再按 boeyu 模块开关隐藏——功能由模块提供，入口常驻。
  */
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import LucideIcon from '../components/LucideIcon.vue';
 import { locale, t } from '../i18n';
-import { usePluginsStore } from '../stores/plugins';
 import { usePageFrequency } from '../composables/usePageFrequency';
 import { useRepoActivity, type RepoActivityItem } from '../composables/useRepoActivity';
 import { formatTime } from '../utils/time';
@@ -21,11 +20,8 @@ interface QuickLink {
   icon: string;
   titleKey: string;
   descKey: string;
-  /** 属于 boeyu 模块：插件关闭后隐藏 */
-  boeyu?: boolean;
 }
 
-const plugins = usePluginsStore();
 const { bump, sortByFrequency, totalVisits } = usePageFrequency();
 const { items: repoItems, loading: repoLoading, error: repoError, repoUrl } = useRepoActivity();
 
@@ -38,18 +34,15 @@ const quickLinks: QuickLink[] = [
   { path: '/overview', icon: 'layout-dashboard', titleKey: 'nav.overview', descKey: 'welcome.descOverview' },
   { path: '/traffic', icon: 'activity', titleKey: 'nav.traffic', descKey: 'welcome.descTraffic' },
   { path: '/routing', icon: 'route', titleKey: 'nav.routing', descKey: 'welcome.descRouting' },
-  { path: '/sessions', icon: 'users', titleKey: 'nav.sessions', descKey: 'welcome.descSessions', boeyu: true },
+  { path: '/sessions', icon: 'users', titleKey: 'nav.sessions', descKey: 'welcome.descSessions' },
   { path: '/gateway', icon: 'globe', titleKey: 'nav.gatewaySites', descKey: 'welcome.descGateway' },
-  { path: '/routing?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy', boeyu: true },
+  { path: '/routing?tab=strategy', icon: 'file-code', titleKey: 'nav.strategy', descKey: 'welcome.descStrategy' },
   { path: '/routing?tab=workers', icon: 'braces', titleKey: 'rp.workers.title', descKey: 'rp.workers.subtitle' },
   { path: '/more', icon: 'layers', titleKey: 'nav.more', descKey: 'welcome.descMore' },
 ];
 
-/** 按 boeyu 门控过滤后再按频率排序 */
-const visibleLinks = computed(() => {
-  const allowed = quickLinks.filter((l) => !l.boeyu || plugins.boeyuEnabled);
-  return sortByFrequency(allowed);
-});
+/** 第4条：入口全部常驻，仅按浏览频率排序 */
+const visibleLinks = computed(() => sortByFrequency(quickLinks));
 
 const FALLBACKS: Record<'zh' | 'en', string[]> = {
   zh: [
@@ -112,13 +105,44 @@ const greeting = computed(() => t('welcome.greeting'));
 <template>
   <div class="welcome">
     <section class="hero">
-      <div class="hero-badge mono">RP++</div>
-      <h1>{{ greeting }}</h1>
-      <p class="hero-sub">{{ t('welcome.subtitle') }}</p>
-      <blockquote class="quote" :class="{ 'quote--api': hitokotoFromApi }">
-        <LucideIcon name="quote" :size="14" />
-        <span>{{ loading ? t('welcome.quoteLoading') : hitokoto }}</span>
-      </blockquote>
+      <div class="hero-copy">
+        <div class="hero-badge mono">RP++</div>
+        <h1>{{ greeting }}</h1>
+        <p class="hero-sub">{{ t('welcome.subtitle') }}</p>
+        <blockquote class="quote" :class="{ 'quote--api': hitokotoFromApi }">
+          <LucideIcon name="quote" :size="14" />
+          <span>{{ loading ? t('welcome.quoteLoading') : hitokoto }}</span>
+        </blockquote>
+      </div>
+      <!-- 第7条：hero-sub 旁增加链路插画（纯内联 SVG，无外部资源依赖） -->
+      <div class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 300 180" role="img">
+          <defs>
+            <linearGradient id="heroLine" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="var(--accent)" stop-opacity="0.25" />
+              <stop offset="0.5" stop-color="var(--accent)" stop-opacity="0.95" />
+              <stop offset="1" stop-color="var(--accent)" stop-opacity="0.25" />
+            </linearGradient>
+          </defs>
+          <g class="hero-art-grid">
+            <line x1="20" y1="90" x2="280" y2="90" stroke="url(#heroLine)" stroke-width="2" />
+            <circle cx="52" cy="90" r="20" />
+            <circle cx="150" cy="90" r="26" />
+            <circle cx="248" cy="90" r="20" />
+            <path d="M52 90 L150 90 L248 90" fill="none" stroke="url(#heroLine)" stroke-width="2" />
+            <circle class="hero-art-pulse" cx="52" cy="90" r="4" />
+            <circle class="hero-art-pulse delay" cx="150" cy="90" r="4" />
+            <rect x="42" y="80" width="20" height="20" rx="5" />
+            <rect x="138" y="78" width="24" height="24" rx="6" />
+            <rect x="238" y="80" width="20" height="20" rx="5" />
+          </g>
+          <g class="hero-art-label">
+            <text x="52" y="132">Client</text>
+            <text x="150" y="138">RouterPlus</text>
+            <text x="248" y="132">Origin</text>
+          </g>
+        </svg>
+      </div>
     </section>
 
     <div class="main-grid">
@@ -195,6 +219,10 @@ const greeting = computed(() => t('welcome.greeting'));
   gap: 24px;
 }
 .hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
   padding: 26px 28px;
   border-radius: 18px;
   border: 1px solid var(--line);
@@ -202,6 +230,46 @@ const greeting = computed(() => t('welcome.greeting'));
     radial-gradient(120% 120% at 100% 0%, var(--accent-8, rgba(47, 92, 246, 0.1)) 0%, transparent 60%),
     var(--surface);
   box-shadow: var(--shadow-soft);
+}
+.hero-copy {
+  flex: 1;
+  min-width: 0;
+}
+.hero-art {
+  flex: none;
+  width: clamp(200px, 30%, 300px);
+}
+.hero-art svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.hero-art-grid circle,
+.hero-art-grid rect {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.hero-art-grid rect {
+  fill: var(--accent-8, rgba(47, 92, 246, 0.1));
+}
+.hero-art-pulse {
+  fill: var(--accent) !important;
+  stroke: none !important;
+  animation: heroFlow 2.4s ease-in-out infinite;
+}
+.hero-art-pulse.delay {
+  animation-delay: 1.2s;
+}
+@keyframes heroFlow {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+.hero-art-label text {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  text-anchor: middle;
 }
 .hero-badge {
   display: inline-block;
@@ -375,10 +443,22 @@ const greeting = computed(() => t('welcome.greeting'));
 .repo-list {
   list-style: none;
   margin: 0 0 12px;
-  padding: 0;
+  padding: 0 4px 0 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* 第2条：容器限高，多内容上下滑动；默认只取前 20 条（见 useRepoActivity） */
+  max-height: 460px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.repo-list::-webkit-scrollbar {
+  width: 6px;
+}
+.repo-list::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 999px;
 }
 .repo-item {
   display: flex;

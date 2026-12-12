@@ -611,7 +611,8 @@ export function createProxyMiddleware(app: INestApplication) {
             res.setHeader('content-type', 'text/plain; charset=utf-8');
             res.end('Forbidden: blocked by WAF access control');
           } else {
-            req.socket?.destroy();
+            // 第6条：silent = 真正不响应（挂起连接），而非直接关闭
+            blackhole(req, res);
           }
           const geoText =
             geoForWaf && geoForWaf.country
@@ -670,7 +671,8 @@ export function createProxyMiddleware(app: INestApplication) {
           res.setHeader('content-type', 'text/plain; charset=utf-8');
           res.end('Forbidden: your IP has been banned');
         } else {
-          req.socket?.destroy();
+          // 第6条：silent = 真正不响应（挂起连接），而非直接关闭
+          blackhole(req, res);
         }
         const geo = await geoPromise;
         // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
@@ -956,7 +958,8 @@ export function createProxyMiddleware(app: INestApplication) {
       const banned = await bannedService.isBanned(hint.deviceKey);
       if (banned) {
         logger.warn(`已封禁设备请求被丢弃: ${hint.deviceKey} ${method} /${pathOnly}`);
-        req.socket?.destroy();
+        // 第6条：静默丢弃改为真正不响应，不再只是关闭连接
+        blackhole(req, res);
         // v0.11.8：入库前自动反查设备号真人身份（按 id 缓存），落库即写真人，不再停留「待识别」
         const earlyIdentity = await resolveEarlyIdentity(deviceIds);
         await trafficService.record({
@@ -1215,7 +1218,8 @@ export function createProxyMiddleware(app: INestApplication) {
       }
     };
 
-    // ---------- drop：直接断连，不给客户端任何内容 ----------
+    // ---------- drop：不给客户端任何内容 ----------
+    // silent = 真正不响应（挂起连接，客户端等到超时）；reset = RST 复位立即感知。
     if (dropRule) {
       let dropped = false;
       try {
@@ -1223,7 +1227,8 @@ export function createProxyMiddleware(app: INestApplication) {
           // RST 复位：客户端立刻感受到连接被重置，不留 TIME_WAIT
           req.socket?.resetAndDestroy?.() ?? req.socket?.destroy();
         } else {
-          req.socket?.destroy();
+          // 第6条：静默丢弃改为真正不响应，不再只是关闭连接
+          blackhole(req, res);
         }
         dropped = true;
       } catch (e) {
@@ -2324,6 +2329,43 @@ function discardRequest(req: Request): void {
   req.removeAllListeners('data');
   req.removeAllListeners('end');
   req.resume();
+}
+
+/**
+ * 第6条：真正「不响应」的丢弃（blackhole）。
+ *
+ * 旧实现在 silent 模式下直接 `socket.destroy()`——那是「关闭连接」，客户端会立刻
+ * 收到 FIN/RST 并知道被拒；用户要的是「不响应」：连接保持打开、一个字节都不回，
+ * 客户端只能一直等到自己超时（防火墙 silent drop 语义）。
+ *
+ * 为避免连接永久占用 fd，服务端设一个兜底定时器（默认 30s）静默断开；
+ * 客户端提前断开时清掉定时器。注意：这里绝不能调用 res.end()/writeHead()，
+ * 否则就变成有响应了。
+ */
+const DROP_HANG_MS = 30_000;
+function blackhole(req: Request, res?: Response): void {
+  const socket = req.socket as (typeof req.socket & {
+    setTimeout?: (ms: number) => void;
+    once?: (event: string, cb: () => void) => void;
+  }) | undefined;
+  if (!socket || socket.destroyed) return;
+  // 关闭 socket 层超时，防止 Node 隐式结束响应；不调用 res.end()/writeHead()
+  try {
+    socket.setTimeout?.(0);
+    res?.setTimeout?.(0);
+  } catch {
+    /* 忽略 */
+  }
+  // 兜底：极端情况下客户端永不超时，30s 后静默释放 fd
+  const timer = setTimeout(() => {
+    if (!socket.destroyed) socket.destroy();
+  }, DROP_HANG_MS);
+  timer.unref?.();
+  const cleanup = (): void => clearTimeout(timer);
+  // 鸭子类型 socket（单测桩）可能没有 once 方法，防御式调用
+  socket.once?.('close', cleanup);
+  socket.once?.('error', cleanup);
+  // 保持 socket 打开且不返回任何数据——真正「不响应」
 }
 
 /** 轻量 query 解析（不引 qs，代理只用到一层键值）；畸形 percent-encoding 保留原文不再抛错 */

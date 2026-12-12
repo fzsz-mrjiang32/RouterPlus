@@ -1,16 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from './stores/auth';
-import { usePluginsStore } from './stores/plugins';
 import { CONSOLE_BASE } from './base';
 
 /**
- * RP++：属于 boeyu 模块的路由。插件关闭后这些页面不可进入，
- * 直接回主页，避免「导航消失了但手输 URL 还能进」的绕过。
- *
- * v1.0.1：策略编辑器从独立页下沉为「路由」页的一个 Tab，门控改为按 path + tab 判断
- * （见下方 beforeEach），否则 /routing?tab=strategy 会绕过开关。
+ * 第4条：移除「模块关闭就隐藏页面」的门控。
+ * 会话 / 策略等功能由 boeyu 模块本身提供，页面始终可进入——
+ * 模块缺失时由页面自身呈现空状态，而不是把入口藏起来伪装成模块化。
  */
-const BOEYU_ROUTES = new Set(['/sessions']);
 
 /**
  * v0.9.0 导航大合并（F10.1/F10.11）：
@@ -90,18 +86,6 @@ router.beforeEach(async (to) => {
   if (!auth.checked) await auth.check();
   if (!auth.authed) return { path: '/login', query: { next: to.fullPath } };
 
-  // RP++：boeyu 模块关闭后，会话页不可进入
-  if (BOEYU_ROUTES.has(to.path)) {
-    const plugins = usePluginsStore();
-    await plugins.loadAndSync();
-    if (!plugins.boeyuEnabled) return { path: '/' };
-  }
-  // 策略编辑器现在是 /routing 的一个 Tab：关闭 boeyu 时把它退回规则列表，
-  // 而不是整页踢走（同一页面里的其它 Tab 仍然可用）
-  if (to.path === '/routing' && to.query.tab === 'strategy') {
-    const plugins = usePluginsStore();
-    await plugins.loadAndSync();
-    if (!plugins.boeyuEnabled) return { path: '/routing', query: { ...to.query, tab: 'rules' } };
-  }
+  // 第4条：不再按模块开关拦截路由——功能由模块提供，页面始终可进入。
   return true;
 });

@@ -545,6 +545,10 @@ export interface PluginKernelSnapshot {
   builtin: number;
   external: number;
   hookPoints: string[];
+  /** 第4条：当前装配模块提供的能力 */
+  capabilities?: string[];
+  /** 全部已知能力（用于展示已装配/未装配） */
+  allCapabilities?: string[];
   hooks: Array<{ point: string; plugins: string[] }>;
   events: Array<{ event: string; subscribers: string[] }>;
   recent: Array<{ name: string; payload: Record<string, unknown>; at: number }>;

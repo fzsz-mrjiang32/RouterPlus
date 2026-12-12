@@ -14,22 +14,16 @@
  * 卡片里多数链接指向设置页的 section（?section=xxx）——那是有意的：
  * 它们本身就是配置视图（插件开关、统计图表、日志流），没必要复制一份页面。
  */
-import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { t } from '../i18n';
-import { usePluginsStore } from '../stores/plugins';
-
-const plugins = usePluginsStore();
 
 interface MoreEntry {
   to: string;
   titleKey: string;
   hintKey: string;
   icon: string;
-  /** 归属模块：boeyu 关闭时隐藏对应入口（会话 / IP 身份属于 boeyu 域） */
-  needsBoeyu?: boolean;
 }
 
 /**
@@ -38,8 +32,8 @@ interface MoreEntry {
  */
 const entries: MoreEntry[] = [
   { to: '/files', titleKey: 'nav.files', hintKey: 'more.filesHint', icon: 'folder' },
-  { to: '/sessions', titleKey: 'nav.sessions', hintKey: 'more.sessionsHint', icon: 'users', needsBoeyu: true },
-  { to: '/sessions?tab=ip', titleKey: 'nav.ipIdentities', hintKey: 'more.ipHint', icon: 'map-pin', needsBoeyu: true },
+  { to: '/sessions', titleKey: 'nav.sessions', hintKey: 'more.sessionsHint', icon: 'users' },
+  { to: '/sessions?tab=ip', titleKey: 'nav.ipIdentities', hintKey: 'more.ipHint', icon: 'map-pin' },
   { to: '/settings?section=plugins', titleKey: 'nav.plugins', hintKey: 'more.pluginsHint', icon: 'puzzle' },
   { to: '/settings?section=stats', titleKey: 'nav.stats', hintKey: 'more.statsHint', icon: 'chart' },
   { to: '/settings?section=logs', titleKey: 'nav.logs', hintKey: 'more.logsHint', icon: 'scroll-text' },
@@ -47,7 +41,8 @@ const entries: MoreEntry[] = [
   { to: '/settings?section=about', titleKey: 'nav.about', hintKey: 'more.aboutHint', icon: 'info' },
 ];
 
-const visible = computed(() => entries.filter((e) => !e.needsBoeyu || plugins.boeyuEnabled));
+// 第4条：入口不再按模块开关隐藏，全部常驻显示
+const visible = entries;
 </script>
 
 <template>

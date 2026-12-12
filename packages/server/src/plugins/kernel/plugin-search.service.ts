@@ -2,11 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ALL_PLUGINS } from '../builtin';
 import { PluginService } from '../plugin.service';
+import { CORE_SEARCH_PROVIDERS } from './core-capabilities';
 import {
   SEARCH_PROVIDER_LIMIT,
   SEARCH_PROVIDER_TIMEOUT_MS,
   type SearchContext,
   type SearchHit,
+  type SearchProvider,
 } from './search';
 
 /** 一个分组的聚合结果 */
@@ -64,16 +66,34 @@ export class PluginSearchService {
       SEARCH_PROVIDER_LIMIT,
     );
 
-    const providers = ALL_PLUGINS.filter((mod) => !!mod.search);
-    if (providers.length === 0) return [];
-
+    // 第4条：核心能力（原内置模块的搜索）直接来自内核，不依赖插件开关；
+    // 模块提供的 search 仍按启用状态过滤。两者统一走同一套超时/失败隔离契约。
+    interface ProviderEntry {
+      id: string;
+      provider: SearchProvider;
+      enabled: boolean;
+    }
+    const entries: ProviderEntry[] = CORE_SEARCH_PROVIDERS.map((provider) => ({
+      id: 'core',
+      provider,
+      enabled: true,
+    }));
+    const moduleProviders = ALL_PLUGINS.filter((mod) => !!mod.search);
     const enabledFlags = await Promise.all(
-      providers.map((mod) => this.plugins.isEnabled(mod.id).catch(() => false)),
+      moduleProviders.map((mod) => this.plugins.isEnabled(mod.id).catch(() => false)),
     );
+    for (let i = 0; i < moduleProviders.length; i += 1) {
+      entries.push({
+        id: moduleProviders[i].id,
+        provider: moduleProviders[i].search!,
+        enabled: enabledFlags[i],
+      });
+    }
+    if (entries.length === 0) return [];
 
-    const tasks = providers.map(async (mod, index): Promise<PluginSearchGroup | null> => {
-      if (!enabledFlags[index]) return null;
-      const provider = mod.search!;
+    const tasks = entries.map(async (entry): Promise<PluginSearchGroup | null> => {
+      if (!entry.enabled) return null;
+      const provider = entry.provider;
       try {
         const hits = await this.withTimeout(provider.search(query, cap, this.context()));
         if (!Array.isArray(hits) || hits.length === 0) return null;
@@ -81,7 +101,7 @@ export class PluginSearchService {
           group: provider.group,
           label: provider.label,
           weight: provider.weight ?? 100,
-          pluginId: mod.id,
+          pluginId: entry.id,
           // 防御：provider 可能返回超量或结构不全的数据
           hits: hits
             .filter((h) => h && typeof h.title === 'string' && typeof h.to === 'string')
@@ -95,8 +115,8 @@ export class PluginSearchService {
             })),
         };
       } catch (e) {
-        // 静默降级：搜索是辅助功能，插件出错不该弹错误提示
-        this.logger.warn(`插件搜索失败（${mod.id}）：${String(e instanceof Error ? e.message : e)}`);
+        // 静默降级：搜索是辅助功能，provider 出错不该弹错误提示
+        this.logger.warn(`搜索 provider 失败（${entry.id}）：${String(e instanceof Error ? e.message : e)}`);
         return null;
       }
     });

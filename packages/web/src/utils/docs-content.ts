@@ -167,7 +167,7 @@ const ZH: DocGroup[] = [
         title: '插件模型',
         paragraphs: [
           '插件由三样东西驱动：**hook**（业务主流程上的固定切点）、**event**（插件之间的一对多广播）、**UI binder**（声明式描述配置表单，前端统一渲染）。',
-          '除 `identity.boeyu` 外全部**内嵌**：能力实现就在仓库里，随升级包一起分发，不依赖外部包或动态 require，升级结果可预测。boeyu 绑定特定客户端报文结构，保持独立维护。',
+          '插件清单只保留 `identity.boeyu` 一个模块，它**提供**身份解析 / 策略编辑 / 会话归集能力。DNS / 证书 / IP 封禁 / 多站点 / WAF / 反爬等能力已直接写进内核（核心能力），不再伪装成可开关的插件。删除 boeyu 模块后其能力从内核消失，主干不留功能残壳。',
           '插件只做增强与观测，不参与转发决策；任何一个插件抛错都被内核隔离，绝不影响请求。',
         ],
       },
@@ -191,13 +191,10 @@ const ZH: DocGroup[] = [
         id: 'plugins-list',
         title: '插件清单',
         table: [
-          { key: 'dns.cloudflare', desc: '内嵌 · 管理 A 记录、为 ACME 写 TXT 记录' },
-          { key: 'cert.letsencrypt', desc: '内嵌 · DNS-01 签发与自动续期' },
-          { key: 'security.ipban', desc: '内嵌 · IP / CIDR 封禁与到期失效' },
-          { key: 'gateway.multisite', desc: '内嵌 · 多站点路由与默认上游' },
-          { key: 'security.waf', desc: '内嵌 · 地域黑白名单与规则链' },
-          { key: 'security.crawler', desc: '内嵌 · 爬虫度评分与自动封禁' },
-          { key: 'identity.boeyu', desc: '外部协议 · 从登录 / 策略响应解析身份' },
+          { key: 'identity.boeyu', desc: '唯一模块 · 身份解析 / 策略编辑 / 会话归集' },
+          { key: 'core.dns-cert', desc: '核心能力 · DNS 记录与证书签发（已写进内核）' },
+          { key: 'core.security', desc: '核心能力 · IP 封禁 / WAF / 反爬打分（已写进内核）' },
+          { key: 'core.multisite', desc: '核心能力 · 多站点路由与默认上游（已写进内核）' },
         ],
       },
       {
@@ -384,7 +381,7 @@ const EN: DocGroup[] = [
         title: 'Plugin model',
         paragraphs: [
           'Plugins are driven by three things: **hooks** (fixed cut points on the main flow), **events** (one-to-many broadcast between plugins) and **UI binders** (declarative config forms rendered uniformly by the console).',
-          'Everything except `identity.boeyu` is **built in**: the implementation lives in this repository and ships with the OTA package — no external packages, no dynamic require, so upgrades stay predictable. boeyu stays separate because it is bound to a specific client wire format.',
+          'Only `identity.boeyu` remains as a module; it **provides** identity parsing, strategy editing and session grouping. DNS / certificate / IP-ban / multi-site / WAF / crawler capabilities are written directly into the kernel as core capabilities. Removing the boeyu module removes its capabilities without leaving feature shells in the core.',
           'Plugins only enhance and observe; they never take part in forwarding decisions. Any plugin error is isolated by the kernel and can never break a request.',
         ],
       },
@@ -408,13 +405,10 @@ const EN: DocGroup[] = [
         id: 'plugins-list',
         title: 'Plugin inventory',
         table: [
-          { key: 'dns.cloudflare', desc: 'Built-in · manage A records, write ACME TXT records' },
-          { key: 'cert.letsencrypt', desc: 'Built-in · DNS-01 issuance and auto renewal' },
-          { key: 'security.ipban', desc: 'Built-in · IP / CIDR bans with expiry' },
-          { key: 'gateway.multisite', desc: 'Built-in · multi-site routing and default upstream' },
-          { key: 'security.waf', desc: 'Built-in · geo allow/deny lists and rule chain' },
-          { key: 'security.crawler', desc: 'Built-in · crawler scoring and auto-ban' },
-          { key: 'identity.boeyu', desc: 'External · parse identity from login / policy responses' },
+          { key: 'identity.boeyu', desc: 'Only module · identity parsing / strategy editing / session grouping' },
+          { key: 'core.dns-cert', desc: 'Core capability · DNS & certificates (written into kernel)' },
+          { key: 'core.security', desc: 'Core capability · IP ban / WAF / crawler scoring (written into kernel)' },
+          { key: 'core.multisite', desc: 'Core capability · multi-site routing (written into kernel)' },
         ],
       },
       {

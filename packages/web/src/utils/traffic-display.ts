@@ -29,9 +29,19 @@ export function sizeText(size: number | null | undefined): string {
   return formatBytes(size);
 }
 
-/** 状态码 0 / 缺失表示没有收到响应，展示为「—」而不是误导性的 0。 */
-export function statusText(status: number | null | undefined): string {
+/**
+ * 状态码文本。
+ * - 0 / 缺失 → 「—」（没有收到响应，不误导成 0）；
+ * - 999 → 「拒绝访问」（第6条：drop 是内部落库约定码，不对用户暴露裸数字）；
+ * - 其余原样显示。
+ * deniedLabel 由调用方传 i18n 文案；缺省给中文，保证纯函数单测也能独立运行。
+ */
+export function statusText(
+  status: number | null | undefined,
+  deniedLabel: string = '拒绝访问',
+): string {
   if (typeof status !== 'number' || !Number.isFinite(status) || status <= 0) return '—';
+  if (status === 999) return deniedLabel;
   return String(status);
 }
 

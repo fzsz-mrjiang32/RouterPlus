@@ -6,7 +6,7 @@ import { SEARCH_PROVIDER_LIMIT, SEARCH_PROVIDER_TIMEOUT_MS } from '../src/plugin
  * 插件搜索聚合（v1.0.1 搜索扩展点）四条硬性保证：
  * 空词不查库、只查启用插件、单插件失败/超时不拖垮整体、返回条数被上限夹住。
  *
- * 这里用真实 ALL_PLUGINS（内置插件里只有 crawler 注册了 search），
+ * 第4条起：爬虫标记搜索是内核核心 provider（不随插件开关消失），
  * 只把 Prisma 与 PluginService 换成桩，确保契约与真实 provider 一起被测到。
  */
 
@@ -38,12 +38,14 @@ describe('PluginSearchService', () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it('插件被关掉时不出现在结果里（防「点进去说模块未启用」的死链）', async () => {
+  it('第4条：核心搜索能力不依赖插件开关——关掉模块后仍能查到爬虫标记', async () => {
     const findMany = vi.fn(async () => rows);
-    const { svc, plugins } = makeService({ enabled: false, findMany });
-    expect(await svc.search('admin')).toEqual([]);
-    expect(plugins.isEnabled).toHaveBeenCalledWith('security.crawler');
-    expect(findMany).not.toHaveBeenCalled();
+    const { svc } = makeService({ enabled: false, findMany });
+    const groups = await svc.search('admin');
+    // 爬虫标记搜索已写进内核（核心能力），不再随「内置模块」开关消失
+    expect(groups).toHaveLength(1);
+    expect(groups[0].pluginId).toBe('core');
+    expect(findMany).toHaveBeenCalled();
   });
 
   it('启用时聚合成带 label/weight 的分组，命中映射到控制台路径', async () => {
@@ -56,7 +58,7 @@ describe('PluginSearchService', () => {
     expect(g.group).toBe('crawler-mark');
     expect(g.label).toBe('爬虫标记');
     expect(g.weight).toBe(120);
-    expect(g.pluginId).toBe('security.crawler');
+    expect(g.pluginId).toBe('core');
     expect(g.hits.map((h) => h.id)).toEqual(['m1', 'm2', 'm3']);
     expect(g.hits[0]).toMatchObject({ title: '/admin', to: '/settings?section=antibot' });
     // 精确/前缀在副标题里说清楚，用户能判断该不该点
