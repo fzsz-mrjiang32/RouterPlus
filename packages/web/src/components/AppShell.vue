@@ -11,6 +11,7 @@ import { fetchConfig, gql } from '../api';
 import { useAuthStore } from '../stores/auth';
 import { resolveDockHidden, useThemeStore } from '../stores/theme';
 import { usePluginsStore } from '../stores/plugins';
+import { MODAL_OBSERVER_INIT } from '../utils/modal-observer';
 
 const route = useRoute();
 const router = useRouter();
@@ -369,9 +370,12 @@ onMounted(() => {
    * 1. body 自身的 class —— Element Plus 打开浮层时加 `el-popup-parent--hidden`；
    * 2. body 的**直接子节点**（浮层容器插在 body 下），不递归进子树。
    * 再叠加 rAF 合并，一帧最多判定一次。
+   *
+   * v2.0.0-a4 修正：旧代码对 body 调了两次 observe()——DOM 规范里同一 target 的后一次
+   * observe 会**覆盖**前一次 options，导致 attributes 监听实际丢失。合并为一次调用，
+   * 配置集中在 utils/modal-observer.ts（单测钉住「不监听 subtree」等不变量）。
    */
-  observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
-  observer.observe(document.body, { childList: true });
+  observer.observe(document.body, MODAL_OBSERVER_INIT);
 });
 onUnmounted(() => {
   observer?.disconnect();

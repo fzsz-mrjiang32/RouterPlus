@@ -41,11 +41,19 @@ const sha256 = (buf: Buffer | string) => createHash('sha256').update(buf).digest
 function freePort(): number {
   for (let i = 0; i < 20; i++) {
     const port = 20000 + Math.floor(Math.random() * 20000);
+    // 用 curl 探测 + 记录本进程内已分配端口：全量并行时多文件同跑，随机端口可能撞车，
+    // 撞车会让假服务的 /health 连到别的测试进程上（表现为升级卡到 90s 超时、status=null）。
+    if (usedPorts.has(port)) continue;
     const r = spawnSync('bash', ['-c', `curl -s -o /dev/null --max-time 1 http://127.0.0.1:${port}/`]);
-    if (r.status !== 0) return port;
+    if (r.status !== 0) {
+      usedPorts.add(port);
+      return port;
+    }
   }
   throw new Error('找不到空闲端口');
 }
+/** 本测试文件已分配过的端口，避免同一进程内重复分配。 */
+const usedPorts = new Set<number>();
 
 function startStaticServer(dir: string): { port: number; stop: () => void } {
   const port = freePort();
@@ -114,11 +122,13 @@ http.createServer((req, res) => {
 `,
   );
 
-  // 假 prisma：把参数和 DATABASE_URL 记到文件里，供断言
+  // 假 prisma：把参数、DATABASE_URL、以及"迁移这一刻还有几个 dist/main.js 进程存活"
+  // 记到文件里，供断言（v2.0.0-a4：迁移前必须先停旧服务释放 SQLite 连接）。
   writeFileSync(
     path.join(tree, binDir, 'prisma'),
     `#!/usr/bin/env bash
-printf 'ARGS=%s\\nDATABASE_URL=%s\\n' "$*" "\${DATABASE_URL:-<未设置>}" >> "\${RP_PRISMA_LOG:?}"
+_local_main="$(pgrep -f 'dist/main.js' 2>/dev/null | tr '\\n' ',' || true)"
+printf 'ARGS=%s\\nDATABASE_URL=%s\\nMAIN_ALIVE_AT_MIGRATE=%s\\n' "$*" "\${DATABASE_URL:-<未设置>}" "\${_local_main:-none}" >> "\${RP_PRISMA_LOG:?}"
 exit ${opts.prismaExit ?? 0}
 `,
   );
@@ -191,6 +201,15 @@ function runUpdate(releaseDir: string, installDir: string, prismaLog: string) {
 
 const killApp = () => spawnSync('bash', ['-c', "pkill -f 'dist/main.js' 2>/dev/null || true"]);
 
+/** 起一个命令行里含 dist/main.js 但不占端口的假旧进程（模拟升级前仍在跑的服务）。 */
+function spawnFakeOldService(): { pid: number; stop: () => void } {
+  const child = spawn('bash', ['-c', 'exec -a "/opt/fake/packages/server/dist/main.js" sleep 300'], {
+    stdio: 'ignore',
+    detached: false,
+  });
+  return { pid: child.pid!, stop: () => { try { child.kill('SIGKILL'); } catch { /* 已退出 */ } } };
+}
+
 describe('update.sh 端到端（假 release）', () => {
   it('.env 里没有 DATABASE_URL 时，从实际 .db 推出来并传给 prisma（v1.0.1 事故）', () => {
     const port = freePort();
@@ -242,6 +261,31 @@ describe('update.sh 端到端（假 release）', () => {
       // 新代码没留下（package.json 仍是旧品牌那个）
       expect(readFileSync(path.join(install, 'package.json'), 'utf8')).toContain('cloudctl-lab');
     } finally {
+      killApp();
+      rmSync(rel, { recursive: true, force: true });
+      rmSync(install, { recursive: true, force: true });
+    }
+  });
+
+  it('迁移前先停旧服务释放 SQLite 连接（修复 database is locked）', () => {
+    const port = freePort();
+    const rel = makeRelease({ version: '9.9.9' });
+    const install = makeLegacyInstall(port);
+    const prismaLog = path.join(rel, 'prisma.log');
+    writeFileSync(prismaLog, '');
+    const fake = spawnFakeOldService();
+    try {
+      // 升级前旧服务进程仍在跑（持有 DB 连接的等价信号就是 dist/main.js 进程存活）
+      expect(spawnSync('bash', ['-c', "pgrep -f 'dist/main.js' >/dev/null && echo yes || echo no"], { encoding: 'utf8' }).stdout.trim()).toBe('yes');
+      const r = runUpdate(rel, install, prismaLog);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toMatch(/已停止旧服务进程/);
+      // 关键断言：prisma 迁移执行那一刻，已经没有 dist/main.js 进程存活 → SQLite 锁已释放
+      const log = readFileSync(prismaLog, 'utf8');
+      expect(log).toMatch(/MAIN_ALIVE_AT_MIGRATE=none/);
+      expect(log).not.toMatch(/MAIN_ALIVE_AT_MIGRATE=[^n]/);
+    } finally {
+      fake.stop();
       killApp();
       rmSync(rel, { recursive: true, force: true });
       rmSync(install, { recursive: true, force: true });

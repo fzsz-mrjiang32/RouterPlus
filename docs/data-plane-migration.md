@@ -464,3 +464,59 @@ a3 发布后把「站点路由」从能力开关升级为**数据面真实实现
 - 抽取纯函数 `utils/repo-activity.ts::sortByTimeDesc`，按 `at` 倒序混排，无效时间排最后、不改原数组；
 - 拉取合并结果与 localStorage 缓存兜底读取都走同一排序（旧缓存的分区顺序也被重新打散）；
 - `repo-activity-sort.spec.ts` 3 个测试钉住混排/无效时间/缓存重排语义。
+
+---
+
+## 12. a4：OTA 升级锁库修复 + 浮层侦测修正
+
+### 12.1 OTA 迁移报 `database is locked`（现场事故）
+
+现场（`/opt/cloudctl-lab`）升级卡在第 6 步「应用数据库迁移」：
+
+```
+Error: SQLite database error
+database is locked
+   0: sql_schema_connector::sql_migration_persistence::initialize
+   1: schema_core::state::ApplyMigrations
+[ota-update] 错误：迁移失败（退出码 1，DATABASE_URL=file:./data/cloudctl.db）
+```
+
+**根因**：迁移在第 6 步执行，此时**旧服务进程（`dist/main.js`）仍在运行并持有 SQLite 连接**；
+`prisma migrate deploy` 需要排他锁，拿不到就报 `database is locked`。停服务原本要到第 7 步
+（重启阶段）才做——顺序反了。
+
+**修复**（`scripts/ota/update.sh`）：
+
+- 新增 `stop_service_before_migrate()`，在第 6 步迁移**之前**调用：
+  - 先探测 `pgrep -f 'dist/main.js'`，无进程则直接返回（全新安装/已停服场景零开销）；
+  - 有 systemd 单元（`rpplus*`/`routerplus*`/`cloudctl*`/`node-proxy*`）则 `systemctl stop`，否则只发信号；
+  - 轮询最多 4s 等进程退出（连接释放），仍未退出才 `SIGKILL`。
+- 新增 `restore_service_if_stopped()`，在 `rollback()` 末尾调用：迁移失败回滚后把旧服务拉起来，
+  避免"升级失败 + 服务停摆"双杀。systemd 场景 `systemctl start`，手动场景 `start.sh --skip-migrate`。
+- 迁移成功则由第 7 步照常重启新服务（其内部本就会 `pkill` + 拉起），无需额外处理。
+- 顺带修正 `INSTALL_DIR`：旧实现写死 `/opt/routerplus`，现场装在 `/opt/cloudctl-lab`，
+  会导致回滚恢复时 `cd` 到不存在的目录。改为「`ROUTERPLUS_DIR` 环境变量 → 脚本自身位置推断（`../..`）→ `/opt/routerplus`」。
+- 测试：`update-script.spec.ts` 新增端到端用例——预置一个占用 `dist/main.js` 命令行的假旧进程，
+  假 prisma 在被调用时记录 `pgrep` 结果，断言 `MAIN_ALIVE_AT_MIGRATE=none`（迁移这一刻旧进程已停）。
+
+### 12.2 浮层侦测 MutationObserver 配置覆盖（UI 性能遗留项收尾）
+
+`AppShell.vue` 旧实现对 `document.body` 调了**两次** `observe()`：
+
+```js
+observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'style'] });
+observer.observe(document.body, { childList: true });
+```
+
+按 DOM 规范，对同一 target 的后一次 `observe` 会**覆盖**前一次 options（不是合并），
+所以 attributes 监听实际丢失——body 上 `el-popup-parent--hidden` 的变化感知不到。
+
+- 抽出 `utils/modal-observer.ts`，把唯一配置真相集中为 `MODAL_OBSERVER_INIT`（`attributes` + `childList` 合并，
+  `subtree` 恒为 `false`，防止后人"顺手"递归子树导致流量页每次刷新都进回调）；
+- `AppShell` 改为单次 `observer.observe(document.body, MODAL_OBSERVER_INIT)`；
+- `modal-observer.spec.ts` 2 个用例钉住「不递归子树」「attributes 与 childList 同时开启」两条不变量。
+
+### 12.3 测试稳定性
+
+全量并行跑测试时，`update-script.spec.ts` 的随机端口可能与其它测试文件撞车，
+表现为假服务 `/health` 连到别人、升级卡到 90s 超时（`status=null`）。`freePort()` 增加进程内已分配端口去重。

@@ -7,7 +7,7 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a3**（整型版本号 `versionCode=102`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
+- 当前版本：**v2.0.0-a4**（整型版本号 `versionCode=103`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
 ![首页](docs/screenshots/welcome.png)

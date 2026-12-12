@@ -32,7 +32,10 @@ log() { echo "[ota-update] $*"; }
 
 WORK="$(mktemp -d /tmp/rpplus-ota.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
-INSTALL_DIR="${ROUTERPLUS_DIR:-/opt/routerplus}"
+# 部署根目录：优先环境变量，其次从脚本自身位置推断（$SCRIPT_DIR/../..），最后回落 /opt/routerplus。
+# v2.0.0-a4 修正：旧实现写死 /opt/routerplus，而现场装在 /opt/cloudctl-lab，导致迁移前停服后
+# 回滚恢复时 cd 到不存在的目录、启动失败。从脚本位置推断可适配任意安装目录。
+INSTALL_DIR="${ROUTERPLUS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd || echo /opt/routerplus)}"
 BACKUP_DIR="$INSTALL_DIR/.ota-backup"
 LOG_FILE=/var/log/rpplus-ota.log
 # 非 root 或无 /var/log 写权限时退回安装目录，否则后面的 >> 重定向会直接失败
@@ -42,6 +45,10 @@ if ! ( : >> "$LOG_FILE" ) 2>/dev/null; then
 fi
 OLD_DIR=""          # 原目录 mv 后的暂存路径（回滚用）
 SWAPPED=0           # 1=已完成目录切换，失败时必须回滚
+# v2.0.0-a4：迁移前是否需要停服、以及停的是哪个 systemd 单元。
+# SQLite 迁移需要排他锁；旧服务进程持有 DB 连接时 prisma migrate deploy 会报 "database is locked"。
+SERVICE_WAS_RUNNING_BEFORE_MIGRATE=0
+SVC_FOR_MIGRATE=""
 
 # =============================================================================
 # DATABASE_URL 解析（rp-dburl 区块）
@@ -454,6 +461,60 @@ for legacy in cloudctl.db node-proxy.db packages/server/prisma/data/cloudctl.db 
   fi
 done
 
+# ---- v2.0.0-a4：迁移前停服，释放 SQLite 连接 ----
+# 现场事故（cloudctl-lab）：升级卡在「应用数据库迁移」，prisma migrate deploy 报
+#   Error: SQLite database error database is locked
+# 根因：迁移在第 6 步执行，而旧服务进程（dist/main.js）此时仍持有 SQLite 连接未释放；
+# 停服务原本在第 7 步重启时才做——顺序反了。这里在迁移前先停服，成功后第 7 步照常拉起；
+# 若迁移失败走 rollback，则由 restore_service_if_stopped() 把旧服务恢复，避免服务停摆。
+detect_service_unit() {
+  local unit_re='^(rpplus|routerplus|cloudctl|node-proxy)[^.]*\.service$'
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl list-unit-files --type=service --no-legend 2>/dev/null \
+      | awk '{print $1}' | grep -E "$unit_re" | head -1 || true
+  fi
+}
+
+stop_service_before_migrate() {
+  local pids
+  pids="$(pgrep -f 'dist/main.js' 2>/dev/null || true)"
+  if [ -z "$pids" ]; then
+    return 0   # 没有运行中的旧服务（全新安装/已停），无需停服
+  fi
+  SERVICE_WAS_RUNNING_BEFORE_MIGRATE=1
+  local svc; svc="$(detect_service_unit)"
+  SVC_FOR_MIGRATE="$svc"
+  if [ -n "$svc" ]; then
+    log "迁移前暂停 systemd 服务 $svc（释放 SQLite 连接，避免 database is locked）…"
+    systemctl stop "$svc" 2>&1 | head -2 || log "警告：systemctl stop $svc 失败，改用信号停进程"
+  fi
+  # 无论 systemd 是否停止成功，都把残留的 dist/main.js 进程停掉并等其释放连接
+  pkill -f 'dist/main.js' 2>/dev/null || true
+  local i
+  for i in $(seq 1 20); do
+    pgrep -f 'dist/main.js' >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+  if pgrep -f 'dist/main.js' >/dev/null 2>&1; then
+    log "旧服务未优雅退出，强制 SIGKILL …"
+    pkill -9 -f 'dist/main.js' 2>/dev/null || true
+    sleep 0.3
+  fi
+  log "已停止旧服务进程 PID=[${pids//$'\n'/,}]，SQLite 连接释放"
+}
+
+restore_service_if_stopped() {
+  if [ "$SERVICE_WAS_RUNNING_BEFORE_MIGRATE" != 1 ]; then
+    return 0
+  fi
+  log "迁移失败回滚：恢复升级前被暂停的旧服务 …"
+  if [ -n "$SVC_FOR_MIGRATE" ]; then
+    systemctl start "$SVC_FOR_MIGRATE" 2>&1 | head -2 || log "警告：systemctl start $SVC_FOR_MIGRATE 失败，请手工启动"
+  else
+    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  fi
+}
+
 rollback() {
   trap - ERR   # 防止回滚过程中的错误递归触发
   log "更新失败，瞬时回滚（mv 原目录回来）…"
@@ -491,6 +552,8 @@ rollback() {
   else
     log "目录尚未切换，无需回滚。错误详情见上方日志。"
   fi
+  # v2.0.0-a4：若迁移前为释放 SQLite 锁停了旧服务，这里恢复它，避免升级失败后服务停摆
+  restore_service_if_stopped
   echo "=== OTA 失败 $(date) ===" >> "$LOG_FILE"
   exit 1
 }
@@ -670,6 +733,10 @@ if [ ! -f packages/server/dist/main.js ]; then
 fi
 
 # ---- 6. 数据库迁移（幂等，含 P3005 基线化兜底） ----
+# v2.0.0-a4：先停旧服务释放 SQLite 连接——否则旧进程持有连接时
+# prisma migrate deploy 拿不到排他锁，报 "database is locked"（现场事故）。
+# 迁移成功由第 7 步重启新服务；失败由 rollback → restore_service_if_stopped 恢复旧服务。
+stop_service_before_migrate
 log "应用数据库迁移 …"
 # .env 仍然 source（HTTP_PORT 等键服务进程要用），但单行语法怪不该让整轮升级失败
 if [ -f .env ]; then
