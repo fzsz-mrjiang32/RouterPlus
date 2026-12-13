@@ -15,6 +15,7 @@ import {
   normalizeEngineTier,
   type EngineTier,
 } from './engine-tiers';
+import { toEngineWafConfig } from './waf-map';
 
 /** engine 控制面 /health 的最小结构 */
 export interface EngineHealth {
@@ -84,6 +85,18 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
   private activeTier: EngineTier = 'nest';
   /** 切换引擎过程中，短暂置位避免并发切换与热路径切流抖动 */
   private switching = false;
+  /**
+   * 数据面无法完整承接的能力（v2.0.0-a7）。
+   *
+   * 背景：Rust 数据面只实现了 method+path 维度的规则动作 + 站点路由 + WAF + 请求头改写。
+   * 而 `forwardToEngine` 在 NestJS 的 worker / 改写步骤 / 响应改写之前就 return 了，
+   * 这些能力在引擎档位下会**静默失效**——这是最糟的失败模式（用户以为规则生效了）。
+   *
+   * 所以：`syncConfig()` 时从 DB 算出「当前配置里有哪些能力数据面接不住」，
+   * `shouldHandle()` 一旦发现非空就整体回退 NestJS 稳定内核，并记录原因供 UI 展示。
+   * 宁可慢一点，也不能悄悄不执行。
+   */
+  private dataPlaneBlockers: string[] = [];
 
   constructor(
     private readonly config: AppConfigService,
@@ -166,7 +179,70 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
    */
   async shouldHandle(): Promise<boolean> {
     if (!(await this.isEnabled())) return false;
+    // 数据面接不住当前配置时整体回退稳定内核（避免规则静默不执行）
+    if (this.dataPlaneBlockers.length > 0) return false;
     return (await this.health()) !== null;
+  }
+
+  /** 当前阻塞数据面接管的能力清单（空 = 数据面可完整承接）。 */
+  dataPlaneLimitations(): string[] {
+    return [...this.dataPlaneBlockers];
+  }
+
+  /**
+   * 从 DB 计算「数据面无法完整承接」的能力清单。
+   *
+   * 判定口径（宁可保守，也不让规则静默失效）：
+   * - 规则带 `condition`（条件 DSL）→ 引擎未实现；
+   * - 规则带 `rewriteSteps`（含 script 步）/ `rewriteReqBody` / `rewriteResHeaders`
+   *   → 引擎只实现了 `rewriteReqHeaders`；
+   * - 规则动作是 `passthrough`（改上游目标）→ 引擎未实现；
+   * - 存在启用的 Worker（JS 沙箱）→ 引擎未实现。
+   */
+  private async computeDataPlaneBlockers(): Promise<string[]> {
+    const blockers: string[] = [];
+    try {
+      const [rules, workers] = await Promise.all([
+        this.prisma.rule.findMany({
+          where: { enabled: true },
+          select: {
+            condition: true,
+            rewriteSteps: true,
+            rewriteReqBody: true,
+            rewriteResHeaders: true,
+            action: true,
+          },
+        }),
+        this.prisma.worker.count({ where: { enabled: true, route: { not: '' } } }),
+      ]);
+
+      const hasCondition = rules.some((r) => (r.condition ?? '').trim() !== '');
+      if (hasCondition) blockers.push('规则条件表达式（condition DSL）');
+
+      const hasSteps = rules.some((r) => {
+        const t = (r.rewriteSteps ?? '').trim();
+        return t !== '' && t !== '[]';
+      });
+      if (hasSteps) blockers.push('改写步骤（rewriteSteps，含脚本步）');
+
+      const hasReqBody = rules.some((r) => (r.rewriteReqBody ?? '') !== '');
+      if (hasReqBody) blockers.push('请求体整体替换（rewriteReqBody）');
+
+      const hasResHeaders = rules.some((r) => {
+        const t = (r.rewriteResHeaders ?? '').trim();
+        return t !== '' && t !== '{}';
+      });
+      if (hasResHeaders) blockers.push('响应头改写（rewriteResHeaders）');
+
+      const hasPassthrough = rules.some((r) => r.action === 'passthrough');
+      if (hasPassthrough) blockers.push('透传到指定 URL（passthrough）');
+
+      if (workers > 0) blockers.push(`Worker 脚本（${workers} 个已挂载）`);
+    } catch (e) {
+      // 查不出来时不阻塞切流（保守方向是「能接管」，但要让 UI 知道判定失败）
+      this.logger.warn(`数据面能力判定失败: ${String(e instanceof Error ? e.message : e)}`);
+    }
+    return blockers;
   }
 
   /**
@@ -415,11 +491,73 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** 同步上游 + 规则 + 站点（切换/配置变更时调用） */
-  async syncConfig(): Promise<{ upstream: boolean; rules: number; sites: number }> {
+  /**
+   * v2.0.0-a7：WAF 规则热下发（IP 封禁 / 白名单 / CIDR 访问控制）。
+   * 从 DB 读取三类数据，经 toEngineWafConfig 映射后整体替换 engine 快照。
+   * 地域（geo）规则不在数据面执行（依赖 IP 归属库），仍由 NestJS 内核处理。
+   */
+  async syncWaf(): Promise<number> {
+    try {
+      const [banned, whitelist, accessRules, config] = await Promise.all([
+        this.prisma.bannedIp.findMany({ select: { ip: true, expiresAt: true, method: true } }),
+        this.prisma.ipMeta.findMany({ where: { whitelisted: true }, select: { ip: true } }),
+        this.prisma.wafAccessRule.findMany({ where: { enabled: true } }),
+        this.config.get(),
+      ]);
+      const mapped = toEngineWafConfig({
+        banned: banned.map((r) => ({
+          ip: r.ip,
+          method: r.method,
+          expiresAt: r.expiresAt,
+        })),
+        whitelistedIps: whitelist.map((r) => r.ip),
+        accessRules: accessRules.map((r) => ({
+          list: r.list,
+          kind: r.kind,
+          pattern: r.pattern,
+          method: r.method,
+          enabled: r.enabled,
+        })),
+        whitelistMode: config.wafWhitelistMode,
+      });
+      const res = await this.controlFetch(
+        '/waf',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(mapped),
+        },
+        SYNC_TIMEOUT_MS,
+      );
+      if (!res.ok) {
+        this.logger.warn(`下发 WAF 规则失败: HTTP ${res.status}`);
+        return 0;
+      }
+      return mapped.banned.length + mapped.whitelist.length + mapped.access_rules.length;
+    } catch (e) {
+      this.logger.warn(`下发 WAF 规则失败: ${String(e instanceof Error ? e.message : e)}`);
+      return 0;
+    }
+  }
+
+  /** 同步上游 + 规则 + 站点 + WAF + 数据面能力判定（切换/配置变更时调用） */
+  async syncConfig(): Promise<{ upstream: boolean; rules: number; sites: number; waf: number }> {
     const upstream = await this.syncUpstream();
-    const [rules, sites] = await Promise.all([this.syncRules(), this.syncSites()]);
-    return { upstream, rules, sites };
+    const [rules, sites, waf, blockers] = await Promise.all([
+      this.syncRules(),
+      this.syncSites(),
+      this.syncWaf(),
+      this.computeDataPlaneBlockers(),
+    ]);
+    if (blockers.length !== this.dataPlaneBlockers.length || blockers.some((b, i) => b !== this.dataPlaneBlockers[i])) {
+      if (blockers.length > 0) {
+        this.logger.warn(`数据面无法完整承接：${blockers.join('、')}；已回退稳定内核执行这些规则`);
+      } else if (this.dataPlaneBlockers.length > 0) {
+        this.logger.log('数据面已可完整承接当前配置，恢复引擎接管');
+      }
+    }
+    this.dataPlaneBlockers = blockers;
+    return { upstream, rules, sites, waf };
   }
 
   /** 完整状态快照 */

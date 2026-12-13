@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { ClientRequest } from 'node:http';
+import { pickClientIp } from '../common/client-ip';
 
 /** 转发超时（预览引擎不接慢请求，超时即降级回稳定内核） */
 const FORWARD_TIMEOUT_MS = 20_000;
@@ -68,6 +69,11 @@ export async function forwardToEngine(
     }
     // engine 需要真实 host 做 host 维度统计与规则匹配
     if (req.headers.host) headers['host'] = req.headers.host;
+
+    // v2.0.0-a7：WAF 需要可信客户端 IP。用入口侧 trusted-proxy 口径解析后，
+    // 通过内部头注入并**覆盖客户端同名头**——数据面只认这个头，杜绝 XFF 伪造绕过封禁。
+    const trustedClientIp = pickClientIp(req);
+    headers['x-rpplus-client-ip'] = trustedClientIp ?? '';
 
     const doRequest = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const upstream: ClientRequest = doRequest(

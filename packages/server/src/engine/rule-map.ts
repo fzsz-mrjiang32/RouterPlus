@@ -9,7 +9,11 @@
  * 语义口径（与 TS 代理层一致，勿擅自"优化"）：
  * - `block` → `deny`（403），`drop` → `drop`（不响应），`mock` → `mock`；
  * - `redirect` → `redirect`（301/302/307/308 + 目标），v2.0.0-a6 引擎已完整实现；
- * - `rewrite` / `passthrough` / `allow` 由 rewrite 能力位控制，引擎未启用时透传 → `pass`；
+ * - `rewrite` / `passthrough` / `allow` 动作本身不改动作，仍是 `pass`；
+ *   但规则携带的 `rewriteReqHeaders`（请求头改写）会随载荷下发，由引擎在转发前应用
+ *   （v2.0.0-a7）。引擎尚未实现的改写字段（rewriteSteps / rewriteReqBody /
+ *   rewriteResHeaders）由 engine.service 的 `dataPlaneBlockers` 守卫，命中时整体
+ *   回退稳定内核，不会静默失效；
  * - 动作优先级对齐 TS：`drop > redirect > deny > mock`（由 engine 侧 Picker 保证）。
  * - `matchPath` 为空表示**根路径**（历史 bug 曾把空值当通配，见 common/path.ts 注释），
  *   所以这里补 `/` 而不是 `*`。
@@ -33,6 +37,8 @@ export interface EngineRulePayload {
   match_path: string;
   action: EngineRuleAction;
   enabled: boolean;
+  /** 请求头改写配置（原始 JSON 文本），引擎侧按优先级顺序应用 */
+  rewrite_req_headers?: string;
 }
 
 /** 参与映射的规则字段（不依赖 Prisma 生成类型，便于脚本/测试复用） */
@@ -46,6 +52,8 @@ export interface EngineRuleSource {
   mockBody?: string | null;
   redirectTo?: string | null;
   redirectStatus?: number | null;
+  /** v2.0.0-a7：请求头改写（JSON 文本，形如 {"mode":"FULL","full":{...}}） */
+  rewriteReqHeaders?: string | null;
 }
 
 export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
@@ -83,12 +91,19 @@ export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
       action = 'pass';
   }
 
-  return methodList.map((method) => ({
-    id: methodList.length === 1 ? r.id : `${r.id}:${method}`,
-    match_method: method,
-    // 空路径 = 根路径（不是通配）
-    match_path: r.matchPath || '/',
-    action,
-    enabled: r.enabled !== false,
-  }));
+  return methodList.map((method) => {
+    const payload: EngineRulePayload = {
+      id: methodList.length === 1 ? r.id : `${r.id}:${method}`,
+      match_method: method,
+      // 空路径 = 根路径（不是通配）
+      match_path: r.matchPath || '/',
+      action,
+      enabled: r.enabled !== false,
+    };
+    // v2.0.0-a7：请求头改写（引擎侧确定性实现，与 TS 请求期口径对齐）。
+    // 只下发「非空且不是空对象」的配置，避免引擎做无意义的解析。
+    const rw = (r.rewriteReqHeaders ?? '').trim();
+    if (rw && rw !== '{}' && rw !== 'null') payload.rewrite_req_headers = rw;
+    return payload;
+  });
 }

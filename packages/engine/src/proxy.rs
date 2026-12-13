@@ -12,9 +12,10 @@ use crate::module::Module;
 use crate::rules::{CompiledRuleSet, MatchOutcome};
 use crate::sites::{site_upstream_base, upstream_path_for, SiteRoute, SiteRouteSet};
 use crate::stats::{Dimension, Direction, Outcome, Stats};
+use crate::waf::{compile_waf, WafConfig, WafMethod, WafSnapshot, WafVerdict};
 use arc_swap::ArcSwap;
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::response::Response;
 use bytes::Bytes;
 use http_body::{Frame, SizeHint};
@@ -140,6 +141,10 @@ pub struct RequestContext {
     pub mock: Option<(u16, Arc<str>)>,
     /// Redirect 响应（status, location），对应 TS 的 redirect 动作
     pub redirect: Option<(u16, Arc<str>)>,
+    /// 命中规则下标（优先级顺序），转发前用于应用改写链
+    pub matched_idx: Vec<u32>,
+    /// 是否有任何命中规则带请求头改写（无则跳过整条改写路径）
+    pub has_rewrite: bool,
 }
 
 impl RequestContext {
@@ -154,7 +159,16 @@ impl RequestContext {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .into();
-        let client_ip = String::new(); // 阶段2：从 connect info / X-Forwarded-For 解析
+        // v2.0.0-a7：client_ip 由 NestJS 入口用可信判定（trusted proxy）解析后，
+        // 通过内部头 x-rpplus-client-ip 注入——入口侧会覆盖客户端同名头，杜绝伪造。
+        // 数据面不信任客户端直传的 XFF，避免 WAF 被 X-Forwarded-For 绕过。
+        let client_ip = req
+            .headers()
+            .get("x-rpplus-client-ip")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         Self {
             method,
             path,
@@ -166,6 +180,8 @@ impl RequestContext {
             deny: false,
             mock: None,
             redirect: None,
+            matched_idx: Vec::new(),
+            has_rewrite: false,
         }
     }
 }
@@ -178,6 +194,8 @@ pub struct EngineState {
     pub rules: Arc<ArcSwap<CompiledRuleSet>>,
     /// 站点路由快照：不可变，整体替换；读路径无锁（Balanced/Full 档位生效）。
     pub sites: Arc<ArcSwap<SiteRouteSet>>,
+    /// WAF 快照：IP 封禁 / 白名单 / CIDR 访问控制（Balanced/Full 档位生效，整体替换）。
+    pub waf: Arc<ArcSwap<WafSnapshot>>,
     /// 默认上游：控制面可热下发（整体替换，读路径无锁）。
     default_upstream: Arc<ArcSwap<String>>,
     /// 模块快照：注册完成后固定，热路径只读，不取锁。
@@ -206,6 +224,7 @@ impl EngineState {
             // 不可变快照：控制面整体替换，读路径无锁（ArcSwap::load 只做一次原子读）
             rules: Arc::new(ArcSwap::from_pointee(CompiledRuleSet::default())),
             sites: Arc::new(ArcSwap::from_pointee(SiteRouteSet::default())),
+            waf: Arc::new(ArcSwap::from_pointee(WafSnapshot::default())),
             default_upstream: Arc::new(ArcSwap::from_pointee(default_upstream)),
             modules: Arc::from(Vec::new()),
             // 默认 Lite：站点路由等进阶能力关闭，兼容旧调用点（测试/ipc 夹具）。
@@ -246,6 +265,17 @@ impl EngineState {
     /// 当前站点条数。
     pub fn site_count(&self) -> usize {
         self.sites.load().len()
+    }
+
+    /// 热更新 WAF 规则：编译成新快照后原子替换（Balanced/Full 档位在数据面执行）。
+    pub fn replace_waf(&self, cfg: WafConfig) {
+        self.waf.store(compile_waf(cfg));
+    }
+
+    /// 当前 WAF 条目数（供 IPC status 上报）。
+    pub fn waf_count(&self) -> usize {
+        let s = self.waf.load();
+        if s.is_empty() { 0 } else { 1 }
     }
 
     pub fn module_count(&self) -> usize {
@@ -376,6 +406,41 @@ pub async fn handle_request(
     let req_bytes = content_len(req.headers());
     state.stats.add_bytes(Direction::In, req_bytes);
 
+    // v2.0.0-a7：WAF 访问控制（Balanced/Full 档位）。对齐 NestJS 执行顺序：
+    // WAF 早于规则匹配、早于 IP 封禁。判定失败（无 IP / 规则异常）一律放行 fail-open。
+    // Lite 档位不执行——数据面 WAF 能力由档位开关控制，与 engine-tiers.ts 口径一致。
+    if state.capabilities.waf {
+        let verdict = state.waf.load().evaluate(if ctx.client_ip.is_empty() {
+            None
+        } else {
+            Some(&ctx.client_ip)
+        });
+        match verdict {
+            WafVerdict::Block(method) => {
+                let _latency = LatencyGuard {
+                    started,
+                    stats: &state.stats,
+                };
+                state.stats.outcome(Outcome::Blocked);
+                record_dims(&state.stats, &ctx, 0, false);
+                return Ok(match method {
+                    WafMethod::Status403 => Response::builder()
+                        .status(StatusCode::FORBIDDEN)
+                        .header("content-type", "text/plain; charset=utf-8")
+                        .body(Body::from("Forbidden: blocked by WAF access control"))
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                    // drop = 黑洞，444 no-response 占位（与规则 drop 同源）
+                    WafMethod::Drop => Response::builder()
+                        .status(StatusCode::from_u16(444).unwrap_or(StatusCode::IM_A_TEAPOT))
+                        .body(Body::empty())
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                });
+            }
+            // Allow（白名单命中）与 None 都继续后续规则/转发，不提前返回。
+            WafVerdict::Allow | WafVerdict::None => {}
+        }
+    }
+
     // 规则匹配：加载快照（一次原子读，无锁）→ 索引匹配 → 写回上下文。
     {
         let snapshot = state.rules.load();
@@ -386,6 +451,8 @@ pub async fn handle_request(
         ctx.deny = outcome.deny;
         ctx.mock = outcome.mock;
         ctx.redirect = outcome.redirect;
+        ctx.matched_idx = outcome.matched_idx;
+        ctx.has_rewrite = snapshot.has_rewrite_for(&ctx.matched_idx);
     }
 
     // 模块钩子：让独立模块（如 boeyu）在规则之后、转发之前介入。
@@ -500,6 +567,21 @@ pub async fn handle_request(
                     out_headers.insert(k, v);
                 }
                 _ => {}
+            }
+        }
+
+        // v2.0.0-a7 请求头改写：命中规则按优先级顺序依次应用（对齐 TS 请求期口径）。
+        // 只在确有改写规则时才构建 map，未配置改写的档位零额外开销。
+        if ctx.has_rewrite {
+            let mut plain = crate::rewrite::HeaderMap::new();
+            for (k, v) in out_headers.iter() {
+                if let Ok(s) = v.to_str() {
+                    plain.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+                }
+            }
+            let snapshot = state.rules.load();
+            if let Some(next) = snapshot.apply_rewrites(&ctx.matched_idx, &plain) {
+                apply_rewritten_headers(out_headers, &next);
             }
         }
     }
@@ -735,6 +817,38 @@ fn sanitize_redirect_target(raw: &str) -> Option<Arc<str>> {
     None
 }
 
+/// 把改写后的头集合写回转发请求。
+///
+/// 语义：改写结果里**没有**的头会被删除（对应 `remove` 与 `FULL` 的整体替换语义），
+/// 但受保护头（host/content-length/connection 等）始终保留原值——转发协议头不能丢。
+fn apply_rewritten_headers(out: &mut HeaderMap, next: &crate::rewrite::HeaderMap) {
+    let mut to_remove: Vec<HeaderName> = Vec::new();
+    for name in out.keys() {
+        let n = name.as_str();
+        if is_hop_by_hop(n) || crate::rewrite::is_protected_header(n) {
+            continue;
+        }
+        if !next.contains_key(n) {
+            to_remove.push(name.clone());
+        }
+    }
+    for name in to_remove {
+        out.remove(&name);
+    }
+    for (k, v) in next {
+        if crate::rewrite::is_protected_header(k) || is_hop_by_hop(k) {
+            continue;
+        }
+        let (Ok(name), Ok(value)) = (
+            HeaderName::try_from(k.as_str()),
+            HeaderValue::try_from(v.as_str()),
+        ) else {
+            continue;
+        };
+        out.insert(name, value);
+    }
+}
+
 /// `HeaderName` 在 http crate 内部始终是小写，直接比 `as_str()`，不需要再 lowercase。
 fn is_hop_by_hop(name: &str) -> bool {
     matches!(
@@ -770,6 +884,7 @@ mod tests {
             match_path: path.into(),
             action,
             enabled: true,
+            rewrite_req_headers: None,
         }
     }
 

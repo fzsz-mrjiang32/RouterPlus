@@ -41,6 +41,10 @@ pub struct Rule {
     pub action: RuleAction,
     #[serde(default)]
     pub enabled: bool,
+    /// 请求头改写配置（DB `rewriteReqHeaders` 的 JSON 文本）。
+    /// v2.0.0-a7：动作之后、转发之前按优先级顺序依次应用；解析失败视为不改写。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite_req_headers: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,6 +78,8 @@ pub struct MatchOutcome {
     pub mock: Option<(u16, Arc<str>)>,
     /// Redirect 响应（status, location），优先级 drop > redirect > deny > mock（对齐 TS）
     pub redirect: Option<(u16, Arc<str>)>,
+    /// 命中规则下标（升序 = 优先级顺序），供转发前应用改写链
+    pub matched_idx: Vec<u32>,
     /// 内部命中缓冲：跨请求复用容量，稳态零分配
     scratch: Vec<(u32, Arc<str>)>,
 }
@@ -85,6 +91,7 @@ impl MatchOutcome {
         self.deny = false;
         self.mock = None;
         self.redirect = None;
+        self.matched_idx.clear();
     }
 }
 
@@ -321,6 +328,8 @@ struct CompiledRule {
     method: MethodSpec,
     matcher: PathMatcher,
     action: RuleAction,
+    /// 预解析的请求头改写（None = 该规则不改写）
+    rewrite_req_headers: Option<crate::rewrite::HeaderRewriteConfig>,
 }
 
 /// 动作挑选器：对齐 TS 的 `drop > redirect > block > mock`，每类取优先级最高（下标最小）的一条。
@@ -420,6 +429,11 @@ impl CompiledRuleSet {
                 method: MethodSpec::compile(&r.match_method),
                 matcher: compile_matcher(&r.match_path),
                 action: r.action.clone(),
+                rewrite_req_headers: r
+                    .rewrite_req_headers
+                    .as_deref()
+                    .and_then(crate::rewrite::HeaderRewriteConfig::parse)
+                    .filter(|c| !c.is_noop()),
             });
         }
 
@@ -453,6 +467,40 @@ impl CompiledRuleSet {
         self.rules.len()
     }
 
+    /// 命中规则里是否有请求头改写（热路径快速判定，避免白跑改写链）。
+    #[inline]
+    pub fn has_rewrite_for(&self, matched_idx: &[u32]) -> bool {
+        matched_idx.iter().any(|&i| {
+            self.rules
+                .get(i as usize)
+                .map(|r| r.rewrite_req_headers.is_some())
+                .unwrap_or(false)
+        })
+    }
+
+    /// 按命中顺序（优先级顺序）应用请求头改写链。
+    ///
+    /// 与 TS 请求期口径一致：命中规则按优先级从低到高（先命中的先跑，后面的覆盖前面），
+    /// 每条规则的改写基于上一条的结果。没有改写规则时原样返回（零分配）。
+    pub fn apply_rewrites(
+        &self,
+        matched_idx: &[u32],
+        headers: &crate::rewrite::HeaderMap,
+    ) -> Option<crate::rewrite::HeaderMap> {
+        let mut cur: Option<crate::rewrite::HeaderMap> = None;
+        for &i in matched_idx {
+            let Some(rule) = self.rules.get(i as usize) else {
+                continue;
+            };
+            let Some(cfg) = rule.rewrite_req_headers.as_ref() else {
+                continue;
+            };
+            let base = cur.as_ref().unwrap_or(headers);
+            cur = Some(crate::rewrite::apply_header_rewrite(base, cfg));
+        }
+        cur
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
@@ -484,7 +532,11 @@ impl CompiledRuleSet {
         if !hits.is_empty() {
             hits.sort_unstable_by_key(|(idx, _)| *idx);
             out.matched.reserve(hits.len());
-            out.matched.extend(hits.drain(..).map(|(_, id)| id));
+            out.matched_idx.reserve(hits.len());
+            for (idx, id) in hits.drain(..) {
+                out.matched_idx.push(idx);
+                out.matched.push(id);
+            }
         }
         // 把缓冲还回去，下一请求复用容量（稳态零分配）
         out.scratch = hits;
@@ -577,6 +629,7 @@ mod tests {
             match_path: path.into(),
             action,
             enabled: true,
+            rewrite_req_headers: None,
         }
     }
 

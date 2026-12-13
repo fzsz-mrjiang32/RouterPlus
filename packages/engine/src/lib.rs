@@ -11,6 +11,8 @@ pub mod config;
 pub mod ipc;
 pub mod module;
 pub mod proxy;
+pub mod rewrite;
 pub mod rules;
 pub mod sites;
 pub mod stats;
+pub mod waf;

@@ -30,8 +30,12 @@ pub struct EngineConfig {
 /// v2.0.0-a6 起 redirect（301/302/307/308）补齐，此前被静默降级为 pass。
 /// 下面的能力位只控制"进阶能力"是否在数据面真正执行：
 /// - site_routing：已实现（proxy.rs 按 host+path 选上游）；
-/// - waf / rewrite / worker / traffic_log：控制面标称开关，数据面执行逻辑逐档迁移中，
-///   未启用时相关规则安全透传（rule-map.ts 映射为 pass），不会误伤流量。
+/// - waf：已实现（waf.rs：IP 封禁 / 白名单 / CIDR 访问控制）；
+/// - rewrite：**部分实现**——仅请求头改写（rewrite.rs：FULL/JSON_PATH/REGEX + remove）。
+///   rewriteSteps / rewriteReqBody / rewriteResHeaders / Worker 脚本尚未迁移，
+///   由 server 侧 `computeDataPlaneBlockers()` 守卫：命中这些配置时整体回退 Nest 稳定内核，
+///   不会静默失效（这是 v2.0.0-a7 之前的真实事故：规则标称支持、实际不执行）；
+/// - worker / traffic_log：控制面标称开关，数据面执行逻辑逐档迁移中。
 #[derive(Debug, Clone, Copy)]
 pub struct TierCapabilities {
     pub site_routing: bool,
@@ -86,7 +90,7 @@ impl Default for EngineConfig {
             version_code: env::var("ENGINE_VERSION_CODE")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(103),
+                .unwrap_or(105),
             tier: env::var("ENGINE_TIER")
                 .unwrap_or_else(|_| "lite".into())
                 .trim()
@@ -111,7 +115,7 @@ mod tests {
         assert!(cfg.listen_addr.contains(':'));
         assert!(cfg.control_addr.contains(':'));
         assert!(cfg.default_upstream.starts_with("http"));
-        assert_eq!(cfg.version_code, 103);
+        assert_eq!(cfg.version_code, 105);
     }
 
     #[test]

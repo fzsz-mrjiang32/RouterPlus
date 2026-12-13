@@ -70,6 +70,17 @@ describe('toEngineRules：DB 规则 → engine 规则映射', () => {
     expect(missing).toEqual({ redirect: { status: 302, location: '/x' } });
   });
 
+  it('rewriteReqHeaders 随载荷下发；空/{} 不下发（v2.0.0-a7）', () => {
+    const rw = JSON.stringify({ mode: 'FULL', full: { 'X-Trace': 'abc' } });
+    const [withRw] = toEngineRules(rule({ rewriteReqHeaders: rw }));
+    expect(withRw.rewrite_req_headers).toBe(rw);
+
+    for (const empty of ['', '{}', '  ', 'null', null]) {
+      const [p] = toEngineRules(rule({ rewriteReqHeaders: empty as string | null }));
+      expect(p.rewrite_req_headers).toBeUndefined();
+    }
+  });
+
   it('逗号分隔的 method 拆成多条规则', () => {
     const rules = toEngineRules(rule({ matchMethod: 'GET,POST' }));
     expect(rules).toHaveLength(2);

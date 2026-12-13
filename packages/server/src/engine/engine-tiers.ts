@@ -33,6 +33,29 @@ export interface EngineTierDef {
   tierEnv: string;
   /** 说明 */
   note: string;
+  /**
+   * 数据面**已真实实现**的能力（v2.0.0-a7 起维护）。
+   *
+   * 与 `capabilities` 的区别：`capabilities` 是「该档位应该提供什么」，
+   * `implemented` 是「Rust 数据面现在真的能执行什么」。两者不一致时，
+   * `EngineService.computeDataPlaneBlockers()` 会让配置相关流量回退稳定内核，
+   * 而不是静默不执行。UI 展示能力完整度请以此为准。
+   */
+  implemented: {
+    ruleActions: string[];
+    siteRouting: boolean;
+    waf: boolean;
+    /** 请求头改写（FULL/JSON_PATH/REGEX + remove） */
+    rewriteReqHeaders: boolean;
+    /** 改写步骤（含脚本步） */
+    rewriteSteps: boolean;
+    /** 请求体整体替换 */
+    rewriteReqBody: boolean;
+    /** 响应头改写 */
+    rewriteResHeaders: boolean;
+    worker: boolean;
+    trafficLog: boolean;
+  };
 }
 
 const BASE_RUST = {
@@ -55,6 +78,17 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
     tierEnv: 'lite',
     capabilities: { ...BASE_RUST },
     note: '基本功能：HTTP 转发 + 规则动作（pass/mock/deny/drop/redirect，v2.0.0-a6 起含 302 跳转）+ 基础统计。',
+    implemented: {
+      ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
+      siteRouting: false,
+      waf: false,
+      rewriteReqHeaders: false,
+      rewriteSteps: false,
+      rewriteReqBody: false,
+      rewriteResHeaders: false,
+      worker: false,
+      trafficLog: false,
+    },
   },
   'rust-balanced': {
     id: 'rust-balanced',
@@ -69,7 +103,18 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewrite: true,
       trafficLog: true,
     },
-    note: '在 Lite 之上启用站点路由、WAF、规则改写与流量落库。',
+    note: '在 Lite 之上启用站点路由、WAF 访问控制、请求头改写与流量落库。',
+    implemented: {
+      ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
+      siteRouting: true,
+      waf: true,
+      rewriteReqHeaders: true,
+      rewriteSteps: false,
+      rewriteReqBody: false,
+      rewriteResHeaders: false,
+      worker: false,
+      trafficLog: true,
+    },
   },
   'rust-full': {
     id: 'rust-full',
@@ -85,7 +130,18 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       worker: true,
       trafficLog: true,
     },
-    note: '全部功能（含 Worker 脚本）。Rust 侧逐档补齐中，未实现的能力自动回退 Nest。',
+    note: 'Balanced 全部能力；Worker 脚本与改写步骤仍在迁移中，命中这些配置时自动回退 Nest 稳定内核（不会静默失效）。',
+    implemented: {
+      ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
+      siteRouting: true,
+      waf: true,
+      rewriteReqHeaders: true,
+      rewriteSteps: false,
+      rewriteReqBody: false,
+      rewriteResHeaders: false,
+      worker: false,
+      trafficLog: true,
+    },
   },
   nest: {
     id: 'nest',
@@ -104,6 +160,17 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       stats: true,
     },
     note: '稳定内核，独立数据面进程，与管理后端剥离。具备全部既有功能。',
+    implemented: {
+      ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect', 'rewrite', 'passthrough'],
+      siteRouting: true,
+      waf: true,
+      rewriteReqHeaders: true,
+      rewriteSteps: true,
+      rewriteReqBody: true,
+      rewriteResHeaders: true,
+      worker: true,
+      trafficLog: true,
+    },
   },
 };
 

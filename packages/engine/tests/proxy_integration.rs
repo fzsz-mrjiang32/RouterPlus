@@ -14,10 +14,17 @@ use std::sync::Arc;
 async fn upstream_handler(req: Request<Body>) -> impl IntoResponse {
     let method = req.method().to_string();
     let path = req.uri().path().to_string();
+    let trace = req
+        .headers()
+        .get("x-trace")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let debug = req.headers().get("x-debug").is_some();
     (
         StatusCode::OK,
         [("x-upstream", "echo")],
-        Json(json!({"method": method, "path": path})),
+        Json(json!({"method": method, "path": path, "trace": trace, "debug": debug})),
     )
 }
 
@@ -72,6 +79,7 @@ async fn mock_rule_short_circuits_upstream() {
             body: "mocked-body".into(),
         },
         enabled: true,
+        rewrite_req_headers: None,
     }]);
 
     let req = Request::builder()
@@ -101,6 +109,7 @@ async fn redirect_rule_returns_302_with_location_and_template() {
             location: "https://bots.example.com/landing?next={{path}}&q={{query.from}}".into(),
         },
         enabled: true,
+        rewrite_req_headers: None,
     }]);
 
     let req = Request::builder()
@@ -135,6 +144,7 @@ async fn redirect_rule_invalid_target_returns_502() {
             location: "javascript:alert(1)".into(),
         },
         enabled: true,
+        rewrite_req_headers: None,
     }]);
 
     let req = Request::builder()
@@ -158,6 +168,7 @@ async fn deny_rule_returns_403() {
         match_path: "/secret".into(),
         action: RuleAction::Deny,
         enabled: true,
+        rewrite_req_headers: None,
     }]);
 
     let req = Request::builder()
@@ -180,6 +191,7 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             match_path: "/blackhole".into(),
             action: RuleAction::Drop,
             enabled: true,
+            rewrite_req_headers: None,
         },
         Rule {
             id: "off-1".into(),
@@ -187,6 +199,7 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             match_path: "/ok".into(),
             action: RuleAction::Deny,
             enabled: false,
+            rewrite_req_headers: None,
         },
     ]);
 
@@ -358,4 +371,70 @@ async fn site_routing_disabled_falls_back_to_default_upstream() {
         .body(Body::empty()).unwrap();
     let resp = handle_request(state.clone(), req).await.unwrap();
     assert_eq!(resp.headers()["x-upstream-tag"], "default");
+}
+
+/// v2.0.0-a7：命中规则的请求头改写必须在转发前生效（对齐 TS 请求期口径）。
+#[tokio::test]
+async fn rewrite_rule_applies_request_headers_before_forward() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![
+        Rule {
+            id: "rw-set".into(),
+            match_method: "*".into(),
+            match_path: "/rw".into(),
+            action: RuleAction::Pass,
+            enabled: true,
+            rewrite_req_headers: Some(
+                r#"{"mode":"FULL","full":{"X-Trace":"abc"},"remove":["X-Debug"]}"#.into(),
+            ),
+        },
+        // 更高优先级的后置规则覆盖前面的值：验证「按优先级顺序依次应用」
+        Rule {
+            id: "rw-override".into(),
+            match_method: "*".into(),
+            match_path: "/rw".into(),
+            action: RuleAction::Pass,
+            enabled: true,
+            rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"xyz"}}"#.into()),
+        },
+    ]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/rw")
+        .header("x-debug", "1")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["trace"], "xyz", "后置规则应覆盖前置规则");
+    assert_eq!(v["debug"], false, "remove 列表应生效");
+}
+
+/// 未命中改写规则时不改动请求头（回归保护：改写路径不能污染普通流量）。
+#[tokio::test]
+async fn rewrite_not_applied_when_rule_does_not_match() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "rw-other".into(),
+        match_method: "*".into(),
+        match_path: "/other".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"nope"}}"#.into()),
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/plain")
+        .header("x-debug", "1")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["trace"], "");
+    assert_eq!(v["debug"], true);
 }

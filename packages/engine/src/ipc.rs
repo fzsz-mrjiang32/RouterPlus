@@ -7,6 +7,7 @@ use crate::module::ModuleRegistry;
 use crate::proxy::{EngineState, Rule};
 use crate::sites::SiteRoute;
 use crate::stats::StatsSnapshot;
+use crate::waf::WafConfig;
 use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -32,6 +33,7 @@ pub fn control_router(state: ControlState) -> Router {
         .route("/rules", post(set_rules).get(get_rules))
         .route("/upstream", post(set_upstream).get(get_upstream))
         .route("/sites", post(set_sites).get(get_sites))
+        .route("/waf", post(set_waf).get(get_waf))
         .with_state(state)
 }
 
@@ -45,6 +47,8 @@ async fn health(State(s): State<ControlState>) -> Json<Value> {
         "rules": s.engine.rule_count(),
         "sites": s.engine.site_count(),
         "siteRouting": s.engine.capabilities().site_routing,
+        "waf": s.engine.waf_count(),
+        "wafEnabled": s.engine.capabilities().waf,
         "upstream": s.engine.default_upstream(),
     }))
 }
@@ -97,6 +101,16 @@ async fn set_sites(State(s): State<ControlState>, Json(sites): Json<Vec<SiteRout
 
 async fn get_sites(State(s): State<ControlState>) -> Json<Value> {
     Json(json!({ "sites": s.engine.site_count() }))
+}
+
+/// v2.0.0-a7：下发 WAF 规则（IP 封禁 / 白名单 / CIDR 访问控制），整体替换、热生效。
+async fn set_waf(State(s): State<ControlState>, Json(cfg): Json<WafConfig>) -> Json<Value> {
+    s.engine.replace_waf(cfg);
+    Json(json!({ "ok": true, "waf": s.engine.waf_count() }))
+}
+
+async fn get_waf(State(s): State<ControlState>) -> Json<Value> {
+    Json(json!({ "waf": s.engine.waf_count(), "enabled": s.engine.capabilities().waf }))
 }
 
 #[cfg(test)]

@@ -328,18 +328,33 @@ flowchart TB
 
 - **管理前端**：`packages/web`（Vue 3），只做展示与操作，不碰数据面。
 - **管理后端**：`packages/server`（NestJS），控制面——认证、配置、规则 CRUD、流量查询、OTA。
-- **核心 engine**：`packages/engine`（Rust + tokio，多线程），数据面——HTTP 转发、规则动作（pass/mock/deny/drop）、细粒度统计（按 host/规则/IP + 延迟）。
+- **核心 engine**：`packages/engine`（Rust + tokio，多线程），数据面——HTTP 转发、规则动作（pass/mock/deny/drop/redirect）、站点路由、WAF 访问控制、请求头改写、细粒度统计（按 host/规则/IP + 延迟）。
   - 启动：`pnpm build:engine && bash scripts/start-engine.sh --daemon`（数据面默认 `:18080`，控制面 `:19090`，均可用 `ENGINE_LISTEN`/`ENGINE_CONTROL` 改）。
   - 验证：`curl http://127.0.0.1:19090/health`（含 `versionCode`）、`/modules`（模块与能力）、`/stats`（多维统计）。
 - **模块系统重来**：内置核心能力（`core.dns-cert`/`core.security`/`core.multisite`，`builtin=true`）编译进 engine；**boeyu 是独立模块**（`builtin=false`），通过统一的 `Module trait` 接入，可独立增删——删除 boeyu 模块后 engine 主干不留其能力残壳。
 - **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
 - **应用内检查更新（v2.0.0-a6 修复）**：关于页「检查更新」从**仓库根目录 `versions.json`**读取最新版本元数据，走 `raw.githubusercontent.com/<repo>/main/versions.json` 稳定 URL（带 gh-proxy/ghfast 镜像兜底），与带 tag 的下载源彻底解耦——此前错误地拼 `releases/download/<tag>/version.json`，而 release 资产里根本没有该文件，导致永远显示「版本未知」。`versions.json` 由 `release:ota` 自动维护（`latest` + 最近 20 条历史），含 `version`/`versionCode`/`tag`/`changelog`；候选 URL 全部过白名单，自建源可设 `OTA_VERSION_META_URL` 覆盖（仍需含官方 slug）。
 
-> **迁移状态**：v2.0.0-a1 为预览版——engine 已可独立运行并通过集成测试（转发/mock/deny/drop/统计），控制面 IPC 已就绪。
->
 > **「使用预览版引擎」开关**（设置 → 网络与 HTTPS）：打开后管理后端自动拉起 engine 子进程、把规则与默认上游热下发到控制面，并把代理流量切到 engine 数据面；关闭或 engine 不可用时自动降级回 NestJS 内核（响应头 `x-data-plane: engine` 标记走引擎的流量）。状态（进程/健康/版本/规则数/统计）在同一处展示。`ENGINE_BIN` 可指定二进制路径，`ENGINE_LISTEN`/`ENGINE_CONTROL` 可改监听地址，`USE_PREVIEW_ENGINE=1` 可作首次建库初值。
+
+#### 引擎档位能力完整度（以「已实现」为准）
+
+档位注册表 `engine-tiers.ts` 里每个档位都有 `capabilities`（该档**应该**提供什么）和 `implemented`（数据面**现在真的**能执行什么）。两者不一致时不会静默失效——`EngineService.computeDataPlaneBlockers()` 会让相关流量整体回退 NestJS 稳定内核，并在日志与设置页说明原因。
+
+| 能力 | rust-lite | rust-balanced | rust-full | nest |
+|---|---|---|---|---|
+| 规则动作 pass/deny/drop/mock/**redirect** | ✅ | ✅ | ✅ | ✅ |
+| 站点路由（Host+路径 → 上游） | — | ✅ | ✅ | ✅ |
+| WAF 访问控制（IP 封禁 / 白名单 / CIDR） | — | ✅ | ✅ | ✅ |
+| 请求头改写（FULL / JSON_PATH / REGEX / remove） | — | ✅ | ✅ | ✅ |
+| 改写步骤 rewriteSteps（含脚本步） | 回退 | 回退 | 回退 | ✅ |
+| 请求体替换 / 响应头改写 | 回退 | 回退 | 回退 | ✅ |
+| Worker 脚本 / 条件 DSL / passthrough | 回退 | 回退 | 回退 | ✅ |
+| 流量落库 / 细粒度统计 | — | ✅ | ✅ | ✅ |
+
+> **回退** = 只要当前配置里存在该项数据，`shouldHandle()` 直接返回 false，这些请求由 NestJS 稳定内核处理，功能不缺失（只是不用 Rust 数据面）。这是刻意的保守设计：宁可慢一点，也不能「标称支持、实际不执行」。
 >
-> **功能边界（务必知悉）**：预览引擎目前只实现 pass / mock / deny / drop 四种规则动作；**站点路由、WAF、鉴权、改写、流量落库暂不生效**。生产环境请保持该开关关闭；切流仅用于灰度验证引擎行为。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
 
 #### 规则匹配引擎（数据面重写第一块）
 

@@ -64,6 +64,7 @@ fn build_rules(n: usize, dist: Distribution) -> Vec<Rule> {
             match_path: path,
             action: RuleAction::Pass,
             enabled: true,
+            rewrite_req_headers: None,
         });
     }
     rules
