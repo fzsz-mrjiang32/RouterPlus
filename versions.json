@@ -1,0 +1,46 @@
+{
+  "latest": {
+    "version": "2.0.0-a5",
+    "versionCode": 104,
+    "tag": "v2.0.0-a5",
+    "releasedAt": "2026-12-13T10:34:54+08:00",
+    "changelog": "engine 空响应根因修复 / 流量详情 / 移动端 / OTA 源 / 引导"
+  },
+  "versions": [
+    {
+      "version": "2.0.0-a5",
+      "versionCode": 104,
+      "tag": "v2.0.0-a5",
+      "releasedAt": "2026-12-13T10:34:54+08:00",
+      "changelog": "engine 空响应根因修复 / 流量详情 / 移动端 / OTA 源 / 引导"
+    },
+    {
+      "version": "2.0.0-a4",
+      "versionCode": 103,
+      "tag": "v2.0.0-a4",
+      "releasedAt": "2026-12-12T21:11:28+08:00",
+      "changelog": "OTA 迁移 database is locked 修复 / 浮层 observer / 安装目录推断"
+    },
+    {
+      "version": "2.0.0-a3",
+      "versionCode": 102,
+      "tag": "v2.0.0-a3",
+      "releasedAt": "2026-12-12T20:06:45+08:00",
+      "changelog": "多引擎档位框架 / 源站流量字段 / 规则索引优化 / 新手引导"
+    },
+    {
+      "version": "2.0.0-a2",
+      "versionCode": 101,
+      "tag": "v2.0.0-a2",
+      "releasedAt": "2026-12-12T17:05:06+08:00",
+      "changelog": "Node worker_threads 异步化 / 统一路由口径 / Workers Pages 主机绑定"
+    },
+    {
+      "version": "2.0.0-a1",
+      "versionCode": 100,
+      "tag": "v2.0.0-a1",
+      "releasedAt": "2026-12-12T14:26:54+08:00",
+      "changelog": "三层架构预览：Rust engine 数据面 + 版本体系改整型"
+    }
+  ]
+}

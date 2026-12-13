@@ -333,6 +333,7 @@ flowchart TB
   - 验证：`curl http://127.0.0.1:19090/health`（含 `versionCode`）、`/modules`（模块与能力）、`/stats`（多维统计）。
 - **模块系统重来**：内置核心能力（`core.dns-cert`/`core.security`/`core.multisite`，`builtin=true`）编译进 engine；**boeyu 是独立模块**（`builtin=false`），通过统一的 `Module trait` 接入，可独立增删——删除 boeyu 模块后 engine 主干不留其能力残壳。
 - **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
+- **应用内检查更新（v2.0.0-a6 修复）**：关于页「检查更新」从**仓库根目录 `versions.json`**读取最新版本元数据，走 `raw.githubusercontent.com/<repo>/main/versions.json` 稳定 URL（带 gh-proxy/ghfast 镜像兜底），与带 tag 的下载源彻底解耦——此前错误地拼 `releases/download/<tag>/version.json`，而 release 资产里根本没有该文件，导致永远显示「版本未知」。`versions.json` 由 `release:ota` 自动维护（`latest` + 最近 20 条历史），含 `version`/`versionCode`/`tag`/`changelog`；候选 URL 全部过白名单，自建源可设 `OTA_VERSION_META_URL` 覆盖（仍需含官方 slug）。
 
 > **迁移状态**：v2.0.0-a1 为预览版——engine 已可独立运行并通过集成测试（转发/mock/deny/drop/统计），控制面 IPC 已就绪。
 >

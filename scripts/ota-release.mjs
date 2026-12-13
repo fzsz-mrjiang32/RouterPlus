@@ -8,6 +8,12 @@
  *   manifest.json { version, generatedAt, files{update.sh, project.b64} }
  *   RELEASE.md    发布说明
  *
+ * 另更新仓库根目录 versions.json（应用内「检查更新」读的稳定元数据，随 main 分支发布）。
+ *
+ * 同时维护仓库根目录 versions.json（应用内「检查更新」读的稳定元数据）：
+ * 更新 latest 并把本版本插入 versions 历史（去重、保留最近 20 条）。
+ * 用法：node scripts/ota-release.mjs --changelog '本次更新说明'
+ *
  * 信任模型：不再用 ed25519 签名（发布私钥在多变环境不可用）。运行端只从
  * GitHub / gh-proxy 权威域名拉取更新，并用 manifest 里的 sha256 校验内容完整性。
  *
@@ -49,7 +55,7 @@ mkdirSync(outDir, { recursive: true });
 // ---------- 1) 打包（git archive：只带入库文件，天然排除 node_modules / data / .env） ----------
 const tarPath = path.join(outDir, 'project.tar.gz');
 const rawTar = path.join(outDir, 'project.tar');
-console.log(`[1/4] 打包源码 v${version}`);
+console.log(`[1/5] 打包源码 v${version}`);
 
 // 构建产物必须进包，否则更新完起不来（dist 一般在 .gitignore 里，git archive 带不上）
 for (const rel of ['packages/server/dist/main.js', 'packages/web/dist/index.html']) {
@@ -84,13 +90,13 @@ try {
 }
 
 // ---------- 2) base64 ----------
-console.log('[2/4] 生成 project.b64');
+console.log('[2/5] 生成 project.b64');
 const b64 = readFileSync(tarPath).toString('base64');
 const b64Path = path.join(outDir, 'project.b64');
 writeFileSync(b64Path, b64);
 
 // ---------- 3) update.sh ----------
-console.log('[3/4] 复制 update.sh');
+console.log('[3/5] 复制 update.sh');
 const scriptSrc = path.join(root, 'scripts/ota/update.sh');
 if (!existsSync(scriptSrc)) {
   console.error(`缺少 ${scriptSrc}`);
@@ -101,7 +107,7 @@ copyFileSync(scriptSrc, scriptDst);
 chmodSync(scriptDst, 0o644);
 
 // ---------- 4) manifest + 自检 ----------
-console.log('[4/4] 生成 manifest 并自检 sha256');
+console.log('[4/5] 生成 manifest 并自检 sha256');
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const updateSha = sha256(readFileSync(scriptDst));
 const projectSha = sha256(Buffer.from(b64, 'utf8'));
@@ -149,6 +155,40 @@ const release = `# rpplus ${version}
 > 导致所有镜像 404、日志却只写「下载失败」——这个坑已在 deploy.sh 里修掉。
 `;
 writeFileSync(path.join(outDir, 'RELEASE.md'), release);
+
+// ---------- 5) 维护仓库根目录 versions.json（应用内检查更新的稳定元数据） ----------
+// 关键：应用内 OTA 从 raw.githubusercontent.com/<repo>/main/versions.json 读取最新版本，
+// 而不是带 tag 的 release 资产目录（那里没有 version.json）。每次发版必须同步更新此文件。
+console.log('[5/5] 更新仓库根目录 versions.json');
+const versionsPath = path.join(root, 'versions.json');
+const releaseTag = `v${version}`;
+const changelogArg = arg('changelog');
+let entry = { version, versionCode, tag: releaseTag, releasedAt: generatedAt, changelog: changelogArg || '' };
+let versionsDoc = { latest: entry, versions: [] };
+try {
+  if (existsSync(versionsPath)) {
+    const parsed = JSON.parse(readFileSync(versionsPath, 'utf8'));
+    if (parsed && Array.isArray(parsed.versions)) {
+      // 幂等：同 versionCode 已存在时保留其 releasedAt / changelog，
+      // 否则重复打包会因为时间戳变化让 HEAD 与工作区 versions.json 不一致。
+      const existing = parsed.versions.find((v) => v && v.versionCode === versionCode);
+      if (existing) {
+        entry = {
+          version,
+          versionCode,
+          tag: typeof existing.tag === 'string' ? existing.tag : releaseTag,
+          releasedAt: typeof existing.releasedAt === 'string' ? existing.releasedAt : generatedAt,
+          changelog: changelogArg || (typeof existing.changelog === 'string' ? existing.changelog : ''),
+        };
+      }
+      const rest = parsed.versions.filter((v) => v && v.versionCode !== versionCode);
+      versionsDoc = { latest: entry, versions: [entry, ...rest].slice(0, 20) };
+    }
+  }
+} catch {
+  // versions.json 损坏时以本次版本重建，不阻塞发布
+}
+writeFileSync(versionsPath, `${JSON.stringify(versionsDoc, null, 2)}\n`);
 
 console.log('');
 console.log(`版本      ${version} (versionCode=${versionCode})`);

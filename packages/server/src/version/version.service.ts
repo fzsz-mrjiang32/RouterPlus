@@ -4,6 +4,7 @@ import path from 'node:path';
 import { tryResolveRepoPath } from '../common/paths';
 import { AppConfigService } from '../config/app-config.service';
 import { BUILD_VERSION, BUILD_VERSION_CODE } from './build-version';
+import { fetchVersionMeta } from './version-meta';
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_VERSION = '0.7.3';
@@ -80,27 +81,43 @@ export class VersionService {
     }
   }
 
+  /**
+   * 拉取远端最新版本元数据。
+   *
+   * v2.0.0-a6 修复「应用内 OTA 无法获取版本」：
+   * 旧实现从 baseUrl/{version.json,version} 拉，而 baseUrl 指向带 tag 的 release 资产目录
+   * （releases/download/<tag>/），那里只有 manifest.json/update.sh/project.b64 —— 没有
+   * version.json，导致永远 404、latest 显示「—」。
+   * 新实现优先从仓库根目录的 versions.json（raw.githubusercontent.com 稳定 URL）读取，
+   * 与下载源彻底解耦；失败时才回退到 OTA 源路径（兼容自建源 / 老版离线分发）。
+   */
   private async fetchLatest(): Promise<RemoteVersion | null> {
+    // 1) 主路径：仓库根目录 versions.json（稳定 raw URL + 加速镜像兜底）
+    const meta = await fetchVersionMeta();
+    if (meta) {
+      return {
+        version: meta.version,
+        versionCode: meta.versionCode,
+        changelog: meta.changelog,
+      };
+    }
+
+    // 2) 回退：自建/老源仍从 baseUrl/{version.json,version} 读（兼容 OTA_ALLOW_ANY_SOURCE 场景）
     const source = await this.appConfig.getOtaSource();
     if (!source) {
-      // 未配置更新源不是错误，只是没有「最新版」这个概念
-      this.logger.debug('未配置 OTA 更新源，跳过版本检查');
+      this.logger.debug('未配置 OTA 更新源且根目录版本元数据不可达，跳过版本检查');
       return null;
     }
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4000);
       const query = source.shareCode ? `?sharecode=${source.shareCode}` : '';
-      // 新版分发源只暴露 /version.json；少数老源仍暴露 /version。仅 404 时回退，
-      // 两个请求共用同一个 controller，保持原有「整次检查最多 4 秒」的超时上限。
       try {
         for (const endpoint of ['/version.json', '/version']) {
           const res = await fetch(`${source.baseUrl}${endpoint}${query}`, { signal: controller.signal });
           if (res.status === 404) continue;
           if (!res.ok) return null;
           const data = (await res.json()) as RemoteVersion;
-          // 第2条：新版源带 versionCode（整型判据）；旧源只有 version 字符串也要兼容。
-          // 若两边都没有，视为无效版本信息。
           const hasCode = Number.isInteger(data.versionCode);
           const hasVersion = typeof data.version === 'string' && data.version.trim().length > 0;
           return hasCode || hasVersion ? data : null;
