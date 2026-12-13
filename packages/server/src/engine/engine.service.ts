@@ -195,7 +195,6 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
    * 判定口径（宁可保守，也不让规则静默失效）：
    * - 规则带 `condition`（条件 DSL）→ 引擎未实现；
    * - 规则带 `rewriteSteps` 且含 `script` 步（需 JS 沙箱）→ 引擎只实现确定性步骤；
-   * - 规则带 `rewriteReqBody` / `rewriteResHeaders` → 引擎尚未实现；
    * - 规则动作是 `passthrough`（改上游目标）→ 引擎未实现；
    * - 存在启用的 Worker（JS 沙箱）→ 引擎未实现。
    */
@@ -208,8 +207,6 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
           select: {
             condition: true,
             rewriteSteps: true,
-            rewriteReqBody: true,
-            rewriteResHeaders: true,
             action: true,
           },
         }),
@@ -227,15 +224,6 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
         return hasScriptStep(t);
       });
       if (hasScriptSteps) blockers.push('改写步骤中的脚本步（rewriteSteps.op=script）');
-
-      const hasReqBody = rules.some((r) => (r.rewriteReqBody ?? '') !== '');
-      if (hasReqBody) blockers.push('请求体整体替换（rewriteReqBody）');
-
-      const hasResHeaders = rules.some((r) => {
-        const t = (r.rewriteResHeaders ?? '').trim();
-        return t !== '' && t !== '{}';
-      });
-      if (hasResHeaders) blockers.push('响应头改写（rewriteResHeaders）');
 
       const hasPassthrough = rules.some((r) => r.action === 'passthrough');
       if (hasPassthrough) blockers.push('透传到指定 URL（passthrough）');

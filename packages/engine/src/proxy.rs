@@ -452,7 +452,9 @@ pub async fn handle_request(
         ctx.mock = outcome.mock;
         ctx.redirect = outcome.redirect;
         ctx.matched_idx = outcome.matched_idx;
-        ctx.has_rewrite = snapshot.has_rewrite_for(&ctx.matched_idx);
+        // 响应侧改写也算「有改写」：否则只有 rewriteResHeaders 的规则会被整段跳过
+        ctx.has_rewrite = snapshot.has_rewrite_for(&ctx.matched_idx)
+            || snapshot.has_response_rewrite_for(&ctx.matched_idx);
     }
 
     // 模块钩子：让独立模块（如 boeyu）在规则之后、转发之前介入。
@@ -537,7 +539,17 @@ pub async fn handle_request(
     // 请求头整体移动而非克隆：省掉每请求 N 次 HeaderName/Value 复制。
     let mut req = req;
     let in_headers: HeaderMap = std::mem::take(req.headers_mut());
-    let body = req.into_body();
+    let mut body = req.into_body();
+    // v2.0.0-a8 请求体整体替换（rewriteReqBody）：命中规则中最后一条有值的生效。
+    // 只替换 body 并重算 content-length，其余语义（方法/查询/头）保持不变。
+    let mut body_override_len: Option<usize> = None;
+    if state.capabilities.rewrite {
+        let snapshot = state.rules.load();
+        if let Some(text) = snapshot.request_body_override(&ctx.matched_idx) {
+            body_override_len = Some(text.len());
+            body = Body::from(text.to_string());
+        }
+    }
     // v2.0.0-a3 站点路由：档位开启 site_routing 且快照命中站点时，按站点上游 + 重写路径转发；
     // 否则回落默认上游（Lite 档位 / 无匹配站点，行为与旧版完全一致）。
     let (upstream_base, effective_path) = if state.capabilities.site_routing {
@@ -592,7 +604,17 @@ pub async fn handle_request(
             };
             let snapshot = state.rules.load();
             if let Some(next) = snapshot.apply_rewrites(&ctx.matched_idx, &plain, &tpl_ctx) {
-                apply_rewritten_headers(out_headers, &next);
+                apply_rewritten_headers(out_headers, &next, crate::rewrite::Direction::Req);
+            }
+        }
+
+        // 请求体被替换后必须重算 content-length，否则上游按旧长度截断/挂起。
+        // 与 TS 一致：GET / HEAD 不写 content-length（本来就没有请求体）。
+        if let Some(len) = body_override_len {
+            if ctx.method != "GET" && ctx.method != "HEAD" {
+                if let Ok(v) = axum::http::HeaderValue::from_str(&len.to_string()) {
+                    out_headers.insert(axum::http::header::CONTENT_LENGTH, v);
+                }
             }
         }
     }
@@ -625,6 +647,45 @@ pub async fn handle_request(
                 if let Some(k) = k {
                     if !is_hop_by_hop(k.as_str()) {
                         out_headers.insert(k, v);
+                    }
+                }
+            }
+
+            // v2.0.0-a8 响应头改写 + `dir=res` 步骤：拿到上游响应后、回写客户端前应用。
+            // 保护头按响应方向判定（content-encoding / content-length 不可改），
+            // set-cookie 由调用方原样透传（TS 同样不受头改写影响）。
+            if ctx.has_rewrite && state.capabilities.rewrite {
+                let mut plain = crate::rewrite::HeaderMap::new();
+                for (k, v) in out_headers.iter() {
+                    if let Ok(s) = v.to_str() {
+                        plain.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+                    }
+                }
+                let vars = std::collections::BTreeMap::new();
+                let req_plain = crate::rewrite::HeaderMap::new();
+                let tpl_ctx = crate::template::TemplateCtx {
+                    client_ip: &ctx.client_ip,
+                    method: &ctx.method,
+                    path: ctx.path.trim_start_matches('/'),
+                    host: &ctx.host,
+                    query: &ctx.query,
+                    req_headers: &req_plain,
+                    vars: &vars,
+                    user: None,
+                };
+                let snapshot = state.rules.load();
+                if let Some(next) =
+                    snapshot.apply_response_rewrites(&ctx.matched_idx, &plain, &tpl_ctx)
+                {
+                    let cookies: Vec<_> = out_headers
+                        .get_all(axum::http::header::SET_COOKIE)
+                        .iter()
+                        .cloned()
+                        .collect();
+                    apply_rewritten_headers(out_headers, &next, crate::rewrite::Direction::Res);
+                    // set-cookie 允许多值，改写链只处理单值映射，这里补回原值
+                    for c in cookies {
+                        out_headers.append(axum::http::header::SET_COOKIE, c);
                     }
                 }
             }
@@ -831,12 +892,17 @@ fn sanitize_redirect_target(raw: &str) -> Option<Arc<str>> {
 /// 把改写后的头集合写回转发请求。
 ///
 /// 语义：改写结果里**没有**的头会被删除（对应 `remove` 与 `FULL` 的整体替换语义），
-/// 但受保护头（host/content-length/connection 等）始终保留原值——转发协议头不能丢。
-fn apply_rewritten_headers(out: &mut HeaderMap, next: &crate::rewrite::HeaderMap) {
+/// 但受保护头（请求方向的 host/content-length、响应方向的 content-encoding 等）
+/// 始终保留原值——转发协议头不能丢。
+fn apply_rewritten_headers(
+    out: &mut HeaderMap,
+    next: &crate::rewrite::HeaderMap,
+    direction: crate::rewrite::Direction,
+) {
     let mut to_remove: Vec<HeaderName> = Vec::new();
     for name in out.keys() {
         let n = name.as_str();
-        if is_hop_by_hop(n) || crate::rewrite::is_protected_header(crate::rewrite::Direction::Req, n) {
+        if is_hop_by_hop(n) || crate::rewrite::is_protected_header(direction, n) {
             continue;
         }
         if !next.contains_key(n) {
@@ -847,7 +913,7 @@ fn apply_rewritten_headers(out: &mut HeaderMap, next: &crate::rewrite::HeaderMap
         out.remove(&name);
     }
     for (k, v) in next {
-        if crate::rewrite::is_protected_header(crate::rewrite::Direction::Req, k) || is_hop_by_hop(k) {
+        if crate::rewrite::is_protected_header(direction, k) || is_hop_by_hop(k) {
             continue;
         }
         let (Ok(name), Ok(value)) = (
@@ -896,6 +962,8 @@ mod tests {
             action,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_steps: None,
         }
     }

@@ -1,4 +1,4 @@
-//! 请求头改写（v2.0.0-a7，对齐 NestJS `common/rewrite/header-rewrite.ts`）。
+//! 头改写与改写步骤（v2.0.0-a7 请求侧，v2.0.0-a8 补齐响应侧）。
 //!
 //! 背景：`forwardToEngine` 在 NestJS 请求改写之前短路 return，所以切到 Rust 档位后
 //! 改写规则静默失效。这里在数据面补上**确定性**的那部分能力：
@@ -10,10 +10,14 @@
 //!   与 TS `isProtectedHeader` 口径一致；
 //! - 任何异常都不打断转发（解析失败 → 原头透传），与 TS `try/catch` 吞异常同口径。
 //!
-//! 明确**不实现**（需要 JS 沙箱/模板引擎，由 server 侧回退保护兜底）：
-//! - `rewriteSteps`（线性步骤，含 `script` 步）
-//! - 请求体整体替换（`rewriteReqBody`）
-//! - 响应头改写（`rewriteResHeaders`，需要响应侧钩子）
+//! v2.0.0-a8 补齐：
+//! - `rewriteResHeaders`：同一套 `HeaderRewriteConfig`，保护头按**响应**方向判定；
+//! - `rewriteSteps` 的响应方向步骤（setHeader/removeHeader/regex，`dir=res`）；
+//! - `rewriteReqBody`：请求体整体替换（取最后一条命中的规则，对齐 TS）。
+//!
+//! 仍然**不实现**（由 server 侧回退保护兜底）：
+//! - `script` 步（需要 JS 沙箱）；
+//! - 响应体 `jsonPath` 改写（要改 body 长度与编码，风险高，暂不迁移）。
 //!
 //! 这些字段非空时，server 侧 `dataPlaneBlockers` 会判定"数据面无法完整承接"，
 //! 自动回退稳定内核，不会静默失效。
@@ -104,15 +108,20 @@ pub fn is_protected_header(direction: Direction, name: &str) -> bool {
 /// 请求头集合：小写 key → 值。
 pub type HeaderMap = BTreeMap<String, String>;
 
-/// 按配置改写请求头。异常/非法配置返回原集合（调用方无需再兜底）。
-pub fn apply_header_rewrite(headers: &HeaderMap, cfg: &HeaderRewriteConfig) -> HeaderMap {
+/// 按配置改写头集合（`direction` 决定保护名单：请求头 / 响应头）。
+/// 异常/非法配置返回原集合（调用方无需再兜底）。
+pub fn apply_header_rewrite(
+    headers: &HeaderMap,
+    cfg: &HeaderRewriteConfig,
+    direction: Direction,
+) -> HeaderMap {
     let mut out = headers.clone();
     match cfg.mode.to_uppercase().as_str() {
         "FULL" => {
             if let Some(full) = &cfg.full {
                 for (k, v) in full {
                     let key = k.to_ascii_lowercase();
-                    if is_protected_header(Direction::Req, &key) || v.is_empty() {
+                    if is_protected_header(direction, &key) || v.is_empty() {
                         continue;
                     }
                     out.insert(key, v.clone());
@@ -122,7 +131,7 @@ pub fn apply_header_rewrite(headers: &HeaderMap, cfg: &HeaderRewriteConfig) -> H
         "JSON_PATH" => {
             if let (Some(target), Some(patch)) = (&cfg.target, &cfg.json_path) {
                 let key = target.to_ascii_lowercase();
-                if !is_protected_header(Direction::Req, &key) {
+                if !is_protected_header(direction, &key) {
                     if let Some(cur) = out.get(&key) {
                         if let Ok(mut parsed) = serde_json::from_str::<serde_json::Value>(cur) {
                             let mut changed = false;
@@ -144,7 +153,7 @@ pub fn apply_header_rewrite(headers: &HeaderMap, cfg: &HeaderRewriteConfig) -> H
         "REGEX" => {
             if let (Some(target), Some(re)) = (&cfg.target, &cfg.regex) {
                 let key = target.to_ascii_lowercase();
-                if !is_protected_header(Direction::Req, &key) {
+                if !is_protected_header(direction, &key) {
                     if let (Some(cur), Ok(compiled)) = (out.get(&key).cloned(), compile_regex(re)) {
                         out.insert(key, compiled.replace_all(&cur, re.replacement.as_str()).to_string());
                     }
@@ -156,7 +165,7 @@ pub fn apply_header_rewrite(headers: &HeaderMap, cfg: &HeaderRewriteConfig) -> H
     if let Some(remove) = &cfg.remove {
         for name in remove {
             let key = name.to_ascii_lowercase();
-            if is_protected_header(Direction::Req, &key) {
+            if is_protected_header(direction, &key) {
                 continue;
             }
             out.remove(&key);
@@ -231,7 +240,7 @@ mod tests {
             r#"{"mode":"FULL","full":{"X-Trace":"abc","host":"evil.com","Content-Length":"0"}}"#,
         )
         .unwrap();
-        let out = apply_header_rewrite(&hm(&[("host", "real.com"), ("x-old", "1")]), &cfg);
+        let out = apply_header_rewrite(&hm(&[("host", "real.com"), ("x-old", "1")]), &cfg, Direction::Req);
         assert_eq!(out.get("x-trace").map(String::as_str), Some("abc"));
         assert_eq!(out.get("host").map(String::as_str), Some("real.com"), "host 受保护不可改");
         assert!(out.get("content-length").is_none(), "受保护头不应被注入");
@@ -244,7 +253,7 @@ mod tests {
             r#"{"mode":"REGEX","target":"X-Forwarded-For","regex":{"pattern":"1\\.2\\.3\\.4","replacement":"0.0.0.0"}}"#,
         )
         .unwrap();
-        let out = apply_header_rewrite(&hm(&[("x-forwarded-for", "1.2.3.4, 9.9.9.9")]), &cfg);
+        let out = apply_header_rewrite(&hm(&[("x-forwarded-for", "1.2.3.4, 9.9.9.9")]), &cfg, Direction::Req);
         assert_eq!(out.get("x-forwarded-for").map(String::as_str), Some("0.0.0.0, 9.9.9.9"));
     }
 
@@ -254,7 +263,7 @@ mod tests {
             r#"{"mode":"JSON_PATH","target":"X-Meta","jsonPath":{"user.role":"admin","missing.k":"v"}}"#,
         )
         .unwrap();
-        let out = apply_header_rewrite(&hm(&[("x-meta", r#"{"user":{"role":"guest"}}"#)]), &cfg);
+        let out = apply_header_rewrite(&hm(&[("x-meta", r#"{"user":{"role":"guest"}}"#)]), &cfg, Direction::Req);
         assert_eq!(
             out.get("x-meta").map(String::as_str),
             Some(r#"{"user":{"role":"admin"}}"#)
@@ -264,7 +273,7 @@ mod tests {
     #[test]
     fn remove_list_drops_headers_but_not_protected() {
         let cfg = HeaderRewriteConfig::parse(r#"{"mode":"FULL","remove":["X-Debug","host"]}"#).unwrap();
-        let out = apply_header_rewrite(&hm(&[("x-debug", "1"), ("host", "a.com")]), &cfg);
+        let out = apply_header_rewrite(&hm(&[("x-debug", "1"), ("host", "a.com")]), &cfg, Direction::Req);
         assert!(out.get("x-debug").is_none());
         assert_eq!(out.get("host").map(String::as_str), Some("a.com"));
     }
@@ -276,7 +285,7 @@ mod tests {
         assert!(HeaderRewriteConfig::parse("not json").is_none());
         let cfg = HeaderRewriteConfig::parse(r#"{"mode":"REGEX","target":"x","regex":{"pattern":"("}}"#).unwrap();
         let orig = hm(&[("x", "abc")]);
-        assert_eq!(apply_header_rewrite(&orig, &cfg), orig, "非法正则不应改动");
+        assert_eq!(apply_header_rewrite(&orig, &cfg, Direction::Req), orig, "非法正则不应改动");
     }
 
     fn tctx<'a>(headers: &'a HeaderMap, vars: &'a BTreeMap<String, String>) -> TemplateCtx<'a> {
@@ -400,9 +409,62 @@ mod tests {
     }
 
     #[test]
+    fn response_direction_uses_response_protected_list() {
+        // content-encoding 在响应方向受保护，请求方向不受保护
+        let cfg = HeaderRewriteConfig::parse(
+            r#"{"mode":"FULL","full":{"content-encoding":"identity","x-edge":"1"}}"#,
+        )
+        .unwrap();
+        let req = apply_header_rewrite(&HeaderMap::new(), &cfg, Direction::Req);
+        assert_eq!(req.get("content-encoding").map(String::as_str), Some("identity"));
+        let res = apply_header_rewrite(&HeaderMap::new(), &cfg, Direction::Res);
+        assert!(res.get("content-encoding").is_none(), "响应方向 content-encoding 受保护");
+        assert_eq!(res.get("x-edge").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn response_steps_only_touch_res_headers() {
+        let steps = parse_steps(
+            r#"[
+              {"op":"setHeader","dir":"res","name":"X-Cache","value":"HIT"},
+              {"op":"setHeader","dir":"req","name":"X-Req","value":"1"},
+              {"op":"setVar","name":"k","value":"v"}
+            ]"#,
+        );
+        let mut ws = StepWorkspace {
+            req_headers: HeaderMap::new(),
+            res_headers: HeaderMap::new(),
+            ..Default::default()
+        };
+        let vars = BTreeMap::new();
+        let empty = HeaderMap::new();
+        let c = tctx(&empty, &vars);
+        run_response_steps(&steps, &mut ws, &c);
+        assert_eq!(ws.res_headers.get("x-cache").map(String::as_str), Some("HIT"));
+        assert!(ws.req_headers.get("x-req").is_none(), "dir=req 步骤在响应阶段跳过");
+        assert!(ws.vars.is_empty(), "响应阶段不累加 setVar");
+    }
+
+    #[test]
+    fn response_step_skips_protected_content_encoding() {
+        let steps = parse_steps(
+            r#"[{"op":"setHeader","dir":"res","name":"content-encoding","value":"identity"}]"#,
+        );
+        let mut ws = StepWorkspace::default();
+        let vars = BTreeMap::new();
+        let empty = HeaderMap::new();
+        let c = tctx(&empty, &vars);
+        run_response_steps(&steps, &mut ws, &c);
+        assert!(
+            ws.res_headers.get("content-encoding").is_none(),
+            "响应方向的 content-encoding 是保护头，步骤也不得改写"
+        );
+    }
+
+    #[test]
     fn full_ignores_empty_value() {
         let cfg = HeaderRewriteConfig::parse(r#"{"mode":"FULL","full":{"X-A":"","X-B":"ok"}}"#).unwrap();
-        let out = apply_header_rewrite(&HeaderMap::new(), &cfg);
+        let out = apply_header_rewrite(&HeaderMap::new(), &cfg, Direction::Req);
         assert!(out.get("x-a").is_none(), "空值不注入（TS 同口径）");
         assert_eq!(out.get("x-b").map(String::as_str), Some("ok"));
     }
@@ -485,6 +547,15 @@ pub struct StepWorkspace {
     pub vars: BTreeMap<String, String>,
 }
 
+/// 按方向取工作集里的头集合（请求 / 响应）。
+#[inline]
+fn target_headers(ws: &mut StepWorkspace, direction: Direction) -> &mut HeaderMap {
+    match direction {
+        Direction::Req => &mut ws.req_headers,
+        Direction::Res => &mut ws.res_headers,
+    }
+}
+
 /// 解析步骤数组；任何解析失败返回空（视为无步骤，与 TS 的 `Array.isArray` 兜底同义）。
 pub fn parse_steps(text: &str) -> Vec<RewriteStep> {
     let t = text.trim();
@@ -499,41 +570,67 @@ pub fn has_script_step(steps: &[RewriteStep]) -> bool {
     steps.iter().any(|s| matches!(s, RewriteStep::Script { .. }))
 }
 
-/// 顺序执行请求阶段步骤。
-///
-/// 只跑请求相关步骤（`dir=req` / `setVar` / `delay`）；响应方向步骤跳过——
-/// 与 TS `isRequestStep` 的过滤口径一致。
+/// 顺序执行请求阶段步骤（`run_steps(.., Direction::Req)` 的便捷包装）。
 pub fn run_request_steps(steps: &[RewriteStep], ws: &mut StepWorkspace, ctx: &TemplateCtx<'_>) {
+    run_steps(steps, ws, ctx, Direction::Req);
+}
+
+/// 顺序执行响应阶段步骤。
+///
+/// 响应阶段只处理 `dir=res` 的头类步骤（setHeader / removeHeader / regex）：
+/// - `setVar` / `delay` 属于请求期语义，响应期跑没有意义（TS 也是 `isResponseStep` 过滤）；
+/// - `jsonPath` 要改响应体长度与编码，引擎暂不执行（server 侧守卫会因响应体改写配置回退）。
+pub fn run_response_steps(steps: &[RewriteStep], ws: &mut StepWorkspace, ctx: &TemplateCtx<'_>) {
+    run_steps(steps, ws, ctx, Direction::Res);
+}
+
+/// 顺序执行步骤（`direction` 决定处理哪个方向的头）。
+///
+/// 请求阶段：`dir=req` 的头步骤 + `setVar` + `delay`；
+/// 响应阶段：`dir=res` 的头步骤。
+/// 与 TS `isRequestStep` / `isResponseStep` 的过滤口径一致。
+pub fn run_steps(
+    steps: &[RewriteStep],
+    ws: &mut StepWorkspace,
+    ctx: &TemplateCtx<'_>,
+    direction: Direction,
+) {
+    let want = match direction {
+        Direction::Req => "req",
+        Direction::Res => "res",
+    };
     let mut total_delay: u64 = 0;
     for step in steps.iter().take(MAX_STEPS) {
-        // `{{local.*}}` 必须在步骤之间共享：每步都把 ctx.vars 指向工作集，
-        // 与 TS `ctx.vars = ws.vars` 的口径一致（否则 setVar 写了也读不到）。
-        let step_ctx = TemplateCtx {
-            vars: &ws.vars,
-            ..ctx.clone()
-        };
-        let ctx = &step_ctx;
+        // 借用顺序很重要：先按当前 vars 解析模板（不可变借用 ws.vars），
+        // 解析结果落成 owned 值后再做可变写入。否则 setVar 后的可变借用
+        // 会和 step_ctx 对 vars 的不可变借用冲突。
         match step {
             RewriteStep::SetHeader { dir, name, value } => {
-                if dir != "req" {
+                if dir != want {
                     continue;
                 }
                 let key = name.to_ascii_lowercase();
-                if key.is_empty() || is_protected_header(Direction::Req, &key) {
+                if key.is_empty() || is_protected_header(direction, &key) {
                     continue;
                 }
-                let v = template::resolve_template(value, ctx);
-                ws.req_headers.insert(key, v);
+                let resolved = {
+                    let step_ctx = TemplateCtx {
+                        vars: &ws.vars,
+                        ..ctx.clone()
+                    };
+                    template::resolve_template(value, &step_ctx)
+                };
+                target_headers(ws, direction).insert(key, resolved);
             }
             RewriteStep::RemoveHeader { dir, name } => {
-                if dir != "req" {
+                if dir != want {
                     continue;
                 }
                 let key = name.to_ascii_lowercase();
-                if is_protected_header(Direction::Req, &key) {
+                if is_protected_header(direction, &key) {
                     continue;
                 }
-                ws.req_headers.remove(&key);
+                target_headers(ws, direction).remove(&key);
             }
             RewriteStep::Regex {
                 dir,
@@ -542,31 +639,50 @@ pub fn run_request_steps(steps: &[RewriteStep], ws: &mut StepWorkspace, ctx: &Te
                 flags,
                 replacement,
             } => {
-                if dir != "req" {
+                if dir != want {
                     continue;
                 }
                 let key = target.to_ascii_lowercase();
-                let Some(cur) = ws.req_headers.get(&key).cloned() else {
+                let Some(cur) = target_headers(ws, direction).get(&key).cloned() else {
                     continue;
                 };
-                let cfg = RegexRewriteConfig {
-                    pattern: template::resolve_template(pattern, ctx),
-                    flags: flags.clone(),
-                    replacement: template::resolve_template(replacement, ctx),
+                let cfg = {
+                    let step_ctx = TemplateCtx {
+                        vars: &ws.vars,
+                        ..ctx.clone()
+                    };
+                    RegexRewriteConfig {
+                        pattern: template::resolve_template(pattern, &step_ctx),
+                        flags: flags.clone(),
+                        replacement: template::resolve_template(replacement, &step_ctx),
+                    }
                 };
                 let Ok(re) = compile_regex(&cfg) else { continue };
-                ws.req_headers
-                    .insert(key, re.replace_all(&cur, cfg.replacement.as_str()).to_string());
+                let next = re.replace_all(&cur, cfg.replacement.as_str()).to_string();
+                target_headers(ws, direction).insert(key, next);
             }
             RewriteStep::SetVar { name, value } => {
-                let key = name.to_ascii_lowercase();
-                if key.is_empty() || is_protected_header(Direction::Req, &key) {
+                // 响应阶段不再累加变量：TS 的 isResponseStep 同样排除 setVar
+                if direction == Direction::Res {
                     continue;
                 }
-                let v = template::resolve_template(value, ctx);
-                ws.vars.insert(name.clone(), v);
+                let key = name.to_ascii_lowercase();
+                if key.is_empty() {
+                    continue;
+                }
+                let resolved = {
+                    let step_ctx = TemplateCtx {
+                        vars: &ws.vars,
+                        ..ctx.clone()
+                    };
+                    template::resolve_template(value, &step_ctx)
+                };
+                ws.vars.insert(name.clone(), resolved);
             }
             RewriteStep::Delay { ms } => {
+                if direction == Direction::Res {
+                    continue;
+                }
                 // 请求阶段按 TS 同步等待，但累计上限 5000ms；引擎是 async，
                 // 这里只做**累计限额记账**，实际等待由调用方（需要时）执行，
                 // 避免在热路径里阻塞 tokio worker 线程。
@@ -576,7 +692,7 @@ pub fn run_request_steps(steps: &[RewriteStep], ws: &mut StepWorkspace, ctx: &Te
                 }
                 total_delay += (*ms).min(room);
             }
-            // jsonPath 只作用于响应体，请求阶段跳过；script 步引擎不执行（由守卫兜底）
+            // jsonPath 只作用于响应体，暂不执行；script 步引擎不执行（由守卫兜底）
             RewriteStep::JsonPath { .. } | RewriteStep::Script { .. } => {}
         }
     }

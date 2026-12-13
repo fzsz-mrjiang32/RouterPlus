@@ -49,9 +49,9 @@ export interface EngineTierDef {
     rewriteReqHeaders: boolean;
     /** 改写步骤（确定性步骤 setHeader/removeHeader/jsonPath/regex/setVar/delay；script 步仍回退） */
     rewriteSteps: boolean;
-    /** 请求体整体替换 */
+    /** 请求体整体替换（命中规则中最后一条生效） */
     rewriteReqBody: boolean;
-    /** 响应头改写 */
+    /** 响应头改写（保护头按响应方向判定，set-cookie 原样透传） */
     rewriteResHeaders: boolean;
     worker: boolean;
     trafficLog: boolean;
@@ -103,15 +103,15 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewrite: true,
       trafficLog: true,
     },
-    note: '在 Lite 之上启用站点路由、WAF 访问控制、请求头改写、确定性改写步骤与流量落库。',
+    note: '在 Lite 之上启用站点路由、WAF 访问控制、请求/响应头改写、确定性改写步骤与流量落库。',
     implemented: {
       ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
       siteRouting: true,
       waf: true,
       rewriteReqHeaders: true,
       rewriteSteps: true,
-      rewriteReqBody: false,
-      rewriteResHeaders: false,
+      rewriteReqBody: true,
+      rewriteResHeaders: true,
       worker: false,
       trafficLog: true,
     },
@@ -137,8 +137,8 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       waf: true,
       rewriteReqHeaders: true,
       rewriteSteps: true,
-      rewriteReqBody: false,
-      rewriteResHeaders: false,
+      rewriteReqBody: true,
+      rewriteResHeaders: true,
       worker: false,
       trafficLog: true,
     },

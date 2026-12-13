@@ -33,6 +33,27 @@ function stepsRunnable(mode: string | null | undefined): boolean {
   return String(mode ?? '').toUpperCase() !== 'HEADERS';
 }
 
+/**
+ * 该改写模式是否执行头改写，对齐 `capabilitiesOf` 的 `headers` 位。
+ * 目前 HEADERS / AUTO / LEGACY / STEPS 都执行头改写；留成函数是为了
+ * 与 stepsRunnable / legacyFieldsRunnable 一起表达「模式 → 能力」的单一来源。
+ */
+function headersRunnable(mode: string | null | undefined): boolean {
+  const m = String(mode ?? '').toUpperCase();
+  // STEPS 模式只跑步骤，不跑 legacy 头配置；其余（含未知值）都跑
+  return m !== 'STEPS';
+}
+
+/**
+ * 该模式是否启用 legacy 字段（rewriteReqBody / rewriteResHeaders 的旧语义），
+ * 对齐 TS `capabilitiesOf(mode).legacyFields`：只有 LEGACY（存量默认值）为真。
+ */
+function legacyFieldsRunnable(mode: string | null | undefined): boolean {
+  const m = String(mode ?? '').toUpperCase();
+  // 只有 HEADERS / STEPS 明确关掉 legacy 字段，其余（AUTO/LEGACY/未知）按默认开启
+  return m !== 'HEADERS' && m !== 'STEPS';
+}
+
 /** engine RuleAction 的 JSON 表示：unit variant 是字符串，Mock/Redirect 是对象 */
 export type EngineRuleAction =
   | 'pass'
@@ -49,8 +70,12 @@ export interface EngineRulePayload {
   enabled: boolean;
   /** 请求头改写配置（原始 JSON 文本），引擎侧按优先级顺序应用 */
   rewrite_req_headers?: string;
-  /** 线性改写步骤（JSON 数组文本），引擎侧只跑请求阶段步骤 */
+  /** 线性改写步骤（JSON 数组文本），引擎侧按 dir 分请求/响应阶段执行 */
   rewrite_steps?: string;
+  /** v2.0.0-a8：响应头改写配置（原始 JSON 文本） */
+  rewrite_res_headers?: string;
+  /** v2.0.0-a8：请求体整体替换（原文，命中规则中最后一条生效） */
+  rewrite_req_body?: string;
 }
 
 /** 参与映射的规则字段（不依赖 Prisma 生成类型，便于脚本/测试复用） */
@@ -68,7 +93,11 @@ export interface EngineRuleSource {
   rewriteReqHeaders?: string | null;
   /** v2.0.0-a7：线性改写步骤（JSON 数组文本） */
   rewriteSteps?: string | null;
-  /** 改写模式：决定该规则是否跑 steps（AUTO/LEGACY/STEPS 跑，HEADERS 不跑） */
+  /** v2.0.0-a8：响应头改写（JSON 文本，与请求头改写同结构） */
+  rewriteResHeaders?: string | null;
+  /** v2.0.0-a8：请求体整体替换（原文） */
+  rewriteReqBody?: string | null;
+  /** 改写模式：决定该规则是否跑 steps / 是否启用 legacy 字段 */
   rewriteMode?: string | null;
 }
 
@@ -125,6 +154,17 @@ export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
     const steps = (r.rewriteSteps ?? '').trim();
     if (steps && steps !== '[]' && steps !== 'null' && stepsRunnable(r.rewriteMode)) {
       payload.rewrite_steps = steps;
+    }
+    // v2.0.0-a8：响应头改写，与请求头改写同一套结构，空对象/空串不下发。
+    const res = (r.rewriteResHeaders ?? '').trim();
+    if (res && res !== '{}' && res !== 'null' && headersRunnable(r.rewriteMode)) {
+      payload.rewrite_res_headers = res;
+    }
+    // v2.0.0-a8：请求体整体替换，只对启用 legacy 字段的模式生效（对齐 TS
+    // `capabilitiesOf(rewriteMode).legacyFields`），空串视为不替换。
+    const body = r.rewriteReqBody ?? '';
+    if (body !== '' && legacyFieldsRunnable(r.rewriteMode)) {
+      payload.rewrite_req_body = body;
     }
     return payload;
   });

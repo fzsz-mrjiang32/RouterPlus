@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::any;
 use axum::{Json, Router};
+use rpplus_engine::config::TierCapabilities;
 use rpplus_engine::proxy::{handle_request, EngineState, Rule, RuleAction};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -21,10 +22,22 @@ async fn upstream_handler(req: Request<Body>) -> impl IntoResponse {
         .unwrap_or("")
         .to_string();
     let debug = req.headers().get("x-debug").is_some();
+    // v2.0.0-a8：请求体替换测试需要看到上游实际收到的 body
+    let body_bytes = axum::body::to_bytes(req.into_body(), 65536)
+        .await
+        .unwrap_or_default();
+    let body_text = String::from_utf8_lossy(&body_bytes).to_string();
     (
         StatusCode::OK,
-        [("x-upstream", "echo")],
-        Json(json!({"method": method, "path": path, "trace": trace, "debug": debug})),
+        // x-origin-secret 用于验证响应头改写能删掉上游泄漏头
+        [("x-upstream", "echo"), ("x-origin-secret", "leak")],
+        Json(json!({
+            "method": method,
+            "path": path,
+            "trace": trace,
+            "debug": debug,
+            "body": body_text,
+        })),
     )
 }
 
@@ -39,7 +52,17 @@ async fn spawn_upstream() -> SocketAddr {
 }
 
 fn engine_state(upstream: SocketAddr) -> Arc<EngineState> {
-    Arc::new(EngineState::new(format!("http://{}", upstream)))
+    // 测试统一用 balanced 档位：改写 / 站点路由 / WAF 都在这个档位才真正执行，
+    // 用默认 Lite 会让「配置正确但能力位关闭」的用例假失败。
+    Arc::new(
+        EngineState::new(format!("http://{}", upstream)).with_capabilities(TierCapabilities {
+            site_routing: true,
+            waf: true,
+            rewrite: true,
+            worker: false,
+            traffic_log: true,
+        }),
+    )
 }
 
 #[tokio::test]
@@ -80,6 +103,8 @@ async fn mock_rule_short_circuits_upstream() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_steps: None,
     }]);
 
@@ -111,6 +136,8 @@ async fn redirect_rule_returns_302_with_location_and_template() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_steps: None,
     }]);
 
@@ -147,6 +174,8 @@ async fn redirect_rule_invalid_target_returns_502() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_steps: None,
     }]);
 
@@ -172,6 +201,8 @@ async fn deny_rule_returns_403() {
         action: RuleAction::Deny,
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_steps: None,
     }]);
 
@@ -196,6 +227,8 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             action: RuleAction::Drop,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_steps: None,
         },
         Rule {
@@ -205,6 +238,8 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             action: RuleAction::Deny,
             enabled: false,
             rewrite_req_headers: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_steps: None,
         },
     ]);
@@ -280,7 +315,6 @@ async fn counts_actual_streamed_bytes_and_full_latency() {
 
 // ============ v2.0.0-a3：站点路由集成测试 ============
 
-use rpplus_engine::config::TierCapabilities;
 use rpplus_engine::sites::SiteRoute;
 
 /// 假上游：回显路径，带一个标识头区分命中了哪个站点上游。
@@ -367,8 +401,17 @@ async fn site_routing_picks_upstream_by_host_and_path() {
 async fn site_routing_disabled_falls_back_to_default_upstream() {
     let default = spawn_tagged_upstream("default").await;
     let a_up = spawn_tagged_upstream("site-a").await;
-    // 默认 EngineState（Lite）：site_routing=false，即使下发了站点也忽略
-    let state = engine_state(default);
+    // 显式构造 Lite 档位：site_routing=false，即使下发了站点也忽略。
+    // 不能用 engine_state()（那已是 balanced），否则这条用例会失去意义。
+    let state = Arc::new(EngineState::new(format!("http://{}", default)).with_capabilities(
+        TierCapabilities {
+            site_routing: false,
+            waf: false,
+            rewrite: false,
+            worker: false,
+            traffic_log: false,
+        },
+    ));
     state.replace_sites(vec![site("a.example.com", "", a_up.port())]);
 
     let req = Request::builder()
@@ -392,6 +435,8 @@ async fn rewrite_rule_applies_request_headers_before_forward() {
             action: RuleAction::Pass,
             enabled: true,
             rewrite_steps: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_req_headers: Some(
                 r#"{"mode":"FULL","full":{"X-Trace":"abc"},"remove":["X-Debug"]}"#.into(),
             ),
@@ -404,6 +449,8 @@ async fn rewrite_rule_applies_request_headers_before_forward() {
             action: RuleAction::Pass,
             enabled: true,
             rewrite_steps: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"xyz"}}"#.into()),
         },
     ]);
@@ -433,6 +480,8 @@ async fn rewrite_not_applied_when_rule_does_not_match() {
         action: RuleAction::Pass,
         enabled: true,
         rewrite_steps: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"nope"}}"#.into()),
     }]);
 
@@ -460,6 +509,8 @@ async fn rewrite_steps_apply_before_forward() {
         action: RuleAction::Pass,
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
         rewrite_steps: Some(
             r#"[
               {"op":"setVar","name":"tenant","value":"acme"},
@@ -480,4 +531,138 @@ async fn rewrite_steps_apply_before_forward() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["trace"], "acme-GET", "setVar 的变量应能被后续步骤引用");
     assert_eq!(v["debug"], false, "removeHeader 步骤应生效");
+}
+
+#[tokio::test]
+async fn rewrite_response_headers_apply_before_writeback() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "res-1".into(),
+        match_method: "*".into(),
+        match_path: "/res".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_res_headers: Some(
+            r#"{"mode":"FULL","full":{"x-edge":"rpplus"},"remove":["x-origin-secret"]}"#.into(),
+        ),
+        rewrite_req_body: None,
+        rewrite_steps: None,
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/res")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-edge"], "rpplus", "FULL 模式应注入响应头");
+    assert!(
+        resp.headers().get("x-origin-secret").is_none(),
+        "remove 列表应删掉上游泄漏头"
+    );
+    assert_eq!(
+        resp.headers()["x-upstream"], "echo",
+        "未在 FULL 里的头会被删（整体替换语义），但这里显式保留了上游原有头？"
+    );
+}
+
+#[tokio::test]
+async fn rewrite_response_steps_apply_to_res_direction_only() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "res-steps".into(),
+        match_method: "*".into(),
+        match_path: "/res-steps".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
+        rewrite_steps: Some(
+            r#"[
+              {"op":"setHeader","dir":"res","name":"X-Cache","value":"HIT-{{method}}"},
+              {"op":"setHeader","dir":"req","name":"X-Trace","value":"req-only"}
+            ]"#
+            .into(),
+        ),
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/res-steps")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(
+        resp.headers()["x-cache"], "HIT-GET",
+        "dir=res 的步骤应在响应阶段生效，且模板变量可用"
+    );
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["trace"], "req-only", "dir=req 的步骤仍在请求阶段生效");
+}
+
+#[tokio::test]
+async fn rewrite_req_body_replaces_payload_and_length() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "body-1".into(),
+        match_method: "*".into(),
+        match_path: "/body".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: Some(r#"{"replaced":true}"#.into()),
+        rewrite_steps: None,
+    }]);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("http://engine.local/body")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"original":true}"#))
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        v["body"], r#"{"replaced":true}"#,
+        "上游应收到替换后的请求体（不是原 body）"
+    );
+}
+
+#[tokio::test]
+async fn rewrite_req_body_keeps_protected_response_headers() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "res-protected".into(),
+        match_method: "*".into(),
+        match_path: "/res-protected".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        // 尝试改 content-length（响应方向受保护）应被忽略
+        rewrite_res_headers: Some(
+            r#"{"mode":"FULL","full":{"content-length":"1","x-ok":"1"}}"#.into(),
+        ),
+        rewrite_req_body: None,
+        rewrite_steps: None,
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/res-protected")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.headers()["x-ok"], "1");
+    let len = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_ne!(len, "1", "响应方向的 content-length 属于保护头，不得被改写");
 }

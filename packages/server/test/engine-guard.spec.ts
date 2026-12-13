@@ -70,14 +70,12 @@ describe('数据面能力守卫：哪些配置会让引擎整体回退', () => {
     expect(await compute()).toEqual([expect.stringContaining('script')]);
   });
 
-  it('请求体替换 → 阻塞', async () => {
-    const { compute } = makeService([{ rewriteReqBody: '{"replaced":true}' }]);
-    expect(await compute()).toEqual([expect.stringContaining('rewriteReqBody')]);
-  });
-
-  it('响应头改写 → 阻塞', async () => {
-    const { compute } = makeService([{ rewriteResHeaders: '{"mode":"FULL","full":{"X-A":"1"}}' }]);
-    expect(await compute()).toEqual([expect.stringContaining('rewriteResHeaders')]);
+  it('请求体替换 / 响应头改写不再阻塞（v2.0.0-a8 已实现）', async () => {
+    const { compute } = makeService([
+      { rewriteReqBody: '{"replaced":true}' },
+      { rewriteResHeaders: '{"mode":"FULL","full":{"X-A":"1"}}' },
+    ]);
+    expect(await compute()).toEqual([]);
   });
 
   it('passthrough 动作 → 阻塞', async () => {
@@ -91,14 +89,11 @@ describe('数据面能力守卫：哪些配置会让引擎整体回退', () => {
   });
 
   it('多项并存时逐条列出，供 UI 展示原因', async () => {
-    const { compute } = makeService(
-      [{ condition: 'x', rewriteSteps: '[]', rewriteReqBody: 'b', rewriteResHeaders: '{}', action: 'pass' }],
-      1,
-    );
+    const { compute } = makeService([{ condition: 'x', action: 'passthrough' }], 1);
     const list = await compute();
     expect(list.length).toBe(3);
     expect(list.join('|')).toContain('condition');
-    expect(list.join('|')).toContain('rewriteReqBody');
+    expect(list.join('|')).toContain('passthrough');
     expect(list.join('|')).toContain('Worker');
   });
 

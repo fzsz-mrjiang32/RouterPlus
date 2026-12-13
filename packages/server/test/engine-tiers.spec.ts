@@ -66,10 +66,16 @@ describe('档位「已实现能力」口径（v2.0.0-a8）', () => {
     expect(ENGINE_TIERS['rust-full'].implemented.rewriteSteps).toBe(true);
   });
 
+  it('响应头改写与请求体替换仅在 Balanced/Full 的 Rust 档位实现', () => {
+    for (const key of ['rewriteReqBody', 'rewriteResHeaders'] as const) {
+      expect(ENGINE_TIERS['rust-lite'].implemented[key], `lite ${key}`).toBe(false);
+      expect(ENGINE_TIERS['rust-balanced'].implemented[key], `balanced ${key}`).toBe(true);
+      expect(ENGINE_TIERS['rust-full'].implemented[key], `full ${key}`).toBe(true);
+    }
+  });
+
   it('尚未迁移的能力必须诚实标记为未实现（不得虚报）', () => {
     for (const t of ['rust-lite', 'rust-balanced', 'rust-full'] as const) {
-      expect(ENGINE_TIERS[t].implemented.rewriteReqBody).toBe(false);
-      expect(ENGINE_TIERS[t].implemented.rewriteResHeaders).toBe(false);
       expect(ENGINE_TIERS[t].implemented.worker).toBe(false);
     }
   });

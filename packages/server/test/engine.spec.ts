@@ -81,6 +81,39 @@ describe('toEngineRules：DB 规则 → engine 规则映射', () => {
     }
   });
 
+  it('rewriteResHeaders / rewriteReqBody 随载荷下发，受 rewriteMode 能力位约束（v2.0.0-a8）', () => {
+    const res = JSON.stringify({ mode: 'FULL', full: { 'X-Edge': '1' } });
+    const [withRes] = toEngineRules(rule({ rewriteResHeaders: res, rewriteMode: 'AUTO' }));
+    expect(withRes.rewrite_res_headers).toBe(res);
+
+    // STEPS 模式只跑步骤，不跑 legacy 头配置
+    const [stepsOnly] = toEngineRules(rule({ rewriteResHeaders: res, rewriteMode: 'STEPS' }));
+    expect(stepsOnly.rewrite_res_headers).toBeUndefined();
+
+    // 空对象不下发
+    for (const empty of ['', '{}', '  ', 'null', null]) {
+      const [p] = toEngineRules(rule({ rewriteResHeaders: empty as string | null }));
+      expect(p.rewrite_res_headers).toBeUndefined();
+    }
+
+    // 请求体替换：有值才下发；空串不下发
+    const [withBody] = toEngineRules(rule({ rewriteReqBody: '{"replaced":true}', rewriteMode: 'LEGACY' }));
+    expect(withBody.rewrite_req_body).toBe('{"replaced":true}');
+    const [emptyBody] = toEngineRules(rule({ rewriteReqBody: '' }));
+    expect(emptyBody.rewrite_req_body).toBeUndefined();
+  });
+
+  it('HEADERS 模式不下发 steps，但下发头改写（v2.0.0-a7 口径不变）', () => {
+    const steps = JSON.stringify([{ op: 'setHeader', dir: 'req', name: 'x', value: '1' }]);
+    const rw = JSON.stringify({ mode: 'FULL', full: { 'X-A': '1' } });
+    const [headersOnly] = toEngineRules(rule({ rewriteSteps: steps, rewriteReqHeaders: rw, rewriteMode: 'HEADERS' }));
+    expect(headersOnly.rewrite_steps).toBeUndefined();
+    expect(headersOnly.rewrite_req_headers).toBe(rw);
+
+    const [stepsMode] = toEngineRules(rule({ rewriteSteps: steps, rewriteMode: 'STEPS' }));
+    expect(stepsMode.rewrite_steps).toBe(steps);
+  });
+
   it('逗号分隔的 method 拆成多条规则', () => {
     const rules = toEngineRules(rule({ matchMethod: 'GET,POST' }));
     expect(rules).toHaveLength(2);

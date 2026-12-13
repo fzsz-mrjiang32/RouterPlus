@@ -46,10 +46,18 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewrite_req_headers: Option<String>,
     /// 线性改写步骤（DB `rewriteSteps` 的 JSON 数组文本）。
-    /// v2.0.0-a7：只跑请求阶段步骤（setHeader/removeHeader/regex/setVar/delay）；
+    /// v2.0.0-a7：请求阶段步骤（setHeader/removeHeader/regex/setVar/delay）；
+    /// v2.0.0-a8：响应阶段步骤（`dir=res` 的头类步骤）；
     /// `script` 步不执行，含脚本步的规则由 server 侧守卫整体回退稳定内核。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewrite_steps: Option<String>,
+    /// 响应头改写配置（DB `rewriteResHeaders` 的 JSON 文本）。v2.0.0-a8 起数据面执行。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite_res_headers: Option<String>,
+    /// 请求体整体替换（DB `rewriteReqBody` 的原文）。v2.0.0-a8 起数据面执行：
+    /// 命中规则中**最后一条**有值的生效（对齐 TS `[...rules].reverse().find(...)`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite_req_body: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -337,6 +345,10 @@ struct CompiledRule {
     rewrite_req_headers: Option<crate::rewrite::HeaderRewriteConfig>,
     /// 预解析的改写步骤（空 = 该规则无步骤）
     rewrite_steps: Vec<crate::rewrite::RewriteStep>,
+    /// 预解析的响应头改写（None = 该规则不改写响应头）
+    rewrite_res_headers: Option<crate::rewrite::HeaderRewriteConfig>,
+    /// 请求体替换原文（None = 不替换）
+    rewrite_req_body: Option<Arc<str>>,
 }
 
 /// 动作挑选器：对齐 TS 的 `drop > redirect > block > mock`，每类取优先级最高（下标最小）的一条。
@@ -446,6 +458,17 @@ impl CompiledRuleSet {
                     .as_deref()
                     .map(crate::rewrite::parse_steps)
                     .unwrap_or_default(),
+                rewrite_res_headers: r
+                    .rewrite_res_headers
+                    .as_deref()
+                    .and_then(crate::rewrite::HeaderRewriteConfig::parse)
+                    .filter(|c| !c.is_noop()),
+                rewrite_req_body: r
+                    .rewrite_req_body
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(Arc::from),
             });
         }
 
@@ -479,7 +502,7 @@ impl CompiledRuleSet {
         self.rules.len()
     }
 
-    /// 命中规则里是否有请求头改写（热路径快速判定，避免白跑改写链）。
+    /// 命中规则里是否有请求侧改写（热路径快速判定，避免白跑改写链）。
     #[inline]
     pub fn has_rewrite_for(&self, matched_idx: &[u32]) -> bool {
         matched_idx.iter().any(|&i| {
@@ -488,6 +511,28 @@ impl CompiledRuleSet {
                 .map(|r| r.rewrite_req_headers.is_some() || !r.rewrite_steps.is_empty())
                 .unwrap_or(false)
         })
+    }
+
+    /// 命中规则里是否有**响应侧**改写（响应头改写或 `dir=res` 步骤）。
+    ///
+    /// 与请求侧分开判定：响应路径在拿到上游响应后才跑，没有配置时零开销。
+    #[inline]
+    pub fn has_response_rewrite_for(&self, matched_idx: &[u32]) -> bool {
+        matched_idx.iter().any(|&i| {
+            self.rules
+                .get(i as usize)
+                .map(|r| r.rewrite_res_headers.is_some() || !r.rewrite_steps.is_empty())
+                .unwrap_or(false)
+        })
+    }
+
+    /// 命中规则要替换成的请求体（取**最后一条**有值的，对齐 TS reverse().find()）。
+    pub fn request_body_override(&self, matched_idx: &[u32]) -> Option<Arc<str>> {
+        matched_idx
+            .iter()
+            .filter_map(|&i| self.rules.get(i as usize))
+            .filter_map(|r| r.rewrite_req_body.clone())
+            .next_back()
     }
 
     /// 命中规则是否含脚本步（供排查/统计；真正的回退由 server 侧守卫决定）。
@@ -520,7 +565,11 @@ impl CompiledRuleSet {
                 continue;
             };
             if let Some(cfg) = rule.rewrite_req_headers.as_ref() {
-                ws.req_headers = crate::rewrite::apply_header_rewrite(&ws.req_headers, cfg);
+                ws.req_headers = crate::rewrite::apply_header_rewrite(
+                    &ws.req_headers,
+                    cfg,
+                    crate::rewrite::Direction::Req,
+                );
                 touched = true;
             }
             if !rule.rewrite_steps.is_empty() {
@@ -530,6 +579,45 @@ impl CompiledRuleSet {
         }
         if touched {
             Some(ws.req_headers)
+        } else {
+            None
+        }
+    }
+
+    /// 按命中顺序应用**响应侧**改写（响应头改写 + `dir=res` 步骤）。
+    ///
+    /// 与请求侧同构：命中规则按优先级顺序依次应用，后置规则覆盖前置结果。
+    /// 保护头按响应方向判定（`content-encoding` / `content-length` 等不可改）。
+    pub fn apply_response_rewrites(
+        &self,
+        matched_idx: &[u32],
+        headers: &crate::rewrite::HeaderMap,
+        ctx: &crate::template::TemplateCtx<'_>,
+    ) -> Option<crate::rewrite::HeaderMap> {
+        let mut ws = crate::rewrite::StepWorkspace {
+            res_headers: headers.clone(),
+            ..Default::default()
+        };
+        let mut touched = false;
+        for &i in matched_idx {
+            let Some(rule) = self.rules.get(i as usize) else {
+                continue;
+            };
+            if let Some(cfg) = rule.rewrite_res_headers.as_ref() {
+                ws.res_headers = crate::rewrite::apply_header_rewrite(
+                    &ws.res_headers,
+                    cfg,
+                    crate::rewrite::Direction::Res,
+                );
+                touched = true;
+            }
+            if !rule.rewrite_steps.is_empty() {
+                crate::rewrite::run_response_steps(&rule.rewrite_steps, &mut ws, ctx);
+                touched = true;
+            }
+        }
+        if touched {
+            Some(ws.res_headers)
         } else {
             None
         }
@@ -664,6 +752,8 @@ mod tests {
             action,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_res_headers: None,
+            rewrite_req_body: None,
             rewrite_steps: None,
         }
     }
