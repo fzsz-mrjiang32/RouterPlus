@@ -613,6 +613,8 @@ function headerStatusLine(hop: HopKey, key: BlockKey): string {
   if (!row) return '';
   if (key === 'respHeaders') {
     const ver = row.httpVersion ? `HTTP/${row.httpVersion}` : 'HTTP/1.1';
+    // 999 是内部拦截约定码，不是真实报文状态行；裸数字会让人以为上游真返回了 999
+    if (row.status === 999) return `${ver} 999 (${t('common.accessDenied')})`;
     return `${ver} ${row.status}`;
   }
   return `${row.method} /${String(row.path ?? '').replace(/^\/+/, '')} ${row.httpVersion ? `HTTP/${row.httpVersion}` : 'HTTP/1.1'}`;
@@ -1025,7 +1027,7 @@ const upstreamHost = computed(() => {
             @click="selectCompare(item.id)"
           >
             <span class="mono">{{ formatTime(item.ts) }}</span>
-            <span class="pill pill--mono">{{ item.status }}</span>
+            <span class="pill pill--mono">{{ statusText(item.status, t('common.accessDenied')) }}</span>
           </button>
         </div>
         <div class="compare-grid">

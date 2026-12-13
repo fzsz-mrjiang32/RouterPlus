@@ -10,6 +10,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import LucideIcon from '../components/LucideIcon.vue';
+import { gql } from '../api';
 import { locale, t } from '../i18n';
 import { usePageFrequency } from '../composables/usePageFrequency';
 import { useRepoActivity, type RepoActivityItem } from '../composables/useRepoActivity';
@@ -69,6 +70,10 @@ function fallbackQuote(): string {
   return list[Math.floor(Math.random() * list.length)] ?? list[0];
 }
 
+onMounted(() => {
+  void loadGlance();
+});
+
 onMounted(async () => {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 4000);
@@ -94,6 +99,81 @@ onMounted(async () => {
 function onVisit(link: QuickLink): void {
   bump(link.path);
 }
+
+/* ---------------- 运行概览（利用左栏被右栏撑出来的空白） ---------------- */
+
+interface Glance {
+  total: number;
+  blocked: number;
+  errorRate: number | null;
+  errorRateReady: boolean;
+  tier: string;
+  engineRunning: boolean;
+}
+
+const glance = ref<Glance | null>(null);
+const glanceLoading = ref(true);
+const glanceFailed = ref(false);
+
+/**
+ * 一次批量查询拿齐概览所需的全部数字。
+ *
+ * 只用最小字段集：主页是「一眼看健康度」的入口，不需要 series / topPaths
+ * 这些为图表准备的重字段（概览页自己会查完整 stats）。
+ * 失败静默降级为占位（主页不能因为统计接口异常就报错，那是概览页的职责）。
+ */
+async function loadGlance(): Promise<void> {
+  glanceLoading.value = true;
+  try {
+    const data = await gql<{
+      stats: {
+        total: number;
+        errorRate: number | null;
+        errorRateReady: boolean;
+        statusBuckets: { sBlocked: number };
+      };
+      engineStatus: { activeTier: string | null; tier: string | null; processRunning: boolean };
+    }>(`query WelcomeGlance {
+      stats(range: 24) { total errorRate errorRateReady statusBuckets { sBlocked } }
+      engineStatus { activeTier tier processRunning }
+    }`);
+    const tier = data.engineStatus?.activeTier || data.engineStatus?.tier || 'nest';
+    glance.value = {
+      total: data.stats?.total ?? 0,
+      blocked: data.stats?.statusBuckets?.sBlocked ?? 0,
+      errorRate: typeof data.stats?.errorRate === 'number' ? data.stats.errorRate : null,
+      errorRateReady: Boolean(data.stats?.errorRateReady),
+      tier,
+      engineRunning: Boolean(data.engineStatus?.processRunning),
+    };
+  } catch {
+    glanceFailed.value = true;
+  } finally {
+    glanceLoading.value = false;
+  }
+}
+
+/** 数据面名称：nest 稳定内核 / Rust 档位（engine 进程未跑时如实标注） */
+const dataPlaneLabel = computed(() => {
+  const g = glance.value;
+  if (!g) return '—';
+  if (g.tier === 'nest') return t('welcome.planeNest');
+  const name = g.tier.replace(/^rust-/, 'Rust ');
+  return g.engineRunning ? name : `${name} · ${t('welcome.planeDown')}`;
+});
+
+const errorRateLabel = computed(() => {
+  const g = glance.value;
+  if (!g) return '—';
+  if (!g.errorRateReady || g.errorRate === null) return t('dashboard.insufficientSamples');
+  return `${g.errorRate.toFixed(g.errorRate < 10 ? 1 : 0)}%`;
+});
+
+const errorRateTone = computed(() => {
+  const g = glance.value;
+  if (!g || !g.errorRateReady || g.errorRate === null) return 'flat';
+  return g.errorRate > 5 ? 'bad' : 'ok';
+});
 
 function activityTime(item: RepoActivityItem): string {
   return item.at ? formatTime(item.at) : '';
@@ -176,6 +256,57 @@ const greeting = computed(() => t('welcome.greeting'));
             <div class="docs-desc">{{ t('welcome.docsDesc') }}</div>
           </div>
           <RouterLink to="/settings?section=docs" class="btn btn--sm">{{ t('welcome.docsOpen') }}</RouterLink>
+        </div>
+
+        <!-- 运行概览：填满右栏仓库动态撑出来的高度，进主页即可判断「现在健康吗」 -->
+        <div class="glance">
+          <div class="section-head">
+            <h2 class="section-title">{{ t('welcome.glanceTitle') }}</h2>
+            <RouterLink to="/overview" class="glance-more">{{ t('welcome.glanceMore') }}</RouterLink>
+          </div>
+          <p class="section-hint">{{ t('welcome.glanceHint') }}</p>
+
+          <div v-if="glanceLoading" class="glance-list">
+            <div v-for="i in 4" :key="i" class="glance-item glance-item--skeleton">
+              <span class="glance-text">
+                <span class="glance-label">{{ t('common.loading') }}</span>
+              </span>
+              <span class="glance-value mono">—</span>
+            </div>
+          </div>
+          <div v-else-if="glanceFailed" class="glance-failed">{{ t('welcome.glanceFailed') }}</div>
+          <div v-else class="glance-list">
+            <RouterLink to="/traffic" class="glance-item">
+              <span class="glance-text">
+                <span class="glance-label">{{ t('welcome.glanceRequests') }}</span>
+                <span class="glance-foot">{{ t('welcome.glanceRange') }}</span>
+              </span>
+              <span class="glance-value mono">{{ glance?.total ?? 0 }}</span>
+            </RouterLink>
+            <RouterLink to="/traffic?status=999" class="glance-item">
+              <span class="glance-text">
+                <span class="glance-label">{{ t('welcome.glanceBlocked') }}</span>
+                <span class="glance-foot">{{ t('welcome.glanceBlockedFoot') }}</span>
+              </span>
+              <span class="glance-value mono" :class="{ 'glance-value--warn': (glance?.blocked ?? 0) > 0 }">
+                {{ glance?.blocked ?? 0 }}
+              </span>
+            </RouterLink>
+            <RouterLink to="/traffic?status=5xx" class="glance-item">
+              <span class="glance-text">
+                <span class="glance-label">{{ t('welcome.glanceErrorRate') }}</span>
+                <span class="glance-foot">{{ t('welcome.glanceErrorFoot') }}</span>
+              </span>
+              <span class="glance-value mono" :class="`glance-value--${errorRateTone}`">{{ errorRateLabel }}</span>
+            </RouterLink>
+            <RouterLink to="/settings?section=network" class="glance-item">
+              <span class="glance-text">
+                <span class="glance-label">{{ t('welcome.glanceDataPlane') }}</span>
+                <span class="glance-foot">{{ t('welcome.glanceDataPlaneFoot') }}</span>
+              </span>
+              <span class="glance-value glance-value--text">{{ dataPlaneLabel }}</span>
+            </RouterLink>
+          </div>
         </div>
       </section>
 
@@ -319,8 +450,10 @@ const greeting = computed(() => t('welcome.greeting'));
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
   gap: 20px;
-  /* 对齐：两栏等高，顶部与底部齐平（第1条：仓库动态与左边容器对齐） */
-  align-items: stretch;
+  /* v2.0.0-a8：改为顶部对齐——此前 stretch 会让内容较少的左栏被右栏撑高，
+   * 底部留出一大片空白（用户反馈「空间利用不起来」）。现在左栏按自身内容收尾，
+   * 需要「填满」的位置交给概览块自己吸收，而不是把整栏拉长。 */
+  align-items: start;
 }
 /* 对齐：左栏也用与仓库动态一致的容器样式，两栏成为并排的一对 */
 .quick-section {
@@ -434,6 +567,103 @@ const greeting = computed(() => t('welcome.greeting'));
   margin-top: 2px;
 }
 
+/* 运行概览：吸收左栏被右栏撑出的剩余高度（flex:1 让它自己长大，不留白） */
+.glance {
+  display: flex;
+  flex-direction: column;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.glance-more {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.glance-more:hover {
+  text-decoration: underline;
+}
+/* 竖排清单：每行自适应拉伸并垂直居中，右栏再高也不会变成「空方块」 */
+.glance-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.glance-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  min-height: 58px;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.16s ease;
+}
+.glance-item:last-child {
+  border-bottom: none;
+}
+.glance-item:hover {
+  background: var(--field);
+}
+.glance-item--skeleton {
+  opacity: 0.55;
+}
+.glance-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.glance-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.glance-value {
+  flex: none;
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.glance-value--ok {
+  color: var(--ok, var(--accent));
+}
+.glance-value--bad {
+  color: var(--bad);
+}
+.glance-value--warn {
+  color: var(--warn);
+}
+.glance-value--flat {
+  color: var(--muted);
+}
+.glance-foot {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.glance-value--text {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+}
+.glance-failed {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* 仓库动态卡 */
 .repo-section {
   display: flex;
@@ -460,9 +690,11 @@ const greeting = computed(() => t('welcome.greeting'));
   display: flex;
   flex-direction: column;
   gap: 2px;
-  /* 桌面：flex 填充两栏对齐后的剩余高度；默认只取前 20 条（见 useRepoActivity） */
+  /* 桌面：限高滚动。不限高时这一列会被提交记录无限撑长，
+   * 相邻的左栏就只剩一片空白（v2.0.0-a8 修正）。默认只取前 20 条。 */
   flex: 1 1 auto;
   min-height: 0;
+  max-height: 560px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -555,6 +787,17 @@ const greeting = computed(() => t('welcome.greeting'));
   }
   .quick-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* 单列后概览不需要再「吸收剩余高度」，行高回到自然值 */
+  .glance {
+    flex: none;
+  }
+  .glance-list {
+    flex: none;
+  }
+  .glance-item {
+    flex: none;
+    min-height: 52px;
   }
 }
 /* v2.0.0-a5：手机端排版优化——此前 hero 图文并排、卡片 padding 过大、区块间距过宽，

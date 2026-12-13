@@ -46,6 +46,29 @@ export function statusText(
 }
 
 /**
+ * 客户端 IP 是否内网 / 回环来源。
+ *
+ * 面板上出现 `10.x` / `192.168.x` / `127.0.0.1` 时用户第一反应是「数据错了」，
+ * 实际多为：同局域网访问、本机健康检查、内网穿透（frp）回环。
+ * 这里只做展示标注，判定口径与后端 `common/client-ip.ts` 的 `isPrivateIp` 保持一致
+ * （去掉 `::ffff:` 前缀后按网段判断），不参与任何拦截逻辑。
+ */
+export function isPrivateIpText(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const ip = String(raw).trim().replace(/^::ffff:/i, '');
+  if (!ip) return false;
+  if (ip === '::1' || ip === '::' || ip === '0.0.0.0') return true;
+  if (ip.startsWith('127.')) return true;
+  if (/^10\./.test(ip)) return true;
+  if (/^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  if (/^169\.254\./.test(ip)) return true;
+  if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true;
+  return false;
+}
+
+/**
  * 请求路径展示口径。
  *
  * 服务端 normalizePath('/') 会去掉首尾斜杠得到空串——根路径请求入库后 path 是 ''，

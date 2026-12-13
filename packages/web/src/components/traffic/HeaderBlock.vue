@@ -92,10 +92,14 @@ const allCopyText = computed<string>(() => {
   return `{\n${lines.join(',\n')}\n}`;
 });
 
-/** 状态码胶囊文本（0 / null → 不显示） */
+/**
+ * 状态码胶囊文本（0 / null → 不显示）。
+ * 999 是内部拦截约定码（drop 落库用），不是上游真实响应，直接露数字会误导。
+ */
 const statusPill = computed<string>(() => {
   const s = props.status;
-  return typeof s === 'number' && s > 0 ? String(s) : '';
+  if (typeof s !== 'number' || s <= 0) return '';
+  return s === 999 ? t('common.accessDenied') : String(s);
 });
 
 watch(

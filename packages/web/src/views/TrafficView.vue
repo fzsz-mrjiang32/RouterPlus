@@ -17,7 +17,7 @@ import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
 import { formatMs, formatTime } from '../utils/time';
 import { truncateIdentity } from '../utils/identity-display';
-import { sizeText, statusText } from '../utils/traffic-display';
+import { isPrivateIpText, sizeText, statusText } from '../utils/traffic-display';
 import { requestUrlText } from '../utils/request-url';
 import { parseRuleTrace } from '../utils/rule-trace';
 import { blockReasonOf, blockSourceLabel, blockSummary } from '../utils/block-reason';
@@ -377,6 +377,18 @@ async function onTouchEnd(): Promise<void> {
 }
 
 /* ------------------------------- 展示辅助 ------------------------------- */
+/** 归属地文本是否已表明「内网」（后端 ip-geo 对私网直接返回「内网」） */
+function geoIsLan(geo: string | null | undefined): boolean {
+  const text = String(geo ?? '').trim().toLowerCase();
+  if (!text) return false;
+  return text.includes('内网') || text === 'lan' || text.startsWith('private');
+}
+
+/** 是否需要在 IP 旁补「内网」标签：私网来源且归属地文本没说过 */
+function showLanTag(row: TrafficRow): boolean {
+  return isPrivateIpText(row.clientIp) && !geoIsLan(row.clientIpGeo);
+}
+
 function statusClass(s: number): string {
   if (s === 999) return 'pill--warn';
   if (s >= 500) return 'pill--bad';
@@ -698,6 +710,11 @@ onUnmounted(() => {
         <el-table-column :label="t('traffic.clientIp')" min-width="128">
           <template #default="{ row }">
             <span class="mono" :title="row.clientIp || t('common.none')">{{ row.clientIp || t('common.none') }}</span>
+            <span
+              v-if="showLanTag(row)"
+              class="lan-tag"
+              :title="t('traffic.privateIpHint')"
+            >{{ t('traffic.privateIp') }}</span>
             <span v-if="row.clientIp && bannedSet.has(row.clientIp)" class="banned-tag">{{ t('traffic.bannedTag') }}</span>
             <!-- F10.18：行内快捷封禁/解封（触达 ≥36px） -->
             <el-button
@@ -780,7 +797,8 @@ onUnmounted(() => {
         <div class="t-line1">
           <span class="pill pill--mono">{{ row.method }}</span>
           <span class="mono t-path ellipsis" :title="requestUrlText(row)">{{ requestUrlText(row) }}</span>
-          <span class="pill" :class="statusClass(row.status)">{{ row.status }}</span>
+          <!-- 第6条：999 是内部落库约定码，移动端也不能露裸数字（桌面表格早已走 statusText） -->
+          <span class="pill" :class="statusClass(row.status)">{{ statusText(row.status, t('common.accessDenied')) }}</span>
           <span
             v-if="blockReasonOf(row)"
             class="block-tag"
@@ -795,6 +813,11 @@ onUnmounted(() => {
             {{ row.userName || t('common.none') }} · {{ row.siteName || t('traffic.defaultSite') }} ·
             {{ row.clientIp || t('common.none') }}
           </span>
+          <span
+            v-if="showLanTag(row)"
+            class="lan-tag"
+            :title="t('traffic.privateIpHint')"
+          >{{ t('traffic.privateIp') }}</span>
           <span v-if="row.clientIp && bannedSet.has(row.clientIp)" class="banned-tag">{{ t('traffic.bannedTag') }}</span>
           <!-- F10.18：移动端行内快捷封禁，触达面积 ≥36px -->
           <button
@@ -1230,6 +1253,21 @@ onUnmounted(() => {
   color: var(--warn);
   border: 1px solid currentColor;
   white-space: nowrap;
+}
+/* 内网来源标签：解释「为什么这里出现 10.x / 192.168.x / 127.0.0.1」 */
+.lan-tag {
+  flex: none;
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2.5px 6px;
+  border-radius: 999px;
+  color: var(--text-3);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  white-space: nowrap;
+  cursor: help;
 }
 /* F10.18：行内快捷封禁按钮，移动端触达 ≥36px */
 .quick-ban-btn.el-button {
