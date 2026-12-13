@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a6",
-    "versionCode": 105,
-    "tag": "v2.0.0-a6",
-    "releasedAt": "2026-12-13T11:35:47+08:00",
-    "changelog": "应用内检查更新修复（读仓库根 versions.json）/ engine redirect(302) 补齐"
+    "version": "2.0.0-a7",
+    "versionCode": 106,
+    "tag": "v2.0.0-a7",
+    "releasedAt": "2026-12-13T12:30:08+08:00",
+    "changelog": "引擎补齐 WAF 访问控制与请求头改写；未迁移能力命中即回退稳定内核（杜绝规则静默失效）"
   },
   "versions": [
+    {
+      "version": "2.0.0-a7",
+      "versionCode": 106,
+      "tag": "v2.0.0-a7",
+      "releasedAt": "2026-12-13T12:30:08+08:00",
+      "changelog": "引擎补齐 WAF 访问控制与请求头改写；未迁移能力命中即回退稳定内核（杜绝规则静默失效）"
+    },
     {
       "version": "2.0.0-a6",
       "versionCode": 105,
