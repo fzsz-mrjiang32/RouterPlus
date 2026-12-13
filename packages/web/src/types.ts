@@ -236,6 +236,17 @@ export interface VersionInfo {
   latestCode?: number | null;
 }
 
+/** v2.0.0-a5：OTA 更新源预设 + 实时延迟 */
+export interface OtaSource {
+  id: string;
+  label: string;
+  baseUrl: string;
+  accelerated: boolean;
+  /** 探测延迟（ms）；-1 = 不可达 */
+  latencyMs: number;
+  reachable: boolean;
+}
+
 /** 许可证信息（GraphQL `LicenseInfo`，关于页展示） */
 export interface LicenseInfo {
   /** SPDX 标识，如 GPL-3.0-or-later */

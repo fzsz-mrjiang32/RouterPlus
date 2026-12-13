@@ -35,12 +35,90 @@ pub use crate::rules::{Rule, RuleAction};
 pub type HttpForwardClient = Client<hyper_rustls::HttpsConnector<HttpConnector>, Body>;
 
 pub fn build_client() -> HttpForwardClient {
+    // v2.0.0-a5：根证书 = 系统 CA + webpki(Mozilla) 合并。
+    // 旧实现只用 webpki-roots（纯 Mozilla 根），而默认上游 s.boeyu.com 是沃通(WoTrus)签发——
+    // Mozilla 2016 年起已移除沃通信任，导致切换 engine 后 HTTPS 上游 TLS 验证全部失败，
+    // 表现为「TLS 握手正常但响应全空」。合并系统 CA 后，部署机上受信任的沃通即可正常转发。
+    let provider = rustls::crypto::ring::default_provider();
+    let mut roots = rustls::RootCertStore::empty();
+    // 1) 系统证书库（含部署环境的私根/沃通等）——部分读取失败不致命，继续用已加载的 + webpki
+    let native = rustls_native_certs::load_native_certs();
+    if !native.errors.is_empty() {
+        tracing::warn!(errors = native.errors.len(), "读取系统根证书时有部分失败");
+    }
+    let mut added = 0usize;
+    for cert in native.certs {
+        if roots.add(cert).is_ok() {
+            added += 1;
+        }
+    }
+    tracing::info!(certs = added, "已加载系统根证书");
+    // 2) webpki 自带 Mozilla 根兜底（容器/嵌入式无系统 CA 时仍可用）
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    // 逃生舱：ENGINE_INSECURE_TLS=1 时跳过证书校验（仅用于自签/测试上游，生产勿开）
+    let insecure = std::env::var("ENGINE_INSECURE_TLS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let tls_cfg = if insecure {
+        tracing::warn!("ENGINE_INSECURE_TLS=1：已关闭上游证书校验（不安全，仅限测试）");
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .expect("ring provider 支持默认协议版本")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoCertVerify))
+            .with_no_client_auth()
+    } else {
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .expect("ring provider 支持默认协议版本")
+            .with_root_certificates(roots)
+            .with_no_client_auth()
+    };
+
     let https = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
+        .with_tls_config(tls_cfg)
         .https_or_http()
         .enable_http1()
         .build();
     Client::builder(TokioExecutor::new()).build(https)
+}
+
+/// 仅在 ENGINE_INSECURE_TLS=1 时装配：接受任意上游证书。
+#[derive(Debug)]
+struct NoCertVerify;
+impl rustls::client::danger::ServerCertVerifier for NoCertVerify {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &rustls::pki_types::CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
 }
 
 /// 请求上下文：模块 on_request 钩子可读写。

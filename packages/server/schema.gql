@@ -700,6 +700,15 @@ input PriorityInput {
   priority: Int!
 }
 
+type OtaSource {
+  accelerated: Boolean!
+  baseUrl: String!
+  id: String!
+  label: String!
+  latencyMs: Int!
+  reachable: Boolean!
+}
+
 type Query {
   apiKeys: [ApiKey!]!
   apiScopes: [ApiScopeInfo!]!
@@ -723,6 +732,7 @@ type Query {
   exportBackup(passphrase: String!): String!
   exportConfig(passphrase: String!): String!
   gatewayPorts: [GatewayPort!]!
+  otaSources: [OtaSource!]!
   generateStrategy(bumpRandomNum: Boolean, originalRaw: String!, overridesJson: String): StrategyGenerateResult!
   identityModules: [IdentityModule!]!
   ipIdentities(filter: IpIdentityFilterInput, keyword: String, onlyBound: Boolean, range: String, sort: IpIdentitySortInput, take: Int): [IpIdentity!]!

@@ -156,6 +156,17 @@ const bodyViewMode = reactive<Record<HopKey, Record<'reqBody' | 'respBody', 'tex
   origin: { reqBody: 'text', respBody: 'text' },
 });
 
+/**
+ * v2.0.0-a5：详情加载状态。
+ * 列表行只含精简字段（无头/体），抽屉此前完全依赖异步 loadDetail 成功后 fillDrafts 才能显示四块；
+ * 若 detail 慢/失败或快速切行导致竞态，drafts 一直空 → 四块"全部消失"且无任何提示。
+ * 这里加：已加载详情缓存（秒开/避免竞态回退）、加载中/失败标记（UI 明示，不再静默空白）。
+ */
+const detailCache = new Map<string, TrafficRow>();
+const detailLoading = ref(false);
+const detailFailed = ref(false);
+let detailSeq = 0;
+
 /** v2.0.0-a3：按当前查看模式返回体的展示文本 */
 function bodyDisplay(hop: HopKey, key: 'reqBody' | 'respBody'): string {
   const raw = drafts[hop][key] ?? '';
@@ -270,13 +281,36 @@ function onUnlocked(hop: HopKey, keys: string[]): void {
 
 /* ------------------------------ 详情 / 爬虫重判 ------------------------------ */
 async function loadDetail(id: string): Promise<void> {
+  const seq = ++detailSeq;
+  const cached = detailCache.get(id);
+  if (cached) {
+    // 缓存命中：同步回填，避免快速切行回来时的空白闪烁
+    if (props.row?.id === id) {
+      Object.assign(props.row, cached);
+      fillDrafts();
+      detailLoading.value = false;
+      detailFailed.value = false;
+    }
+    return;
+  }
+  detailLoading.value = true;
+  detailFailed.value = false;
   try {
     const detail = await fetchTrafficDetail(id);
-    if (props.row?.id !== id) return;
+    detailCache.set(id, detail);
+    // 竞态保护：只有"最后一次请求"且 row 仍是该 id 时才回填，避免旧请求覆盖新行
+    if (seq !== detailSeq || props.row?.id !== id) return;
     Object.assign(props.row, detail);
     fillDrafts();
   } catch {
-    /* 详情失败时保留列表已有字段 */
+    // v2.0.0-a5：详情失败不再静默——既然列表行已有精简字段，就用它填草稿，
+    // 至少请求行/状态/时间可见；同时给 UI 明示"详情加载失败"，而非四块凭空消失。
+    if (seq === detailSeq && props.row?.id === id) {
+      fillDrafts();
+      detailFailed.value = true;
+    }
+  } finally {
+    if (seq === detailSeq) detailLoading.value = false;
   }
 }
 
@@ -490,14 +524,38 @@ function rawHeadersFor(hop: HopKey, key: BlockKey): string | null {
   return key === 'reqHeaders' ? row.reqHeaders : row.respHeaders;
 }
 
-/** v2.0.0-a3：某块是否有内容——无请求/响应的整块隐藏（如丢弃连接无响应头/体） */
-function blockVisible(hop: HopKey, key: BlockKey): boolean {
+/** v2.0.0-a5：按 hop 取体的原始字段（用于可见性判定，与 headers 一样读行数据，不依赖异步草稿） */
+function rawBodyFor(hop: HopKey, key: 'reqBody' | 'respBody'): string | null | undefined {
+  const row = props.row;
+  if (!row) return null;
+  if (hop === 'origin') return key === 'reqBody' ? row.origReqBody : row.origRespBody;
+  return key === 'reqBody' ? row.reqBody : row.respBody;
+}
+
+/** v2.0.0-a3/a5：某块是否有内容——无请求/响应的整块隐藏（如丢弃连接无响应头/体）。
+ *  v2.0.0-a5：改为 computed 映射一次算全，避免模板里函数式调用在 detail 异步到达后
+ *  因响应式依赖追踪不稳导致 v-show 不更新（个别请求四块"全部消失"的根因）。 */
+function computeBlockVisible(hop: HopKey, key: BlockKey): boolean {
   const row = props.row;
   if (!row) return false;
-  if (key === 'reqHeaders') return pairsFor(hop, key).length > 0;
-  if (key === 'respHeaders') return pairsFor(hop, key).length > 0;
-  // 体：草稿非空才显示（草稿已按 hop 填充；空体不显示整块）
+  if (key === 'reqHeaders' || key === 'respHeaders') return pairsFor(hop, key).length > 0;
+  const raw = rawBodyFor(hop, key);
+  if (raw != null && String(raw).trim().length > 0) return true;
   return !!drafts[hop][key] && drafts[hop][key].trim().length > 0;
+}
+const ALL_BLOCK_KEYS: BlockKey[] = ['reqHeaders', 'reqBody', 'respHeaders', 'respBody'];
+const blockVisibleMap = computed(() => {
+  const map: Record<HopKey, Record<BlockKey, boolean>> = {
+    client: { reqHeaders: false, reqBody: false, respHeaders: false, respBody: false },
+    origin: { reqHeaders: false, reqBody: false, respHeaders: false, respBody: false },
+  };
+  for (const hop of ['client', 'origin'] as const) {
+    for (const key of ALL_BLOCK_KEYS) map[hop][key] = computeBlockVisible(hop, key);
+  }
+  return map;
+});
+function blockVisible(hop: HopKey, key: BlockKey): boolean {
+  return blockVisibleMap.value[hop][key];
 }
 
 function blockSize(hop: HopKey, key: BlockKey): string {
@@ -814,11 +872,22 @@ const upstreamHost = computed(() => {
           <div class="mono err-msg">{{ row.errorMessage }}</div>
         </div>
 
+        <!-- v2.0.0-a5：详情按需加载的明确反馈——此前 detail 慢/失败时四块静默消失，被当成数据丢失 -->
+        <div v-if="detailLoading" class="detail-notice">
+          <span class="detail-spinner"></span>
+          <span>{{ t('detail.loadingBody') }}</span>
+        </div>
+        <div v-else-if="detailFailed" class="detail-notice detail-notice--err">
+          <span>{{ t('detail.loadFailed') }}</span>
+          <button type="button" @click="loadDetail(row.id)">{{ t('common.retry') }}</button>
+        </div>
+
         <!-- v2.0.0-a3：四部分按需显示（无请求/响应的整块隐藏）；头用 HeaderBlock，体用可编辑 CodeEditor -->
         <section
           v-for="block in BLOCK_DEFS"
           v-show="blockVisible(hop, block.key)"
           :key="block.key"
+          :data-hop="hop"
           class="block-block"
         >
           <button class="blk-head" type="button" @click="toggleBlock(hop, block.key)">
@@ -1153,6 +1222,60 @@ const upstreamHost = computed(() => {
   font-size: 11.5px;
   color: var(--bad);
   word-break: break-all;
+}
+
+/* v2.0.0-a5：详情按需加载反馈 */
+.detail-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted, #888);
+  background: var(--field);
+  border-radius: 10px;
+}
+.detail-notice button {
+  margin-left: auto;
+  border: 1px solid var(--border, #444);
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.detail-notice--err {
+  color: var(--bad);
+}
+.detail-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--border, #555);
+  border-top-color: var(--accent, #5b8def);
+  border-radius: 50%;
+  animation: detail-spin 0.8s linear infinite;
+  flex: none;
+}
+@keyframes detail-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* v2.0.0-a5：移动端（btt 全屏抽屉）上下滑动手感优化。
+ * 问题：el-drawer__body 默认 overflow:auto 但缺惯性滚动/滚动链隔离，手指滑动会带动
+ * 背后的页面（滚动穿透）、嵌套代码块滑到底会"粘住"，体感卡顿。 */
+.traffic-drawer :deep(.el-drawer__body) {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  /* 关闭 iOS 橡皮筋回弹带来的"拖拽整页"错觉 */
+  touch-action: pan-y;
+}
+/* 抽屉内可横向/纵向滚动的代码块、hex、表格：隔离滚动链，滑到底不带动抽屉 */
+.drawer-body :deep(.body-hex),
+.drawer-body :deep(pre),
+.drawer-body :deep(.el-table__body-wrapper) {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* 时间线已迁入 WaterfallPanel（F10.16/F10.23） */

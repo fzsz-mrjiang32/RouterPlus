@@ -575,7 +575,32 @@ export function createProxyMiddleware(app: INestApplication) {
       try {
         if (await engineService.shouldHandle()) {
           const result = await forwardToEngine(req, res, engineService.dataTarget(), reqBodyBuf);
-          if (result.handled) return;
+          if (result.handled) {
+            // v2.0.0-a5：engine 路径此前 handled=true 直接 return，完全绕过下方所有落库逻辑，
+            // 表现为「切 engine 后流量全部不入库」。这里补记一条 TrafficLog（fire-and-forget，
+            // 不阻塞响应）：客户端侧请求/响应完整落库，note 标记来源，便于流量页筛选。
+            void trafficService
+              .record({
+                method,
+                path: pathOnly,
+                query: queryString || null,
+                reqHeaders: req.headers as Record<string, unknown>,
+                reqBody: reqBodyBuf.length ? reqBodyBuf : null,
+                reqContentType: (req.headers['content-type'] as string) ?? null,
+                status: result.status ?? 200,
+                respHeaders: result.respHeaders ?? {},
+                respBody: result.respBody ?? Buffer.alloc(0),
+                respContentType: (result.respHeaders?.['content-type'] as string) ?? null,
+                durationMs: Date.now() - started,
+                matchedRuleId: null,
+                upstreamUrl: engineService.dataTarget(),
+                clientIp: pickClientIp(req),
+                kind: 'api',
+                note: 'engine',
+              })
+              .catch((e) => logger.warn(`engine 流量落库失败: ${String(e instanceof Error ? e.message : e)}`));
+            return;
+          }
           if (result.error) logger.warn(`engine 切流降级: ${result.error}`);
         }
       } catch (e) {

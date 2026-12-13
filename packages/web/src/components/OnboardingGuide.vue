@@ -2,7 +2,8 @@
 /**
  * v2.0.0-a3：新手引导。
  *
- * - 首次登录（localStorage 无完成标记）自动弹出；可「跳过」，可「重开」（设置页）。
+ * - 首次「登录成功后」（localStorage 无完成标记）才自动弹出；未登录/登录页不弹。
+ *   可「跳过」，可「重开」（设置页）。
  * - 分步介绍核心能力；遮罩 + 高亮卡片，纯前端，不依赖位置计算（稳妥、跨分辨率一致）。
  * - 完成后写 localStorage，永不自动再弹；用户可在设置页手动重开。
  */
@@ -11,6 +12,7 @@ import { useRouter } from 'vue-router';
 import LucideIcon from './LucideIcon.vue';
 import { t } from '../i18n';
 import { readOnboardingDone, writeOnboardingDone } from '../utils/prefs';
+import { useAuthStore } from '../stores/auth';
 
 const emit = defineEmits<{ done: [] }>();
 const router = useRouter();
@@ -33,8 +35,13 @@ const STEPS: Step[] = [
 
 /** 外部可通过 prop 强制打开（设置页「重开引导」） */
 const props = withDefaults(defineProps<{ forceOpen?: boolean }>(), { forceOpen: false });
+const auth = useAuthStore();
 const internalOpen = ref(!readOnboardingDone());
-const open = computed(() => props.forceOpen || internalOpen.value);
+/**
+ * v2.0.0-a5：仅登录成功后自动弹引导——此前未登录时也会盖在登录页上。
+ * forceOpen（设置页手动重开）不受此限制；authed 变为 true 后 computed 自动打开。
+ */
+const open = computed(() => props.forceOpen || (auth.authed && internalOpen.value));
 const step = ref(0);
 const current = computed(() => STEPS[step.value] ?? STEPS[0]);
 const isLast = computed(() => step.value === STEPS.length - 1);

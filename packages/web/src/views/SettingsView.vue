@@ -4,7 +4,8 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import { withBase } from '../base';
-import { downloadText, exportBackup, exportConfig, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
+import { downloadText, exportBackup, exportConfig, fetchOtaSources, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
+import type { OtaSource } from '../types';
 import ConfigImportDialog from '../components/ConfigImportDialog.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { ACCENTS, useThemeStore } from '../stores/theme';
@@ -572,6 +573,48 @@ async function saveOtaFullUrl(): Promise<void> {
   }
 }
 
+/* ------------------------ v2.0.0-a5：OTA 权威源 + 延迟 ------------------------ */
+const otaSources = ref<OtaSource[]>([]);
+const otaSourcesLoading = ref(false);
+const otaSwitching = ref('');
+/** 当前选中的源：后端配置的 baseUrl 与某个预设一致时高亮 */
+const activeOtaSourceId = computed(() => {
+  const base = (form.otaBaseUrl ?? '').trim().replace(/\/+$/, '');
+  return otaSources.value.find((s) => s.baseUrl.replace(/\/+$/, '') === base)?.id ?? '';
+});
+
+async function loadOtaSources(): Promise<void> {
+  otaSourcesLoading.value = true;
+  try {
+    otaSources.value = await fetchOtaSources();
+  } catch {
+    otaSources.value = [];
+  } finally {
+    otaSourcesLoading.value = false;
+  }
+}
+
+async function switchOtaSource(src: OtaSource): Promise<void> {
+  if (!src.reachable || otaSwitching.value) return;
+  otaSwitching.value = src.id;
+  try {
+    const saved = await updateOtaFullUrl(src.baseUrl);
+    form.otaFullUrl = saved.otaFullUrl ?? '';
+    form.otaBaseUrl = src.baseUrl;
+    ElMessage.success(t('config.otaSourceSwitched', { name: src.label }));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('config.otaInvalid'));
+  } finally {
+    otaSwitching.value = '';
+  }
+}
+
+/** 延迟文案：<0 不可达；否则 ms（<100 显示整数） */
+function otaLatencyText(ms: number): string {
+  if (ms < 0) return t('config.otaUnreachable');
+  return `${ms} ms`;
+}
+
 /* ---------------------------- 配置加密导出 / 恢复 ---------------------------- */
 const exportPassphrase = ref('');
 const exporting = ref(false);
@@ -814,6 +857,7 @@ onMounted(() => {
   void loadHealth();
   void loadFolders();
   void loadEngineStatus();
+  void loadOtaSources();
 });
 onUnmounted(() => window.clearInterval(healthTimer));
 
@@ -1458,19 +1502,45 @@ onMounted(() => {
                 </el-select>
               </div>
             </div>
+            <!-- v2.0.0-a5：OTA 权威源（GitHub + 国内加速站）+ 实时延迟 -->
             <div class="row-item row-item--stack">
               <div class="row-main">
-                <div class="row-label">{{ t('config.otaFullUrl') }}</div>
-                <div class="row-hint">{{ t('config.otaFullUrlHint') }}</div>
+                <div class="row-label">{{ t('config.otaSourcesTitle') }}</div>
+                <div class="row-hint">{{ t('config.otaSourcesHint') }}</div>
               </div>
-              <div class="ota-row">
-                <el-input
-                  v-model="form.otaFullUrl"
-                  class="mono"
-                  :placeholder="t('config.otaFullUrlPlaceholder')"
-                  clearable
-                />
-                <button class="btn btn--sm btn--primary" @click="saveOtaFullUrl">{{ t('config.otaSave') }}</button>
+              <div class="ota-source-list">
+                <button
+                  v-for="src in otaSources"
+                  :key="src.id"
+                  type="button"
+                  class="ota-source-card"
+                  :class="{ 'is-active': activeOtaSourceId === src.id, 'is-down': !src.reachable }"
+                  :disabled="!src.reachable || !!otaSwitching"
+                  @click="switchOtaSource(src)"
+                >
+                  <span class="os-name">
+                    {{ src.label }}
+                    <span v-if="src.accelerated" class="pill pill--sm">{{ t('config.otaAccelerated') }}</span>
+                    <span v-if="activeOtaSourceId === src.id" class="pill pill--sm pill--ok">{{ t('config.otaCurrent') }}</span>
+                  </span>
+                  <span class="os-latency" :class="{ 'os-latency--bad': !src.reachable }">
+                    {{ otaSwitching === src.id ? t('common.loading') : otaLatencyText(src.latencyMs) }}
+                  </span>
+                </button>
+                <div v-if="otaSourcesLoading && !otaSources.length" class="hint">{{ t('common.loading') }}</div>
+                <div v-else-if="!otaSources.length" class="hint">{{ t('config.otaSourcesEmpty') }}</div>
+              </div>
+              <div class="ota-custom">
+                <div class="row-hint">{{ t('config.otaCustomHint') }}</div>
+                <div class="ota-row">
+                  <el-input
+                    v-model="form.otaFullUrl"
+                    class="mono"
+                    :placeholder="t('config.otaFullUrlPlaceholder')"
+                    clearable
+                  />
+                  <button class="btn btn--sm btn--primary" @click="saveOtaFullUrl">{{ t('config.otaSave') }}</button>
+                </div>
               </div>
             </div>
             <div class="row-item">
@@ -1978,6 +2048,66 @@ onMounted(() => {
 .ota-row :deep(.el-input) {
   flex: 1;
   min-width: 0;
+}
+/* v2.0.0-a5：OTA 权威源卡片 */
+.ota-source-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.ota-source-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.ota-source-card:hover:not(:disabled) {
+  border-color: var(--accent, #5b8def);
+}
+.ota-source-card.is-active {
+  border-color: var(--accent, #5b8def);
+  box-shadow: inset 0 0 0 1px var(--accent, #5b8def);
+}
+.ota-source-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.ota-source-card.is-down {
+  opacity: 0.5;
+}
+.os-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 13px;
+}
+.os-latency {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--ok, #2e9e5b);
+  flex: none;
+}
+.os-latency--bad {
+  color: var(--bad, #d64545);
+}
+.ota-custom {
+  margin-top: 12px;
+  width: 100%;
+}
+.pill--sm {
+  padding: 1px 6px;
+  font-size: 10px;
 }
 .security-group {
   margin-top: 16px;

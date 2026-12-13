@@ -100,9 +100,15 @@ async fn proxy_handler(
 ) -> axum::response::Response {
     match handle_request(state, req).await {
         Ok(resp) => resp,
-        Err(code) => axum::response::Response::builder()
-            .status(code)
-            .body(axum::body::Body::empty())
-            .unwrap(),
+        Err(code) => {
+            // v2.0.0-a5：engine 侧失败（如上游 TLS/连接失败→502）带显式标记，
+            // 让 NestJS 的 forwardToEngine 降级回稳定内核，而不是把空 body 当成功回写给客户端
+            // （此前表现：切 engine 后 TLS 握手正常但全部空响应）。
+            axum::response::Response::builder()
+                .status(code)
+                .header("x-engine-error", "1")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        }
     }
 }

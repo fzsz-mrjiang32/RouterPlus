@@ -520,3 +520,70 @@ observer.observe(document.body, { childList: true });
 
 全量并行跑测试时，`update-script.spec.ts` 的随机端口可能与其它测试文件撞车，
 表现为假服务 `/health` 连到别人、升级卡到 90s 超时（`status=null`）。`freePort()` 增加进程内已分配端口去重。
+
+---
+
+## 13. a4 后续：engine 空响应根因修复 + 流量详情/移动端/OTA 源/引导
+
+### 13.1 切换 engine 后"TLS 握手正常但全部空响应 + 流量不入库"（现场根因）
+
+三个现象是**一条因果链**，而非三个独立 bug：
+
+1. **空响应根因**：默认上游 `s.boeyu.com` 证书由**沃通（WoTrus）**签发，Mozilla 2016 年起已
+   移除沃通信任。Rust engine 的 `build_client()` 只用 `webpki_roots()`（纯 Mozilla 根），
+   HTTPS 上游 TLS 验证**必然失败** → engine 转发返回 502 空 body。
+2. **空响应被回写**：`forwardToEngine` 只看"有没有收到响应"，把 502 当 `handled=true`
+   直接回写空 body，不降级回 NestJS 内核。
+3. **流量不入库**：切流点在 proxy.middleware 所有落库逻辑之前，`handled=true` 直接 `return`，
+   完全绕过落库；而 Rust engine 的 traffic_log 能力尚未实现。
+
+**修复**（三层）：
+
+- **engine TLS（`packages/engine/src/proxy.rs`）**：根证书改为「系统 CA + webpki」合并——
+  `rustls_native_certs::load_native_certs()` 加载部署机系统根（含私根/沃通），webpki 兜底；
+  新增 `ENGINE_INSECURE_TLS=1` 逃生舱（自签/测试上游用，生产勿开）。
+  实测：自签上游默认 502（`x-engine-error:1`），加开关后 200 正常转发。
+- **失败降级**：`proxy_handler` 在 `handle_request` 出错时加 `x-engine-error:1` 头；
+  `forwardToEngine` 检测该头 → `handled=false`，消费完响应体后让 NestJS 内核重发
+  （即使 engine TLS 仍失败，流量也能走稳定内核，不空、且落库）。成功时把 respHeaders/respBody
+  回填到 `ForwardResult` 供上层落库。
+- **engine 路径落库**：切流点 `handled=true` 分支补一条 `trafficService.record`（note=`engine`，
+  fire-and-forget），客户端侧头/体完整入库，流量页可见。
+- 回归：`engine-forward.spec.ts` 3 用例（失败降级不回写空 body / 成功返回落库载荷 / 444 不误判）。
+
+### 13.2 流量详情"个别请求头/体全消失"
+
+列表行只含精简字段（无头/体），抽屉头/体完全依赖异步 `loadDetail()` → `Object.assign` + `fillDrafts()`。
+body 块可见性此前依赖 `drafts`（在 `resetLocalState` 时清空），detail 慢/失败或快速切行竞态时
+drafts 一直空 → 四块"全部消失"且无提示。
+
+- body 可见性改用**行原始字段**判定（与 header 一致，解耦 drafts 时序）；
+- 四块可见性改为 **computed 映射**一次算全（`blockVisibleMap`），避免模板函数式调用在 detail
+  异步到达后响应式追踪不稳导致 v-show 不更新；
+- detail 加**缓存**（Map）+ **竞态序号**（`detailSeq`）+ 加载中/失败状态 UI（明示而非静默空白），
+  失败时用列表已有字段兜底填草稿并提供"重试"。
+- 截图验证：请求头 82 B / 响应头 396 B / 响应体 97 B 均正常显示。
+
+### 13.3 流量详情手机滑动手感
+
+`.el-drawer__body` 加 `-webkit-overflow-scrolling:touch` + `overscroll-behavior:contain` +
+`touch-action:pan-y`（隔离滚动链，消除滚动穿透/橡皮筋）；嵌套代码块/表格同样隔离。
+
+### 13.4 OTA 更新源锁定 + 延迟显示
+
+设置页原为手填任意 URL。现锁定为**官方权威源预设**（`packages/server/src/ota/ota-sources.ts`）：
+GitHub 官方 + gh-proxy / ghfast / moeyy 国内加速站，全部指向官方仓库 release，且都通过
+`isTrustedOtaSource` 白名单校验。新增 GraphQL query `otaSources`，后端并发探测各源
+`/version.json` 计时（4s 超时）。设置页「网络与 HTTPS」分类展示源卡片（延迟 ms / 不可达 /
+国内加速标签 / 当前高亮），点击一键切换（复用 `updateOtaFullUrl` 校验链），保留自定义地址输入框。
+截图实测延迟：GitHub ~28ms、gh-proxy ~53ms、ghfast ~688ms、moeyy 不可达。
+
+### 13.5 新手指引改为登录后出现
+
+`OnboardingGuide` 的 `open` 从 `!readOnboardingDone()` 改为 `auth.authed && internalOpen`
+（forceOpen 设置页重开不受限）。截图验证：未登录/登录页不弹，登录后首次进入才弹。
+
+### 13.6 手机端首页排版
+
+`WelcomeView` 新增 640px / 460px 两档媒体查询：hero 图文改上下排列、手机隐藏装饰图、
+区块 padding/间距收紧、卡片单列、repo 列表字号下调。截图验证 390px 无拥挤/溢出。

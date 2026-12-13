@@ -29,7 +29,9 @@ import {
   LicenseInfoModel,
   EngineStatusModel,
   EngineToggleResultModel,
+  OtaSourceModel,
 } from './types';
+import { probeAllOtaSources } from '../ota/ota-sources';
 import { VersionService } from '../version/version.service';
 import { LicenseService } from '../version/license.service';
 import { EngineService } from '../engine/engine.service';
@@ -100,6 +102,15 @@ export class ConfigResolver {
   @Query(() => ConfigModel)
   async config(): Promise<ConfigModel> {
     return toConfigModel(await this.appConfig.get());
+  }
+
+  /**
+   * v2.0.0-a5：OTA 权威源预设（GitHub 官方 + 国内加速站）及实时延迟。
+   * 候选源全部来自服务端白名单常量，不接受前端传入；并发探测，单次最多 4s。
+   */
+  @Query(() => [OtaSourceModel])
+  async otaSources(): Promise<OtaSourceModel[]> {
+    return probeAllOtaSources();
   }
 
   @Mutation(() => ConfigModel)

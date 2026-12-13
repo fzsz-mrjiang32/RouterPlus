@@ -1176,3 +1176,15 @@ export class ResourceUsageModel {
   @Field() platform!: string;
   @Field() nodeVersion!: string;
 }
+
+/** v2.0.0-a5：OTA 更新源预设 + 实时延迟 */
+@ObjectType('OtaSource')
+export class OtaSourceModel {
+  @Field() id!: string;
+  @Field() label!: string;
+  @Field() baseUrl!: string;
+  @Field() accelerated!: boolean;
+  /** 探测延迟（ms）；-1 表示不可达 */
+  @Field(() => Int) latencyMs!: number;
+  @Field() reachable!: boolean;
+}

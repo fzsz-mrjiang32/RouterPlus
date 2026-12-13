@@ -557,15 +557,97 @@ const greeting = computed(() => t('welcome.greeting'));
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* v2.0.0-a5：手机端排版优化——此前 hero 图文并排、卡片 padding 过大、区块间距过宽，
+ * 在窄屏上显得拥挤。这里分层收紧：先在小平板/大屏手机(<=640)收敛，再在手机(<=460)单列。 */
+@media (max-width: 640px) {
+  .welcome {
+    gap: 16px;
+  }
+  .hero {
+    padding: 18px 16px;
+  }
+  /* hero 图文改上下排列，装饰图收窄并降透明度，给文案让位 */
+  .hero-copy {
+    flex-basis: 100%;
+  }
+  .hero-art {
+    width: 100%;
+    max-width: 220px;
+    margin: 0 auto;
+    opacity: 0.75;
+  }
+  .hero h1 {
+    font-size: clamp(20px, 6vw, 26px);
+  }
+  .hero-sub {
+    font-size: 12px;
+  }
+  .quick-section,
+  .repo-section {
+    padding: 14px;
+  }
+  .quick-grid {
+    gap: 10px;
+  }
+}
+
 @media (max-width: 460px) {
+  .welcome {
+    gap: 14px;
+  }
+  .hero {
+    align-items: flex-start;
+    padding: 16px 14px;
+    border-radius: 14px;
+  }
+  /* 手机隐藏装饰图，彻底消除拥挤 */
+  .hero-art {
+    display: none;
+  }
+  .hero h1 {
+    margin: 10px 0 4px;
+    font-size: 22px;
+  }
+  .quote {
+    margin-top: 12px;
+    padding: 9px 11px;
+    font-size: 12px;
+  }
   .quick-grid {
     grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .quick-card {
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .quick-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .section-hint {
+    margin: 4px 0 10px;
   }
   .docs-tip {
     flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 12px 14px;
   }
-  .hero {
-    padding: 20px 18px;
+  .quick-section,
+  .repo-section {
+    padding: 12px;
+    border-radius: 14px;
+  }
+  .repo-item {
+    padding: 8px 2px;
+    gap: 8px;
+  }
+  .repo-title {
+    font-size: 12px;
+  }
+  .repo-desc {
+    font-size: 10.5px;
   }
 }
 </style>

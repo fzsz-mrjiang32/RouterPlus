@@ -29,6 +29,7 @@ import type {
   ManagedFileStat,
   ManagedFileUploadResult,
   ManagedFolder,
+  OtaSource,
   ReplayInput,
   ReplayResult,
   RewritePreview,
@@ -761,6 +762,14 @@ const RULE_GROUP_FIELDS = 'id name description color defaultParams priority matc
 export async function fetchConfig(): Promise<ConfigModel> {
   const data = await gql<{ config: ConfigModel }>(`query { config { ${CONFIG_FIELDS} } }`);
   return data.config;
+}
+
+/** v2.0.0-a5：OTA 权威源预设（GitHub + 国内加速站）及实时延迟 */
+export async function fetchOtaSources(): Promise<OtaSource[]> {
+  const data = await gql<{ otaSources: OtaSource[] }>(
+    `query { otaSources { id label baseUrl accelerated latencyMs reachable } }`,
+  );
+  return data.otaSources;
 }
 
 /** OTA 单输入框：完整 URL 交给后端拆成 base + sharecode */

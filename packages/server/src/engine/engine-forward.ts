@@ -24,6 +24,9 @@ export interface ForwardResult {
   /** engine 返回的原始状态码（handled=true 时有效） */
   status?: number;
   error?: string;
+  /** v2.0.0-a5：engine 已回写的响应头/体（供调用方补落库；engine 路径此前完全不入库） */
+  respHeaders?: Record<string, string>;
+  respBody?: Buffer;
 }
 
 /**
@@ -76,6 +79,14 @@ export async function forwardToEngine(
       },
       (upRes) => {
         const status = upRes.statusCode ?? 502;
+        // v2.0.0-a5：engine 明确标记自身处理失败（上游 TLS/连接错误→502 空 body）时，
+        // 绝不把空响应当成功回写——降级回 NestJS 稳定内核重发，避免「切 engine 后全空」。
+        if (upRes.headers['x-engine-error'] !== undefined) {
+          // 必须消费完响应体再降级，否则连接半开、后续复用出问题
+          upRes.resume();
+          done({ handled: false, status, error: `engine 处理失败(${status})，降级内核` });
+          return;
+        }
         // 收集响应体（预览版数据量可控；挂了就降级）
         const chunks: Buffer[] = [];
         upRes.on('data', (c: Buffer) => chunks.push(Buffer.from(c)));
@@ -85,16 +96,19 @@ export async function forwardToEngine(
             return;
           }
           res.statusCode = status;
+          const respHeaders: Record<string, string> = {};
           for (const [k, v] of Object.entries(upRes.headers)) {
             if (v === undefined) continue;
             const key = k.toLowerCase();
             if (key === 'content-length' || key === 'transfer-encoding' || key === 'connection') continue;
-            if (Array.isArray(v)) res.setHeader(k, v);
-            else res.setHeader(k, v);
+            const val = Array.isArray(v) ? v.join(', ') : v;
+            res.setHeader(k, val);
+            respHeaders[k] = val;
           }
           res.setHeader('x-data-plane', 'engine');
-          res.end(Buffer.concat(chunks));
-          done({ handled: true, status });
+          const respBody = Buffer.concat(chunks);
+          res.end(respBody);
+          done({ handled: true, status, respHeaders, respBody });
         });
         upRes.on('error', (err) => done({ handled: false, status, error: err.message }));
       },

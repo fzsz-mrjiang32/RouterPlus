@@ -360,8 +360,8 @@ type EngineStatus {
   healthy: Boolean!
   lastError: String
   listenAddr: String!
-  processPid: Int
   preview: Boolean!
+  processPid: Int
   processRunning: Boolean!
   ruleCount: Int
   stats: String
@@ -625,6 +625,15 @@ type Mutation {
   whitelistIps(enabled: Boolean!, ips: [String!]!): BatchResult!
 }
 
+type OtaSource {
+  accelerated: Boolean!
+  baseUrl: String!
+  id: String!
+  label: String!
+  latencyMs: Int!
+  reachable: Boolean!
+}
+
 type Page {
   createdAt: DateTime!
   enabled: Boolean!
@@ -729,6 +738,7 @@ type Query {
   licenseInfo: LicenseInfo!
   localMachineIps: [String!]!
   lookupStrategyOwner(input: StrategyLookupInput): StrategyLookupResult!
+  otaSources: [OtaSource!]!
   pages: [Page!]!
   parseStrategy(raw: String!): StrategyParseResult!
   pluginKernel: String!
@@ -1198,6 +1208,7 @@ input UpdateConfigInput {
   deviceLookupUrl: String
   deviceLookupUserFields: String
   dragPressMs: Int
+  engineTier: String
   loginExpiredMessage: String
   loginExpiredStatus: Int
   maskSensitiveBody: Boolean
@@ -1210,7 +1221,6 @@ input UpdateConfigInput {
   uiDensity: String
   unmatchedSiteRule: String
   upstreamBase: String
-  engineTier: String
   usePreviewEngine: Boolean
   wafTrustedIps: String
   wafWhitelistMode: String
