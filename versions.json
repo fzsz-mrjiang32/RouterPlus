@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a5",
-    "versionCode": 104,
-    "tag": "v2.0.0-a5",
-    "releasedAt": "2026-12-13T10:34:54+08:00",
-    "changelog": "engine 空响应根因修复 / 流量详情 / 移动端 / OTA 源 / 引导"
+    "version": "2.0.0-a6",
+    "versionCode": 105,
+    "tag": "v2.0.0-a6",
+    "releasedAt": "2026-12-13T11:35:47+08:00",
+    "changelog": "应用内检查更新修复（读仓库根 versions.json）/ engine redirect(302) 补齐"
   },
   "versions": [
+    {
+      "version": "2.0.0-a6",
+      "versionCode": 105,
+      "tag": "v2.0.0-a6",
+      "releasedAt": "2026-12-13T11:35:47+08:00",
+      "changelog": "应用内检查更新修复（读仓库根 versions.json）/ engine redirect(302) 补齐"
+    },
     {
       "version": "2.0.0-a5",
       "versionCode": 104,
