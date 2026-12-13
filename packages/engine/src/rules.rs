@@ -50,6 +50,9 @@ pub enum RuleAction {
     Drop,
     Deny,
     Mock { status: u16, body: String },
+    /// 302 等跳转：status 限 301/302/307/308，location 支持 {{var}} 模板。
+    /// v2.0.0-a6：补齐 NestJS 侧 redirect 动作，不再静默降级为 pass。
+    Redirect { status: u16, location: String },
 }
 
 impl Default for RuleAction {
@@ -69,6 +72,8 @@ pub struct MatchOutcome {
     pub deny: bool,
     /// Mock 响应（status, body）
     pub mock: Option<(u16, Arc<str>)>,
+    /// Redirect 响应（status, location），优先级 drop > redirect > deny > mock（对齐 TS）
+    pub redirect: Option<(u16, Arc<str>)>,
     /// 内部命中缓冲：跨请求复用容量，稳态零分配
     scratch: Vec<(u32, Arc<str>)>,
 }
@@ -79,6 +84,7 @@ impl MatchOutcome {
         self.drop = false;
         self.deny = false;
         self.mock = None;
+        self.redirect = None;
     }
 }
 
@@ -317,10 +323,14 @@ struct CompiledRule {
     action: RuleAction,
 }
 
-/// 动作挑选器：对齐 TS 的 `drop > block > mock`，每类取优先级最高（下标最小）的一条。
+/// 动作挑选器：对齐 TS 的 `drop > redirect > block > mock`，每类取优先级最高（下标最小）的一条。
+/// TS 基准：packages/server/src/proxy/proxy.middleware.ts
+///   `动作优先级：drop > redirect > block > mock > rewrite`
 #[derive(Debug, Default)]
 struct Picker {
     drop_idx: u32,
+    redirect_idx: u32,
+    redirect_val: Option<(u16, Arc<str>)>,
     deny_idx: u32,
     mock_idx: u32,
     mock_val: Option<(u16, Arc<str>)>,
@@ -330,6 +340,8 @@ impl Picker {
     fn new() -> Self {
         Self {
             drop_idx: u32::MAX,
+            redirect_idx: u32::MAX,
+            redirect_val: None,
             deny_idx: u32::MAX,
             mock_idx: u32::MAX,
             mock_val: None,
@@ -342,6 +354,12 @@ impl Picker {
             RuleAction::Drop => {
                 if idx < self.drop_idx {
                     self.drop_idx = idx;
+                }
+            }
+            RuleAction::Redirect { status, location } => {
+                if idx < self.redirect_idx {
+                    self.redirect_idx = idx;
+                    self.redirect_val = Some((*status, Arc::from(location.as_str())));
                 }
             }
             RuleAction::Deny => {
@@ -360,12 +378,21 @@ impl Picker {
     }
 
     fn apply(&self, out: &mut MatchOutcome) {
+        // 严格按 TS 优先级早退：drop > redirect > deny > mock。
+        // 同一请求可能命中多类动作，只有优先级最高的那类进入响应。
         out.drop = self.drop_idx != u32::MAX;
-        out.deny = self.deny_idx != u32::MAX;
-        // mock 只在没有 drop/deny 时生效（TS 里 mock 优先级最低）
-        if self.drop_idx == u32::MAX && self.deny_idx == u32::MAX {
-            out.mock = self.mock_val.clone();
+        if out.drop {
+            return;
         }
+        if let Some(v) = &self.redirect_val {
+            out.redirect = Some(v.clone());
+            return;
+        }
+        out.deny = self.deny_idx != u32::MAX;
+        if out.deny {
+            return;
+        }
+        out.mock = self.mock_val.clone();
     }
 }
 
@@ -619,7 +646,7 @@ mod tests {
 
     #[test]
     fn action_priority_matches_ts() {
-        // TS：drop > block > mock，每类取优先级最高（下标最小）的一条
+        // TS：drop > redirect > block > mock，每类取优先级最高（下标最小）的一条
         let rules = vec![
             rule("mock1", "*", "*", RuleAction::Mock { status: 201, body: "m".into() }),
             rule("block1", "*", "*", RuleAction::Deny),
@@ -641,6 +668,34 @@ mod tests {
         let rules = vec![rule("mock1", "*", "*", RuleAction::Mock { status: 201, body: "m".into() })];
         let out = eval(rules, "GET", "/x");
         assert_eq!(out.mock.as_ref().map(|(s, _)| *s), Some(201));
+    }
+
+    #[test]
+    fn redirect_priority_and_payload() {
+        // redirect 优先级高于 deny/mock、低于 drop；载荷 status + location 原样透出。
+        let rules = vec![
+            rule("mock1", "*", "*", RuleAction::Mock { status: 201, body: "m".into() }),
+            rule("deny1", "*", "*", RuleAction::Deny),
+            rule("redir1", "*", "/go", RuleAction::Redirect { status: 302, location: "https://bots.example.com".into() }),
+        ];
+        let out = eval(rules, "GET", "/go");
+        assert_eq!(out.redirect.as_ref().map(|(s, l)| (*s, l.as_ref())), Some((302, "https://bots.example.com")));
+        assert!(!out.deny);
+        assert!(out.mock.is_none());
+
+        // drop 压过 redirect
+        let rules = vec![
+            rule("redir1", "*", "/go", RuleAction::Redirect { status: 302, location: "/x".into() }),
+            rule("drop1", "*", "/go", RuleAction::Drop),
+        ];
+        let out = eval(rules, "GET", "/go");
+        assert!(out.drop);
+        assert!(out.redirect.is_none());
+
+        // 不同路径不误命中
+        let rules = vec![rule("redir1", "*", "/go", RuleAction::Redirect { status: 301, location: "/x".into() })];
+        let out = eval(rules, "GET", "/other");
+        assert!(out.redirect.is_none());
     }
 
     #[test]

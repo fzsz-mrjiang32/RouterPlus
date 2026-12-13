@@ -31,8 +31,11 @@ struct Expect {
 }
 
 fn decision_of(out: &MatchOutcome) -> &'static str {
+    // 对齐 Picker 与 TS 的优先级：drop > redirect > deny > mock。
     if out.drop {
         "drop"
+    } else if out.redirect.is_some() {
+        "redirect"
     } else if out.deny {
         "deny"
     } else if out.mock.is_some() {
@@ -99,5 +102,6 @@ fn indexed_and_linear_agree_on_fixture() {
         assert_eq!(a.drop, b.drop);
         assert_eq!(a.deny, b.deny);
         assert_eq!(a.mock, b.mock);
+        assert_eq!(a.redirect, b.redirect);
     }
 }

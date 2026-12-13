@@ -184,7 +184,12 @@
       "id": "h21",
       "match_method": "*",
       "match_path": "/api/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -273,7 +278,12 @@
       "id": "r007",
       "match_method": "GET",
       "match_path": "/a/?",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -287,14 +297,24 @@
       "id": "r009:PUT",
       "match_method": "PUT",
       "match_path": "/b/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r009:DELETE",
       "match_method": "DELETE",
       "match_path": "/b/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -371,7 +391,12 @@
       "id": "r018",
       "match_method": "PATCH",
       "match_path": "*Foo*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -385,14 +410,24 @@
       "id": "r020:HEAD",
       "match_method": "HEAD",
       "match_path": "/health",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r020:OPTIONS",
       "match_method": "OPTIONS",
       "match_path": "/health",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -476,14 +511,24 @@
       "id": "r028:PUT",
       "match_method": "PUT",
       "match_path": "/api/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r028:DELETE",
       "match_method": "DELETE",
       "match_path": "/api/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -591,21 +636,36 @@
       "id": "r040:HEAD",
       "match_method": "HEAD",
       "match_path": "/users/?",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r040:OPTIONS",
       "match_method": "OPTIONS",
       "match_path": "/users/?",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r041",
       "match_method": "*",
       "match_path": "/*/health",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -699,7 +759,12 @@
       "id": "r049",
       "match_method": "GET",
       "match_path": "/Foo",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -720,7 +785,12 @@
       "id": "r051",
       "match_method": "PATCH",
       "match_path": "v2/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -772,7 +842,12 @@
       "id": "r056",
       "match_method": "PATCH",
       "match_path": "static/*/static",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -958,14 +1033,24 @@
       "id": "r075:PUT",
       "match_method": "PUT",
       "match_path": "static/*/static",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r075:DELETE",
       "match_method": "DELETE",
       "match_path": "static/*/static",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -1047,14 +1132,24 @@
       "id": "r082:HEAD",
       "match_method": "HEAD",
       "match_path": "a/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r082:OPTIONS",
       "match_method": "OPTIONS",
       "match_path": "a/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -1472,7 +1567,12 @@
       "id": "r122",
       "match_method": "GET",
       "match_path": "b/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -1573,7 +1673,12 @@
       "id": "r133",
       "match_method": "*",
       "match_path": "/a/?",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -1820,7 +1925,12 @@
       "id": "r158",
       "match_method": "POST",
       "match_path": "users",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2098,7 +2208,12 @@
       "id": "r183",
       "match_method": "GET",
       "match_path": "/b",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2136,14 +2251,24 @@
       "id": "r186:GET",
       "match_method": "GET",
       "match_path": "v2",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r186:POST",
       "match_method": "POST",
       "match_path": "v2",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2202,21 +2327,36 @@
       "id": "r193:PUT",
       "match_method": "PUT",
       "match_path": "/v2/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r193:DELETE",
       "match_method": "DELETE",
       "match_path": "/v2/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r194",
       "match_method": "*",
       "match_path": "/api",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2370,14 +2510,24 @@
       "id": "r212:PUT",
       "match_method": "PUT",
       "match_path": "/api",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
       "id": "r212:DELETE",
       "match_method": "DELETE",
       "match_path": "/api",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2436,7 +2586,12 @@
       "id": "r217",
       "match_method": "GET",
       "match_path": "health/*",
-      "action": "pass",
+      "action": {
+        "redirect": {
+          "status": 302,
+          "location": ""
+        }
+      },
       "enabled": true
     },
     {
@@ -2854,7 +3009,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2871,7 +3026,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2886,7 +3041,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2903,7 +3058,7 @@
           "r194",
           "r212:PUT"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2920,7 +3075,7 @@
           "r194",
           "r212:DELETE"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2935,7 +3090,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -2987,7 +3142,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3004,7 +3159,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3021,7 +3176,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3036,7 +3191,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3053,7 +3208,7 @@
           "r194",
           "r212:PUT"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3070,7 +3225,7 @@
           "r194",
           "r212:DELETE"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3085,7 +3240,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3137,7 +3292,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3759,7 +3914,7 @@
           "r180:GET",
           "r185:GET"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3775,7 +3930,7 @@
           "r180:GET",
           "r185:GET"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3829,7 +3984,7 @@
           "r161",
           "r202"
         ],
-        "decision": "pass",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3882,7 +4037,7 @@
           "r180:GET",
           "r185:GET"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3898,7 +4053,7 @@
           "r180:GET",
           "r185:GET"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -3952,7 +4107,7 @@
           "r161",
           "r202"
         ],
-        "decision": "pass",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5049,8 +5204,8 @@
           "r141",
           "r172"
         ],
-        "decision": "mock",
-        "mockStatus": 200
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -5067,7 +5222,7 @@
           "r141",
           "r172"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5085,7 +5240,7 @@
           "r141",
           "r172"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5103,8 +5258,8 @@
           "r141",
           "r172"
         ],
-        "decision": "mock",
-        "mockStatus": 200
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -5156,8 +5311,8 @@
           "r141",
           "r172"
         ],
-        "decision": "mock",
-        "mockStatus": 200
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -5179,7 +5334,7 @@
           "r182:GET",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5202,7 +5357,7 @@
           "r182:GET",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5223,7 +5378,7 @@
           "r182:POST",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5244,7 +5399,7 @@
           "r193:PUT",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5265,7 +5420,7 @@
           "r193:DELETE",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5286,7 +5441,7 @@
           "r172",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -5348,7 +5503,7 @@
           "r172",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -6752,7 +6907,7 @@
           "r175",
           "r203"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -6885,7 +7040,7 @@
           "r186:POST",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -6935,7 +7090,7 @@
           "r180:GET",
           "r185:GET"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -6951,7 +7106,7 @@
           "r161",
           "r202"
         ],
-        "decision": "pass",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -6983,8 +7138,8 @@
           "r129",
           "r133"
         ],
-        "decision": "mock",
-        "mockStatus": 202
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -7059,7 +7214,7 @@
           "r104",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -7272,7 +7427,7 @@
           "r194",
           "r212:DELETE"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -7350,7 +7505,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -7542,8 +7697,8 @@
           "r152",
           "r203"
         ],
-        "decision": "mock",
-        "mockStatus": 203
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -7617,7 +7772,7 @@
           "r194",
           "r212:PUT"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -8074,7 +8229,7 @@
           "r132",
           "r169"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -8109,7 +8264,7 @@
           "r104",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -8385,8 +8540,8 @@
           "r152",
           "r203"
         ],
-        "decision": "mock",
-        "mockStatus": 203
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -8478,8 +8633,8 @@
           "r009:DELETE",
           "r152"
         ],
-        "decision": "mock",
-        "mockStatus": 203
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -8571,8 +8726,8 @@
           "r175",
           "r217"
         ],
-        "decision": "mock",
-        "mockStatus": 201
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -8839,7 +8994,7 @@
           "r178",
           "r192"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -9267,7 +9422,7 @@
           "r018",
           "r218"
         ],
-        "decision": "pass",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -9944,7 +10099,7 @@
           "r204",
           "r215"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -10052,7 +10207,7 @@
           "r193:PUT",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -10138,7 +10293,7 @@
           "r203",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -10398,8 +10553,8 @@
           "r152",
           "r184"
         ],
-        "decision": "mock",
-        "mockStatus": 203
+        "decision": "redirect",
+        "mockStatus": null
       }
     },
     {
@@ -10738,7 +10893,7 @@
           "r203",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -10783,7 +10938,7 @@
           "r184",
           "r194"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -11054,7 +11209,7 @@
           "r194",
           "r212:PUT"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -11270,7 +11425,7 @@
           "r186:GET",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -11821,7 +11976,7 @@
           "r172",
           "r211"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },
@@ -11947,7 +12102,7 @@
           "r178",
           "r192"
         ],
-        "decision": "deny",
+        "decision": "redirect",
         "mockStatus": null
       }
     },

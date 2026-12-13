@@ -87,6 +87,67 @@ async fn mock_rule_short_circuits_upstream() {
     assert_eq!(snap.forwarded, 0);
 }
 
+/// v2.0.0-a6：redirect 动作端到端——302 + Location，且模板变量被解析。
+#[tokio::test]
+async fn redirect_rule_returns_302_with_location_and_template() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "redir-1".into(),
+        match_method: "*".into(),
+        match_path: "/go".into(),
+        action: RuleAction::Redirect {
+            status: 302,
+            location: "https://bots.example.com/landing?next={{path}}&q={{query.from}}".into(),
+        },
+        enabled: true,
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/go?from=homepage")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FOUND);
+    assert_eq!(
+        resp.headers().get("location").unwrap().to_str().unwrap(),
+        "https://bots.example.com/landing?next=/go&q=homepage"
+    );
+    // 没有请求体：302 不应触达上游
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    assert!(body.is_empty());
+    let snap = state.stats.snapshot(5).counters;
+    assert_eq!(snap.redirected, 1);
+    assert_eq!(snap.forwarded, 0);
+}
+
+/// redirect 目标非法（javascript: 伪协议）→ 502，绝不放行到上游。
+#[tokio::test]
+async fn redirect_rule_invalid_target_returns_502() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "redir-bad".into(),
+        match_method: "*".into(),
+        match_path: "/bad".into(),
+        action: RuleAction::Redirect {
+            status: 302,
+            location: "javascript:alert(1)".into(),
+        },
+        enabled: true,
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/bad")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("redirect_invalid"));
+    assert_eq!(state.stats.snapshot(5).counters.redirected, 1);
+}
+
 #[tokio::test]
 async fn deny_rule_returns_403() {
     let upstream = spawn_upstream().await;

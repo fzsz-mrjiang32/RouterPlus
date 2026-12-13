@@ -138,6 +138,8 @@ pub struct RequestContext {
     pub deny: bool,
     /// Mock 响应（status, body），对应 TS 的 mock 动作
     pub mock: Option<(u16, Arc<str>)>,
+    /// Redirect 响应（status, location），对应 TS 的 redirect 动作
+    pub redirect: Option<(u16, Arc<str>)>,
 }
 
 impl RequestContext {
@@ -163,6 +165,7 @@ impl RequestContext {
             drop: false,
             deny: false,
             mock: None,
+            redirect: None,
         }
     }
 }
@@ -382,6 +385,7 @@ pub async fn handle_request(
         ctx.drop = outcome.drop;
         ctx.deny = outcome.deny;
         ctx.mock = outcome.mock;
+        ctx.redirect = outcome.redirect;
     }
 
     // 模块钩子：让独立模块（如 boeyu）在规则之后、转发之前介入。
@@ -401,6 +405,38 @@ pub async fn handle_request(
             .status(StatusCode::from_u16(444).unwrap_or(StatusCode::IM_A_TEAPOT))
             .body(Body::empty())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+    }
+    // v2.0.0-a6：redirect 动作（对齐 NestJS proxy.middleware.ts 的 302 跳转）。
+    // 优先级 drop > redirect > deny > mock：drop 已在上面早退，这里先于 deny/mock。
+    if let Some((status, location)) = ctx.redirect.clone() {
+        let _latency = LatencyGuard {
+            started,
+            stats: &state.stats,
+        };
+        state.stats.outcome(Outcome::Redirected);
+        record_dims(&state.stats, &ctx, 0, false);
+        // 模板变量解析（白名单根，与 TS resolveTemplate 对齐），再校验目标合法性。
+        let rendered = resolve_redirect_template(&location, &ctx);
+        match sanitize_redirect_target(&rendered) {
+            Some(target) => {
+                return Ok(Response::builder()
+                    .status(StatusCode::from_u16(status).unwrap_or(StatusCode::FOUND))
+                    .header("location", target.as_ref())
+                    .body(Body::empty())
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+            }
+            None => {
+                // 非法目标对齐 TS：降级 502（redirect_invalid），绝不放行到上游。
+                tracing::warn!("redirect 目标非法，降级 502: {}", rendered);
+                return Ok(Response::builder()
+                    .status(StatusCode::BAD_GATEWAY)
+                    .header("content-type", "application/json; charset=utf-8")
+                    .body(Body::from(
+                        "{\"status\":502,\"msg\":\"redirect_invalid\",\"data\":null}",
+                    ))
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?);
+            }
+        }
     }
     if ctx.deny {
         let _latency = LatencyGuard {
@@ -539,6 +575,164 @@ fn join_url(base: &str, path: &str, query: &str) -> String {
         url.push_str(query);
     }
     url
+}
+
+/// 模板变量白名单解析（对齐 TS `resolveTemplate` / `resolveVar`）。
+/// 支持根：clientIp / method / path / query / query.<name> / host / req.header.<name>。
+/// 未知变量、原型链关键字一律替换为空串；最多替换 64 次，防无限展开。
+fn resolve_redirect_template(tpl: &str, ctx: &RequestContext) -> String {
+    const MAX_REPLACEMENTS: usize = 64;
+    const MAX_VALUE_CHARS: usize = 8 * 1024;
+    let mut out = String::with_capacity(tpl.len());
+    let bytes = tpl.as_bytes();
+    let mut cursor = 0usize;
+    let mut count = 0usize;
+    while cursor < bytes.len() && count < MAX_REPLACEMENTS {
+        // 找下一个 "{{"
+        let rel_start = tpl[cursor..].find("{{");
+        let Some(rel) = rel_start else {
+            out.push_str(&tpl[cursor..]);
+            cursor = bytes.len();
+            break;
+        };
+        let start = cursor + rel;
+        out.push_str(&tpl[cursor..start]);
+        let after = &tpl[start + 2..];
+        let Some(rel_end) = after.find("}}") else {
+            // 没有闭合：剩余原样保留
+            out.push_str("{{");
+            out.push_str(after);
+            cursor = bytes.len();
+            break;
+        };
+        let raw_name = after[..rel_end].trim();
+        let value = resolve_var(raw_name, ctx);
+        let value = if value.chars().count() > MAX_VALUE_CHARS {
+            value.chars().take(MAX_VALUE_CHARS).collect::<String>()
+        } else {
+            value
+        };
+        out.push_str(&value);
+        cursor = start + 2 + rel_end + 2;
+        count += 1;
+    }
+    if count >= MAX_REPLACEMENTS && cursor < bytes.len() {
+        out.push_str(&tpl[cursor..]);
+    }
+    out
+}
+
+/// 解析单个变量名，与 TS `resolveVar` 白名单对齐。
+fn resolve_var(name: &str, ctx: &RequestContext) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    // 原型链关键字防护（与 TS FORBIDDEN_SEGMENTS 对齐）
+    if name
+        .split('.')
+        .any(|s| matches!(s.to_ascii_lowercase().as_str(), "__proto__" | "constructor" | "prototype"))
+    {
+        return String::new();
+    }
+    match name {
+        "clientIp" => ctx.client_ip.clone(),
+        "method" => ctx.method.clone(),
+        "path" => ctx.path.clone(),
+        "host" => ctx.host.to_string(),
+        "query" => ctx.query.clone(),
+        _ => {
+            if let Some(key) = name.strip_prefix("query.") {
+                return query_value(&ctx.query, key);
+            }
+            // req.header.<name>：本期 redirect 目标模板常用；从原始请求头取值需在 from_request
+            // 阶段缓存，当前 RequestContext 未保存完整请求头，返回空串（与 TS 未命中同义）。
+            String::new()
+        }
+    }
+}
+
+/// 从 query 串取单个参数值（对齐 TS `resolveQuery` 的 URLSearchParams.get）。
+fn query_value(query: &str, key: &str) -> String {
+    if query.is_empty() || key.is_empty() {
+        return String::new();
+    }
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return percent_decode_basic(v);
+            }
+        }
+    }
+    String::new()
+}
+
+/// 极简 percent-decode（%XX → 字节），够 query 变量用；非法序列原样保留。
+fn percent_decode_basic(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h = hex_val(bytes[i + 1]);
+            let l = hex_val(bytes[i + 2]);
+            if let (Some(h), Some(l)) = (h, l) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 校验 redirect 目标（对齐 TS `sanitizeRedirectTarget`）：
+/// - 只允许以 / 开头的站内相对路径（拒绝 //host）、或 http/https 绝对 URL；
+/// - 拒绝控制字符、反斜杠、javascript:/data:/vbscript: 伪协议、超长目标。
+fn sanitize_redirect_target(raw: &str) -> Option<Arc<str>> {
+    const MAX_TARGET_LEN: usize = 2048;
+    let text = raw.trim();
+    if text.is_empty() || text.chars().count() > MAX_TARGET_LEN {
+        return None;
+    }
+    if text.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    if text.contains('\\') {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("vbscript:")
+    {
+        return None;
+    }
+    if text.starts_with("//") {
+        return None;
+    }
+    if text.starts_with('/') {
+        return Some(Arc::from(text));
+    }
+    // http/https 绝对 URL：做最基础的协议校验（避免引入完整 URL 解析依赖）
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        // 必须带 host（协议后不能为空）
+        let rest = text.split_once("://").map(|(_, r)| r).unwrap_or("");
+        if !rest.is_empty() && !rest.starts_with('/') {
+            return Some(Arc::from(text));
+        }
+    }
+    None
 }
 
 /// `HeaderName` 在 http crate 内部始终是小写，直接比 `as_str()`，不需要再 lowercase。

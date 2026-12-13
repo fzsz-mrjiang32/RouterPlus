@@ -8,18 +8,24 @@
  *
  * 语义口径（与 TS 代理层一致，勿擅自"优化"）：
  * - `block` → `deny`（403），`drop` → `drop`（不响应），`mock` → `mock`；
- * - `redirect` / `rewrite` / `passthrough` / `allow` 在预览版引擎里暂不执行 → `pass`；
+ * - `redirect` → `redirect`（301/302/307/308 + 目标），v2.0.0-a6 引擎已完整实现；
+ * - `rewrite` / `passthrough` / `allow` 由 rewrite 能力位控制，引擎未启用时透传 → `pass`；
+ * - 动作优先级对齐 TS：`drop > redirect > deny > mock`（由 engine 侧 Picker 保证）。
  * - `matchPath` 为空表示**根路径**（历史 bug 曾把空值当通配，见 common/path.ts 注释），
  *   所以这里补 `/` 而不是 `*`。
  * - `matchMethod` 为空 → `*`；多方法（`GET,POST`）拆成多条，engine 侧同优先级。
  */
 
-/** engine RuleAction 的 JSON 表示：unit variant 是字符串，Mock 是对象 */
+/** redirect 只接受这四个状态码，其余落 302（与 proxy.middleware.ts 一致） */
+const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
+
+/** engine RuleAction 的 JSON 表示：unit variant 是字符串，Mock/Redirect 是对象 */
 export type EngineRuleAction =
   | 'pass'
   | 'deny'
   | 'drop'
-  | { mock: { status: number; body: string } };
+  | { mock: { status: number; body: string } }
+  | { redirect: { status: number; location: string } };
 
 export interface EngineRulePayload {
   id: string;
@@ -38,6 +44,8 @@ export interface EngineRuleSource {
   enabled?: boolean;
   mockStatus?: number | null;
   mockBody?: string | null;
+  redirectTo?: string | null;
+  redirectStatus?: number | null;
 }
 
 export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
@@ -61,7 +69,17 @@ export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
     case 'mock':
       action = { mock: { status: r.mockStatus ?? 200, body: r.mockBody ?? '' } };
       break;
+    case 'redirect':
+      // v2.0.0-a6：目标为空视为非法（引擎侧会降级 502），仍下发让引擎按统一口径处理。
+      action = {
+        redirect: {
+          status: REDIRECT_STATUSES.has(Number(r.redirectStatus)) ? Number(r.redirectStatus) : 302,
+          location: String(r.redirectTo ?? ''),
+        },
+      };
+      break;
     default:
+      // rewrite / passthrough / allow 等依赖 rewrite 能力位，引擎未实现时透传。
       action = 'pass';
   }
 

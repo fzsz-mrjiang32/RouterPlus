@@ -21,6 +21,7 @@ pub struct Counters {
     pub requests: AtomicU64,
     pub forwarded: AtomicU64,
     pub mocked: AtomicU64,
+    pub redirected: AtomicU64,
     pub dropped: AtomicU64,
     pub blocked: AtomicU64,
     pub errors: AtomicU64,
@@ -39,6 +40,7 @@ impl Counters {
             requests: self.requests.load(Ordering::Relaxed),
             forwarded: self.forwarded.load(Ordering::Relaxed),
             mocked: self.mocked.load(Ordering::Relaxed),
+            redirected: self.redirected.load(Ordering::Relaxed),
             dropped: self.dropped.load(Ordering::Relaxed),
             blocked: self.blocked.load(Ordering::Relaxed),
             errors: self.errors.load(Ordering::Relaxed),
@@ -58,6 +60,7 @@ pub struct CounterSnapshot {
     pub requests: u64,
     pub forwarded: u64,
     pub mocked: u64,
+    pub redirected: u64,
     pub dropped: u64,
     pub blocked: u64,
     pub errors: u64,
@@ -240,6 +243,7 @@ impl Stats {
         let c = match o {
             Outcome::Forwarded => &self.counters.forwarded,
             Outcome::Mocked => &self.counters.mocked,
+            Outcome::Redirected => &self.counters.redirected,
             Outcome::Dropped => &self.counters.dropped,
             Outcome::Blocked => &self.counters.blocked,
             Outcome::Error => &self.counters.errors,
@@ -355,6 +359,8 @@ pub enum Outcome {
     Mocked,
     Dropped,
     Blocked,
+    /// v2.0.0-a6：redirect（301/302/307/308）跳转，独立于 mock 统计。
+    Redirected,
     Error,
 }
 

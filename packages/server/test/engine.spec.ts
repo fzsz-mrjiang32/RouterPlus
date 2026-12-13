@@ -47,12 +47,27 @@ describe('toEngineRules：DB 规则 → engine 规则映射', () => {
     expect(toEngineRules(rule({ action: 'drop' }))[0].action).toBe('drop');
   });
 
-  it('mock → mock（含 status/body），其余动作 → pass', () => {
+  it('mock → mock（含 status/body），rewrite/passthrough/allow → pass', () => {
     const mocked = toEngineRules(rule({ action: 'mock', mockStatus: 418, mockBody: 'teapot' }))[0].action;
     expect(mocked).toEqual({ mock: { status: 418, body: 'teapot' } });
-    for (const action of ['allow', 'rewrite', 'passthrough', 'redirect']) {
+    for (const action of ['allow', 'rewrite', 'passthrough']) {
       expect(toEngineRules(rule({ action }))[0].action).toBe('pass');
     }
+  });
+
+  it('redirect → redirect（含 status/location），非法状态码落 302（v2.0.0-a6）', () => {
+    const ok = toEngineRules(rule({
+      action: 'redirect',
+      redirectStatus: 301,
+      redirectTo: 'https://bots.example.com/$1',
+    }))[0].action;
+    expect(ok).toEqual({ redirect: { status: 301, location: 'https://bots.example.com/$1' } });
+
+    // 非法/缺失状态码一律落 302
+    const fallback = toEngineRules(rule({ action: 'redirect', redirectStatus: 999, redirectTo: '/x' }))[0].action;
+    expect(fallback).toEqual({ redirect: { status: 302, location: '/x' } });
+    const missing = toEngineRules(rule({ action: 'redirect', redirectTo: '/x' }))[0].action;
+    expect(missing).toEqual({ redirect: { status: 302, location: '/x' } });
   });
 
   it('逗号分隔的 method 拆成多条规则', () => {

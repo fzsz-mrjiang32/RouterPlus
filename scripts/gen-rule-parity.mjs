@@ -124,7 +124,11 @@ function randomPath() {
 
 /* ---------------- 期望结果：对齐 engine 的动作优先级 ---------------- */
 function decide(matched) {
+  // 对齐 engine Picker 与 TS proxy.middleware 的优先级：drop > redirect > deny > mock。
   if (matched.some((r) => r.action === 'drop')) return { decision: 'drop', mockStatus: null };
+  if (matched.some((r) => typeof r.action === 'object' && r.action.redirect)) {
+    return { decision: 'redirect', mockStatus: null };
+  }
   if (matched.some((r) => r.action === 'deny')) return { decision: 'deny', mockStatus: null };
   const mock = matched.find((r) => typeof r.action === 'object' && r.action.mock);
   if (mock) return { decision: 'mock', mockStatus: mock.action.mock.status };

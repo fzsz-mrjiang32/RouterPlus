@@ -24,6 +24,14 @@ pub struct EngineConfig {
 }
 
 /// 档位能力开关（与 server 侧 engine-tiers.ts 口径一致）。
+///
+/// 规则动作（pass / deny / drop / mock / redirect）**不按档位分层**：
+/// 所有档位都完整支持，因为它们是数据面正确性的基础，不是"进阶能力"。
+/// v2.0.0-a6 起 redirect（301/302/307/308）补齐，此前被静默降级为 pass。
+/// 下面的能力位只控制"进阶能力"是否在数据面真正执行：
+/// - site_routing：已实现（proxy.rs 按 host+path 选上游）；
+/// - waf / rewrite / worker / traffic_log：控制面标称开关，数据面执行逻辑逐档迁移中，
+///   未启用时相关规则安全透传（rule-map.ts 映射为 pass），不会误伤流量。
 #[derive(Debug, Clone, Copy)]
 pub struct TierCapabilities {
     pub site_routing: bool,

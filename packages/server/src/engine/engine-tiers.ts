@@ -54,7 +54,7 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
     kind: 'rust',
     tierEnv: 'lite',
     capabilities: { ...BASE_RUST },
-    note: '基本功能：HTTP 转发 + 规则动作（pass/mock/deny/drop）+ 基础统计。',
+    note: '基本功能：HTTP 转发 + 规则动作（pass/mock/deny/drop/redirect，v2.0.0-a6 起含 302 跳转）+ 基础统计。',
   },
   'rust-balanced': {
     id: 'rust-balanced',
