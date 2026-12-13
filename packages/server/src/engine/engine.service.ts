@@ -194,8 +194,8 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
    *
    * 判定口径（宁可保守，也不让规则静默失效）：
    * - 规则带 `condition`（条件 DSL）→ 引擎未实现；
-   * - 规则带 `rewriteSteps`（含 script 步）/ `rewriteReqBody` / `rewriteResHeaders`
-   *   → 引擎只实现了 `rewriteReqHeaders`；
+   * - 规则带 `rewriteSteps` 且含 `script` 步（需 JS 沙箱）→ 引擎只实现确定性步骤；
+   * - 规则带 `rewriteReqBody` / `rewriteResHeaders` → 引擎尚未实现；
    * - 规则动作是 `passthrough`（改上游目标）→ 引擎未实现；
    * - 存在启用的 Worker（JS 沙箱）→ 引擎未实现。
    */
@@ -219,11 +219,14 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
       const hasCondition = rules.some((r) => (r.condition ?? '').trim() !== '');
       if (hasCondition) blockers.push('规则条件表达式（condition DSL）');
 
-      const hasSteps = rules.some((r) => {
+      // 改写步骤：只含确定性步骤（setHeader/removeHeader/jsonPath/regex/setVar/delay）
+      // 时可被数据面承接；含 `script` 步（需要 JS 沙箱）才回退稳定内核。
+      const hasScriptSteps = rules.some((r) => {
         const t = (r.rewriteSteps ?? '').trim();
-        return t !== '' && t !== '[]';
+        if (!t || t === '[]') return false;
+        return hasScriptStep(t);
       });
-      if (hasSteps) blockers.push('改写步骤（rewriteSteps，含脚本步）');
+      if (hasScriptSteps) blockers.push('改写步骤中的脚本步（rewriteSteps.op=script）');
 
       const hasReqBody = rules.some((r) => (r.rewriteReqBody ?? '') !== '');
       if (hasReqBody) blockers.push('请求体整体替换（rewriteReqBody）');
@@ -608,3 +611,19 @@ export { toEngineRules } from './rule-map';
 export { toEngineSites } from './site-map';
 export type { EngineRuleAction, EngineRulePayload } from './rule-map';
 export type { EngineSitePayload, EngineSiteSource } from './site-map';
+
+/**
+ * 步骤 JSON 里是否含 `op: "script"`。
+ *
+ * 步骤数组通常很小（上限 20 步），这里直接完整解析；解析失败时返回 true
+ * （保守：判定为有脚本步 → 回退稳定内核），避免损坏的 JSON 被静默当成「无步骤」。
+ */
+function hasScriptStep(text: string): boolean {
+  try {
+    const steps = JSON.parse(text) as unknown;
+    if (!Array.isArray(steps)) return true;
+    return steps.some((s) => (s as { op?: string } | null)?.op === 'script');
+  } catch {
+    return true;
+  }
+}

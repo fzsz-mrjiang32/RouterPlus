@@ -80,6 +80,7 @@ async fn mock_rule_short_circuits_upstream() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_steps: None,
     }]);
 
     let req = Request::builder()
@@ -110,6 +111,7 @@ async fn redirect_rule_returns_302_with_location_and_template() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_steps: None,
     }]);
 
     let req = Request::builder()
@@ -145,6 +147,7 @@ async fn redirect_rule_invalid_target_returns_502() {
         },
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_steps: None,
     }]);
 
     let req = Request::builder()
@@ -169,6 +172,7 @@ async fn deny_rule_returns_403() {
         action: RuleAction::Deny,
         enabled: true,
         rewrite_req_headers: None,
+        rewrite_steps: None,
     }]);
 
     let req = Request::builder()
@@ -192,6 +196,7 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             action: RuleAction::Drop,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_steps: None,
         },
         Rule {
             id: "off-1".into(),
@@ -200,6 +205,7 @@ async fn drop_rule_no_response_and_disabled_rule_ignored() {
             action: RuleAction::Deny,
             enabled: false,
             rewrite_req_headers: None,
+            rewrite_steps: None,
         },
     ]);
 
@@ -385,6 +391,7 @@ async fn rewrite_rule_applies_request_headers_before_forward() {
             match_path: "/rw".into(),
             action: RuleAction::Pass,
             enabled: true,
+            rewrite_steps: None,
             rewrite_req_headers: Some(
                 r#"{"mode":"FULL","full":{"X-Trace":"abc"},"remove":["X-Debug"]}"#.into(),
             ),
@@ -396,6 +403,7 @@ async fn rewrite_rule_applies_request_headers_before_forward() {
             match_path: "/rw".into(),
             action: RuleAction::Pass,
             enabled: true,
+            rewrite_steps: None,
             rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"xyz"}}"#.into()),
         },
     ]);
@@ -424,6 +432,7 @@ async fn rewrite_not_applied_when_rule_does_not_match() {
         match_path: "/other".into(),
         action: RuleAction::Pass,
         enabled: true,
+        rewrite_steps: None,
         rewrite_req_headers: Some(r#"{"mode":"FULL","full":{"X-Trace":"nope"}}"#.into()),
     }]);
 
@@ -437,4 +446,38 @@ async fn rewrite_not_applied_when_rule_does_not_match() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["trace"], "");
     assert_eq!(v["debug"], true);
+}
+
+/// v2.0.0-a7：改写步骤（rewriteSteps）在真实转发链中生效。
+#[tokio::test]
+async fn rewrite_steps_apply_before_forward() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "steps-1".into(),
+        match_method: "*".into(),
+        match_path: "/steps".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_steps: Some(
+            r#"[
+              {"op":"setVar","name":"tenant","value":"acme"},
+              {"op":"setHeader","dir":"req","name":"X-Trace","value":"{{local.tenant}}-{{method}}"},
+              {"op":"removeHeader","dir":"req","name":"X-Debug"}
+            ]"#
+            .into(),
+        ),
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/steps")
+        .header("x-debug", "1")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["trace"], "acme-GET", "setVar 的变量应能被后续步骤引用");
+    assert_eq!(v["debug"], false, "removeHeader 步骤应生效");
 }

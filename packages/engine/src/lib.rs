@@ -15,4 +15,5 @@ pub mod rewrite;
 pub mod rules;
 pub mod sites;
 pub mod stats;
+pub mod template;
 pub mod waf;

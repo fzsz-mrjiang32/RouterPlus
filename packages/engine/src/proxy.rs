@@ -570,8 +570,8 @@ pub async fn handle_request(
             }
         }
 
-        // v2.0.0-a7 请求头改写：命中规则按优先级顺序依次应用（对齐 TS 请求期口径）。
-        // 只在确有改写规则时才构建 map，未配置改写的档位零额外开销。
+        // v2.0.0-a7 请求头改写 + 改写步骤：命中规则按优先级顺序依次应用（对齐 TS 请求期口径）。
+        // 只在确有改写配置时才构建 map，未配置改写的档位零额外开销。
         if ctx.has_rewrite {
             let mut plain = crate::rewrite::HeaderMap::new();
             for (k, v) in out_headers.iter() {
@@ -579,8 +579,19 @@ pub async fn handle_request(
                     plain.insert(k.as_str().to_ascii_lowercase(), s.to_string());
                 }
             }
+            let vars = std::collections::BTreeMap::new();
+            let tpl_ctx = crate::template::TemplateCtx {
+                client_ip: &ctx.client_ip,
+                method: &ctx.method,
+                path: ctx.path.trim_start_matches('/'),
+                host: &ctx.host,
+                query: &ctx.query,
+                req_headers: &plain,
+                vars: &vars,
+                user: None,
+            };
             let snapshot = state.rules.load();
-            if let Some(next) = snapshot.apply_rewrites(&ctx.matched_idx, &plain) {
+            if let Some(next) = snapshot.apply_rewrites(&ctx.matched_idx, &plain, &tpl_ctx) {
                 apply_rewritten_headers(out_headers, &next);
             }
         }
@@ -825,7 +836,7 @@ fn apply_rewritten_headers(out: &mut HeaderMap, next: &crate::rewrite::HeaderMap
     let mut to_remove: Vec<HeaderName> = Vec::new();
     for name in out.keys() {
         let n = name.as_str();
-        if is_hop_by_hop(n) || crate::rewrite::is_protected_header(n) {
+        if is_hop_by_hop(n) || crate::rewrite::is_protected_header(crate::rewrite::Direction::Req, n) {
             continue;
         }
         if !next.contains_key(n) {
@@ -836,7 +847,7 @@ fn apply_rewritten_headers(out: &mut HeaderMap, next: &crate::rewrite::HeaderMap
         out.remove(&name);
     }
     for (k, v) in next {
-        if crate::rewrite::is_protected_header(k) || is_hop_by_hop(k) {
+        if crate::rewrite::is_protected_header(crate::rewrite::Direction::Req, k) || is_hop_by_hop(k) {
             continue;
         }
         let (Ok(name), Ok(value)) = (
@@ -885,6 +896,7 @@ mod tests {
             action,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_steps: None,
         }
     }
 

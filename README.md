@@ -347,14 +347,15 @@ flowchart TB
 | 站点路由（Host+路径 → 上游） | — | ✅ | ✅ | ✅ |
 | WAF 访问控制（IP 封禁 / 白名单 / CIDR） | — | ✅ | ✅ | ✅ |
 | 请求头改写（FULL / JSON_PATH / REGEX / remove） | — | ✅ | ✅ | ✅ |
-| 改写步骤 rewriteSteps（含脚本步） | 回退 | 回退 | 回退 | ✅ |
+| 改写步骤 rewriteSteps（确定性：setHeader / removeHeader / jsonPath / regex / setVar / delay） | 回退 | ✅ | ✅ | ✅ |
+| 改写步骤中的脚本步（`op=script`） | 回退 | 回退 | 回退 | ✅ |
 | 请求体替换 / 响应头改写 | 回退 | 回退 | 回退 | ✅ |
 | Worker 脚本 / 条件 DSL / passthrough | 回退 | 回退 | 回退 | ✅ |
 | 流量落库 / 细粒度统计 | — | ✅ | ✅ | ✅ |
 
 > **回退** = 只要当前配置里存在该项数据，`shouldHandle()` 直接返回 false，这些请求由 NestJS 稳定内核处理，功能不缺失（只是不用 Rust 数据面）。这是刻意的保守设计：宁可慢一点，也不能「标称支持、实际不执行」。
 >
-> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，v2.0.0-a8 补齐确定性改写步骤（模板变量、setVar 链式生效、延时预算），并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
 
 #### 规则匹配引擎（数据面重写第一块）
 

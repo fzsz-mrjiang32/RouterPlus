@@ -45,7 +45,7 @@ describe('多引擎档位注册表', () => {
   });
 });
 
-describe('档位「已实现能力」口径（v2.0.0-a7）', () => {
+describe('档位「已实现能力」口径（v2.0.0-a8）', () => {
   it('规则动作：所有 Rust 档位都完整支持 5 种动作', () => {
     for (const t of ['rust-lite', 'rust-balanced', 'rust-full'] as const) {
       expect(ENGINE_TIERS[t].implemented.ruleActions.sort()).toEqual(
@@ -60,9 +60,14 @@ describe('档位「已实现能力」口径（v2.0.0-a7）', () => {
     expect(ENGINE_TIERS['rust-full'].implemented.rewriteReqHeaders).toBe(true);
   });
 
+  it('确定性改写步骤仅在 Balanced/Full 的 Rust 档位实现', () => {
+    expect(ENGINE_TIERS['rust-lite'].implemented.rewriteSteps).toBe(false);
+    expect(ENGINE_TIERS['rust-balanced'].implemented.rewriteSteps).toBe(true);
+    expect(ENGINE_TIERS['rust-full'].implemented.rewriteSteps).toBe(true);
+  });
+
   it('尚未迁移的能力必须诚实标记为未实现（不得虚报）', () => {
     for (const t of ['rust-lite', 'rust-balanced', 'rust-full'] as const) {
-      expect(ENGINE_TIERS[t].implemented.rewriteSteps).toBe(false);
       expect(ENGINE_TIERS[t].implemented.rewriteReqBody).toBe(false);
       expect(ENGINE_TIERS[t].implemented.rewriteResHeaders).toBe(false);
       expect(ENGINE_TIERS[t].implemented.worker).toBe(false);

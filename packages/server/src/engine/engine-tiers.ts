@@ -47,7 +47,7 @@ export interface EngineTierDef {
     waf: boolean;
     /** 请求头改写（FULL/JSON_PATH/REGEX + remove） */
     rewriteReqHeaders: boolean;
-    /** 改写步骤（含脚本步） */
+    /** 改写步骤（确定性步骤 setHeader/removeHeader/jsonPath/regex/setVar/delay；script 步仍回退） */
     rewriteSteps: boolean;
     /** 请求体整体替换 */
     rewriteReqBody: boolean;
@@ -103,13 +103,13 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewrite: true,
       trafficLog: true,
     },
-    note: '在 Lite 之上启用站点路由、WAF 访问控制、请求头改写与流量落库。',
+    note: '在 Lite 之上启用站点路由、WAF 访问控制、请求头改写、确定性改写步骤与流量落库。',
     implemented: {
       ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
       siteRouting: true,
       waf: true,
       rewriteReqHeaders: true,
-      rewriteSteps: false,
+      rewriteSteps: true,
       rewriteReqBody: false,
       rewriteResHeaders: false,
       worker: false,
@@ -130,13 +130,13 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       worker: true,
       trafficLog: true,
     },
-    note: 'Balanced 全部能力；Worker 脚本与改写步骤仍在迁移中，命中这些配置时自动回退 Nest 稳定内核（不会静默失效）。',
+    note: 'Balanced 全部能力；Worker 脚本与脚本步（rewriteSteps.op=script）仍在迁移中，命中这些配置时自动回退 Nest 稳定内核（不会静默失效）。',
     implemented: {
       ruleActions: ['pass', 'deny', 'drop', 'mock', 'redirect'],
       siteRouting: true,
       waf: true,
       rewriteReqHeaders: true,
-      rewriteSteps: false,
+      rewriteSteps: true,
       rewriteReqBody: false,
       rewriteResHeaders: false,
       worker: false,

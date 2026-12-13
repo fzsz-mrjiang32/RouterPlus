@@ -45,6 +45,11 @@ pub struct Rule {
     /// v2.0.0-a7：动作之后、转发之前按优先级顺序依次应用；解析失败视为不改写。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewrite_req_headers: Option<String>,
+    /// 线性改写步骤（DB `rewriteSteps` 的 JSON 数组文本）。
+    /// v2.0.0-a7：只跑请求阶段步骤（setHeader/removeHeader/regex/setVar/delay）；
+    /// `script` 步不执行，含脚本步的规则由 server 侧守卫整体回退稳定内核。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rewrite_steps: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -330,6 +335,8 @@ struct CompiledRule {
     action: RuleAction,
     /// 预解析的请求头改写（None = 该规则不改写）
     rewrite_req_headers: Option<crate::rewrite::HeaderRewriteConfig>,
+    /// 预解析的改写步骤（空 = 该规则无步骤）
+    rewrite_steps: Vec<crate::rewrite::RewriteStep>,
 }
 
 /// 动作挑选器：对齐 TS 的 `drop > redirect > block > mock`，每类取优先级最高（下标最小）的一条。
@@ -434,6 +441,11 @@ impl CompiledRuleSet {
                     .as_deref()
                     .and_then(crate::rewrite::HeaderRewriteConfig::parse)
                     .filter(|c| !c.is_noop()),
+                rewrite_steps: r
+                    .rewrite_steps
+                    .as_deref()
+                    .map(crate::rewrite::parse_steps)
+                    .unwrap_or_default(),
             });
         }
 
@@ -473,7 +485,17 @@ impl CompiledRuleSet {
         matched_idx.iter().any(|&i| {
             self.rules
                 .get(i as usize)
-                .map(|r| r.rewrite_req_headers.is_some())
+                .map(|r| r.rewrite_req_headers.is_some() || !r.rewrite_steps.is_empty())
+                .unwrap_or(false)
+        })
+    }
+
+    /// 命中规则是否含脚本步（供排查/统计；真正的回退由 server 侧守卫决定）。
+    pub fn has_script_step_for(&self, matched_idx: &[u32]) -> bool {
+        matched_idx.iter().any(|&i| {
+            self.rules
+                .get(i as usize)
+                .map(|r| crate::rewrite::has_script_step(&r.rewrite_steps))
                 .unwrap_or(false)
         })
     }
@@ -486,19 +508,31 @@ impl CompiledRuleSet {
         &self,
         matched_idx: &[u32],
         headers: &crate::rewrite::HeaderMap,
+        ctx: &crate::template::TemplateCtx<'_>,
     ) -> Option<crate::rewrite::HeaderMap> {
-        let mut cur: Option<crate::rewrite::HeaderMap> = None;
+        let mut ws = crate::rewrite::StepWorkspace {
+            req_headers: headers.clone(),
+            ..Default::default()
+        };
+        let mut touched = false;
         for &i in matched_idx {
             let Some(rule) = self.rules.get(i as usize) else {
                 continue;
             };
-            let Some(cfg) = rule.rewrite_req_headers.as_ref() else {
-                continue;
-            };
-            let base = cur.as_ref().unwrap_or(headers);
-            cur = Some(crate::rewrite::apply_header_rewrite(base, cfg));
+            if let Some(cfg) = rule.rewrite_req_headers.as_ref() {
+                ws.req_headers = crate::rewrite::apply_header_rewrite(&ws.req_headers, cfg);
+                touched = true;
+            }
+            if !rule.rewrite_steps.is_empty() {
+                crate::rewrite::run_request_steps(&rule.rewrite_steps, &mut ws, ctx);
+                touched = true;
+            }
         }
-        cur
+        if touched {
+            Some(ws.req_headers)
+        } else {
+            None
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -630,6 +664,7 @@ mod tests {
             action,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_steps: None,
         }
     }
 

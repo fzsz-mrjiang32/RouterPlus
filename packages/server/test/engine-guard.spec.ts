@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EngineService } from '../src/engine/engine.service';
 
 /**
- * v2.0.0-a7：数据面能力守卫。
+ * v2.0.0-a8：数据面能力守卫。
  *
  * 目的：`forwardToEngine` 在 NestJS 的 worker / 改写步骤 / 响应改写之前就 return，
  * 这些能力在引擎档位下会**静默失效**。守卫的作用是「宁可回退稳定内核，也不悄悄不执行」。
@@ -45,9 +45,29 @@ describe('数据面能力守卫：哪些配置会让引擎整体回退', () => {
     expect(await compute()).toEqual([expect.stringContaining('condition')]);
   });
 
-  it('改写步骤（含脚本步）→ 阻塞', async () => {
-    const { compute } = makeService([{ rewriteSteps: '[{"op":"setHeader","dir":"req","name":"x","value":"1"}]' }]);
-    expect(await compute()).toEqual([expect.stringContaining('rewriteSteps')]);
+  it('确定性改写步骤（setHeader/setVar/regex…）不再阻塞', async () => {
+    const { compute } = makeService([
+      {
+        rewriteSteps: JSON.stringify([
+          { op: 'setVar', name: 'k', value: 'v' },
+          { op: 'setHeader', dir: 'req', name: 'x', value: '${local.k}' },
+          { op: 'removeHeader', dir: 'req', name: 'x-internal' },
+        ]),
+      },
+    ]);
+    expect(await compute()).toEqual([]);
+  });
+
+  it('改写步骤含脚本步（op=script）→ 阻塞', async () => {
+    const { compute } = makeService([
+      { rewriteSteps: '[{"op":"script","script":"ctx.headers.set(\'x\',\'1\')"}]' },
+    ]);
+    expect(await compute()).toEqual([expect.stringContaining('script')]);
+  });
+
+  it('改写步骤 JSON 损坏 → 保守阻塞（不静默丢弃）', async () => {
+    const { compute } = makeService([{ rewriteSteps: '[{"op":"script"' }]);
+    expect(await compute()).toEqual([expect.stringContaining('script')]);
   });
 
   it('请求体替换 → 阻塞', async () => {

@@ -65,6 +65,7 @@ fn build_rules(n: usize, dist: Distribution) -> Vec<Rule> {
             action: RuleAction::Pass,
             enabled: true,
             rewrite_req_headers: None,
+            rewrite_steps: None,
         });
     }
     rules

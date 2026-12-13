@@ -10,8 +10,9 @@
  * - `block` → `deny`（403），`drop` → `drop`（不响应），`mock` → `mock`；
  * - `redirect` → `redirect`（301/302/307/308 + 目标），v2.0.0-a6 引擎已完整实现；
  * - `rewrite` / `passthrough` / `allow` 动作本身不改动作，仍是 `pass`；
- *   但规则携带的 `rewriteReqHeaders`（请求头改写）会随载荷下发，由引擎在转发前应用
- *   （v2.0.0-a7）。引擎尚未实现的改写字段（rewriteSteps / rewriteReqBody /
+ *   但规则携带的 `rewriteReqHeaders`（请求头改写，v2.0.0-a7）与 `rewriteSteps`
+ *   （确定性改写步骤，v2.0.0-a8）会随载荷下发，由引擎在转发前应用。
+ *   引擎尚未实现的部分（rewriteSteps 中的 `op=script` 步 / rewriteReqBody /
  *   rewriteResHeaders）由 engine.service 的 `dataPlaneBlockers` 守卫，命中时整体
  *   回退稳定内核，不会静默失效；
  * - 动作优先级对齐 TS：`drop > redirect > deny > mock`（由 engine 侧 Picker 保证）。
@@ -22,6 +23,15 @@
 
 /** redirect 只接受这四个状态码，其余落 302（与 proxy.middleware.ts 一致） */
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
+
+/**
+ * 该改写模式是否执行 steps，对齐 `common/rewrite/phases.ts` 的 `capabilitiesOf`：
+ * HEADERS 只跑头改写；AUTO/LEGACY/STEPS 都跑 steps（LEGACY 是存量默认值，
+ * 收窄它会让老规则突然失效）。
+ */
+function stepsRunnable(mode: string | null | undefined): boolean {
+  return String(mode ?? '').toUpperCase() !== 'HEADERS';
+}
 
 /** engine RuleAction 的 JSON 表示：unit variant 是字符串，Mock/Redirect 是对象 */
 export type EngineRuleAction =
@@ -39,6 +49,8 @@ export interface EngineRulePayload {
   enabled: boolean;
   /** 请求头改写配置（原始 JSON 文本），引擎侧按优先级顺序应用 */
   rewrite_req_headers?: string;
+  /** 线性改写步骤（JSON 数组文本），引擎侧只跑请求阶段步骤 */
+  rewrite_steps?: string;
 }
 
 /** 参与映射的规则字段（不依赖 Prisma 生成类型，便于脚本/测试复用） */
@@ -54,6 +66,10 @@ export interface EngineRuleSource {
   redirectStatus?: number | null;
   /** v2.0.0-a7：请求头改写（JSON 文本，形如 {"mode":"FULL","full":{...}}） */
   rewriteReqHeaders?: string | null;
+  /** v2.0.0-a7：线性改写步骤（JSON 数组文本） */
+  rewriteSteps?: string | null;
+  /** 改写模式：决定该规则是否跑 steps（AUTO/LEGACY/STEPS 跑，HEADERS 不跑） */
+  rewriteMode?: string | null;
 }
 
 export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
@@ -104,6 +120,12 @@ export function toEngineRules(r: EngineRuleSource): EngineRulePayload[] {
     // 只下发「非空且不是空对象」的配置，避免引擎做无意义的解析。
     const rw = (r.rewriteReqHeaders ?? '').trim();
     if (rw && rw !== '{}' && rw !== 'null') payload.rewrite_req_headers = rw;
+    // 改写步骤：与 TS `capabilitiesOf(rewriteMode).steps` 同口径——
+    // HEADERS 模式不跑 steps，其余（AUTO/LEGACY/STEPS）都跑。
+    const steps = (r.rewriteSteps ?? '').trim();
+    if (steps && steps !== '[]' && steps !== 'null' && stepsRunnable(r.rewriteMode)) {
+      payload.rewrite_steps = steps;
+    }
     return payload;
   });
 }
