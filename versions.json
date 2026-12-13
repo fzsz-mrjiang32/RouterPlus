@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a7",
-    "versionCode": 106,
-    "tag": "v2.0.0-a7",
-    "releasedAt": "2026-12-13T12:30:08+08:00",
-    "changelog": "引擎补齐 WAF 访问控制与请求头改写；未迁移能力命中即回退稳定内核"
+    "version": "2.0.0-a8",
+    "versionCode": 107,
+    "tag": "v2.0.0-a8",
+    "releasedAt": "2026-12-13T13:24:57+08:00",
+    "changelog": "引擎落地确定性改写步骤 rewriteSteps（模板变量/setVar 链式/延时预算）；脚本步命中仍回退"
   },
   "versions": [
+    {
+      "version": "2.0.0-a8",
+      "versionCode": 107,
+      "tag": "v2.0.0-a8",
+      "releasedAt": "2026-12-13T13:24:57+08:00",
+      "changelog": "引擎落地确定性改写步骤 rewriteSteps（模板变量/setVar 链式/延时预算）；脚本步命中仍回退"
+    },
     {
       "version": "2.0.0-a7",
       "versionCode": 106,
