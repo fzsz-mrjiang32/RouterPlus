@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { createServer as createHttpServer, type IncomingMessage, type RequestListener, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
+import { createServer as createNetServer, type Socket as NetSocket, type Server as NetServer } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { Site } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -17,6 +18,11 @@ import {
   tunnelUpgrade,
   parseUpstreamWs,
 } from '../proxy/ws-proxy';
+// v2.0.0-a14：按端口入站协议（socks5 / transparent / http CONNECT）
+import { parseGreeting, selectMethod, methodReply, parseRequest, reply as socksReply, CMD_CONNECT } from '../proxy/socks5';
+import { isTargetAllowed, parseTcpAllowlist } from '../proxy/tcp-target';
+import { connectTarget, pipeTunnel } from '../proxy/tcp-tunnel';
+import { resolveOriginalDst } from '../proxy/transparent';
 
 export interface PortStatus {
   port: number;
@@ -29,6 +35,8 @@ export interface PortStatus {
   declared?: boolean;
   /** 手工端口的备注 */
   note?: string | null;
+  /** 入站协议（v2.0.0-a14） */
+  protocol?: string;
 }
 
 export interface ListenerWiring {
@@ -56,7 +64,7 @@ export interface ListenerWiring {
 @Injectable()
 export class ListenerManager implements OnModuleDestroy {
   private readonly logger = new Logger(ListenerManager.name);
-  private readonly servers = new Map<number, Server>();
+  private readonly servers = new Map<number, Server | NetServer>();
   private readonly statuses = new Map<number, PortStatus>();
   private wiring: ListenerWiring | null = null;
   private syncing = false;
@@ -173,10 +181,22 @@ export class ListenerManager implements OnModuleDestroy {
     return self ? { key: self.key, cert: self.cert } : null;
   }
 
-  private async openPort(port: number, sites: Site[], consoleOnly: boolean, wantTls: boolean): Promise<void> {
+  private async openPort(
+    port: number,
+    sites: Site[],
+    consoleOnly: boolean,
+    wantTls: boolean,
+    protocol: 'http' | 'socks5' | 'transparent' = 'http',
+  ): Promise<void> {
     const w = this.wiring;
     if (!w) return;
     if (this.servers.has(port)) return;
+
+    // socks5 / transparent 走 TCP 服务器，不走 HTTP 语义
+    if (protocol !== 'http' && !consoleOnly) {
+      await this.openTcpPort(port, protocol);
+      return;
+    }
 
     const handler = this.dispatchFor(port);
     let creds = consoleOnly ? await this.tls.ensureSelfSigned() : await this.tlsFor(port, sites);
@@ -200,14 +220,22 @@ export class ListenerManager implements OnModuleDestroy {
       sites: consoleOnly ? 0 : sites.length,
       console: port === w.mainPort || port === w.consolePort,
       listening: false,
+      protocol,
     };
     this.statuses.set(port, status);
 
-    // WebSocket 升级：本站点未实现 WS 代理，一律断开连接。
-    // 站点开启 blockWebsocket 时额外打一条 warn，便于运维知道「是策略拦的」。
+    // WebSocket 升级：按规则分派（透传/拒绝/改写等），见 handleUpgrade。
     server.on('upgrade', (req: IncomingMessage, socket: Duplex) => {
       void this.handleUpgrade(port, req, socket);
     });
+
+    // HTTP 代理 CONNECT 隧道（v2.0.0-a14）：解析 host:port，SSRF 校验后 TCP 透传。
+    // 仅在 http 协议端口注册；CONNECT 走 server.on('connect')，不进普通 request handler。
+    if (protocol === 'http') {
+      server.on('connect', (req: IncomingMessage, clientSocket: Duplex) => {
+        this.handleConnect(req, clientSocket);
+      });
+    }
 
     await new Promise<void>((resolve) => {
       let settled = false;
@@ -318,6 +346,157 @@ export class ListenerManager implements OnModuleDestroy {
     }
   }
 
+  /** TCP 白名单（环境变量），进程内解析一次 */
+  private get tcpAllowlist(): string[] {
+    return parseTcpAllowlist(process.env.RP_TCP_ALLOWLIST);
+  }
+
+  /** 为非 HTTP 入站协议开启 net.Server（socks5 / transparent） */
+  private async openTcpPort(port: number, protocol: 'socks5' | 'transparent'): Promise<void> {
+    const status: PortStatus = {
+      port,
+      tls: false,
+      sites: 0,
+      console: false,
+      listening: false,
+      declared: true,
+      protocol,
+    };
+    this.statuses.set(port, status);
+
+    const server = createNetServer((socket) => {
+      if (protocol === 'socks5') this.handleSocks5(socket);
+      else this.handleTransparent(socket);
+    });
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (): void => { if (!settled) { settled = true; resolve(); } };
+      server.once('listening', () => {
+        status.listening = true;
+        this.logger.log(`TCP ${protocol.toUpperCase()} 0.0.0.0:${port}`);
+        done();
+      });
+      server.once('error', (e: NodeJS.ErrnoException) => {
+        status.listening = false;
+        status.error = e.code === 'EADDRINUSE' ? `端口 ${port} 已被占用` : e.message;
+        this.logger.error(`监听 ${port}（${protocol}）失败: ${status.error}`);
+        done();
+      });
+      try { server.listen(port, '0.0.0.0'); }
+      catch (e) { status.listening = false; status.error = e instanceof Error ? e.message : String(e); done(); }
+    });
+
+    if (status.listening) this.servers.set(port, server);
+    else server.close();
+  }
+
+  /** HTTP CONNECT 隧道：解析 host:port → SSRF 校验 → 200 + TCP 透传 */
+  private handleConnect(req: IncomingMessage, socket: Duplex): void {
+    const target = String(req.url ?? '').trim();
+    // host:port（端口必填）；IPv6 形如 [::1]:443
+    const m = /^(\[[0-9a-fA-F:]+\]|[^:]+):(\d+)$/.exec(target);
+    if (!m) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const host = m[1];
+    const port = Number(m[2]);
+    if (!isTargetAllowed(host, port, this.tcpAllowlist)) {
+      this.logger.warn(`CONNECT 拒绝内网/非法目标 ${host}:${port}`);
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    connectTarget(
+      host,
+      port,
+      (upstream) => {
+        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        pipeTunnel(socket, upstream);
+      },
+      () => {
+        socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      },
+    );
+  }
+
+  /** SOCKS5：greeting → 无认证 → CONNECT（带 SSRF 校验）→ TCP 透传 */
+  private handleSocks5(socket: NetSocket): void {
+    let stage: 'greeting' | 'request' = 'greeting';
+    let buf = Buffer.alloc(0);
+    const onData = (chunk: Buffer): void => {
+      buf = Buffer.concat([buf, chunk]);
+      try {
+        if (stage === 'greeting') {
+          const g = parseGreeting(buf);
+          if (!g) return;
+          const method = selectMethod(g);
+          socket.write(methodReply(method));
+          if (method !== 0x00) { socket.destroy(); return; }
+          buf = Buffer.alloc(0);
+          stage = 'request';
+          return;
+        }
+        const req = parseRequest(buf);
+        if (!req) return;
+        socket.off('data', onData);
+        // 一期只支持 CONNECT；UDP ASSOCIATE 等回复"命令不支持"
+        if (req.version !== 5 || req.cmd !== CMD_CONNECT) {
+          socket.write(socksReply(0x07)); // 0x07 = Command not supported
+          socket.destroy();
+          return;
+        }
+        if (!isTargetAllowed(req.host, req.port, this.tcpAllowlist)) {
+          this.logger.warn(`SOCKS5 拒绝内网/非法目标 ${req.host}:${req.port}`);
+          socket.write(socksReply(0x02)); // 0x02 = Not allowed
+          socket.destroy();
+          return;
+        }
+        connectTarget(
+          req.host,
+          req.port,
+          (upstream) => {
+            socket.write(socksReply(0x00)); // 成功
+            pipeTunnel(socket, upstream);
+          },
+          () => {
+            socket.write(socksReply(0x04)); // 0x04 = Host unreachable
+            socket.destroy();
+          },
+        );
+      } catch (e) {
+        this.logger.warn(`SOCKS5 处理失败: ${String(e)}`);
+        socket.destroy();
+      }
+    };
+    socket.on('data', onData);
+    socket.on('error', () => { /* 忽略，避免未捕获 */ });
+  }
+
+  /** transparent：取原始目的地址（SO_ORIGINAL_DST），无能力则拒绝并告警 */
+  private handleTransparent(socket: NetSocket): void {
+    const fd = (socket as NetSocket & { _handle?: { fd?: number } })._handle?.fd;
+    const dst = resolveOriginalDst(fd);
+    if (!dst) {
+      this.logger.warn(
+        'transparent 端口收到连接，但缺少 SO_ORIGINAL_DST 解析能力（需原生插件 __rpplusOriginalDst）；连接被拒绝',
+      );
+      socket.destroy();
+      return;
+    }
+    if (!isTargetAllowed(dst.host, dst.port, this.tcpAllowlist)) {
+      this.logger.warn(`transparent 拒绝内网/非法目标 ${dst.host}:${dst.port}`);
+      socket.destroy();
+      return;
+    }
+    connectTarget(
+      dst.host,
+      dst.port,
+      (upstream) => pipeTunnel(socket, upstream),
+      () => socket.destroy(),
+    );
+  }
+
   /**
    * HTTP/2 只做存储：运行时仍是 https.createServer（HTTP/1.1）。
    * 改造为 http2.createSecureServer 会影响 setSecureContext 证书热更新与控制台共用端口的分发，
@@ -340,7 +519,7 @@ export class ListenerManager implements OnModuleDestroy {
     try {
       server.close();
       // 主动断开 keep-alive，避免旧连接拖住端口
-      server.closeAllConnections?.();
+      (server as Server).closeAllConnections?.();
     } catch {
       /* 忽略 */
     }
@@ -378,8 +557,14 @@ export class ListenerManager implements OnModuleDestroy {
     // 端口管理里手工声明的监听端口（没有站点也要占住端口）
     const extraRows = await this.prisma.gatewayPort.findMany({ where: { enabled: true } });
     const extraTls = new Map<number, boolean>();
+    const extraProtocol = new Map<number, string>();
     for (const row of extraRows) {
-      if (Number.isInteger(row.port) && row.port > 0 && row.port < 65536) extraTls.set(row.port, row.tls);
+      if (Number.isInteger(row.port) && row.port > 0 && row.port < 65536) {
+        extraTls.set(row.port, row.tls);
+        // 非法 protocol 回退 http
+        const p = String((row as { protocol?: string }).protocol ?? 'http');
+        extraProtocol.set(row.port, p === 'socks5' || p === 'transparent' ? p : 'http');
+      }
     }
 
     const byPortRaw = await this.sites.bindingsByPort();
@@ -410,13 +595,20 @@ export class ListenerManager implements OnModuleDestroy {
     for (const port of [...desired].sort((a, b) => a - b)) {
       const consoleOnly = w.consolePort > 0 && port === w.consolePort && port !== w.mainPort;
       const wantTls = tlsPorts.has(port) || w.httpsPort === port || extraTls.get(port) === true;
-      // 协议模式从 http 改成 https（或反之）时，端口必须重开才能换 server 类型
+      const protocol: 'http' | 'socks5' | 'transparent' = consoleOnly
+        ? 'http'
+        : ((extraProtocol.get(port) as 'http' | 'socks5' | 'transparent') ?? 'http');
+      // 协议模式（HTTP/HTTPS）或入站协议（http/socks5/transparent）变化都需重开 server
       const existing = this.statuses.get(port);
-      if (existing?.listening && existing.tls !== wantTls) {
-        this.logger.log(`端口 ${port} 协议变更：${existing.tls ? 'HTTPS' : 'HTTP'} -> ${wantTls ? 'HTTPS' : 'HTTP'}，重开`);
+      const tlsChanged = existing?.listening && existing.tls !== wantTls;
+      const protoChanged = existing?.listening && (existing.protocol ?? 'http') !== protocol;
+      if (tlsChanged || protoChanged) {
+        this.logger.log(
+          `端口 ${port} 变更：${existing?.protocol ?? 'http'}/${existing?.tls ? 'TLS' : 'plain'} -> ${protocol}/${wantTls ? 'TLS' : 'plain'}，重开`,
+        );
         this.closePort(port);
       }
-      await this.openPort(port, byPort.get(port) ?? [], consoleOnly, wantTls);
+      await this.openPort(port, byPort.get(port) ?? [], consoleOnly, wantTls, protocol);
     }
 
     // 已存在但站点数量变化的端口，仅更新展示状态
@@ -425,6 +617,7 @@ export class ListenerManager implements OnModuleDestroy {
       status.console = port === w.mainPort || port === w.consolePort;
       status.declared = extraTls.has(port);
       status.note = extraRows.find((r) => r.port === port)?.note ?? null;
+      status.protocol = extraProtocol.get(port) ?? 'http';
     }
   }
 

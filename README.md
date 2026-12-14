@@ -9,7 +9,7 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
 - 当前版本：**v2.0.0-a13**（整型版本号 `versionCode=112`，OTA 按此判断新旧）。数据面默认走 NestJS 稳定内核；Rust engine 是可选的预览数据面，能力尚未齐平，正在从管理后端拆成独立进程。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)，引擎档位能力与 Nest/Rust 行为对照见 [docs/engine-capabilities.md](docs/engine-capabilities.md)
-- 规划中功能的架构设计稿（集群 / CDN / WebSocket 规则 / 按端口代理，均未实现）见 [docs/design/README.md](docs/design/README.md)
+- 集群 / CDN / WebSocket 规则 / 按端口代理的架构设计与一期实现状态见 [docs/design/README.md](docs/design/README.md)（四个功能均已在 v2.0.0-a14 落地一期，未实现部分见各自文档）
 
 ![首页](docs/screenshots/welcome.png)
 
@@ -565,13 +565,13 @@ RouterPlus/
 
 ## 已知限制
 
-以下为当前版本仍存在的真实边界。**架构级约束**（明文 HTTP / 单进程单库 / 不做 WebSocket）由底层形态决定，无法在应用层消除；其余曾列出的限制已在 RP++ 中逐条修复，此处仅保留修复后仍需注意的部分。
+以下为当前版本仍存在的真实边界。**架构级约束**（明文 HTTP / 单进程单库）由底层形态决定，无法在应用层消除；其余曾列出的限制已在 RP++ 中逐条修复，此处仅保留修复后仍需注意的部分。
 
 **架构约束（无法在应用层消除）**
 
 - **明文 HTTP 是设计前提**：客户端只在服务器地址不是 `https://` 时才跳过证书校验，所以中间层必须是明文。这也是它不适合长期暴露公网的原因。
 - **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Worker 的 KV 虽已持久化到 SQLite，但仍绑定单库、不跨实例共享。v2 三层架构中 engine 是独立进程，但**管理后端仍单实例、SQLite 仍单库**——多进程不解决库的水平扩展问题。
-- **不做 WebSocket 代理**：升级请求一律断开，站点级「阻止 WebSocket」开关只影响日志。同理 HTTP/2 只存配置不下发（界面已改为只读的能力说明）。
+- **WebSocket / 端口代理是一期能力**：升级请求可按规则透传/拒绝/改写（字节级，不解析帧；详见 `docs/design/websocket-rules.md`）；socks5/transparent 端口只做带访问控制的 TCP 转发、不执行 HTTP 规则；transparent 需原生 `SO_ORIGINAL_DST` 支持。HTTP/2 仍只存配置不下发（界面已改为只读的能力说明）。
 
 **仍需注意的行为边界**
 

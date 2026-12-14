@@ -1,6 +1,6 @@
 # 设计稿：按端口设置代理协议（http / socks5 / transparent）
 
-> 状态：**设计稿，未实现**。当前每个端口由 `ListenerManager.openPort()` 创建 `http.Server` / `https.Server`，只能接收普通 HTTP（或 TLS）请求；`GatewayPort` 模型只有 `port/tls/enabled/note`。本文给出让单个端口以不同入站代理协议工作的方案。
+> 状态：**一期已实现（v2.0.0-a14）**：数据模型 protocol 字段、HTTP CONNECT 隧道、SOCKS5 无认证 CONNECT（带 SSRF 校验）、transparent 基础（优雅降级）与端口管理 UI 已落地；SOCKS5 用户名/密码、UDP ASSOCIATE、transparent IPv6 仍在二期。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 目标
 
@@ -73,3 +73,16 @@ model GatewayPort {
 ## 与产品定位的关系
 
 RP++ 定位是"自托管的流量代理与改写网关"——按端口支持 http/socks5/transparent 正是这一定位的自然延伸。但要明确：** socks5 / transparent 端口提供的是带访问控制的 TCP 转发，不承载 HTTP 规则改写**；HTTP 规则能力仍由 `http` 协议端口提供。避免用户误以为任意端口都能改写流量。
+
+---
+
+## 实现说明（v2.0.0-a14 一期）
+
+- **数据模型**：`GatewayPort.protocol`（默认 `http`，迁移 `20261228000000_gateway_port_protocol`）；GraphQL `GatewayPort` / `GatewayPortInput` / `PortStatus` 增加该字段，非法值回退 http。
+- **HTTP CONNECT**：`ListenerManager` 注册 `server.on('connect')`，解析 `host:port`，SSRF 校验通过后回 `200 Connection Established` 并 TCP 双向透传；拒绝回 403。
+- **SOCKS5**：`net.createServer` 处理握手——greeting（无认证 0x00）/ CONNECT（IPv4/域名/IPv6）；`parseGreeting`/`parseRequest`/`reply` 为纯函数（单测覆盖）。一期只支持 CONNECT，UDP ASSOCIATE 回"命令不支持"（0x07）。
+- **transparent**：`net.createServer` + `SO_ORIGINAL_DST` 解析接口（`globalThis.__rpplusOriginalDst`）。一期**优雅降级**：无原生解析器时对连接告警并拒绝，不误当普通 HTTP 处理；需二期接入原生 addon 并配置 CAP_NET_ADMIN。
+- **SSRF**：`src/proxy/tcp-target.ts` 统一拦截环回/内网/元数据地址，`RP_TCP_ALLOWLIST` 环境变量支持精确 host[:port] 与 IPv4 CIDR 放行（默认不放行）。三种协议共用。
+- **TCP 透传**：`src/proxy/tcp-tunnel.ts` 双向 `pipe`，任一方 close/error 销毁对端。隧道不落流量表响应体（无边界）。
+- **安全边界**：socks5 / transparent 端口**只做带访问控制的 TCP 转发，不执行 HTTP 规则改写**；仅 `http` 协议端口承载 HTTP 规则能力。UI 明确标注。
+- **降级**：非 http 端口用 `net.Server`（无 HTTP upgrade/TLS）；与主端口/控制台端口隔离（`consoleOnly` 强制 http），协议或 TLS 变更时自动重开端口。

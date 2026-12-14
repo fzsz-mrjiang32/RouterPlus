@@ -706,6 +706,8 @@ model GatewayPort {
   /// true = 该端口强制 TLS（使用默认证书 / 站点证书）
   tls       Boolean  @default(false)
   enabled   Boolean  @default(true)
+  /// 入站协议：http | socks5 | transparent（默认 http，向后兼容）
+  protocol  String   @default("http")
   note      String?
   createdAt DateTime @default(now())
 }

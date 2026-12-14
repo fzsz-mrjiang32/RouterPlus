@@ -157,6 +157,8 @@ export class GatewayPortModel {
   @Field(() => String, { nullable: true }) error?: string | null;
   /** declared=端口管理声明｜site=站点占用｜console=控制台 */
   @Field() source!: string;
+  /** 入站协议：http | socks5 | transparent（v2.0.0-a14） */
+  @Field(() => String) protocol!: string;
 }
 
 @InputType()
@@ -167,6 +169,8 @@ export class GatewayPortInput {
   @Field(() => Boolean, { nullable: true }) tls?: boolean;
   @Field(() => Boolean, { nullable: true }) enabled?: boolean;
   @Field(() => String, { nullable: true }) note?: string | null;
+  /** 入站协议：http | socks5 | transparent（非法值回退 http） */
+  @Field(() => String, { nullable: true }) protocol?: string;
 }
 
 @ObjectType('PortStatus')
@@ -177,6 +181,9 @@ export class PortStatusModel {
   @Field() console!: boolean;
   @Field() listening!: boolean;
   @Field(() => String, { nullable: true }) error?: string | null;
+  @Field(() => String, { nullable: true }) protocol?: string | null;
+  @Field(() => String, { nullable: true }) note?: string | null;
+  @Field(() => Boolean, { nullable: true }) declared?: boolean | null;
 }
 
 @InputType()

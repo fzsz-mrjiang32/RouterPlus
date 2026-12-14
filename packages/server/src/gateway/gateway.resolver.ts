@@ -771,6 +771,7 @@ export class GatewayResolver {
         console: st?.console ?? false,
         error: row.enabled ? (st?.error ?? null) : null,
         source: 'declared',
+        protocol: st?.protocol ?? String((row as { protocol?: string }).protocol ?? 'http'),
       });
     }
     for (const st of statuses) {
@@ -786,6 +787,7 @@ export class GatewayResolver {
         console: st.console,
         error: st.error ?? null,
         source: st.console ? 'console' : 'site',
+        protocol: st.protocol ?? 'http',
       });
     }
     return out.sort((a, b) => a.port - b.port);
@@ -797,11 +799,15 @@ export class GatewayResolver {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new BadRequestException({ status: 400, msg: '端口必须是 1–65535 的整数', data: null });
     }
+    // 入站协议白名单校验，非法值回退 http（socks5/transparent 端口强制非 TLS）
+    const requestedProtocol = String((input as { protocol?: string }).protocol ?? 'http');
+    const protocol = requestedProtocol === 'socks5' || requestedProtocol === 'transparent' ? requestedProtocol : 'http';
     const data = {
       port,
-      tls: input.tls ?? false,
+      tls: protocol === 'http' ? (input.tls ?? false) : false,
       enabled: input.enabled ?? true,
       note: input.note?.trim() || null,
+      protocol,
     };
     try {
       if (input.id) await this.prisma.gatewayPort.update({ where: { id: input.id }, data });

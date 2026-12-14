@@ -944,6 +944,20 @@ export default {
 
   theme: { dark: 'Dark', light: 'Light', toggle: 'Toggle theme' },
   gateway: {
+    // v2.0.0-a14：端口入站协议
+    protocol: { socks5: 'SOCKS5', transparent: 'Transparent' },
+    protocolHttp: 'HTTP proxy',
+    portPlaceholder: 'Port',
+    portNotePlaceholder: 'Note (optional)',
+    portAdd: 'Add port',
+    portInvalid: 'Port must be an integer between 1 and 65535',
+    portSaved: 'Port saved',
+    portSaveFailed: 'Failed to save port',
+    portRemoveConfirm: 'Delete manual port {p}?',
+    portNotFound: 'Port not found in the manual port list',
+    portRemoved: 'Port deleted',
+    portRemoveFailed: 'Failed to delete port',
+    portsProtocolHint: 'socks5 / transparent ports provide access-controlled TCP forwarding and do not apply HTTP rules. Use RP_TCP_ALLOWLIST to allow private targets; transparent also needs SO_ORIGINAL_DST native support.',
     dnsDomain: 'Primary domain',
     dnsDomainHint: 'example.com',
     dnsDomainHint2: 'zoneId is auto-resolved from this domain when left blank',

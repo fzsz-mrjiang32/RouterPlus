@@ -942,6 +942,20 @@ export default {
 
   theme: { dark: '暗色', light: '浅色', toggle: '切换主题' },
   gateway: {
+    // v2.0.0-a14：端口入站协议
+    protocol: { socks5: 'SOCKS5', transparent: '透明代理' },
+    protocolHttp: 'HTTP 代理',
+    portPlaceholder: '端口号',
+    portNotePlaceholder: '备注（可选）',
+    portAdd: '添加端口',
+    portInvalid: '端口必须是 1–65535 的整数',
+    portSaved: '端口已保存',
+    portSaveFailed: '保存端口失败',
+    portRemoveConfirm: '确定删除手工端口 {p}？',
+    portNotFound: '端口不存在于端口管理列表',
+    portRemoved: '端口已删除',
+    portRemoveFailed: '删除端口失败',
+    portsProtocolHint: 'socks5 / transparent 端口提供带访问控制的 TCP 转发，不执行 HTTP 规则改写；需放行内网目标可用 RP_TCP_ALLOWLIST 环境变量。transparent 还需 SO_ORIGINAL_DST 原生能力。',
     dnsDomain: '主域名',
     dnsDomainHint: 'example.com',
     dnsDomainHint2: 'zoneId 留空时按此域名自动反查',

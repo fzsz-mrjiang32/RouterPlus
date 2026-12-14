@@ -28,6 +28,46 @@ const accounts = ref<DnsAccount[]>([]);
 const modules = ref<IdentityModule[]>([]);
 const ports = ref<PortStatus[]>([]);
 
+/** v2.0.0-a14：手工端口（可设置入站协议） */
+const portDraft = reactive({ port: 0, protocol: 'http', note: '' });
+async function savePort(): Promise<void> {
+  const port = Number(portDraft.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    ElMessage.warning(t('gateway.portInvalid'));
+    return;
+  }
+  try {
+    await gql(
+      `mutation($input: GatewayPortInput!) { saveGatewayPort(input: $input) { id } }`,
+      { input: { port, protocol: portDraft.protocol, note: portDraft.note.trim() || null, tls: false, enabled: true } },
+    );
+    ElMessage.success(t('gateway.portSaved'));
+    portDraft.port = 0;
+    portDraft.note = '';
+    await loadAll();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('gateway.portSaveFailed'));
+  }
+}
+async function removePort(port: number): Promise<void> {
+  try {
+    await ElMessageBox.confirm(t('gateway.portRemoveConfirm', { p: port }), t('common.delete'), { type: 'warning' });
+  } catch { return; }
+  try {
+    // declared 端口的 id 形如 port:<n>？实际 id 为数据库 cuid；用 gatewayPorts 取 id
+    const data = await gql<{ gatewayPorts: Array<{ id: string; port: number }> }>(
+      `query { gatewayPorts { id port } }`,
+    );
+    const row = data.gatewayPorts.find((r) => r.port === port);
+    if (!row) { ElMessage.error(t('gateway.portNotFound')); return; }
+    await gql(`mutation($id: ID!) { deleteGatewayPort(id: $id) { id } }`, { id: row.id });
+    ElMessage.success(t('gateway.portRemoved'));
+    await loadAll();
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('gateway.portRemoveFailed'));
+  }
+}
+
 const SITE_FIELDS = `id name enabled listenPort tlsPort protocols portBindings serverNames sourcePath tls certificateId
   targetScheme targetHost targetPort targetPath preserveHost identityModuleId extraHeaders isConsole orderNo note publicUrls upstream
   blockExploits blockWebsocket http2 cacheEnabled cacheTtl`;
@@ -916,7 +956,7 @@ async function loadAll(): Promise<void> {
       identityModules: IdentityModule[];
       ports: PortStatus[];
     }>(`query { sites { ${SITE_FIELDS} } certificates { ${CERT_FIELDS} } dnsAccounts { ${DNS_FIELDS} }
-      identityModules { ${MODULE_FIELDS} } ports { port tls sites console listening error } }`);
+      identityModules { ${MODULE_FIELDS} } ports { port tls sites console listening error protocol declared note } }`);
     sites.value = data.sites;
     certs.value = data.certificates;
     accounts.value = data.dnsAccounts;
@@ -1108,14 +1148,29 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
             <div class="port-num mono">{{ p.port }}</div>
             <div class="port-meta">
               <span class="tag" :class="p.tls ? 'tag-ok' : ''">{{ p.tls ? 'HTTPS' : 'HTTP' }}</span>
+              <!-- v2.0.0-a14：入站协议标签（http / socks5 / transparent） -->
+              <span v-if="p.protocol && p.protocol !== 'http'" class="tag tag-bad">{{ t('gateway.protocol.' + p.protocol) }}</span>
               <span v-if="p.console" class="tag tag-info">{{ t('gateway.portConsole') }}</span>
               <span class="muted">{{ p.sites }} {{ t('gateway.portSites') }}</span>
+              <el-button v-if="p.declared" size="small" type="danger" link @click="removePort(p.port)">{{ t('common.delete') }}</el-button>
             </div>
+            <div v-if="p.note" class="muted small">{{ p.note }}</div>
             <div v-if="p.error" class="port-err">{{ p.error }}</div>
           </div>
           <div v-if="ports.length === 0" class="muted small">{{ t('common.loading') }}</div>
         </div>
-        <p class="hint">{{ t('gateway.portsHint') }}</p>
+        <!-- v2.0.0-a14：手工端口（支持入站协议 http / socks5 / transparent） -->
+        <div class="port-add">
+          <el-input v-model.number="portDraft.port" :placeholder="t('gateway.portPlaceholder')" type="number" size="small" style="width: 110px" />
+          <el-select v-model="portDraft.protocol" size="small" style="width: 130px">
+            <el-option value="http" :label="t('gateway.protocolHttp')" />
+            <el-option value="socks5" :label="t('gateway.protocol.socks5')" />
+            <el-option value="transparent" :label="t('gateway.protocol.transparent')" />
+          </el-select>
+          <el-input v-model="portDraft.note" :placeholder="t('gateway.portNotePlaceholder')" size="small" style="max-width: 200px" />
+          <el-button size="small" type="primary" @click="savePort">{{ t('gateway.portAdd') }}</el-button>
+        </div>
+        <p class="hint">{{ t('gateway.portsHint') }} {{ t('gateway.portsProtocolHint') }}</p>
       </el-tab-pane>
 
       <!-- ============ DNS 账号（原 /gateway/dns 独立页下沉，F10.1） ============ -->
@@ -1698,6 +1753,13 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
   color: var(--bad);
   font-size: 11px;
   margin-top: 4px;
+}
+.port-add {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 12px;
 }
 /* DNS 账号 pane（原独立页下沉） */
 .dns-cards {

@@ -601,6 +601,10 @@ export interface PortStatus {
   console: boolean;
   listening: boolean;
   error: string | null;
+  /** 入站协议：http | socks5 | transparent（v2.0.0-a14） */
+  protocol?: string | null;
+  note?: string | null;
+  declared?: boolean;
 }
 
 /* ---------------------------- 可视化改写（rewrite tools） ---------------------------- */
