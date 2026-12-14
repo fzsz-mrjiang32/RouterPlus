@@ -15,7 +15,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { NAlert, NButton, NDropdown, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSwitch, NTabPane, NTabs } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -101,6 +101,17 @@ const tab = ref<'form' | 'components' | 'interfaces' | 'preference' | 'json' | '
 const editorMode = ref<'strategy' | 'api'>('strategy');
 
 /** v0.11.8.1：UI 简化——顶部「更多」收纳低频入口，底部「导出」收纳保存/复制/下载 */
+const topMoreOptions = computed(() => [
+  { label: t('common.refresh'), key: 'refresh' },
+  { label: t('strategy.paste'), key: 'paste' },
+  { label: t('strategy.lookupOwner'), key: 'lookup' },
+]);
+const exportOptions = computed(() => [
+  { label: t('strategy.saveTemplate'), key: 'save', disabled: busy.value },
+  { label: t('strategy.copy'), key: 'copy' },
+  { label: t('strategy.download'), key: 'download' },
+]);
+
 function onTopMore(cmd: string): void {
   if (cmd === 'refresh') void load();
   else if (cmd === 'paste') openPaste();
@@ -572,29 +583,13 @@ onMounted(load);
           <LucideIcon name="plus" :size="14" />
           {{ t('strategy.new') }}
         </button>
-        <el-dropdown trigger="click" @command="onTopMore">
+        <NDropdown trigger="click" :options="topMoreOptions" @select="onTopMore">
           <button class="btn">
             <LucideIcon name="ellipsis" :size="14" />
             {{ t('strategy.moreActions') }}
             <LucideIcon name="chevron-down" :size="13" />
           </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="refresh">
-                <LucideIcon name="refresh-cw" :size="14" :class="{ spin: loading }" />
-                {{ t('common.refresh') }}
-              </el-dropdown-item>
-              <el-dropdown-item command="paste">
-                <LucideIcon name="upload" :size="14" />
-                {{ t('strategy.paste') }}
-              </el-dropdown-item>
-              <el-dropdown-item command="lookup">
-                <LucideIcon name="search" :size="14" />
-                {{ t('strategy.lookupOwner') }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        </NDropdown>
       </template>
     </PageHeader>
 
@@ -638,10 +633,10 @@ onMounted(load);
       <div class="editor-pane">
         <!-- v0.11.3 全能编辑器：策略 / 其它接口响应 模式切换 -->
         <div class="mode-switch">
-          <el-radio-group v-model="editorMode" size="small">
-            <el-radio-button value="strategy">{{ t('strategy.modeStrategy') }}</el-radio-button>
-            <el-radio-button value="api">{{ t('strategy.modeApi') }}</el-radio-button>
-          </el-radio-group>
+          <NRadioGroup v-model:value="editorMode" size="small">
+            <NRadioButton value="strategy">{{ t('strategy.modeStrategy') }}</NRadioButton>
+            <NRadioButton value="api">{{ t('strategy.modeApi') }}</NRadioButton>
+          </NRadioGroup>
           <span class="mode-hint">{{ editorMode === 'strategy' ? t('strategy.modeStrategyHint') : t('strategy.modeApiHint') }}</span>
         </div>
 
@@ -649,7 +644,7 @@ onMounted(load);
 
         <template v-if="editorMode === 'strategy'">
         <div class="editor-head">
-          <el-input v-model="templateName" size="small" class="name-input" :placeholder="t('strategy.namePlaceholder')" />
+          <NInput v-model:value="templateName" size="small" class="name-input" :placeholder="t('strategy.namePlaceholder')" />
           <span v-if="strategyName" class="editor-strategy">{{ strategyName }}</span>
           <div class="editor-badges">
             <span v-if="errorCount" class="badge badge--err">{{ t('strategy.errCount', { n: errorCount }) }}</span>
@@ -661,13 +656,13 @@ onMounted(load);
           </div>
         </div>
 
-        <el-tabs v-model="tab" class="editor-tabs">
+        <NTabs v-model:value="tab" type="line" class="editor-tabs">
           <!-- v0.11.3 性能：所有重 tab 懒挂载。
-               el-tabs 默认会把 6 个 pane 一次全挂上，其中 preference 是 208 字段表单、
+               Naive UI tabs 默认会把 6 个 pane 一次全挂上，其中 preference 是 208 字段表单、
                interfaces 是 72 项开关、json 会初始化 Monaco——首屏一次性构造上千个控件
                正是"打开就卡住"的根因。lazy 让它们只在首次激活时才挂载。 -->
           <!-- 表单 -->
-          <el-tab-pane :label="t('strategy.tabForm')" name="form" lazy>
+          <NTabPane :tab="t('strategy.tabForm')" name="form" display-directive="show:lazy">
             <div class="form-scroll">
               <template v-if="catalog">
                 <p class="form-tip">{{ t('strategy.specialTabsTip') }}</p>
@@ -723,24 +718,24 @@ onMounted(load);
                   <div v-if="dynamicKeys.length === 0" class="dynamic-empty">{{ t('strategy.dynamicEmpty') }}</div>
                   <div v-for="dk in dynamicKeys" :key="dk.key" class="dynamic-row">
                     <label class="dynamic-key mono" :title="dk.key">{{ dk.key }}</label>
-                    <el-input
+                    <NInput
                       v-if="dk.kind === 'string'"
-                      v-model="draft[dk.key] as string"
+                      v-model:value="draft[dk.key] as string"
                       size="small"
                       class="sf-input"
                     />
-                    <el-input-number
+                    <NInputNumber
                       v-else-if="dk.kind === 'number'"
-                      v-model="draft[dk.key] as number"
+                      v-model:value="draft[dk.key] as number"
                       size="small"
-                      :controls="false"
+                      :show-button="false"
                       class="sf-input sf-input--num"
                     />
-                    <el-switch v-else-if="dk.kind === 'bool'" v-model="draft[dk.key] as boolean" />
-                    <el-input
+                    <NSwitch v-else-if="dk.kind === 'bool'" v-model:value="draft[dk.key] as boolean" />
+                    <NInput
                       v-else
-                      :model-value="dynamicJsonText(dk.key)"
-                      @update:model-value="setDynamicJson(dk.key, $event)"
+                      :value="dynamicJsonText(dk.key)"
+                      @update:value="setDynamicJson(dk.key, $event)"
                       type="textarea"
                       :rows="3"
                       size="small"
@@ -749,38 +744,38 @@ onMounted(load);
                     <button class="btn btn--sm btn--danger" @click="removeDynamicKey(dk.key)">{{ t('common.delete') }}</button>
                   </div>
                   <div class="dynamic-add">
-                    <el-input v-model="newDynamicKey" size="small" :placeholder="t('strategy.dynamicKeyPh')" @keyup.enter="addDynamicKey" />
+                    <NInput v-model:value="newDynamicKey" size="small" :placeholder="t('strategy.dynamicKeyPh')" @keyup.enter="addDynamicKey" />
                     <button class="btn btn--sm" :disabled="!newDynamicKey.trim()" @click="addDynamicKey">{{ t('strategy.addItem') }}</button>
                   </div>
                 </div>
               </template>
               <div v-else class="form-loading">{{ t('common.loading') }}</div>
             </div>
-          </el-tab-pane>
+          </NTabPane>
 
           <!-- 组件开关：三态 -->
-          <el-tab-pane :label="t('strategy.tabComponents')" name="components" lazy>
+          <NTabPane :tab="t('strategy.tabComponents')" name="components" display-directive="show:lazy">
             <div class="comp-scroll">
               <ComponentSwitchPanel :catalog="catalog" v-model="componentEntries" />
             </div>
-          </el-tab-pane>
+          </NTabPane>
 
           <!-- 设备接口白名单（72 项） -->
-          <el-tab-pane :label="t('strategy.tabInterfaces')" name="interfaces" lazy>
+          <NTabPane :tab="t('strategy.tabInterfaces')" name="interfaces" display-directive="show:lazy">
             <div class="comp-scroll">
               <DeviceInterfacePanel :catalog="catalog?.deviceInterface ?? null" v-model="deviceInterfaceText" />
             </div>
-          </el-tab-pane>
+          </NTabPane>
 
           <!-- preferenceCustom（208 字段） -->
-          <el-tab-pane :label="t('strategy.tabPreference')" name="preference" lazy>
+          <NTabPane :tab="t('strategy.tabPreference')" name="preference" display-directive="show:lazy">
             <div class="comp-scroll">
               <PreferenceCustomPanel :catalog="catalog?.preference ?? null" v-model="preferenceText" />
             </div>
-          </el-tab-pane>
+          </NTabPane>
 
           <!-- JSON -->
-          <el-tab-pane :label="t('strategy.tabJson')" name="json" lazy>
+          <NTabPane :tab="t('strategy.tabJson')" name="json" display-directive="show:lazy">
             <div class="json-scroll">
               <CodeEditor
                 :model-value="draftText"
@@ -790,10 +785,10 @@ onMounted(load);
                 @update:model-value="onJsonInput"
               />
             </div>
-          </el-tab-pane>
+          </NTabPane>
 
           <!-- 差异 -->
-          <el-tab-pane :label="t('strategy.tabDiff')" name="diff" lazy>
+          <NTabPane :tab="t('strategy.tabDiff')" name="diff" display-directive="show:lazy">
             <div class="diff-scroll">
               <div v-if="notes.length" class="diff-notes">
                 <div v-for="(n, i) in notes" :key="i" class="diff-note">{{ n }}</div>
@@ -803,8 +798,8 @@ onMounted(load);
                 <li v-for="p in changedPaths" :key="p" class="diff-row">{{ p }}</li>
               </ul>
             </div>
-          </el-tab-pane>
-        </el-tabs>
+          </NTabPane>
+        </NTabs>
 
         <!-- 问题面板 -->
         <div v-if="issues.length" class="issue-panel">
@@ -823,48 +818,40 @@ onMounted(load);
             <LucideIcon name="refresh-cw" :size="14" />
             {{ t('strategy.generate') }}
           </button>
-          <el-dropdown trigger="click" @command="onExport">
+          <NDropdown trigger="click" :options="exportOptions" @select="onExport">
             <button class="btn">
               <LucideIcon name="download" :size="14" />
               {{ t('strategy.exportActions') }}
               <LucideIcon name="chevron-down" :size="13" />
             </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="save" :disabled="busy">{{ t('strategy.saveTemplate') }}</el-dropdown-item>
-                <el-dropdown-item command="copy">
-                  <LucideIcon name="copy" :size="14" />
-                  {{ t('strategy.copy') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="download">
-                  <LucideIcon name="download" :size="14" />
-                  {{ t('strategy.download') }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          </NDropdown>
         </footer>
         </template>
       </div>
     </div>
 
     <!-- 反查归属（F12.3）：只输入设备号，端点由服务端配置决定 -->
-    <el-dialog v-model="lookupOpen" :title="t('strategy.lookupOwner')" width="520px">
+    <NModal
+      :show="lookupOpen"
+      preset="card"
+      :title="t('strategy.lookupOwner')"
+      :style="{ width: '520px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="lookupOpen = $event"
+    >
       <p class="lookup-tip">{{ t('strategy.lookupTip') }}</p>
-      <el-input
-        v-model="lookupDeviceId"
+      <NInput
+        v-model:value="lookupDeviceId"
         size="small"
         :placeholder="t('strategy.lookupPlaceholder')"
         clearable
         @keyup.enter="runLookup"
       />
       <div v-if="lookupResult" class="lookup-result">
-        <el-alert
-          v-if="!lookupResult.ok"
-          type="warning"
-          :closable="false"
-          :title="lookupResult.message || t('strategy.lookupFailed')"
-        />
+        <NAlert v-if="!lookupResult.ok" type="warning" :bordered="false">
+          {{ lookupResult.message || t('strategy.lookupFailed') }}
+        </NAlert>
         <template v-else>
           <div v-for="u in lookupResult.identities" :key="u.accountKey" class="lookup-row">
             <div class="lookup-name">{{ u.displayName || u.name || u.accountKey }}</div>
@@ -877,13 +864,13 @@ onMounted(load);
         </template>
       </div>
       <template #footer>
-        <el-button size="small" @click="lookupOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button size="small" type="primary" :loading="lookupBusy" @click="runLookup">
+        <NButton size="small" @click="lookupOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton size="small" type="primary" :loading="lookupBusy" @click="runLookup">
           {{ t('strategy.lookup') }}
-        </el-button>
-        <el-button size="small" :disabled="!ownerHint" @click="attachOwner">{{ t('strategy.lookupAttach') }}</el-button>
+        </NButton>
+        <NButton size="small" :disabled="!ownerHint" @click="attachOwner">{{ t('strategy.lookupAttach') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </section>
 </template>
 
