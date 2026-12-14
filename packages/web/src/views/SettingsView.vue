@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { NButton, NCheckbox, NDataTable, NInput, NInputNumber, NModal, NSelect, NSlider, NSwitch } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
@@ -308,6 +310,56 @@ interface EngineStatusRow {
 }
 const engineStatus = ref<EngineStatusRow | null>(null);
 /** 引擎档位选项（含展示名，取自 settingsExtra i18n） */
+const engineTierOptions = computed(() => {
+  const tiers = engineStatus.value?.availableTiers ?? ['rust-lite', 'rust-balanced', 'rust-full', 'nest'];
+  return tiers.map((tier) => ({ label: ENGINE_TIER_LABELS[tier] || tier, value: tier }));
+});
+const upstreamFolderOptions = computed(() => upstreamFolders.value.map((f) => ({ label: f, value: f })));
+const bannedMethodOptions = computed(() => [
+  { label: t('traffic.banMethodDrop'), value: 'drop' },
+  { label: t('traffic.banMethod403'), value: 'status403' },
+]);
+const banScopeOptions = computed(() => [
+  { label: t('settingsExtra.banScopeUser'), value: 'user' },
+  { label: t('settingsExtra.banScopeUserAndIp'), value: 'userAndIp' },
+]);
+
+/* 审计日志表格列定义 */
+const auditColumns = computed<DataTableColumns<AuditLog>>(() => [
+  {
+    title: t('audit.time'),
+    key: 'createdAt',
+    minWidth: 150,
+    render: (row) => h('span', { class: 'mono small' }, formatTime(row.createdAt)),
+  },
+  {
+    title: t('audit.action'),
+    key: 'action',
+    minWidth: 150,
+    render: (row) => h('span', { class: 'small', title: row.action }, auditActionText(row.action, row.detail, t)),
+  },
+  { title: t('audit.target'), key: 'target', minWidth: 140 },
+  { title: t('audit.operator'), key: 'operator', minWidth: 110 },
+  {
+    title: t('audit.ip'),
+    key: 'sourceIp',
+    minWidth: 130,
+    render: (row) => h('span', { class: 'mono small' }, row.sourceIp || '—'),
+  },
+  {
+    title: t('audit.geo'),
+    key: 'geo',
+    minWidth: 130,
+    render: (row) => h('span', { class: 'small muted' }, row.geo || '—'),
+  },
+  {
+    title: t('audit.detail'),
+    key: 'detail',
+    minWidth: 200,
+    render: (row) => h('span', { class: 'mono small ellipsis', title: row.detail }, row.detail),
+  },
+]);
+
 const ENGINE_TIER_LABELS: Record<string, string> = {
   'rust-lite': 'Rust [Preview] Lite',
   'rust-balanced': 'Rust [Preview] Balanced',
@@ -996,6 +1048,13 @@ function toggleGroup(ids: string[], on: boolean): void {
   }
   newKey.scopes = [...set];
 }
+/** 单项 scope 勾选（替代 el-checkbox-group 的双向绑定） */
+function toggleScope(id: string, on: boolean): void {
+  const set = new Set(newKey.scopes);
+  if (on) set.add(id);
+  else set.delete(id);
+  newKey.scopes = [...set];
+}
 
 async function loadApiKeys(): Promise<void> {
   apiKeyLoading.value = true;
@@ -1225,7 +1284,7 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.oled') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.oledHint') }}</div>
               </div>
-              <el-switch :model-value="theme.oled" @change="theme.setOled(Boolean($event))" />
+              <NSwitch :value="theme.oled" @update:value="(v: boolean) => theme.setOled(v)" />
             </div>
 
             <div class="row-item row-item--stack">
@@ -1251,7 +1310,7 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.silentRefresh') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.silentRefreshHint') }}</div>
               </div>
-              <el-switch :model-value="silentRefresh" @change="setSilentRefresh(Boolean($event))" />
+              <NSwitch :value="silentRefresh" @update:value="(v: boolean) => setSilentRefresh(v)" />
             </div>
 
             <!-- v0.10.4：长按拖拽门限可调（移动端排序手感） -->
@@ -1261,14 +1320,14 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.dragPressMsHint') }}</div>
               </div>
               <div class="slider-row">
-                <el-slider
-                  v-model="form.dragPressMs"
+                <NSlider
+                  v-model:value="form.dragPressMs"
                   :min="40"
                   :max="600"
                   :step="10"
                   :marks="{ 120: '120', 300: '300' }"
                   class="slider-row__bar"
-                  @change="saveDragPressMs"
+                  @update:value="saveDragPressMs"
                 />
                 <span class="slider-row__val mono">{{ form.dragPressMs }} ms</span>
               </div>
@@ -1312,21 +1371,21 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.consolePath') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.consolePathHint') }}</div>
               </div>
-              <el-input v-model="form.consolePath" class="mono ctl ctl--md" placeholder="/_console" />
+              <NInput v-model:value="form.consolePath" class="mono ctl ctl--md" placeholder="/_console" />
             </div>
             <div class="row-item">
               <div class="row-main">
                 <div class="row-label">{{ t('settingsExtra.consolePort') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.consolePortHint') }}</div>
               </div>
-              <el-input v-model.number="form.consolePort" type="number" class="ctl ctl--sm" />
+              <NInputNumber v-model:value="form.consolePort" class="ctl ctl--sm" />
             </div>
             <div class="row-item">
               <div class="row-main">
                 <div class="row-label">{{ t('settingsExtra.consoleEnabled') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.consoleEnabledHint') }}</div>
               </div>
-              <el-switch v-model="form.consoleEnabled" />
+              <NSwitch v-model:value="form.consoleEnabled" />
             </div>
           </div>
           <p class="foot-hint">{{ t('settingsExtra.restartHint') }}</p>
@@ -1354,11 +1413,11 @@ onMounted(() => {
                 </div>
                 <div class="row-hint">{{ t('settingsExtra.previewEngineHint') }}</div>
               </div>
-              <el-switch
-                :model-value="form.usePreviewEngine"
+              <NSwitch
+                :value="form.usePreviewEngine"
                 :loading="engineBusy"
                 :disabled="engineBusy"
-                @change="togglePreviewEngine(Boolean($event))"
+                @update:value="(v: boolean) => togglePreviewEngine(v)"
               />
             </div>
             <!-- v2.0.0-a3：引擎档位选择（切换失败自动回退上一个可用档位） -->
@@ -1372,20 +1431,14 @@ onMounted(() => {
                 </div>
                 <div class="row-hint">{{ t('settingsExtra.engineTierHint') }}</div>
               </div>
-              <el-select
-                :model-value="form.engineTier"
+              <NSelect
+                :value="form.engineTier"
                 :disabled="engineBusy"
                 size="small"
                 style="width: 220px"
-                @change="switchEngineTier(String($event))"
-              >
-                <el-option
-                  v-for="tier in (engineStatus?.availableTiers || ['rust-lite', 'rust-balanced', 'rust-full', 'nest'])"
-                  :key="tier"
-                  :label="ENGINE_TIER_LABELS[tier] || tier"
-                  :value="tier"
-                />
-              </el-select>
+                :options="engineTierOptions"
+                @update:value="(v: string) => switchEngineTier(v)"
+              />
             </div>
             <div class="engine-detail" v-if="engineStatus">
               <div class="engine-detail__head">
@@ -1501,7 +1554,7 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.defaultProxy') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.defaultProxyHint') }}</div>
               </div>
-              <el-switch v-model="form.defaultProxy" @change="saveRuntime" />
+              <NSwitch v-model:value="form.defaultProxy" @update:value="saveRuntime" />
             </div>
             <!-- RP++：默认上游文件夹（替代 env 默认上游，可在此修改） -->
             <div class="row-item row-item--stack">
@@ -1510,16 +1563,14 @@ onMounted(() => {
                 <div class="row-hint">{{ t('rp.defaultUpstreamFolderHint') }}</div>
               </div>
               <div class="ota-row">
-                <el-select
-                  v-model="form.defaultUpstreamFolder"
+                <NSelect
+                  v-model:value="form.defaultUpstreamFolder"
                   filterable
-                  allow-create
+                  tag
                   clearable
-                  default-first-option
+                  :options="upstreamFolderOptions"
                   :placeholder="t('rp.defaultUpstreamFolderPlaceholder')"
-                >
-                  <el-option v-for="f in upstreamFolders" :key="f" :label="f" :value="f" />
-                </el-select>
+                />
                 <button class="btn btn--sm btn--primary" @click="saveDefaultUpstreamFolder">{{ t('common.save') }}</button>
               </div>
             </div>
@@ -1529,8 +1580,8 @@ onMounted(() => {
                 <div class="row-label">{{ t('rp.unmatchedSiteRule') }}</div>
                 <div class="row-hint">{{ t('rp.unmatchedSiteRuleHint') }}</div>
               </div>
-              <el-input
-                v-model="form.unmatchedSiteRule"
+              <NInput
+                v-model:value="form.unmatchedSiteRule"
                 type="textarea"
                 :rows="4"
                 class="mono"
@@ -1546,12 +1597,12 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.minErrorSamplesHint') }}</div>
               </div>
               <div class="ctl ctl--sm">
-                <el-input-number
-                  v-model="form.minErrorSamples"
+                <NInput-number
+                  v-model:value="form.minErrorSamples"
                   :min="1"
                   :max="100000"
-                  controls-position="right"
-                  @change="saveSampleThreshold"
+                  :show-button="false"
+                  @update:value="saveSampleThreshold"
                 />
               </div>
             </div>
@@ -1629,11 +1680,11 @@ onMounted(() => {
                   {{ t('underAttack.stat', { blocked: underAttack.blockedTotal, ips: underAttack.limitedIps, rpm: underAttack.rpm }) }}
                 </div>
               </div>
-              <el-switch
-                :model-value="underAttack?.enabled ?? false"
+              <NSwitch
+                :value="underAttack?.enabled ?? false"
                 :disabled="underAttackBusy || !underAttack"
                 :loading="underAttackBusy"
-                @change="toggleUnderAttack"
+                @update:value="toggleUnderAttack"
               />
             </div>
             <p class="foot-hint under-attack-foot">{{ t('underAttack.restartHint') }}</p>
@@ -1662,7 +1713,7 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.maskSensitiveBody') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.maskSensitiveBodyHint') }}</div>
               </div>
-              <el-switch v-model="form.maskSensitiveBody" />
+              <NSwitch v-model:value="form.maskSensitiveBody" />
             </div>
             <!-- v0.11.1：头脱敏独立开关（默认关）。关闭后 authorization 原文落库，才能按令牌追踪用户 -->
             <div class="row-item">
@@ -1670,7 +1721,7 @@ onMounted(() => {
                 <div class="row-label">请求头脱敏（authorization / cookie）</div>
                 <div class="row-hint">关闭=头原文落库，可按 Authorization 令牌追踪用户；开启=一律显示 ***（关闭后不再能按令牌识别用户）</div>
               </div>
-              <el-switch v-model="form.maskSensitiveHeaders" />
+              <NSwitch v-model:value="form.maskSensitiveHeaders" />
             </div>
             <!-- F11.3：上传大小上限（文件管理 413 引导直达这里） -->
             <div class="row-item">
@@ -1679,11 +1730,11 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.maxUploadHint') }}</div>
               </div>
               <div class="ctl ctl--sm">
-                <el-input-number
-                  v-model="form.maxUploadMb"
+                <NInput-number
+                  v-model:value="form.maxUploadMb"
                   :min="1"
                   :max="80"
-                  controls-position="right"
+                  :show-button="false"
                 />
               </div>
             </div>
@@ -1692,15 +1743,15 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.cookieSecure') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.cookieSecureHint') }}</div>
               </div>
-              <el-switch v-model="form.cookieSecure" />
+              <NSwitch v-model:value="form.cookieSecure" />
             </div>
             <div class="row-item row-item--stack">
               <div class="row-main">
                 <div class="row-label">{{ t('settingsExtra.corsOrigins') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.corsOriginsHint') }}</div>
               </div>
-              <el-input
-                v-model="form.corsOrigins"
+              <NInput
+                v-model:value="form.corsOrigins"
                 class="mono"
                 :placeholder="t('settingsExtra.corsOriginsPlaceholder')"
                 clearable
@@ -1711,8 +1762,8 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.trustedProxies') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.trustedProxiesHint') }}</div>
               </div>
-              <el-input
-                v-model="form.trustedProxies"
+              <NInput
+                v-model:value="form.trustedProxies"
                 class="mono"
                 :placeholder="t('settingsExtra.trustedProxiesPlaceholder')"
                 clearable
@@ -1724,8 +1775,8 @@ onMounted(() => {
                 <div class="row-label">{{ t('settingsExtra.wafTrustedIps') }}</div>
                 <div class="row-hint">{{ t('settingsExtra.wafTrustedIpsHint') }}</div>
               </div>
-              <el-input
-                v-model="form.wafTrustedIps"
+              <NInput
+                v-model:value="form.wafTrustedIps"
                 class="mono"
                 :placeholder="t('settingsExtra.wafTrustedIpsPlaceholder')"
                 clearable
@@ -1750,10 +1801,10 @@ onMounted(() => {
               </div>
               <div class="waf-side">
                 <span class="mono muted">{{ t('waf.rules', { n: preset.ruleCount }) }}</span>
-                <el-switch
-                  :model-value="preset.enabled"
+                <NSwitch
+                  :value="preset.enabled"
                   :loading="wafBusy === preset.key"
-                  @change="toggleWaf(preset, Boolean($event))"
+                  @update:value="(v: boolean) => toggleWaf(preset, v)"
                 />
               </div>
             </div>
@@ -1768,10 +1819,7 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.bannedDefaultMethodHint') }}</div>
               </div>
               <div class="ctl ctl--sm">
-                <el-select v-model="form.bannedDefaultMethod" @change="saveBannedMethod">
-                  <el-option :label="t('traffic.banMethodDrop')" value="drop" />
-                  <el-option :label="t('traffic.banMethod403')" value="status403" />
-                </el-select>
+                <NSelect v-model:value="form.bannedDefaultMethod" :options="bannedMethodOptions" @update:value="saveBannedMethod" />
               </div>
             </div>
             <div class="row-item">
@@ -1780,10 +1828,7 @@ onMounted(() => {
                 <div class="row-hint">{{ t('settingsExtra.banScopeHint') }}</div>
               </div>
               <div class="ctl ctl--sm">
-                <el-select v-model="form.banScope" @change="saveBanScope">
-                  <el-option :label="t('settingsExtra.banScopeUser')" value="user" />
-                  <el-option :label="t('settingsExtra.banScopeUserAndIp')" value="userAndIp" />
-                </el-select>
+                <NSelect v-model:value="form.banScope" :options="banScopeOptions" @update:value="saveBanScope" />
               </div>
             </div>
           </div>
@@ -1819,7 +1864,7 @@ onMounted(() => {
                 </div>
               </div>
               <div class="api-key-actions">
-                <el-switch :model-value="k.enabled" @change="toggleKey(k, Boolean($event))" />
+                <NSwitch :value="k.enabled" @update:value="(v: boolean) => toggleKey(k, v)" />
                 <button class="btn btn--sm" @click="openScopesDialog(k)">{{ t('settingsExtra.apiKeyEditScopes') }}</button>
                 <button class="btn btn--sm btn--danger" @click="revokeKey(k)">{{ t('common.delete') }}</button>
               </div>
@@ -1881,10 +1926,10 @@ onMounted(() => {
                 <div class="row-label">{{ t('config.exportSection') }}</div>
                 <div class="row-hint">{{ t('config.exportDesc') }}</div>
               </div>
-              <el-input
-                v-model="exportPassphrase"
+              <NInput
+                v-model:value="exportPassphrase"
                 type="password"
-                show-password
+                show-password-on="click"
                 autocomplete="off"
                 :placeholder="t('config.passphrase')"
               />
@@ -1916,10 +1961,10 @@ onMounted(() => {
                 <div class="row-label">{{ t('config.backupExportSection') }}</div>
                 <div class="row-hint">{{ t('config.backupExportDesc') }}</div>
               </div>
-              <el-input
-                v-model="backupPassphrase"
+              <NInput
+                v-model:value="backupPassphrase"
                 type="password"
-                show-password
+                show-password-on="click"
                 autocomplete="off"
                 :placeholder="t('config.passphrase')"
               />
@@ -1932,7 +1977,15 @@ onMounted(() => {
             </div>
           </div>
 
-          <el-dialog v-model="restoreOpen" :title="t('config.backupRestoreTitle')" width="520px">
+          <NModal
+            :show="restoreOpen"
+            preset="card"
+            :title="t('config.backupRestoreTitle')"
+            :style="{ width: '520px' }"
+            :bordered="false"
+            :segmented="{ content: 'soft', footer: 'soft' }"
+            @update:show="restoreOpen = $event"
+          >
             <p class="foot-hint mt0">{{ t('config.backupRestoreWarn') }}</p>
             <div class="pane-actions mb">
               <button class="btn" @click="doPreviewRestore">{{ t('config.backupPreviewBtn') }}</button>
@@ -1949,32 +2002,21 @@ onMounted(() => {
                 {{ restoring ? t('common.loading') : t('config.backupRestoreConfirm') }}
               </button>
             </template>
-          </el-dialog>
+          </NModal>
         </section>
 
         <!-- ============ 审计日志 ============ -->
         <section v-show="cat === 'audit'" class="pane">
           <h2 class="pane-title">{{ t('settingsExtra.catAudit') }}</h2>
           <div class="card table-card">
-            <el-table :data="auditLogs" size="small">
-              <el-table-column :label="t('audit.time')" min-width="150">
-                <template #default="{ row }"><span class="mono small">{{ formatTime(row.createdAt) }}</span></template>
-              </el-table-column>
-              <el-table-column :label="t('audit.action')" min-width="150">
-                <template #default="{ row }"><span class="small" :title="row.action">{{ auditActionText(row.action, row.detail, t) }}</span></template>
-              </el-table-column>
-              <el-table-column :label="t('audit.target')" min-width="140" prop="target" />
-              <el-table-column :label="t('audit.operator')" min-width="110" prop="operator" />
-              <el-table-column :label="t('audit.ip')" min-width="130">
-                <template #default="{ row }"><span class="mono small">{{ row.sourceIp || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column :label="t('audit.geo')" min-width="130">
-                <template #default="{ row }"><span class="small muted">{{ row.geo || '—' }}</span></template>
-              </el-table-column>
-              <el-table-column :label="t('audit.detail')" min-width="200">
-                <template #default="{ row }"><span class="mono small ellipsis" :title="row.detail">{{ row.detail }}</span></template>
-              </el-table-column>
-            </el-table>
+            <NDataTable
+              :columns="auditColumns"
+              :data="auditLogs"
+              :row-key="(row: AuditLog) => row.id"
+              :bordered="false"
+              size="small"
+              :scroll-x="1050"
+            />
             <div class="hint">{{ t('audit.total', { n: auditTotal }) }}</div>
           </div>
         </section>
@@ -2015,41 +2057,52 @@ onMounted(() => {
     <ConfigImportDialog v-model="importOpen" @imported="onConfigImported" />
   </div>
   <!-- v0.11.1：新建 API 密钥（明文只显示一次）；v0.11.6：同一弹窗兼作改权限 -->
-  <el-dialog
-    v-model="keyDialog"
+  <NModal
+    :show="keyDialog"
+    preset="card"
     :title="editingKeyId ? t('settingsExtra.apiKeyScopesTitle') : t('settingsExtra.apiKeyCreate')"
-    width="640px"
+    :style="{ width: 'min(640px, 94vw)' }"
+    :bordered="false"
+    :segmented="{ content: 'soft', footer: 'soft' }"
     class="key-dialog"
+    @update:show="keyDialog = $event"
   >
     <div v-if="!createdKey">
-      <el-form label-position="top">
-        <el-form-item v-if="!editingKeyId" :label="t('settingsExtra.apiKeyName')">
-          <el-input v-model="newKey.name" placeholder="如 ygk-query / 运维脚本" />
-        </el-form-item>
-        <el-form-item :label="t('settingsExtra.apiKeyScopes')">
+      <div class="key-form">
+        <div v-if="!editingKeyId" class="field">
+          <div class="label">{{ t('settingsExtra.apiKeyName') }}</div>
+          <NInput v-model:value="newKey.name" placeholder="如 ygk-query / 运维脚本" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('settingsExtra.apiKeyScopes') }}</div>
           <div class="scope-matrix">
             <div v-for="g in scopeGroups" :key="g.group" class="scope-group">
               <label class="scope-group-head">
-                <el-checkbox
-                  :model-value="groupChecked(g.ids)"
+                <NCheckbox
+                  :checked="groupChecked(g.ids)"
                   :indeterminate="groupIndeterminate(g.ids)"
-                  @change="toggleGroup(g.ids, Boolean($event))"
+                  @update:checked="(v: boolean) => toggleGroup(g.ids, v)"
                 />
                 <span class="scope-group-name">{{ g.label }}</span>
                 <span class="scope-group-count mono">{{ g.ids.filter((id) => newKey.scopes.includes(id)).length }}/{{ g.ids.length }}</span>
               </label>
-              <el-checkbox-group v-model="newKey.scopes" class="scope-items">
-                <el-checkbox v-for="sc in g.items" :key="sc.id" :label="sc.id">
+              <div class="scope-items">
+                <NCheckbox
+                  v-for="sc in g.items"
+                  :key="sc.id"
+                  :checked="newKey.scopes.includes(sc.id)"
+                  @update:checked="(v: boolean) => toggleScope(sc.id, v)"
+                >
                   <span class="scope-label">{{ sc.label }}</span>
                   <span class="scope-id mono">{{ sc.id }}</span>
                   <span class="scope-hint">{{ sc.hint }}</span>
-                </el-checkbox>
-              </el-checkbox-group>
+                </NCheckbox>
+              </div>
             </div>
           </div>
           <div class="scope-custom">
-            <el-input
-              v-model="customScope"
+            <NInput
+              v-model:value="customScope"
               size="small"
               placeholder="traffic:*  或  *"
               @keyup.enter="addCustomScope"
@@ -2063,11 +2116,12 @@ onMounted(() => {
             </span>
           </div>
           <p class="foot-hint">{{ t('settingsExtra.apiKeyWildcardHint') }}</p>
-        </el-form-item>
-        <el-form-item v-if="!editingKeyId" :label="t('settingsExtra.apiKeyDays')">
-          <el-input-number v-model="newKey.days" :min="0" :max="3650" />
-        </el-form-item>
-      </el-form>
+        </div>
+        <div v-if="!editingKeyId" class="field">
+          <div class="label">{{ t('settingsExtra.apiKeyDays') }}</div>
+          <NInputNumber v-model:value="newKey.days" :min="0" :max="3650" />
+        </div>
+      </div>
     </div>
     <div v-else class="created-key">
       <p>请立即复制保存，关闭后无法再次查看完整密钥：</p>
@@ -2085,7 +2139,7 @@ onMounted(() => {
         {{ keyBusy ? t('common.loading') : editingKeyId ? t('common.save') : t('common.create') }}
       </button>
     </template>
-  </el-dialog>
+  </NModal>
 
 </template>
 
@@ -2173,7 +2227,8 @@ onMounted(() => {
   width: 100%;
   min-width: 0;
 }
-.ota-row :deep(.el-input) {
+.ota-row :deep(.n-input),
+.ota-row :deep(.n-base-selection) {
   flex: 1;
   min-width: 0;
 }
@@ -2529,18 +2584,29 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
 }
-.scope-items :deep(.el-checkbox) {
+.scope-items :deep(.n-checkbox) {
   height: auto;
   margin-right: 0;
   padding: 3px 0;
+  align-items: flex-start;
 }
-.scope-items :deep(.el-checkbox__label) {
+.scope-items :deep(.n-checkbox__label) {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
   line-height: 1.5;
   white-space: normal;
+}
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.key-form .label {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-bottom: 6px;
 }
 .scope-custom {
   display: flex;
