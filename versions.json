@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a12",
-    "versionCode": 111,
-    "tag": "v2.0.0-a12",
-    "releasedAt": "2026-12-14T11:12:37.160+08:00",
-    "changelog": "紧急修复 a11 非 root 加固导致主站 521：setcap 特权端口 + 单元 capability + 回滚恢复"
+    "version": "2.0.0-a13",
+    "versionCode": 112,
+    "tag": "v2.0.0-a13",
+    "releasedAt": "2026-12-14T11:48:01.359+08:00",
+    "changelog": "产品定位与真实能力对齐：README去AI味/CLI更新/概览入口回归/Firefox滑动修复/引擎能力说明+实验性标记/设置分类整理 + 4个架构设计稿（集群/CDN/WebSocket/端口代理，未实现）"
   },
   "versions": [
+    {
+      "version": "2.0.0-a13",
+      "versionCode": 112,
+      "tag": "v2.0.0-a13",
+      "releasedAt": "2026-12-14T11:48:01.359+08:00",
+      "changelog": "产品定位与真实能力对齐：README去AI味/CLI更新/概览入口回归/Firefox滑动修复/引擎能力说明+实验性标记/设置分类整理 + 4个架构设计稿（集群/CDN/WebSocket/端口代理，未实现）"
+    },
     {
       "version": "2.0.0-a12",
       "versionCode": 111,
