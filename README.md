@@ -7,7 +7,7 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 > **使用边界**：这是给自有设备与自有账号做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，代理到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a13**（整型版本号 `versionCode=112`，OTA 按此判断新旧）。数据面默认走 NestJS 稳定内核；Rust engine 是可选的预览数据面，能力尚未齐平，正在从管理后端拆成独立进程。
+- 当前版本：**v2.0.0-a14**（整型版本号 `versionCode=113`，OTA 按此判断新旧）。数据面默认走 NestJS 稳定内核；Rust engine 是可选的预览数据面，能力尚未齐平，正在从管理后端拆成独立进程。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)，引擎档位能力与 Nest/Rust 行为对照见 [docs/engine-capabilities.md](docs/engine-capabilities.md)
 - 集群 / CDN / WebSocket 规则 / 按端口代理的架构设计与一期实现状态见 [docs/design/README.md](docs/design/README.md)（四个功能均已在 v2.0.0-a14 落地一期，未实现部分见各自文档）
 
