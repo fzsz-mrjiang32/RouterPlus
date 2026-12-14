@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { NButton, NDataTable, NInput, NModal, NRadio, NRadioGroup } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -336,6 +338,211 @@ function toggleCrawlerScore(): void {
   void load(true);
 }
 
+/* ---------------------- 桌面表格列定义（Naive UI DataTable） ---------------------- */
+const columns = computed<DataTableColumns<TrafficRow>>(() => {
+  const list: DataTableColumns<TrafficRow> = [
+    {
+      title: t('traffic.time'),
+      key: 'ts',
+      minWidth: 112,
+      render: (row) => h('span', { class: 'mono', title: formatTime(row.ts) }, clock(row.ts)),
+    },
+    {
+      title: t('traffic.trafficId'),
+      key: 'id',
+      minWidth: 86,
+      ellipsis: { tooltip: true },
+      render: (row) =>
+        h(
+          'button',
+          {
+            class: 'tid-cell mono',
+            type: 'button',
+            title: `${t('traffic.copyId')}：${row.id}`,
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation();
+              void copyTrafficId(row.id);
+            },
+          },
+          shortId(row.id),
+        ),
+    },
+    {
+      title: t('traffic.method'),
+      key: 'method',
+      minWidth: 62,
+      render: (row) => h('span', { class: 'pill pill--mono' }, row.method),
+    },
+    {
+      title: t('traffic.user'),
+      key: 'userName',
+      minWidth: 78,
+      render: (row) =>
+        h('div', { class: 'user-cell' }, [
+          h(
+            'span',
+            { class: displayUserName(row) ? '' : 'muted' },
+            displayUserName(row) || t('common.none'),
+          ),
+          ...deviceChips(row).map((id) =>
+            h(
+              'button',
+              {
+                key: id,
+                class: 'devid-chip mono',
+                type: 'button',
+                title: t('traffic.filterDeviceId'),
+                onClick: (e: MouseEvent) => {
+                  e.stopPropagation();
+                  applyDeviceChip(id);
+                },
+              },
+              id,
+            ),
+          ),
+        ]),
+    },
+    {
+      title: t('traffic.site'),
+      key: 'siteName',
+      minWidth: 96,
+      ellipsis: { tooltip: true },
+      render: (row) => h('span', { class: `site-cell${row.siteName ? '' : ' muted'}` }, row.siteName || t('traffic.defaultSite')),
+    },
+    {
+      title: t('traffic.clientIp'),
+      key: 'clientIp',
+      minWidth: 128,
+      render: (row) =>
+        h('div', { class: 'ip-cell' }, [
+          h('span', { class: 'mono', title: row.clientIp || t('common.none') }, row.clientIp || t('common.none')),
+          showLanTag(row) ? h('span', { class: 'lan-tag', title: t('traffic.privateIpHint') }, t('traffic.privateIp')) : null,
+          row.clientIp && bannedSet.value.has(row.clientIp)
+            ? h('span', { class: 'banned-tag' }, t('traffic.bannedTag'))
+            : null,
+          row.clientIp
+            ? h(
+                NButton,
+                {
+                  text: true,
+                  size: 'small',
+                  class: 'quick-ban-btn',
+                  type: isIpBanned(row.clientIp) ? 'warning' : 'error',
+                  disabled: quickBusy.value,
+                  onClick: (e: MouseEvent) => {
+                    e.stopPropagation();
+                    onQuickBanClick(row.clientIp as string);
+                  },
+                },
+                { default: () => (isIpBanned(row.clientIp) ? t('traffic.unbanIp') : t('traffic.banIp')) },
+              )
+            : null,
+          row.clientIpGeo ? h('span', { class: 'geo muted' }, row.clientIpGeo) : null,
+        ]),
+    },
+    {
+      title: t('traffic.path'),
+      key: 'path',
+      minWidth: 240,
+      ellipsis: { tooltip: true },
+      render: (row) => h('span', { class: 'mono path-cell', title: requestUrlText(row) }, requestUrlText(row)),
+    },
+    {
+      title: t('traffic.status'),
+      key: 'status',
+      minWidth: 60,
+      render: (row) =>
+        h('div', { class: 'status-cell' }, [
+          h('span', { class: `pill ${statusClass(row.status)}` }, statusText(row.status, t('common.accessDenied'))),
+          blockReasonOf(row)
+            ? h(
+                'span',
+                { class: 'block-tag', title: blockSummary(blockReasonOf(row)!) },
+                blockSourceLabel(blockReasonOf(row)!.source),
+              )
+            : null,
+        ]),
+    },
+  ];
+
+  if (showCrawlerScore.value) {
+    list.push({
+      title: t('crawler.scoreLabel'),
+      key: 'crawlerScore',
+      minWidth: 80,
+      render: (row) =>
+        typeof row.crawlerScore !== 'number'
+          ? h('span', { class: 'muted' }, t('common.none'))
+          : h(
+              'span',
+              { class: `crawler-cell crawler-cell--${row.crawlerLabel || 'low'}` },
+              `${row.crawlerScore} · ${t(`crawler.label.${row.crawlerLabel || 'low'}`)}`,
+            ),
+    });
+  }
+
+  list.push(
+    {
+      title: t('traffic.duration'),
+      key: 'durationMs',
+      minWidth: 60,
+      render: (row) => h('span', { class: `mono ${durationClass(row.durationMs)}` }, formatMs(row.durationMs)),
+    },
+    {
+      title: t('traffic.size'),
+      key: 'respSize',
+      minWidth: 60,
+      render: (row) => h('span', { class: 'mono muted' }, sizeText(row.respSize)),
+    },
+    {
+      title: t('traffic.filterKind'),
+      key: 'kind',
+      minWidth: 60,
+      render: (row) => h('span', { class: 'pill' }, kindLabel(row.kind)),
+    },
+    {
+      title: t('traffic.rule'),
+      key: 'rule',
+      minWidth: 118,
+      render: (row) => {
+        if (!row.matchedRules && !row.matchedRuleId) return h('span', { class: 'muted' }, '—');
+        if (!row.matchedRules) return h('span', { class: 'pill pill--warn' }, t('trace.legacyShort'));
+        const sum = ruleSummary(row);
+        return h('span', { class: `rule-cell${sum.applied === 0 ? ' rule-cell--none' : ''}` }, [
+          h('span', { class: 'rule-count mono' }, `${sum.applied}/${sum.total}`),
+          h('span', { class: 'rule-text' }, sum.label),
+        ]);
+      },
+    },
+    {
+      title: t('common.actions'),
+      key: 'actions',
+      minWidth: 66,
+      align: 'right',
+      render: (row) =>
+        h(
+          NButton,
+          {
+            text: true,
+            type: 'primary',
+            size: 'small',
+            onClick: (e: MouseEvent) => {
+              e.stopPropagation();
+              open(row);
+            },
+          },
+          { default: () => t('common.detail') },
+        ),
+    },
+  );
+
+  return list;
+});
+
+function onRowProps(row: TrafficRow): Record<string, unknown> {
+  return { style: 'cursor: pointer', onClick: () => open(row) };
+}
+
 function open(row: TrafficRow): void {
   current.value = row;
   drawerOpen.value = true;
@@ -665,130 +872,22 @@ onUnmounted(() => {
     <div v-if="errorMsg" class="card card--tight err">{{ errorMsg }}</div>
 
     <!-- 桌面：普通表格 -->
-    <div v-if="!isMobile" class="card table-card">
-      <el-table :data="rows" class="traffic-table" :show-header="true" @row-click="open">
-        <!-- 全部列用 min-width：总和小于容器时按比例铺满，大于容器时出横向滚动条，不会被裁切 -->
-        <el-table-column :label="t('traffic.time')" min-width="112">
-          <template #default="{ row }">
-            <span class="mono" :title="formatTime(row.ts)">{{ clock(row.ts) }}</span>
-          </template>
-        </el-table-column>
-        <!-- v0.11.7：流量 ID 列（点一下复制完整 ID；筛选弹窗里可按 ID 精确回查） -->
-        <el-table-column :label="t('traffic.trafficId')" min-width="86" show-overflow-tooltip>
-          <template #default="{ row }">
-            <button
-              class="tid-cell mono"
-              type="button"
-              :title="`${t('traffic.copyId')}：${row.id}`"
-              @click.stop="copyTrafficId(row.id)"
-            >{{ shortId(row.id) }}</button>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.method')" min-width="62">
-          <template #default="{ row }"><span class="pill pill--mono">{{ row.method }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.user')" min-width="78">
-          <template #default="{ row }">
-            <!-- F12.1：渲染过滤——存量加密串长串不展示 -->
-            <span :class="{ muted: !displayUserName(row) }">{{ displayUserName(row) || t('common.none') }}</span>
-            <button
-              v-for="id in deviceChips(row)"
-              :key="id"
-              class="devid-chip mono"
-              :title="t('traffic.filterDeviceId')"
-              type="button"
-              @click.stop="applyDeviceChip(id)"
-            >{{ id }}</button>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.site')" min-width="96" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span class="site-cell" :class="{ muted: !row.siteName }">
-              {{ row.siteName || t('traffic.defaultSite') }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.clientIp')" min-width="128">
-          <template #default="{ row }">
-            <span class="mono" :title="row.clientIp || t('common.none')">{{ row.clientIp || t('common.none') }}</span>
-            <span
-              v-if="showLanTag(row)"
-              class="lan-tag"
-              :title="t('traffic.privateIpHint')"
-            >{{ t('traffic.privateIp') }}</span>
-            <span v-if="row.clientIp && bannedSet.has(row.clientIp)" class="banned-tag">{{ t('traffic.bannedTag') }}</span>
-            <!-- F10.18：行内快捷封禁/解封（触达 ≥36px） -->
-            <el-button
-              v-if="row.clientIp"
-              link
-              size="small"
-              class="quick-ban-btn"
-              :type="isIpBanned(row.clientIp) ? 'warning' : 'danger'"
-              :disabled="quickBusy"
-              @click.stop="onQuickBanClick(row.clientIp)"
-            >
-              {{ isIpBanned(row.clientIp) ? t('traffic.unbanIp') : t('traffic.banIp') }}
-            </el-button>
-            <span v-if="row.clientIpGeo" class="geo muted">{{ row.clientIpGeo }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.path')" min-width="240" show-overflow-tooltip>
-          <template #default="{ row }">
-            <!-- 第3条：完整 URL —— [ http://host/path ]? query -->
-            <span class="mono path-cell" :title="requestUrlText(row)">{{ requestUrlText(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.status')" min-width="60">
-          <template #default="{ row }">
-            <span class="pill" :class="statusClass(row.status)">{{ statusText(row.status, t('common.accessDenied')) }}</span>
-            <!-- v0.11.7：999 / 403 等被拦截的行直接给出原因，不再只有一个光秃秃的 999 -->
-            <span
-              v-if="blockReasonOf(row)"
-              class="block-tag"
-              :title="blockSummary(blockReasonOf(row))"
-            >{{ blockSourceLabel(blockReasonOf(row)!.source) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="showCrawlerScore" :label="t('crawler.scoreLabel')" min-width="80">
-          <template #default="{ row }">
-            <span v-if="typeof row.crawlerScore !== 'number'" class="muted">{{ t('common.none') }}</span>
-            <span v-else class="crawler-cell" :class="`crawler-cell--${row.crawlerLabel || 'low'}`">
-              {{ row.crawlerScore }} · {{ t(`crawler.label.${row.crawlerLabel || 'low'}`) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.duration')" min-width="60">
-          <template #default="{ row }">
-            <span class="mono" :class="durationClass(row.durationMs)">{{ formatMs(row.durationMs) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.size')" min-width="60">
-          <template #default="{ row }"><span class="mono muted">{{ sizeText(row.respSize) }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('traffic.filterKind')" min-width="60">
-          <template #default="{ row }"><span class="pill">{{ kindLabel(row.kind) }}</span></template>
-        </el-table-column>
-        <!-- 规则列：显示「匹配几条 / 执行几条」而不是笼统的「已匹配」。
-             通配 WAF 规则恒命中地址，但多数请求上它并没有执行。 -->
-        <el-table-column :label="t('traffic.rule')" min-width="118">
-          <template #default="{ row }">
-            <span v-if="!row.matchedRules && !row.matchedRuleId" class="muted">—</span>
-            <span v-else-if="!row.matchedRules" class="pill pill--warn">{{ t('trace.legacyShort') }}</span>
-            <span v-else class="rule-cell" :class="{ 'rule-cell--none': ruleSummary(row).applied === 0 }">
-              <span class="rule-count mono">{{ ruleSummary(row).applied }}/{{ ruleSummary(row).total }}</span>
-              <span class="rule-text">{{ ruleSummary(row).label }}</span>
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('common.actions')" min-width="66" align="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click.stop="open(row)">{{ t('common.detail') }}</el-button>
-          </template>
-        </el-table-column>
+    <div v-if="!isMobile" class="card table-card traffic-table">
+      <NDataTable
+        :columns="columns"
+        :data="rows"
+        :row-key="(row: TrafficRow) => row.id"
+        :row-props="onRowProps"
+        :loading="loading"
+        :bordered="false"
+        :single-line="false"
+        size="small"
+        :scroll-x="1400"
+      >
         <template #empty>
           <div class="empty">{{ t('traffic.empty') }}</div>
         </template>
-      </el-table>
+      </NDataTable>
     </div>
 
     <!-- 移动：卡片列表 -->
@@ -873,18 +972,26 @@ onUnmounted(() => {
     <TrafficDrawer v-model="drawerOpen" :row="current" :banned="current?.clientIp ? bannedSet.has(current.clientIp) : false" @select="open" @banned-change="onBannedChange" />
 
     <!-- F10.18：快捷封禁弹窗（原因 + 处置方式，交互对齐 IP 身份页） -->
-    <el-dialog v-model="quickBanOpen" :title="t('traffic.banIpTitle')" width="min(360px, 92vw)" append-to-body>
+    <NModal
+      :show="quickBanOpen"
+      preset="card"
+      :title="t('traffic.banIpTitle')"
+      :style="{ width: 'min(360px, 92vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="quickBanOpen = $event"
+    >
       <p class="mono quick-ban-ip">{{ quickBanIp }}</p>
-      <el-input v-model="quickBanReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
-      <el-radio-group v-model="quickBanMethod" class="quick-ban-method">
-        <el-radio value="drop">{{ t('traffic.banMethodDrop') }}</el-radio>
-        <el-radio value="status403">{{ t('traffic.banMethod403') }}</el-radio>
-      </el-radio-group>
+      <NInput v-model:value="quickBanReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
+      <NRadioGroup v-model:value="quickBanMethod" class="quick-ban-method">
+        <NRadio value="drop">{{ t('traffic.banMethodDrop') }}</NRadio>
+        <NRadio value="status403">{{ t('traffic.banMethod403') }}</NRadio>
+      </NRadioGroup>
       <template #footer>
-        <el-button @click="quickBanOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="danger" :loading="quickBusy" @click="confirmQuickBan">{{ t('traffic.banIp') }}</el-button>
+        <NButton @click="quickBanOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="error" :loading="quickBusy" @click="confirmQuickBan">{{ t('traffic.banIp') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
@@ -1041,17 +1148,21 @@ onUnmounted(() => {
   overflow-x: auto;
   overflow-y: hidden;
 }
-.traffic-table :deep(.el-table__row) {
-  cursor: pointer;
-}
 /* RP++：紧凑行高 + 缩小单元格内边距，配合缩窄列宽做到「一屏看全」。 */
-.traffic-table :deep(.el-table__cell) {
-  padding: 4px 0;
-}
-.traffic-table :deep(.cell) {
-  padding-left: 6px;
-  padding-right: 6px;
+.traffic-table :deep(.n-data-table-td) {
+  padding: 4px 6px;
   line-height: 1.35;
+}
+.traffic-table :deep(.n-data-table-th) {
+  padding: 6px;
+}
+.user-cell,
+.ip-cell,
+.status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 .path-cell {
   display: block;
