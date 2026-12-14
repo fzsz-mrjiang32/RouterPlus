@@ -51,6 +51,101 @@ SERVICE_WAS_RUNNING_BEFORE_MIGRATE=0
 SVC_FOR_MIGRATE=""
 
 # =============================================================================
+# v2.0.0-a11：非 root 运行加固（rpplus 用户 / 组）
+#
+# 目标：服务进程以专用系统账号 rpplus:rpplus 运行，不再用 root，缩小 root CVE 攻击面。
+# 原则：
+#   - 升级脚本本身仍需 root（mv 目录 / systemctl / chown），这是安装期一次性操作；
+#   - 运行期进程（ systemd User/Group、无 systemd 时的 nohup 兜底）切到 rpplus；
+#   - 所有步骤幂等且优雅降级：非 root、无 useradd、无 systemd、测试环境都不因加固失败而中断升级。
+# 可用环境变量覆盖：
+#   RP_RUN_USER     运行账号（默认 rpplus）
+#   RP_MANAGE_USER  1=自动建用户并改目录属主（默认 1）；0=完全跳过（测试/自定义环境）
+# =============================================================================
+RP_RUN_USER="${RP_RUN_USER:-rpplus}"
+RP_MANAGE_USER="${RP_MANAGE_USER:-1}"
+
+# 当前是否 root（id -u 而非 whoami，后者在某些精简镜像里缺失）
+rp_is_root() { [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; }
+
+# 创建运行用户/组：仅 root 且用户不存在时创建系统账号（无登录 shell、无 home）。
+# 已存在则原样复用（幂等）；非 root 或关闭管理时静默跳过。
+ensure_run_user() {
+  if [ "$RP_MANAGE_USER" != "1" ] || ! rp_is_root; then return 0; fi
+  if command -v getent >/dev/null 2>&1 && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
+    return 0;
+  fi
+  if ! command -v useradd >/dev/null 2>&1; then
+    log "警告：未找到 useradd，跳过创建 $RP_RUN_USER 用户（服务仍将以当前身份运行）"
+    return 0;
+  fi
+  log "创建系统运行用户 $RP_RUN_USER（无登录 shell、无 home）…"
+  if command -v groupadd >/dev/null 2>&1 && ! getent group "$RP_RUN_USER" >/dev/null 2>&1; then
+    groupadd --system "$RP_RUN_USER" 2>/dev/null || true
+  fi
+  useradd --system --no-create-home --shell /usr/sbin/nologin \
+    -g "$RP_RUN_USER" "$RP_RUN_USER" 2>/dev/null \
+    || useradd --system --no-create-home --shell /usr/sbin/nologin "$RP_RUN_USER" 2>/dev/null \
+    || log "警告：创建 $RP_RUN_USER 用户失败，跳过（服务仍将以当前身份运行）"
+}
+
+# 把部署目录（代码 + 数据 + .env）属主改为运行账号，使非 root 服务进程可读写。
+# 仅 root 执行；失败只警告，绝不中断升级（某些文件系统/只读挂载不支持 chown）。
+chown_install_dir() {
+  if [ "$RP_MANAGE_USER" != "1" ] || ! rp_is_root; then return 0; fi
+  if ! getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then return 0; fi
+  log "设置 $INSTALL_DIR 属主为 $RP_RUN_USER:$RP_RUN_USER …"
+  chown -R "$RP_RUN_USER:$RP_RUN_USER" "$INSTALL_DIR" 2>/dev/null \
+    || log "警告：chown $INSTALL_DIR 失败（服务可能无法写数据目录，请手工执行 chown -R $RP_RUN_USER:$RP_RUN_USER $INSTALL_DIR）"
+  # .env 含密钥，收紧到 600；属主已是运行账号，服务可读、其它用户不可读
+  [ -f "$INSTALL_DIR/.env" ] && chmod 600 "$INSTALL_DIR/.env" 2>/dev/null || true
+}
+
+# 幂等改写 systemd 单元：确保 [Service] 下有 User= / Group=rpplus。
+# 通过 systemctl cat 找单元文件真实路径（可能带 drop-in），只改主单元文件。
+harden_systemd_unit() {
+  if [ "$RP_MANAGE_USER" != "1" ] || ! rp_is_root; then return 0; fi
+  local svc="$1"
+  [ -n "$svc" ] || return 0
+  if ! getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then return 0; fi
+  local unit_file=""
+  if command -v systemctl >/dev/null 2>&1; then
+    unit_file="$(systemctl show -p FragmentPath --value "$svc" 2>/dev/null || true)"
+  fi
+  if [ -z "$unit_file" ] || [ ! -f "$unit_file" ]; then
+    log "警告：无法定位 $svc 单元文件，跳过 User/Group 加固（可手工加 User=$RP_RUN_USER）"
+    return 0;
+  fi
+  # 已有正确 User/Group 则不动；否则在 [Service] 段注入（幂等：先删旧键再插）
+  if grep -qE "^[[:space:]]*User=[[:space:]]*$RP_RUN_USER([[:space:]]|$)" "$unit_file" \
+     && grep -qE "^[[:space:]]*Group=[[:space:]]*$RP_RUN_USER([[:space:]]|$)" "$unit_file"; then
+    return 0;
+  fi
+  log "加固 systemd 单元 $svc：设置 User/Group=$RP_RUN_USER …"
+  cp -a "$unit_file" "$unit_file.rpplus-bak" 2>/dev/null || true
+  if grep -qE '^[[:space:]]*\[Service\]' "$unit_file"; then
+    sed -i -E "/^[[:space:]]*(User|Group)=/d" "$unit_file"
+    sed -i -E "/^[[:space:]]*\[Service\]/a User=$RP_RUN_USER\nGroup=$RP_RUN_USER" "$unit_file"
+  else
+    printf '\n[Service]\nUser=%s\nGroup=%s\n' "$RP_RUN_USER" "$RP_RUN_USER" >> "$unit_file"
+  fi
+  systemctl daemon-reload 2>/dev/null || true
+}
+
+# 无 systemd 时的 nohup 兜底启动：root 且目标用户可用时用 runuser 切到非 root。
+# 失败（无 runuser / 目录权限异常）时由调用方回退到原 root 启动，保证升级不中断。
+start_as_run_user() {
+  local log_file="$1"
+  if [ "$RP_MANAGE_USER" = "1" ] && rp_is_root \
+     && command -v runuser >/dev/null 2>&1 \
+     && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
+    ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+    return $?
+  fi
+  return 1
+}
+
+# =============================================================================
 # DATABASE_URL 解析（rp-dburl 区块）
 #
 # 下面这段是 scripts/lib/env.sh 的**逐字内联副本**：本脚本是「下载后单独执行」的
@@ -559,6 +654,9 @@ rollback() {
 }
 trap rollback ERR
 
+# v2.0.0-a11：确保运行用户存在（幂等，非 root/测试环境自动跳过）
+ensure_run_user
+
 # 3a. 数据硬链接快照（cp -al，瞬时零字节复制）——必须在 mv 原目录【之前】创建！
 #     ⚠️ v0.9.5 事故：原实现在 mv 之后才 mkdir -p "$BACKUP_DIR"（=$INSTALL_DIR/.ota-backup），
 #     意外重建了空的 INSTALL_DIR，导致后续 mv 新代码变成「放进已有目录」→ 代码嵌套到
@@ -665,6 +763,10 @@ if [ ! -s "$INSTALL_DIR/.env" ]; then
     log "   端口${PORT_GUESS:+ $PORT_GUESS}、JWT_SECRET 已重置（旧会话失效）；请核对上游/端口后重启"
   fi
 fi
+
+# v2.0.0-a11：把新目录（含数据 / .env）属主交给运行账号，使非 root 服务进程可读写。
+# 放在 .env 抢救之后，确保新生成的 .env 也一并归属正确。
+chown_install_dir
 
 # ---- 4.5 上传目录完整性校验（F10.26）：不一致立即中止（trap 会回滚） ----
 if [ -f "$WORK/assets-before.txt" ]; then
@@ -855,7 +957,10 @@ force_start() {
   log "兜底：pkill -9 旧进程并以 start.sh 拉起 …"
   pkill -9 -f 'dist/main.js' 2>/dev/null || true
   sleep 2
-  ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  # v2.0.0-a11：优先以非 root 运行账号拉起；不可用则回退当前身份，保证升级不中断
+  if ! start_as_run_user "$LOG_FILE"; then
+    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  fi
 }
 PIDS_BEFORE="$(pids_of)"
 # 单元名匹配：现役 rpplus* + 旧品牌 cloudctl* / node-proxy*（就地升级机器上单元名仍是旧的）。
@@ -867,6 +972,8 @@ if command -v systemctl >/dev/null 2>&1; then
     | awk '{print $1}' | grep -E "$UNIT_RE" | head -1 || true)"
 fi
 if [ -n "$SVC" ]; then
+  # v2.0.0-a11：加固单元，确保服务以 rpplus:rpplus 运行而非 root
+  harden_systemd_unit "$SVC"
   log "重启 systemd 服务 $SVC …（重启前进程 PID：${PIDS_BEFORE:-无}）"
   # 先起再验证：systemctl restart 的退出码不可靠（旧单元 WorkingDirectory 写死旧路径也能"成功"），
   # 真正的判据是后面 verify_restart 的 PID/版本比对，失败会走 force_start。
@@ -877,7 +984,10 @@ else
   log "未检测到 systemd 服务单元（rpplus / cloudctl / node-proxy），直接 pkill + start.sh 拉起 …"
   pkill -f 'dist/main.js' 2>/dev/null || true
   for i in $(seq 1 10); do [ -z "$(pids_of)" ] && break; [ "$i" = 10 ] && pkill -9 -f 'dist/main.js' || true; sleep 1; done
-  ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  # v2.0.0-a11：优先以非 root 运行账号拉起；不可用则回退当前身份
+  if ! start_as_run_user "$LOG_FILE"; then
+    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  fi
 fi
 RESTART_OK=0
 for i in $(seq 1 20); do

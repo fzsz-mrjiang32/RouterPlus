@@ -272,6 +272,29 @@ export function isTrustedOtaSource(url: string, repos: readonly string[] = trust
   }
 }
 
+/**
+ * 只判断 host 是否属于权威域名列表（含一级子域），不校验路径里的仓库 slug。
+ *
+ * 用途：OTA 拉 manifest / update.sh 时，GitHub release 下载接口会 302 到
+ * `release-assets.githubusercontent.com/<uuid>?...`，重定向目标的路径里没有仓库 slug，
+ * 不能直接用 `isTrustedOtaSource`（它会因为路径不含 slug 而拒绝）。
+ * 这里只做「重定向落点仍在权威域名」这一层校验，防止被开放重定向带到任意第三方主机；
+ * 源地址本身的仓库归属仍由 `isTrustedOtaSource` 在入口处把关，内容完整性靠 sha256。
+ */
+export function isTrustedOtaAssetHost(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    return (
+      OTA_TRUSTED_HOSTS.includes(host) ||
+      OTA_TRUSTED_HOSTS.some((base) => host.endsWith(`.${base}`))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** 规范化分享码：只允许 URL-safe 字符，防止拼 query 时注入 */
 export function normalizeOtaShareCode(raw: string | undefined | null): string {
   const input = String(raw ?? '').trim().replace(/^sharecode=/i, '');

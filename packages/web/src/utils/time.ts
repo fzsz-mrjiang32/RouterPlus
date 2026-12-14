@@ -8,6 +8,19 @@ export function formatTime(iso: string | Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+/**
+ * 紧凑时间：MM-DD HH:mm:ss（本地时区）。
+ * 用于日志流等窄列场景——完整 formatTime 有 19 字符，塞进固定窄列 + nowrap
+ * 会溢出压到相邻列（如日志等级标签）。去掉年份但保留日期，跨天也能分辨，
+ * 完整时间由调用方放 title 供 hover 查看。
+ */
+export function formatCompactTime(iso: string | Date): string {
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
 /** 相对时间：3 分钟前 / 2 小时前（用于会话「最近活跃」列） */
 export function formatRelative(iso: string | Date): string {
   const d = typeof iso === 'string' ? new Date(iso) : iso;

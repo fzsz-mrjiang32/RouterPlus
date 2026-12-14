@@ -188,6 +188,9 @@ function runUpdate(releaseDir: string, installDir: string, prismaLog: string) {
         OTA_INTERACTIVE: '0',
         ROUTERPLUS_DIR: installDir,
         RP_PRISMA_LOG: prismaLog,
+        // v2.0.0-a11：端到端夹具不验证用户加固（由 ota-nonroot.spec.ts 静态断言），
+        // 关掉建用户/chown，避免在 CI 机器留下 rpplus 用户或改临时目录属主。
+        RP_MANAGE_USER: '0',
       },
       timeout: 90_000,
       stdio: ['ignore', fd, fd],

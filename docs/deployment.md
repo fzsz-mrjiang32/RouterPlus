@@ -63,6 +63,8 @@ After=network.target
 
 [Service]
 Type=simple
+User=rpplus
+Group=rpplus
 WorkingDirectory=/opt/RouterPlus
 EnvironmentFile=/opt/RouterPlus/.env
 ExecStart=/bin/bash /opt/RouterPlus/scripts/start.sh
@@ -72,6 +74,12 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 ```
+
+> **非 root 运行（v2.0.0-a11）**：服务应以专用系统账号 `rpplus:rpplus` 运行，避免 root CVE 攻击面。OTA 升级脚本会以 root 执行一次（建用户、chown 部署目录、幂等注入 `User=`/`Group=`），但**运行期进程始终是非 root**。`ensure_run_user` 会自动创建 `rpplus`（系统账号、nologin）；部署目录及 `.env`（600）属主交给 rpplus，服务可读写数据、无需 root。
+>
+> - **Node 路径**：`ExecStart` 走 `bash scripts/start.sh`，其内的 `node` 必须能被 `rpplus` 访问。若 node 装在 `/root/.nvm`（root home 权限 700），请改用系统级 Node（如 `/usr/bin/node`）或把 Node 安装到公共目录，并在单元里用 `Environment=PATH=...` 指向它；否则 `rpplus` 找不到 node。
+> - 没有 systemd 时，升级脚本用 `runuser -u rpplus` 兜底拉起（不可用时回退当前身份，不影响升级）。
+> - 需完全跳过用户管理（自建环境 / 测试）时设 `RP_MANAGE_USER=0`；运行账号可用 `RP_RUN_USER` 覆盖。
 
 > `.env` 里的 `ADMIN_PASSWORD` **只在首次建库时生效**；之后改口令要在控制台里操作或重建 `AdminUser`。`JWT_SECRET` 建议 32 字节随机串。
 

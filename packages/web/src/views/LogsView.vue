@@ -4,7 +4,7 @@ import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { gql } from '../api';
 import { t } from '../i18n';
-import { formatTime } from '../utils/time';
+import { formatCompactTime, formatTime } from '../utils/time';
 import { useVisibilityPoll } from '../composables/useVisibilityPoll';
 
 /**
@@ -120,7 +120,7 @@ watch(level, () => void load());
     <div ref="box" class="log-box card" v-loading="loading">
       <div v-if="rows.length === 0 && !loading" class="empty">{{ level === 'all' ? t('logs.empty') : t('logs.filterEmpty') }}</div>
       <div v-for="row in rows" :key="row.seq" class="log-line" :class="levelClass(row.level)">
-        <span class="mono log-ts">{{ formatTime(row.ts) }}</span>
+        <span class="mono log-ts" :title="formatTime(row.ts)">{{ formatCompactTime(row.ts) }}</span>
         <span class="mono log-lv">{{ row.level.toUpperCase() }}</span>
         <span class="mono log-text">{{ row.text }}</span>
       </div>
@@ -167,8 +167,10 @@ watch(level, () => void load());
 }
 .log-line {
   display: grid;
-  grid-template-columns: 78px 58px minmax(0, 1fr);
-  gap: 10px;
+  /* v2.0.0-a11：时间列容纳紧凑格式 MM-DD HH:mm:ss（14 字符等宽约 101px），
+     配合 gap 彻底消除原先 19 字符完整时间 nowrap 溢出压到等级列的重合问题。 */
+  grid-template-columns: 104px 56px minmax(0, 1fr);
+  gap: 12px;
   padding: 2px 14px;
   font-size: 12px;
   line-height: 1.55;

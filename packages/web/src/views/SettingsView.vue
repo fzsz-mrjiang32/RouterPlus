@@ -561,18 +561,6 @@ async function saveBannedMethod(): Promise<void> {
   }
 }
 
-/** OTA 单输入框：完整 URL 交给后端拆分与校验，历史两字段配置零迁移 */
-async function saveOtaFullUrl(): Promise<void> {
-  try {
-    const saved = await updateOtaFullUrl(form.otaFullUrl ?? '');
-    form.otaFullUrl = saved.otaFullUrl ?? '';
-    ElMessage.success(t('config.otaSaved'));
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : t('config.otaInvalid'));
-    await load();
-  }
-}
-
 /* ------------------------ v2.0.0-a5：OTA 权威源 + 延迟 ------------------------ */
 const otaSources = ref<OtaSource[]>([]);
 const otaSourcesLoading = ref(false);
@@ -1530,18 +1518,9 @@ onMounted(() => {
                 <div v-if="otaSourcesLoading && !otaSources.length" class="hint">{{ t('common.loading') }}</div>
                 <div v-else-if="!otaSources.length" class="hint">{{ t('config.otaSourcesEmpty') }}</div>
               </div>
-              <div class="ota-custom">
-                <div class="row-hint">{{ t('config.otaCustomHint') }}</div>
-                <div class="ota-row">
-                  <el-input
-                    v-model="form.otaFullUrl"
-                    class="mono"
-                    :placeholder="t('config.otaFullUrlPlaceholder')"
-                    clearable
-                  />
-                  <button class="btn btn--sm btn--primary" @click="saveOtaFullUrl">{{ t('config.otaSave') }}</button>
-                </div>
-              </div>
+              <!-- v2.0.0-a11：关闭手动填写 OTA 源通道，只允许从上方权威预设源一键切换，
+                   杜绝用户手填任意地址（即便后端有白名单，也不再暴露输入面）。 -->
+              <div class="row-hint ota-locked-hint">{{ t('config.otaCustomDisabledHint') }}</div>
             </div>
             <div class="row-item">
               <div class="row-main">
@@ -2101,9 +2080,8 @@ onMounted(() => {
 .os-latency--bad {
   color: var(--bad, #d64545);
 }
-.ota-custom {
+.ota-locked-hint {
   margin-top: 12px;
-  width: 100%;
 }
 .pill--sm {
   padding: 1px 6px;

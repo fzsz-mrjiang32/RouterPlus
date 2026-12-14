@@ -549,7 +549,16 @@ else
     [ "$i" = 10 ] && pkill -9 -f "dist/main.js" 2>/dev/null || true
     sleep 1
   done
-  ( cd "$DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  # v2.0.0-a11：无 systemd 时也尽量以非 root 运行账号拉起（与 update.sh 一致）
+  RP_RUN_USER="${RP_RUN_USER:-rpplus}"
+  RP_MANAGE_USER="${RP_MANAGE_USER:-1}"
+  if [ "$RP_MANAGE_USER" = "1" ] && [ "$(id -u 2>/dev/null || echo 1)" = "0" ] \
+     && command -v runuser >/dev/null 2>&1 \
+     && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
+    ( cd "$DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  else
+    ( cd "$DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+  fi
   disown 2>/dev/null || true
   sleep 3
   pgrep -f "dist/main.js" >/dev/null 2>&1 || die "新进程未启动，查看日志：tail -30 $LOG_FILE"

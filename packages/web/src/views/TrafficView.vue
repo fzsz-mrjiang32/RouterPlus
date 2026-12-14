@@ -15,7 +15,7 @@ import {
 import { banIp, copyText, fetchTrafficPage, fetchTrafficUserOptions, gql, unbanIp } from '../api';
 import { t } from '../i18n';
 import { useIsMobile } from '../composables/useMedia';
-import { formatMs, formatTime } from '../utils/time';
+import { formatCompactTime, formatMs, formatTime } from '../utils/time';
 import { truncateIdentity } from '../utils/identity-display';
 import { isPrivateIpText, sizeText, statusText } from '../utils/traffic-display';
 import { requestUrlText } from '../utils/request-url';
@@ -440,11 +440,12 @@ function ruleSummary(row: TrafficRow): { applied: number; total: number; label: 
   return result;
 }
 
+/**
+ * v2.0.0-a11：时间列补上日期（原仅 HH:mm:ss，跨天数据无法分辨）。
+ * 统一走 formatCompactTime（MM-DD HH:mm:ss），完整时间仍由调用方放 title。
+ */
 function clock(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const p = (n: number): string => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return formatCompactTime(iso);
 }
 
 /** ISO → datetime-local 文本（本地时区，秒级精度足够） */
@@ -667,7 +668,7 @@ onUnmounted(() => {
     <div v-if="!isMobile" class="card table-card">
       <el-table :data="rows" class="traffic-table" :show-header="true" @row-click="open">
         <!-- 全部列用 min-width：总和小于容器时按比例铺满，大于容器时出横向滚动条，不会被裁切 -->
-        <el-table-column :label="t('traffic.time')" min-width="76">
+        <el-table-column :label="t('traffic.time')" min-width="112">
           <template #default="{ row }">
             <span class="mono" :title="formatTime(row.ts)">{{ clock(row.ts) }}</span>
           </template>

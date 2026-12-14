@@ -1683,7 +1683,7 @@ export default {
     otaCurrent: 'Current',
     otaUnreachable: 'Unreachable',
     otaSourcesEmpty: 'No update sources available',
-    otaCustomHint: 'Custom URL (only GitHub and official mirror domains are accepted)',
+    otaCustomDisabledHint: 'Manual update-source entry is disabled for security. Pick one of the official authoritative sources above.',
     otaSourceSwitched: 'Switched to {name}',
     exportSection: 'Encrypted export',
     backupTitle: 'Full backup (rules and business data)',

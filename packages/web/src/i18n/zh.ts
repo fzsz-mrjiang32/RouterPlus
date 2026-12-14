@@ -1681,7 +1681,7 @@ export default {
     otaCurrent: '当前',
     otaUnreachable: '不可达',
     otaSourcesEmpty: '暂无可用更新源',
-    otaCustomHint: '自定义地址（仅接受 GitHub 与官方加速站域名）',
+    otaCustomDisabledHint: '为安全起见，已关闭手动填写更新源；请从上方官方权威源中一键选择。',
     otaSourceSwitched: '已切换到 {name}',
     exportSection: '加密导出',
     backupTitle: '完整备份（含规则与业务数据）',

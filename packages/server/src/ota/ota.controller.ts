@@ -4,7 +4,12 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AppConfigService, isTrustedOtaSource, resolveDataDir } from '../config/app-config.service';
+import {
+  AppConfigService,
+  isTrustedOtaSource,
+  isTrustedOtaAssetHost,
+  resolveDataDir,
+} from '../config/app-config.service';
 import { VersionService } from '../version/version.service';
 import { requestUpstream } from '../proxy/upstream-client';
 
@@ -77,6 +82,13 @@ const OTA_FETCH_TIMEOUT_MS = 15_000;
 const OTA_MANIFEST_MAX_BYTES = 1024 * 1024;
 const OTA_SCRIPT_MAX_BYTES = 512 * 1024;
 const SHA256_RE = /^[a-f0-9]{64}$/;
+/**
+ * GitHub release 下载接口固定返回 302 到 release-assets.githubusercontent.com，
+ * requestUpstream 底层用的 node http/https request 不像 fetch/curl 自动跟随重定向，
+ * 所以必须在这里手动跟随，否则「立即更新」拉 manifest/update.sh 一律拿到 HTTP 302 → 502。
+ */
+const OTA_MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function shaEquals(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase() && SHA256_RE.test(a);
@@ -92,19 +104,76 @@ export class OtaController {
     private readonly versionService: VersionService,
   ) {}
 
-  /** 拉取一个文本资源（带大小上限保护） */
+  /**
+   * 拉取一个文本资源（带大小上限保护），并安全跟随 3xx 重定向。
+   *
+   * 背景：GitHub / gh-proxy 的 release 下载接口一律 302 到 CDN；
+   * `requestUpstream` 底层是 node 原生 http/https request，不会自动跟随重定向，
+   * 若不在这里处理，manifest / update.sh 都会拿到 302 而非 200，上层报错转 502。
+   *
+   * 安全：每一跳的落点都必须仍是权威域名（防开放重定向把脚本下载带到任意第三方主机），
+   * 跳数设上限防环；大小上限每跳都生效，避免重定向链上任一环返回超大响应。
+   */
   private async fetchText(url: string, maxBytes: number): Promise<string> {
-    const up = await requestUpstream(new URL(url), {
-      method: 'GET',
-      headers: { 'user-agent': 'rpplus-ota' },
-      body: null,
-      timeoutMs: OTA_FETCH_TIMEOUT_MS,
-      maxBytes,
-    });
-    if (up.status !== 200) {
-      throw new Error(`下载失败: ${url} -> HTTP ${up.status}`);
+    let current = url;
+    for (let hop = 0; hop <= OTA_MAX_REDIRECTS; hop++) {
+      const up = await requestUpstream(new URL(current), {
+        method: 'GET',
+        headers: { 'user-agent': 'rpplus-ota' },
+        body: null,
+        timeoutMs: OTA_FETCH_TIMEOUT_MS,
+        maxBytes,
+      });
+
+      if (REDIRECT_STATUSES.has(up.status) && up.headers.location) {
+        if (hop === OTA_MAX_REDIRECTS) {
+          throw new Error(`重定向次数超过 ${OTA_MAX_REDIRECTS} 次: ${current}`);
+        }
+        // Location 可能是相对路径，用当前 URL 作为 base 解析成绝对地址
+        let next: string;
+        try {
+          next = new URL(up.headers.location, current).toString();
+        } catch {
+          throw new Error(`重定向地址非法: ${up.headers.location}`);
+        }
+        // 应急放行任意源时（自建内网镜像），重定向落点也放行；否则必须是权威域名。
+        if (
+          process.env.OTA_ALLOW_ANY_SOURCE !== '1' &&
+          !isTrustedOtaAssetHost(next)
+        ) {
+          throw new Error(`重定向到不可信主机，拒绝: ${next}`);
+        }
+        this.logger.debug(`OTA 重定向 ${up.status}: ${current} -> ${next}`);
+        current = next;
+        continue;
+      }
+
+      if (up.status !== 200) {
+        throw new Error(`下载失败: ${current} -> HTTP ${up.status}`);
+      }
+      return up.body.toString('utf8');
     }
-    return up.body.toString('utf8');
+    // 循环正常不会走到这里（每次 continue 或 return），兜底防止未来改坏
+    throw new Error(`下载失败: 重定向处理异常 ${url}`);
+  }
+
+  /**
+   * 拉取 update.sh：同时兼容两种 release 资产名。
+   *
+   * 历史上服务端下发脚本用的是 `update-script`（规避 WAF 对 .sh 后缀的拦截），
+   * 但发布脚本实际上传的资产名是 `update.sh`，导致直连 GitHub / 多数镜像时 404 → 502。
+   * 这里先试权威资产名 `update.sh`，取不到再回退 `update-script`；两者必须命中其一。
+   */
+  private async fetchUpdateScript(base: string, shareQs: string): Promise<string> {
+    let lastError: Error | null = null;
+    for (const name of ['update.sh', 'update-script']) {
+      try {
+        return await this.fetchText(`${base}/${name}${shareQs}`, OTA_SCRIPT_MAX_BYTES);
+      } catch (e) {
+        lastError = e instanceof Error ? e : new Error(String(e));
+      }
+    }
+    throw lastError ?? new Error('update.sh / update-script 均下载失败');
   }
 
   /**
@@ -174,10 +243,10 @@ export class OtaController {
     }
 
     // 2) 拉取 update.sh 并核对哈希（与权威源 manifest 对齐）。
-    //    路径用 /update-script（WAF 对 .sh 后缀不友好）；/update 保留给 v0.7.5 旧客户端。
+    //    发布脚本上传的资产名是 update.sh；历史别名 update-script 一并兼容（双名回退）。
     let updateSh: string;
     try {
-      updateSh = await this.fetchText(`${base}/update-script${shareQs}`, OTA_SCRIPT_MAX_BYTES);
+      updateSh = await this.fetchUpdateScript(base, shareQs);
     } catch (e) {
       throw new HttpException({ status: 502, msg: `ota_script_failed: ${String(e instanceof Error ? e.message : e)}`, data: null }, 502);
     }
