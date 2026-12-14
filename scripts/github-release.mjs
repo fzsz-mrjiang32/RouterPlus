@@ -66,6 +66,8 @@ if (!repoMatch) {
 }
 const [, owner, repo] = repoMatch;
 const API = `https://api.github.com/repos/${owner}/${repo}`;
+// 资产上传必须走 uploads.github.com（api.github.com 的 /assets 只支持 GET/DELETE）
+const UPLOADS = `https://uploads.github.com/repos/${owner}/${repo}`;
 const headers = {
   Authorization: `token ${TOKEN}`,
   Accept: 'application/vnd.github+json',
@@ -122,7 +124,7 @@ for (const asset of meta.assets) {
   }
   const bytes = readFileSync(asset.path);
   const uploaded = await api(
-    `${API}/releases/${release.id}/assets?name=${encodeURIComponent(asset.name)}`,
+    `${UPLOADS}/releases/${release.id}/assets?name=${encodeURIComponent(asset.name)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
