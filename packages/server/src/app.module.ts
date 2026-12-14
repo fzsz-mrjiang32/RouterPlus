@@ -90,6 +90,9 @@ import { ClusterController } from './cluster/cluster.controller';
 import { ClusterResolver } from './cluster/cluster.resolver';
 import { NodeTokenGuard } from './cluster/node-token.guard';
 import { SlaveSyncService } from './cluster/slave-sync.service';
+// v2.0.0-a14：CDN 缓存规则 / 统计 / 清除
+import { CdnService } from './proxy/cdn.service';
+import { CdnResolver } from './proxy/cdn.resolver';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -212,8 +215,10 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     ClusterService,
     NodeTokenGuard,
     SlaveSyncService,
+    CdnService,
     // ---- GraphQL ----
     ClusterResolver,
+    CdnResolver,
   ],
 })
 export class AppModule implements NestModule {

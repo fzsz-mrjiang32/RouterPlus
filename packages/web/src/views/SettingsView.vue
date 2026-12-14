@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import ClusterPanel from '../components/ClusterPanel.vue';
+import CdnPanel from '../components/CdnPanel.vue';
 import { withBase } from '../base';
 import { downloadText, exportBackup, exportConfig, fetchOtaSources, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
 import type { OtaSource } from '../types';
@@ -38,12 +39,14 @@ const theme = useThemeStore();
  */
 const cat = useQueryTab(
   'section',
-  ['appearance', 'console', 'network', 'security', 'apikey', 'ipban', 'antibot', 'cluster', 'config', 'audit', 'stats', 'plugins', 'docs', 'logs', 'about'],
+  ['appearance', 'console', 'network', 'security', 'apikey', 'ipban', 'antibot', 'cluster', 'cdn', 'config', 'audit', 'stats', 'plugins', 'docs', 'logs', 'about'],
   'appearance',
 );
 
 /** 集群面板（v2.0.0-a14）：切到该分类时加载节点列表 */
 const clusterPanel = ref<InstanceType<typeof ClusterPanel> | null>(null);
+/** CDN 面板（v2.0.0-a14） */
+const cdnPanel = ref<InstanceType<typeof CdnPanel> | null>(null);
 
 const StatsManageView = defineAsyncComponent(() => import('./StatsManageView.vue'));
 const PluginsView = defineAsyncComponent(() => import('./PluginsView.vue'));
@@ -84,6 +87,7 @@ watch(cat, (next) => {
   if (next === 'audit') void loadAudit();
   if (next === 'security') void loadWaf();
   if (next === 'cluster') void clusterPanel.value?.load();
+  if (next === 'cdn') void cdnPanel.value?.load();
 });
 
 /* ---------------------------- WAF 预设组 ---------------------------- */
@@ -164,6 +168,8 @@ const categories = computed<Array<{ id: string; label: string }>>(() => [
   { id: 'antibot', label: t('settingsExtra.catAntibot') },
   // v2.0.0-a14：集群 master/slave 管理
   { id: 'cluster', label: t('cluster.title') },
+  // v2.0.0-a14：CDN 缓存
+  { id: 'cdn', label: t('cdn.title') },
   { id: 'config', label: t('config.title') },
   { id: 'audit', label: t('settingsExtra.catAudit') },
   // 原独立子页下沉为 section（F10.11 设置单层化）
@@ -1793,6 +1799,13 @@ onMounted(() => {
           <h2 class="pane-title">{{ t('cluster.title') }}</h2>
           <p class="foot-hint mt0">{{ t('cluster.experimentalHint') }}</p>
           <ClusterPanel ref="clusterPanel" />
+        </section>
+
+        <!-- ============ CDN 缓存（v2.0.0-a14，一期） ============ -->
+        <section v-show="cat === 'cdn'" class="pane">
+          <h2 class="pane-title">{{ t('cdn.title') }}</h2>
+          <p class="foot-hint mt0">{{ t('cdn.experimentalHint') }}</p>
+          <CdnPanel ref="cdnPanel" />
         </section>
 
         <!-- ============ 使用文档（v0.11.4） ============ -->

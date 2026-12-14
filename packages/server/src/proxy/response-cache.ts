@@ -35,6 +35,21 @@ export interface CacheEntry {
   storedAt: number;
   /** 过期时间（ms） */
   expiresAt: number;
+  /** CDN 一期：所属站点（用于按站点清除/统计） */
+  siteId?: string | null;
+  /** CDN 一期：命中次数（仅统计，不影响缓存判定） */
+  hitCount?: number;
+  /** CDN 一期：最近命中时间（ms） */
+  lastHitAt?: number;
+}
+
+/** CDN 缓存聚合统计（仅内存，不落库） */
+export interface CacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  currentEntries: number;
+  currentBytes: number;
 }
 
 /**
@@ -113,9 +128,9 @@ export function isCacheable(
   return true;
 }
 
-/** body 是否在缓存体积上限内 */
-export function isCacheableBody(body: Buffer | null | undefined): boolean {
-  return !!body && body.length > 0 && body.length <= MAX_CACHE_BODY_BYTES;
+/** body 是否在缓存体积上限内（maxBytes 可配，缺省 512KB） */
+export function isCacheableBody(body: Buffer | null | undefined, maxBytes: number = MAX_CACHE_BODY_BYTES): boolean {
+  return !!body && body.length > 0 && body.length <= maxBytes;
 }
 
 /**
@@ -124,6 +139,9 @@ export function isCacheableBody(body: Buffer | null | undefined): boolean {
  */
 export class ResponseCache {
   private readonly entries = new Map<string, CacheEntry>();
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
 
   constructor(private readonly max = MAX_CACHE_ENTRIES) {}
 
@@ -131,14 +149,46 @@ export class ResponseCache {
     return this.entries.size;
   }
 
+  /** CDN 一期：读取聚合统计（快照） */
+  stats(): CacheStats {
+    let bytes = 0;
+    for (const e of this.entries.values()) bytes += e.body?.length ?? 0;
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      currentEntries: this.entries.size,
+      currentBytes: bytes,
+    };
+  }
+
+  /** CDN 一期：列出当前缓存条目（供管理页预览，body 不外带） */
+  list(limit = 100): Array<Omit<CacheEntry, 'body'> & { sizeBytes: number }> {
+    const out: Array<Omit<CacheEntry, 'body'> & { sizeBytes: number }> = [];
+    let i = 0;
+    for (const e of this.entries.values()) {
+      if (i++ >= limit) break;
+      const { body, ...rest } = e;
+      out.push({ ...rest, sizeBytes: body?.length ?? 0 });
+    }
+    return out;
+  }
+
   /** 命中且未过期才返回；过期条目顺手删除 */
   get(key: string, now: number = Date.now()): CacheEntry | null {
     const entry = this.entries.get(key);
-    if (!entry) return null;
-    if (entry.expiresAt <= now) {
-      this.entries.delete(key);
+    if (!entry) {
+      this.misses++;
       return null;
     }
+    if (entry.expiresAt <= now) {
+      this.entries.delete(key);
+      this.misses++;
+      return null;
+    }
+    this.hits++;
+    entry.hitCount = (entry.hitCount ?? 0) + 1;
+    entry.lastHitAt = now;
     // 刷新 LRU 顺序
     this.entries.delete(key);
     this.entries.set(key, entry);
@@ -150,15 +200,40 @@ export class ResponseCache {
     if (!(ttlSeconds > 0)) return;
     const key = entry.key;
     if (this.entries.has(key)) this.entries.delete(key);
-    this.entries.set(key, entry);
+    this.entries.set(key, { ...entry, hitCount: entry.hitCount ?? 0, storedAt: entry.storedAt || Date.now() });
     while (this.entries.size > this.max) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
       this.entries.delete(oldest.value);
+      this.evictions++;
     }
   }
 
   clear(): void {
     this.entries.clear();
+  }
+
+  /** CDN 一期：按 key 前缀清除（用于按站点清除 siteId|），返回清除条数 */
+  purgeByPrefix(prefix: string): number {
+    let n = 0;
+    for (const key of Array.from(this.entries.keys())) {
+      if (key === prefix || key.startsWith(prefix)) {
+        this.entries.delete(key);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** CDN 一期：按 key 子串清除（用于按 URL 片段清除，URL 位于键尾部） */
+  purgeByContains(fragment: string): number {
+    let n = 0;
+    for (const key of Array.from(this.entries.keys())) {
+      if (key.includes(fragment)) {
+        this.entries.delete(key);
+        n++;
+      }
+    }
+    return n;
   }
 }

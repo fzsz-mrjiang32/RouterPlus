@@ -53,6 +53,8 @@ import {
   isCacheable,
   isCacheableBody,
 } from './response-cache';
+// v2.0.0-a14：CDN 策略化缓存（可选依赖，测试夹具未注册时回退原站点级缓存）
+import { CdnService } from './cdn.service';
 import { SiteService, siteUpstreamBase, upstreamPathFor } from '../gateway/site.service';
 import { IdentityRunnerService } from '../gateway/identity-runner.service';
 import { IdentityModuleService } from '../gateway/identity-module.service';
@@ -313,8 +315,6 @@ function conditionReadsBody(rules: Rule[]): boolean {
  */
 export function createProxyMiddleware(app: INestApplication) {
   const logger = new Logger('Proxy');
-  /** 站点级响应缓存（进程内 LRU，上限 200 条）；生命周期与中间件一致 */
-  const responseCache = new ResponseCache();
 
   /**
    * 依赖在装配期解析一次（v0.11.8）。
@@ -354,6 +354,10 @@ export function createProxyMiddleware(app: INestApplication) {
   // RP++：Pages / Workers（可选，测试夹具未注册时按功能关闭降级）
   const pageService = resolveOptional(PageService);
   const workerService = resolveOptional(WorkerService);
+  // v2.0.0-a14：CDN（可选，未注册时回退原站点级缓存实例）
+  const cdn = resolveOptional(CdnService);
+  /** 响应缓存实例：CDN 启用时用其持有的实例（统计/清除作用于同一份），否则用独立 LRU */
+  const responseCache = cdn ? cdn.cache : new ResponseCache();
 
   /** 流式落库上下文（只带流式通路需要的字段，避免把整个 handler 的局部变量搬进来） */
   interface StreamRecordCtx {
@@ -1715,9 +1719,23 @@ export function createProxyMiddleware(app: INestApplication) {
     // v0.11.8 安全前置：带凭证（Authorization / Cookie）或显式 no-store 的请求一律不走缓存。
     // 旧实现只判「GET + 200 + 无 set-cookie」，于是「令牌走 header」的接口
     // 上游不会回 set-cookie，用户 A 的 200 JSON 会被缓存后发给用户 B —— 这是越权。
-    const cacheKey = buildCacheKey(resolvedSite?.id ?? null, method, target.href);
+    // v2.0.0-a14：CDN 策略化键。仅在站点已开启缓存时覆盖键策略与 TTL，
+    // 安全前置（凭证/no-store 不走缓存）保持不变——不放宽任何缓存资格。
+    let cacheKey = buildCacheKey(resolvedSite?.id ?? null, method, target.href);
+    let cacheTtlSeconds = Math.max(1, resolvedSite?.cacheTtl ?? 60);
     const cacheAllowed =
       Boolean(resolvedSite?.cacheEnabled) && !hasCredentials(incomingHeaders) && !forbidsCache(incomingHeaders);
+    if (cacheAllowed && cdn) {
+      try {
+        const matched = await cdn.matchPolicy(resolvedSite?.id ?? null, pathOnly);
+        if (matched) {
+          cacheKey = cdn.cacheKey(resolvedSite?.id ?? null, method, target.href, pathOnly, queryString || '', matched);
+          cacheTtlSeconds = Math.max(1, matched.ttlSeconds);
+        }
+      } catch (e) {
+        logger.warn(`CDN 规则匹配失败，回退默认缓存键: ${String(e)}`);
+      }
+    }
     if (cacheAllowed) {
       try {
         const hit = responseCache.get(cacheKey);
@@ -2118,9 +2136,13 @@ export function createProxyMiddleware(app: INestApplication) {
 
     // ---------- 写响应缓存 ----------
     // 条件：站点开启缓存 + GET + 200 + 上游无 set-cookie + content-type 非流式 + body ≤ 512KB
-    if (cacheAllowed && isCacheable(method, outStatus, up.headers, incomingHeaders) && isCacheableBody(outBuf)) {
+    if (
+      cacheAllowed &&
+      isCacheable(method, outStatus, up.headers, incomingHeaders) &&
+      isCacheableBody(outBuf, cdn?.maxBodyBytes)
+    ) {
       try {
-        const ttl = Math.max(1, resolvedSite?.cacheTtl ?? 60);
+        const ttl = cacheTtlSeconds;
         const now = Date.now();
         responseCache.set(
           {
@@ -2130,6 +2152,7 @@ export function createProxyMiddleware(app: INestApplication) {
             body: outBuf,
             storedAt: now,
             expiresAt: now + ttl * 1000,
+            siteId: resolvedSite?.id ?? null,
           },
           ttl,
         );

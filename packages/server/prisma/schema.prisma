@@ -758,3 +758,22 @@ model ClusterState {
   key   String @id
   value String
 }
+
+/// CDN 缓存规则（按站点/路径前缀覆盖站点级 cacheEnabled/cacheTtl 默认值）
+/// 同一请求命中多条时取 priority 最大者；siteId=null 为全局规则。
+model CacheRule {
+  id         String   @id @default(cuid())
+  siteId     String?
+  pathPrefix String   @default("/")
+  enabled    Boolean  @default(true)
+  ttlSeconds Int      @default(60)
+  /// all | ignore | allowlist
+  queryMode  String   @default("all")
+  /// allowlist 模式保留的参数名，逗号分隔
+  queryAllow String   @default("")
+  priority   Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([siteId, enabled])
+}

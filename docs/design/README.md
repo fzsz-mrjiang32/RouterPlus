@@ -5,7 +5,7 @@
 | 设计稿 | 状态 | 摘要 |
 |---|---|---|
 | [cluster.md](cluster.md) | **一期已实现（a14）**：注册/快照/心跳/状态汇总/离线只读/管理 UI；增量与选主待二期 | 主从集群：master 下发配置、slave 离线只读运行、心跳与状态汇总 |
-| [cdn.md](cdn.md) | 未实现（底层站点缓存已存在） | 把站点缓存产品化为按路径规则、命中统计、手动清除的 CDN |
+| [cdn.md](cdn.md) | **一期已实现（a14）**：规则/策略化键/统计/清除/UI；条件缓存与 SWR 待二期 | 把站点缓存产品化为按路径规则、命中统计、手动清除的 CDN |
 | [websocket-rules.md](websocket-rules.md) | 未实现（当前 WS 升级一律断开） | 让规则动作覆盖 WebSocket 升级：透传 / Workers mock / 命中改写 / 拦截 |
 | [port-protocols.md](port-protocols.md) | 未实现（当前仅 HTTP(S)） | 按端口设置入站协议 http / socks5 / transparent |
 
