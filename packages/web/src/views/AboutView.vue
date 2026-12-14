@@ -211,7 +211,7 @@ onMounted(() => {
           <li>NestJS 10 + GraphQL (Apollo)：控制面 + 默认数据面</li>
           <li>Rust + tokio：可选预览数据面（能力未齐平，缺项自动回退）</li>
           <li>Prisma 5 + SQLite</li>
-          <li>Vue 3 + Element Plus + Monaco</li>
+          <li>Vue 3 + Naive UI + Monaco</li>
           <li>Node 原生 http/https 上游客户端（分阶段打点）</li>
         </ul>
       </section>

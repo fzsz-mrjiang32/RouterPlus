@@ -1382,7 +1382,7 @@ onUnmounted(() => {
   cursor: help;
 }
 /* F10.18：行内快捷封禁按钮，移动端触达 ≥36px */
-.quick-ban-btn.el-button {
+.quick-ban-btn {
   min-height: 28px;
   margin-left: 6px;
 }

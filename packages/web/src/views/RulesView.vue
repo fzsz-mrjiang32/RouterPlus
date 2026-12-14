@@ -127,7 +127,7 @@ const isBlock = computed(() => form.action === 'block');
 /** F10.17：透传动作（转发到站点上游或指定 URL） */
 const isPassthrough = computed(() => form.action === 'passthrough');
 
-/* ---------- Naive UI NSelect options（原 el-option 静态/列表项） ---------- */
+/* ---------- Naive UI NSelect options（原 NSelect options） ---------- */
 const methodOptions = [
   { label: '*', value: '*' },
   ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ label: m, value: m })),

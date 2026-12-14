@@ -148,7 +148,7 @@ async function revoke(row: SessionRow): Promise<void> {
 /**
  * v0.10.3：会话操作统一入口。
  *
- * 历史问题：桌面 5 个 el-button 平铺 + 手机 5 个 btn 平铺，两套逻辑各写一遍；
+ * 历史问题：桌面 5 个 NButton 平铺 + 手机 5 个 btn 平铺，两套逻辑各写一遍；
  * 「注销（从列表删除）」被埋在最不起眼的位置，用户找不到。
  *
  * 现在两种视口共用一个命令分发：`command` → 具体函数。

@@ -472,7 +472,7 @@ a {
   color: #fff;
   box-shadow: 0 8px 20px -10px var(--accent-40);
 }
-/* v0.10.1 图标统一：Element Plus 的 el-button 用 :icon 传组件，
+/* v0.10.1 图标统一：按钮用 :icon 传组件，
    换成 lucide 后改为默认插槽里的 span 包一层——svg 是 display:block，
    不包一层会跟文字换行；这里统一给图标与文字之间留 4px。 */
 .btn-ico {

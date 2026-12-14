@@ -1,7 +1,7 @@
 /**
  * 国家/地区候选表（v0.10.3 引入，v1.0.1 扩到全量）。
  *
- * 为什么需要它：WAF 地域规则原本是两个 `<el-input>` 手填 `country` / `region`，
+ * 为什么需要它：WAF 地域规则原本是两个 `<NInput>` 手填 `country` / `region`，
  * 后端 `geoKey()` 做的是 `country|region` 小写全等匹配 —— 手填一个错字
  * （「中国大陆」vs「中国」、大小写、多余空格）整条规则就静默失效，
  * 而且界面上完全看不出来，属于最难排查的一类问题。
@@ -121,7 +121,7 @@ export const REGION_OPTIONS: Readonly<Record<string, readonly GeoOption[]>> = {
   ],
 };
 
-/** 国家候选（含 label 便于 el-select filterable 中文搜索） */
+/** 国家候选（含 label 便于 NSelect filter 中文搜索） */
 export function regionOptionsFor(country: string): readonly GeoOption[] {
   return REGION_OPTIONS[country] ?? [];
 }

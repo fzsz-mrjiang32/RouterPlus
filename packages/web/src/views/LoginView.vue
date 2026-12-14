@@ -80,15 +80,15 @@ async function submit(): Promise<void> {
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.login-input :deep(.el-input__wrapper) {
+.login-input :deep(.n-input) {
   height: var(--ctl-h-lg);
   padding: 0 var(--ctl-pad-x);
 }
-.login-input :deep(.el-input__inner) {
+.login-input :deep(.n-input__input-el) {
   font-size: 13.5px;
   letter-spacing: 0.08em;
 }
-.login-input.is-error :deep(.el-input__wrapper) {
+.login-input.is-error :deep(.n-input) {
   box-shadow: 0 0 0 1px #e0483f inset, 0 0 0 3.5px rgba(224, 72, 63, 0.1);
   background: var(--surface);
 }

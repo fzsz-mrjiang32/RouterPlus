@@ -2246,7 +2246,7 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   margin-top: 4px;
   line-height: 1.45;
 }
-/* 弹窗表单：label + 控件 + hint 的纵向字段（原 el-form-item 布局） */
+/* 弹窗表单：label + 控件 + hint 的纵向字段（原 Element Plus el-form-item 布局） */
 .form,
 .dlg-form {
   display: flex;

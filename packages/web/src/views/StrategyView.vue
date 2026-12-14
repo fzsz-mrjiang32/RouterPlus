@@ -1171,7 +1171,7 @@ onMounted(load);
   gap: 8px;
   margin-top: 8px;
 }
-.dynamic-add .el-input {
+.dynamic-add .n-input {
   flex: 1;
 }
 .form-group-title {
