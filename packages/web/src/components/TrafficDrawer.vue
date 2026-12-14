@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue';
+import { NButton, NDrawer, NDrawerContent, NModal, NRadio, NRadioGroup } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import { useRouter } from 'vue-router';
@@ -709,31 +710,32 @@ const upstreamHost = computed(() => {
 </script>
 
 <template>
-  <el-drawer
-    v-model="visible"
-    :direction="isMobile ? 'btt' : 'rtl'"
-    :size="isMobile ? '100%' : '820px'"
-    :with-header="true"
+  <NDrawer
+    v-model:show="visible"
+    :placement="isMobile ? 'bottom' : 'right'"
+    :width="isMobile ? undefined : 820"
+    :height="isMobile ? '100%' : undefined"
     class="traffic-drawer"
   >
-    <template #header>
-      <div v-if="row" class="dhead">
-        <span class="pill pill--mono">{{ row.method }}</span>
-        <span v-if="row.kind === 'auth'" class="mono dpath">{{ t('traffic.authRequest') }}</span>
-        <span v-else class="mono dpath ellipsis" :title="fullUrl">{{ fullUrl }}</span>
-        <span class="pill" :class="statusClass">{{ statusText(row.status, t('common.accessDenied')) }}</span>
-        <span class="mono muted">{{ formatTime(row.ts) }}</span>
-        <!-- v0.11.7：流量 ID（点一下复制，可粘到流量页筛选弹窗精确回查） -->
-        <button class="tid-chip mono" type="button" :title="t('traffic.copyId')" @click="copyTrafficId">
-          {{ t('traffic.trafficId') }} {{ row.id }}
-        </button>
-      </div>
-      <div v-else class="dhead">
-        <span class="mono muted">{{ t('detail.title') }}</span>
-      </div>
-    </template>
+    <NDrawerContent>
+      <template #header>
+        <div v-if="row" class="dhead">
+          <span class="pill pill--mono">{{ row.method }}</span>
+          <span v-if="row.kind === 'auth'" class="mono dpath">{{ t('traffic.authRequest') }}</span>
+          <span v-else class="mono dpath ellipsis" :title="fullUrl">{{ fullUrl }}</span>
+          <span class="pill" :class="statusClass">{{ statusText(row.status, t('common.accessDenied')) }}</span>
+          <span class="mono muted">{{ formatTime(row.ts) }}</span>
+          <!-- v0.11.7：流量 ID（点一下复制，可粘到流量页筛选弹窗精确回查） -->
+          <button class="tid-chip mono" type="button" :title="t('traffic.copyId')" @click="copyTrafficId">
+            {{ t('traffic.trafficId') }} {{ row.id }}
+          </button>
+        </div>
+        <div v-else class="dhead">
+          <span class="mono muted">{{ t('detail.title') }}</span>
+        </div>
+      </template>
 
-    <div v-if="row" class="drawer-body">
+      <div v-if="row" class="drawer-body">
       <!-- v0.11.7：拦截原因面板（999 / IP 封禁 / WAF 名单 / 设备封禁 / drop 规则） -->
       <section v-if="blockInfo" class="block-panel">
         <div class="block-head">
@@ -814,16 +816,16 @@ const upstreamHost = computed(() => {
             <!-- v2.0.0-a14：与流量列表「来源 IP」列严格同名字段（clientIp），避免误把出口 IP 当客户端 -->
             <span class="label">{{ t('traffic.clientIp') }}</span>
             <span class="mono">{{ row.clientIp || t('common.none') }}</span>
-            <el-button
+            <NButton
               v-if="row.clientIp"
-              link
+              text
               size="small"
-              :type="drawerBanned ? 'warning' : 'danger'"
+              :type="drawerBanned ? 'warning' : 'error'"
               class="ip-ban-btn"
               @click="toggleBan(row.clientIp)"
             >
               {{ drawerBanned ? t('traffic.unbanIp') : t('traffic.banIp') }}
-            </el-button>
+            </NButton>
           </div>
           <div class="conn-cell">
             <span class="label">{{ t('detail.upstream') }}</span>
@@ -1014,7 +1016,14 @@ const upstreamHost = computed(() => {
     <HostHtmlDialog v-model="hostHtmlOpen" />
 
     <!-- 请求对比：当前请求 vs 同路径历史（复用 trafficNear） -->
-    <el-dialog v-model="compareOpen" :title="t('traffic.compareTitle')" width="min(760px, 96vw)" append-to-body>
+    <NModal
+      :show="compareOpen"
+      preset="card"
+      :title="t('traffic.compareTitle')"
+      :style="{ width: 'min(760px, 96vw)' }"
+      :bordered="false"
+      @update:show="compareOpen = $event"
+    >
       <div v-if="historyLoading" class="mono muted">{{ t('common.loading') }}</div>
       <div v-else-if="historyRows.length <= 1" class="mono muted">{{ t('traffic.compareEmpty') }}</div>
       <div v-else class="compare-layout">
@@ -1046,21 +1055,30 @@ const upstreamHost = computed(() => {
           </div>
         </div>
       </div>
-    </el-dialog>
+    </NModal>
 
     <!-- 封禁方式选择：丢弃连接（999）或返回 403 -->
-    <el-dialog v-model="banDialogOpen" :title="t('traffic.banIpTitle')" width="min(360px, 92vw)" append-to-body>
+    <NModal
+      :show="banDialogOpen"
+      preset="card"
+      :title="t('traffic.banIpTitle')"
+      :style="{ width: 'min(360px, 92vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="banDialogOpen = $event"
+    >
       <p class="ban-dialog-ip mono">{{ banIpDialog }}</p>
-      <el-radio-group v-model="banMethod" class="ban-method">
-        <el-radio value="drop">{{ t('traffic.banMethodDrop') }}</el-radio>
-        <el-radio value="status403">{{ t('traffic.banMethod403') }}</el-radio>
-      </el-radio-group>
+      <NRadioGroup v-model:value="banMethod" class="ban-method">
+        <NRadio value="drop">{{ t('traffic.banMethodDrop') }}</NRadio>
+        <NRadio value="status403">{{ t('traffic.banMethod403') }}</NRadio>
+      </NRadioGroup>
       <template #footer>
-        <el-button @click="banDialogOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="danger" @click="confirmBan">{{ t('traffic.banIp') }}</el-button>
+        <NButton @click="banDialogOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="error" @click="confirmBan">{{ t('traffic.banIp') }}</NButton>
       </template>
-    </el-dialog>
-  </el-drawer>
+    </NModal>
+    </NDrawerContent>
+  </NDrawer>
 </template>
 
 <style scoped>
@@ -1275,7 +1293,7 @@ const upstreamHost = computed(() => {
  *   2. touch-action 用 auto（交回浏览器原生触摸滚动），不再强制 pan-y；
  *   3. overscroll-behavior:contain 隔离滚动链，滑到底不带走背后页面；
  *   4. -webkit-overflow-scrolling:touch 仅作 WebKit 惯性滚动增强，Firefox 忽略它无副作用。 */
-.traffic-drawer :deep(.el-drawer__body) {
+.traffic-drawer :deep(.n-drawer-body-content-wrapper) {
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
@@ -1287,7 +1305,7 @@ const upstreamHost = computed(() => {
 /* 抽屉内可横向/纵向滚动的代码块、hex、表格：隔离滚动链，滑到底不带动抽屉 */
 .drawer-body :deep(.body-hex),
 .drawer-body :deep(pre),
-.drawer-body :deep(.el-table__body-wrapper) {
+.drawer-body :deep(.n-data-table-base-table-body) {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   /* 代码块允许两个方向滚动，别让 touch-action 卡住 Firefox */

@@ -7,6 +7,7 @@
  * method=drop|status403（与 IP 封禁处置方式同口径）。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
+import { NInput, NModal, NSelect, NSwitch } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import PageHeader from './PageHeader.vue';
@@ -101,6 +102,17 @@ function kindLabel(kind: string): string {
 function methodLabel(method: string): string {
   return method === 'status403' ? t('traffic.banMethod403') : t('traffic.banMethodDrop');
 }
+
+/* ---------- Naive UI 下拉选项 ---------- */
+const listOptions = computed(() => [
+  { label: t('wafAccess.tabBlacklist'), value: 'blacklist' },
+  { label: t('wafAccess.tabWhitelist'), value: 'whitelist' },
+]);
+const kindOptions = computed(() => KINDS.map((k) => ({ label: kindLabel(k), value: k })));
+const methodOptions = computed(() => METHODS.map((m) => ({ label: methodLabel(m), value: m })));
+const regionSelectOptions = computed(() =>
+  regionOptions.value.map((r) => ({ label: `${r.label} · ${r.value}`, value: r.value })),
+);
 
 /** 一条规则的命中值文本：cidr→pattern，geo→国家 或 国家/地区 */
 function ruleValue(rule: WafAccessRule): string {
@@ -458,10 +470,11 @@ onMounted(() => {
           <div v-if="rule.note" class="wa-note muted ellipsis">{{ rule.note }}</div>
         </div>
         <div class="wa-side">
-          <el-switch
-            :model-value="rule.enabled"
+          <NSwitch
+            :value="rule.enabled"
             :loading="busyId === rule.id"
-            @change="toggle(rule)"
+            :disabled="busyId === rule.id"
+            @update:value="toggle(rule)"
           />
           <button class="btn btn--sm" @click.stop="openEdit(rule)">{{ t('common.edit') }}</button>
           <button class="btn btn--sm btn--danger" :disabled="busyId === rule.id" @click.stop="remove(rule)">
@@ -497,36 +510,34 @@ onMounted(() => {
         </button>
       </div>
       <p class="hint">{{ t('wafAccess.trustedHint') }}</p>
-      <el-input v-model="trustedIps" class="mono" :placeholder="t('wafAccess.trustedPh')" clearable />
+      <NInput v-model:value="trustedIps" class="mono" :placeholder="t('wafAccess.trustedPh')" clearable />
     </div>
 
     <!-- 新建 / 编辑弹窗 -->
-    <el-dialog
-      v-model="dialogOpen"
+    <NModal
+      :show="dialogOpen"
+      preset="card"
       :title="editingId ? t('wafAccess.editTitle') : t('wafAccess.createTitle')"
-      width="min(520px, 94vw)"
-      align-center
+      :style="{ width: 'min(520px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="dialogOpen = $event"
     >
       <div class="form">
         <div class="grid-2">
           <div class="field">
             <div class="label">{{ t('wafAccess.kind') }}</div>
-            <el-select v-model="form.list">
-              <el-option :label="t('wafAccess.tabBlacklist')" value="blacklist" />
-              <el-option :label="t('wafAccess.tabWhitelist')" value="whitelist" />
-            </el-select>
+            <NSelect v-model:value="form.list" :options="listOptions" />
           </div>
           <div class="field">
             <div class="label">{{ t('wafAccess.kindType') }}</div>
-            <el-select v-model="form.kind">
-              <el-option v-for="k in KINDS" :key="k" :label="kindLabel(k)" :value="k" />
-            </el-select>
+            <NSelect v-model:value="form.kind" :options="kindOptions" />
           </div>
         </div>
 
         <div v-if="form.kind === 'cidr'" class="field">
           <div class="label">{{ t('wafAccess.pattern') }}</div>
-          <el-input v-model="form.pattern" class="mono" placeholder="1.2.3.0/24 或 2001:db8::/32" />
+          <NInput v-model:value="form.pattern" class="mono" placeholder="1.2.3.0/24 或 2001:db8::/32" />
           <div class="hint">{{ t('wafAccess.patternHint') }}</div>
         </div>
         <template v-else>
@@ -546,23 +557,16 @@ onMounted(() => {
           </div>
           <div class="field">
             <div class="label">{{ t('wafAccess.region') }}</div>
-            <el-select
-              v-model="form.region"
+            <NSelect
+              v-model:value="form.region"
+              :options="regionSelectOptions"
               filterable
-              allow-create
+              tag
               clearable
-              default-first-option
               :disabled="regionDisabled"
               :placeholder="t('wafAccess.regionPh')"
               class="geo-select"
-            >
-              <el-option
-                v-for="r in regionOptions"
-                :key="r.value"
-                :label="`${r.label} · ${r.value}`"
-                :value="r.value"
-              />
-            </el-select>
+            />
             <div v-if="regionDisabled" class="hint">{{ t('wafAccess.regionMultiHint') }}</div>
             <div v-else class="hint">{{ t('wafAccess.regionHint') }}</div>
           </div>
@@ -571,19 +575,17 @@ onMounted(() => {
         <div class="grid-2">
           <div class="field">
             <div class="label">{{ t('wafAccess.method') }}</div>
-            <el-select v-model="form.method">
-              <el-option v-for="m in METHODS" :key="m" :label="methodLabel(m)" :value="m" />
-            </el-select>
+            <NSelect v-model:value="form.method" :options="methodOptions" />
           </div>
           <div class="field">
             <div class="label">{{ t('rules.enabled') }}</div>
-            <el-switch v-model="form.enabled" />
+            <NSwitch v-model:value="form.enabled" />
           </div>
         </div>
 
         <div class="field">
           <div class="label">{{ t('rules.note') }}</div>
-          <el-input v-model="form.note" />
+          <NInput v-model:value="form.note" />
         </div>
       </div>
       <template #footer>
@@ -593,30 +595,33 @@ onMounted(() => {
           {{ saving ? t('common.loading') : t('common.save') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- 批量导入弹窗 -->
-    <el-dialog v-model="importOpen" :title="t('wafAccess.import')" width="min(560px, 94vw)" align-center>
+    <NModal
+      :show="importOpen"
+      preset="card"
+      :title="t('wafAccess.import')"
+      :style="{ width: 'min(560px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="importOpen = $event"
+    >
       <div class="form">
         <div class="grid-2">
           <div class="field">
             <div class="label">{{ t('wafAccess.kind') }}</div>
-            <el-select v-model="importList">
-              <el-option :label="t('wafAccess.tabBlacklist')" value="blacklist" />
-              <el-option :label="t('wafAccess.tabWhitelist')" value="whitelist" />
-            </el-select>
+            <NSelect v-model:value="importList" :options="listOptions" />
           </div>
           <div class="field">
             <div class="label">{{ t('wafAccess.kindType') }}</div>
-            <el-select v-model="importKind">
-              <el-option v-for="k in KINDS" :key="k" :label="kindLabel(k)" :value="k" />
-            </el-select>
+            <NSelect v-model:value="importKind" :options="kindOptions" />
           </div>
         </div>
         <div class="field">
           <div class="label">{{ t('wafAccess.importText') }}</div>
-          <el-input
-            v-model="importText"
+          <NInput
+            v-model:value="importText"
             type="textarea"
             :rows="8"
             class="mono"
@@ -637,7 +642,7 @@ onMounted(() => {
           {{ importing ? t('common.loading') : t('wafAccess.importRun') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

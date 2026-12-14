@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, h, ref } from 'vue';
+import { NAlert, NButton, NDataTable, NInput } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
@@ -95,6 +97,36 @@ function statusText(status: string): string {
   return status === 'online' ? t('cluster.online') : t('cluster.offline');
 }
 
+const columns = computed<DataTableColumns<ClusterNode>>(() => [
+  { title: t('cluster.colName'), key: 'name', minWidth: 110 },
+  { title: t('cluster.colRole'), key: 'role', width: 80 },
+  {
+    title: t('cluster.colStatus'),
+    key: 'status',
+    width: 80,
+    render: (row) => h('span', { class: row.status === 'online' ? 'ok' : 'off' }, statusText(row.status)),
+  },
+  { title: t('cluster.configVersion'), key: 'configVersion', width: 90 },
+  { title: t('cluster.colVersion'), key: 'version', width: 90 },
+  {
+    title: t('cluster.colLastSeen'),
+    key: 'lastSeenAt',
+    minWidth: 140,
+    render: (row) => (row.lastSeenAt ? formatTime(row.lastSeenAt) : '—'),
+  },
+  {
+    title: '',
+    key: 'actions',
+    width: 70,
+    render: (row) =>
+      h(
+        NButton,
+        { size: 'small', type: 'error', text: true, onClick: () => removeNode(row) },
+        { default: () => t('cluster.remove') },
+      ),
+  },
+]);
+
 defineExpose({ load });
 </script>
 
@@ -107,54 +139,50 @@ defineExpose({ load });
       <span>{{ t('cluster.online') }}: <b class="ok">{{ summary.online }}</b></span>
       <span>{{ t('cluster.offline') }}: <b class="off">{{ summary.offline }}</b></span>
       <span>{{ t('cluster.configVersion') }}: <b>{{ summary.configVersion }}</b></span>
-      <el-button size="small" :loading="loading" @click="load">{{ t('cluster.refresh') }}</el-button>
+      <NButton size="small" :loading="loading" @click="load">{{ t('cluster.refresh') }}</NButton>
     </div>
 
     <div class="cluster-add">
-      <el-input v-model="newName" :placeholder="t('cluster.namePlaceholder')" size="small" @keyup.enter="addNode" />
-      <el-button size="small" type="primary" @click="addNode">{{ t('cluster.addNode') }}</el-button>
-      <el-button size="small" @click="bumpVersion">{{ t('cluster.bumpVersion') }}</el-button>
+      <NInput
+        v-model:value="newName"
+        :placeholder="t('cluster.namePlaceholder')"
+        size="small"
+        class="cluster-add-input"
+        @keyup.enter="addNode"
+      />
+      <NButton size="small" type="primary" @click="addNode">{{ t('cluster.addNode') }}</NButton>
+      <NButton size="small" @click="bumpVersion">{{ t('cluster.bumpVersion') }}</NButton>
     </div>
 
-    <el-alert v-if="createdToken" type="warning" :closable="false" class="cluster-token">
-      <template #title>{{ t('cluster.tokenTitle') }}</template>
+    <NAlert v-if="createdToken" type="warning" :bordered="false" class="cluster-token">
+      <div class="token-title">{{ t('cluster.tokenTitle') }}</div>
       <div class="token-value">{{ createdToken }}</div>
       <div class="token-note">{{ t('cluster.tokenNote') }}</div>
-    </el-alert>
+    </NAlert>
 
-    <el-table :data="nodes" size="small" v-loading="loading" style="width: 100%">
-      <el-table-column prop="name" :label="t('cluster.colName')" min-width="110" />
-      <el-table-column prop="role" :label="t('cluster.colRole')" width="80" />
-      <el-table-column :label="t('cluster.colStatus')" width="80">
-        <template #default="{ row }">
-          <span :class="row.status === 'online' ? 'ok' : 'off'">{{ statusText(row.status) }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="configVersion" :label="t('cluster.configVersion')" width="90" />
-      <el-table-column prop="version" :label="t('cluster.colVersion')" width="90" />
-      <el-table-column :label="t('cluster.colLastSeen')" min-width="140">
-        <template #default="{ row }">{{ row.lastSeenAt ? formatTime(row.lastSeenAt) : '—' }}</template>
-      </el-table-column>
-      <el-table-column label="" width="70">
-        <template #default="{ row }">
-          <el-button size="small" type="danger" link @click="removeNode(row)">{{ t('cluster.remove') }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <NDataTable
+      :columns="columns"
+      :data="nodes"
+      :loading="loading"
+      :row-key="(row: ClusterNode) => row.nodeId"
+      :bordered="false"
+      size="small"
+    />
     <p v-if="!nodes.length && !loading" class="cluster-empty">{{ t('cluster.empty') }}</p>
   </div>
 </template>
 
 <style scoped>
 .cluster-panel { padding: 4px 0; }
-.cluster-hint { color: var(--el-text-color-secondary); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
+.cluster-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
 .cluster-summary { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; margin-bottom: 12px; }
 .cluster-add { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-.cluster-add :deep(.el-input) { max-width: 260px; }
+.cluster-add-input { max-width: 260px; }
 .cluster-token { margin-bottom: 12px; }
+.token-title { font-weight: 600; }
 .token-value { font-family: monospace; word-break: break-all; font-size: 12px; user-select: all; margin: 6px 0; }
-.token-note { font-size: 12px; color: var(--el-text-color-secondary); }
-.ok { color: var(--el-color-success); }
-.off { color: var(--el-color-danger); }
-.cluster-empty { color: var(--el-text-color-placeholder); font-size: 13px; text-align: center; padding: 20px 0; }
+.token-note { font-size: 12px; color: var(--muted); }
+.ok { color: var(--ok); }
+.off { color: var(--bad); }
+.cluster-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }
 </style>

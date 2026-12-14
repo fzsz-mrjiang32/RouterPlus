@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, h, ref } from 'vue';
+import { NButton, NCheckbox, NDataTable, NInput, NInputNumber, NSelect } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
@@ -48,6 +50,12 @@ const draft = ref<CacheRule>({
   queryAllow: '',
   priority: 0,
 });
+
+const queryModeOptions = computed(() => [
+  { label: t('cdn.modeAll'), value: 'all' },
+  { label: t('cdn.modeIgnore'), value: 'ignore' },
+  { label: t('cdn.modeAllow'), value: 'allowlist' },
+]);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -139,6 +147,51 @@ function fmtBytes(n: number): string {
   return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
 }
 
+/* ---------- 表格列定义 ---------- */
+const ruleColumns = computed<DataTableColumns<CacheRule>>(() => [
+  { title: t('cdn.pathPrefix'), key: 'pathPrefix', minWidth: 110 },
+  {
+    title: t('cdn.queryMode'),
+    key: 'queryMode',
+    width: 100,
+    render: (row) => modeText(row.queryMode),
+  },
+  { title: t('cdn.ttl'), key: 'ttlSeconds', width: 80 },
+  { title: t('cdn.priority'), key: 'priority', width: 70 },
+  {
+    title: t('cdn.enabled'),
+    key: 'enabled',
+    width: 70,
+    render: (row) => (row.enabled ? t('cdn.yes') : t('cdn.no')),
+  },
+  {
+    title: '',
+    key: 'actions',
+    width: 120,
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { size: 'small', text: true, onClick: () => editRule(row) }, { default: () => t('cdn.edit') }),
+        h(
+          NButton,
+          { size: 'small', text: true, type: 'error', onClick: () => deleteRule(row) },
+          { default: () => t('cdn.delete') },
+        ),
+      ]),
+  },
+]);
+
+const entryColumns = computed<DataTableColumns<CacheEntry>>(() => [
+  { title: t('cdn.key'), key: 'key', minWidth: 180, ellipsis: { tooltip: true } },
+  { title: 'Status', key: 'status', width: 70 },
+  {
+    title: t('cdn.size'),
+    key: 'sizeBytes',
+    width: 80,
+    render: (row) => fmtBytes(row.sizeBytes),
+  },
+  { title: t('cdn.hits'), key: 'hitCount', width: 70 },
+]);
+
 defineExpose({ load });
 </script>
 
@@ -152,74 +205,74 @@ defineExpose({ load });
       <div class="stat"><span>{{ t('cdn.evictions') }}</span><b>{{ stats.evictions }}</b></div>
       <div class="stat"><span>{{ t('cdn.entries') }}</span><b>{{ stats.currentEntries }}</b></div>
       <div class="stat"><span>{{ t('cdn.bytes') }}</span><b>{{ fmtBytes(stats.currentBytes) }}</b></div>
-      <el-button size="small" :loading="loading" @click="load">{{ t('cdn.refresh') }}</el-button>
+      <NButton size="small" :loading="loading" @click="load">{{ t('cdn.refresh') }}</NButton>
     </div>
 
     <div class="cdn-purge">
-      <el-input v-model="purgeUrl" size="small" :placeholder="t('cdn.purgeUrlPlaceholder')" style="max-width: 240px" />
-      <el-button size="small" @click="purge('url')">{{ t('cdn.purgeByUrl') }}</el-button>
-      <el-input v-model="purgeSite" size="small" :placeholder="t('cdn.purgeSitePlaceholder')" style="max-width: 180px" />
-      <el-button size="small" @click="purge('site')">{{ t('cdn.purgeBySite') }}</el-button>
-      <el-button size="small" type="danger" plain @click="purge('all')">{{ t('cdn.purgeAll') }}</el-button>
+      <NInput v-model:value="purgeUrl" size="small" :placeholder="t('cdn.purgeUrlPlaceholder')" class="w-240" />
+      <NButton size="small" @click="purge('url')">{{ t('cdn.purgeByUrl') }}</NButton>
+      <NInput v-model:value="purgeSite" size="small" :placeholder="t('cdn.purgeSitePlaceholder')" class="w-180" />
+      <NButton size="small" @click="purge('site')">{{ t('cdn.purgeBySite') }}</NButton>
+      <NButton size="small" type="error" ghost @click="purge('all')">{{ t('cdn.purgeAll') }}</NButton>
     </div>
 
     <h3 class="cdn-sub">{{ t('cdn.rulesTitle') }}</h3>
     <div class="cdn-form">
-      <el-input v-model="draft.pathPrefix" size="small" :placeholder="t('cdn.pathPrefix')" style="max-width: 160px" />
-      <el-input v-model.number="draft.ttlSeconds" size="small" :placeholder="t('cdn.ttl')" type="number" style="max-width: 90px" />
-      <el-select v-model="draft.queryMode" size="small" style="width: 120px">
-        <el-option value="all" :label="t('cdn.modeAll')" />
-        <el-option value="ignore" :label="t('cdn.modeIgnore')" />
-        <el-option value="allowlist" :label="t('cdn.modeAllow')" />
-      </el-select>
-      <el-input v-if="draft.queryMode === 'allowlist'" v-model="draft.queryAllow" size="small" :placeholder="t('cdn.queryAllow')" style="max-width: 160px" />
-      <el-input v-model.number="draft.priority" size="small" :placeholder="t('cdn.priority')" type="number" style="max-width: 80px" />
-      <el-checkbox v-model="draft.enabled">{{ t('cdn.enabled') }}</el-checkbox>
-      <el-button size="small" type="primary" @click="saveRule">{{ draft.id ? t('cdn.update') : t('cdn.add') }}</el-button>
-      <el-button v-if="draft.id" size="small" @click="resetDraft">{{ t('cdn.cancel') }}</el-button>
+      <NInput v-model:value="draft.pathPrefix" size="small" :placeholder="t('cdn.pathPrefix')" class="w-160" />
+      <NInputNumber v-model:value="draft.ttlSeconds" size="small" :placeholder="t('cdn.ttl')" :min="0" class="w-90" />
+      <NSelect v-model:value="draft.queryMode" size="small" :options="queryModeOptions" class="w-120" />
+      <NInput
+        v-if="draft.queryMode === 'allowlist'"
+        v-model:value="draft.queryAllow"
+        size="small"
+        :placeholder="t('cdn.queryAllow')"
+        class="w-160"
+      />
+      <NInputNumber v-model:value="draft.priority" size="small" :placeholder="t('cdn.priority')" class="w-80" />
+      <NCheckbox v-model:checked="draft.enabled">{{ t('cdn.enabled') }}</NCheckbox>
+      <NButton size="small" type="primary" @click="saveRule">{{ draft.id ? t('cdn.update') : t('cdn.add') }}</NButton>
+      <NButton v-if="draft.id" size="small" @click="resetDraft">{{ t('cdn.cancel') }}</NButton>
     </div>
 
-    <el-table :data="rules" size="small" v-loading="loading" style="width: 100%">
-      <el-table-column prop="pathPrefix" :label="t('cdn.pathPrefix')" min-width="110" />
-      <el-table-column :label="t('cdn.queryMode')" width="100">
-        <template #default="{ row }">{{ modeText(row.queryMode) }}</template>
-      </el-table-column>
-      <el-table-column prop="ttlSeconds" :label="t('cdn.ttl')" width="80" />
-      <el-table-column prop="priority" :label="t('cdn.priority')" width="70" />
-      <el-table-column :label="t('cdn.enabled')" width="70">
-        <template #default="{ row }">{{ row.enabled ? t('cdn.yes') : t('cdn.no') }}</template>
-      </el-table-column>
-      <el-table-column label="" width="120">
-        <template #default="{ row }">
-          <el-button size="small" link @click="editRule(row)">{{ t('cdn.edit') }}</el-button>
-          <el-button size="small" type="danger" link @click="deleteRule(row)">{{ t('cdn.delete') }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <NDataTable
+      :columns="ruleColumns"
+      :data="rules"
+      :loading="loading"
+      :row-key="(row: CacheRule) => row.id"
+      :bordered="false"
+      size="small"
+    />
     <p v-if="!rules.length && !loading" class="cdn-empty">{{ t('cdn.noRules') }}</p>
 
     <h3 class="cdn-sub">{{ t('cdn.entriesTitle') }}</h3>
-    <el-table :data="entries" size="small" style="width: 100%" max-height="280">
-      <el-table-column prop="key" :label="t('cdn.key')" min-width="180" show-overflow-tooltip />
-      <el-table-column prop="status" label="Status" width="70" />
-      <el-table-column :label="t('cdn.size')" width="80">
-        <template #default="{ row }">{{ fmtBytes(row.sizeBytes) }}</template>
-      </el-table-column>
-      <el-table-column prop="hitCount" :label="t('cdn.hits')" width="70" />
-    </el-table>
+    <NDataTable
+      :columns="entryColumns"
+      :data="entries"
+      :row-key="(row: CacheEntry) => row.key"
+      :bordered="false"
+      size="small"
+      :max-height="280"
+    />
     <p v-if="!entries.length" class="cdn-empty">{{ t('cdn.noEntries') }}</p>
   </div>
 </template>
 
 <style scoped>
 .cdn-panel { padding: 4px 0; }
-.cdn-hint { color: var(--el-text-color-secondary); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
-.cdn-stats { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; margin-bottom: 12px; padding: 10px 12px; background: var(--el-fill-color-light); border-radius: 6px; }
+.cdn-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
+.cdn-stats { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; margin-bottom: 12px; padding: 10px 12px; background: var(--field); border-radius: 6px; }
 .stat { display: flex; flex-direction: column; gap: 2px; }
 .stat b { font-size: 16px; }
-.ok { color: var(--el-color-success); }
+.ok { color: var(--ok); }
 .cdn-purge { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .cdn-sub { font-size: 14px; margin: 16px 0 8px; }
 .cdn-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-.cdn-empty { color: var(--el-text-color-placeholder); font-size: 13px; text-align: center; padding: 16px 0; }
+.cdn-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 16px 0; }
+.w-80 { width: 80px; }
+.w-90 { width: 90px; }
+.w-120 { width: 120px; }
+.w-160 { width: 160px; }
+.w-180 { width: 180px; }
+.w-240 { width: 240px; }
+.row-actions { display: flex; gap: 8px; }
 </style>
