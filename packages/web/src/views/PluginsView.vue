@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
+import { NButton, NCheckbox, NDataTable, NInput, NInputNumber, NModal, NSelect, NSwitch } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -149,6 +151,48 @@ async function saveConfig(): Promise<void> {
   }
 }
 
+/* ---------- DNS 账号表格列定义 ---------- */
+const accountColumns = computed<DataTableColumns<DnsAccount>>(() => [
+  { title: t('gateway.name'), key: 'name', minWidth: 140 },
+  {
+    title: t('gateway.dnsToken'),
+    key: 'apiTokenMasked',
+    minWidth: 200,
+    render: (row) => h('span', { class: 'mono small' }, row.apiTokenMasked),
+  },
+  {
+    title: t('gateway.dnsZone'),
+    key: 'zoneId',
+    minWidth: 180,
+    render: (row) => h('span', { class: 'mono small' }, row.zoneId || '—'),
+  },
+  {
+    title: t('gateway.dnsPublicIp'),
+    key: 'publicIp',
+    minWidth: 140,
+    render: (row) => h('span', { class: 'mono small' }, row.publicIp || '—'),
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 130,
+    fixed: 'right',
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(
+          NButton,
+          { text: true, type: 'primary', onClick: () => openDns(row) },
+          { default: () => t('common.edit') },
+        ),
+        h(
+          NButton,
+          { text: true, type: 'error', onClick: () => removeDns(row) },
+          { default: () => t('common.delete') },
+        ),
+      ]),
+  },
+]);
+
 function openDns(a?: DnsAccount): void {
   Object.assign(dnsForm, {
     id: a?.id ?? '',
@@ -241,7 +285,7 @@ onMounted(load);
             </div>
             <div class="ver mono">{{ p.id }} · v{{ p.version }}</div>
           </div>
-          <el-switch :model-value="p.enabled" @change="toggle(p)" />
+          <NSwitch :value="p.enabled" @update:value="toggle(p)" />
         </div>
         <p class="desc">{{ p.description }}</p>
         <div class="caps">
@@ -250,7 +294,7 @@ onMounted(load);
           <span v-for="e in p.listens" :key="`e-${e}`" class="tag tag--event mono" :title="t('plugins.eventTip')">{{ e }}</span>
         </div>
         <div class="foot">
-          <el-button link type="primary" @click="openConfig(p)">{{ t('plugins.config') }}</el-button>
+          <NButton text type="primary" @click="openConfig(p)">{{ t('plugins.config') }}</NButton>
         </div>
       </div>
     </div>
@@ -258,9 +302,9 @@ onMounted(load);
     <!-- v0.11.6：内核可观测面板——插件到底跑没跑，看打点就知道 -->
     <div class="section-head">
       <h3>{{ t('plugins.kernelTitle') }}</h3>
-      <el-button size="small" @click="loadKernel">
+      <NButton size="small" @click="loadKernel">
         <span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}
-      </el-button>
+      </NButton>
     </div>
     <p class="hint">{{ t('plugins.kernelHint') }}</p>
 
@@ -306,32 +350,30 @@ onMounted(load);
 
     <div class="section-head">
       <h3>{{ t('plugins.cfTitle') }}</h3>
-      <el-button size="small" @click="openDns()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newDnsAccount') }}</el-button>
+      <NButton size="small" @click="openDns()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newDnsAccount') }}</NButton>
     </div>
     <p class="hint">{{ t('plugins.cfHint') }}</p>
 
     <div class="table-card">
-      <el-table :data="accounts" size="small" style="width: 100%">
-        <el-table-column :label="t('gateway.name')" min-width="140" prop="name" />
-        <el-table-column :label="t('gateway.dnsToken')" min-width="200">
-          <template #default="{ row }"><span class="mono small">{{ row.apiTokenMasked }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('gateway.dnsZone')" min-width="180">
-          <template #default="{ row }"><span class="mono small">{{ row.zoneId || '—' }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('gateway.dnsPublicIp')" min-width="140">
-          <template #default="{ row }"><span class="mono small">{{ row.publicIp || '—' }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('common.actions')" width="130" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openDns(row)">{{ t('common.edit') }}</el-button>
-            <el-button link type="danger" @click="removeDns(row)">{{ t('common.delete') }}</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <NDataTable
+        :columns="accountColumns"
+        :data="accounts"
+        :row-key="(row: DnsAccount) => row.id"
+        :bordered="false"
+        size="small"
+        :scroll-x="790"
+      />
     </div>
 
-    <el-dialog v-model="configOpen" :title="`${t('plugins.config')} · ${configTarget?.name ?? ''}`" width="min(520px, 94vw)">
+    <NModal
+      :show="configOpen"
+      preset="card"
+      :title="`${t('plugins.config')} · ${configTarget?.name ?? ''}`"
+      :style="{ width: 'min(520px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="configOpen = $event"
+    >
       <div v-if="configFields.length > 0" class="cfg-form">
         <div v-for="f in configFields" :key="f.key" class="cfg-row">
           <div class="cfg-main">
@@ -339,64 +381,81 @@ onMounted(load);
             <div v-if="f.hint" class="cfg-hint">{{ f.hint }}</div>
           </div>
           <div class="cfg-ctl">
-            <el-switch
+            <NSwitch
               v-if="f.type === 'boolean'"
-              :model-value="Boolean(configValues[f.key])"
-              @update:model-value="(v: string | number | boolean) => setField(f.key, Boolean(v))"
+              :value="Boolean(configValues[f.key])"
+              @update:value="(v: boolean) => setField(f.key, v)"
             />
-            <el-input-number
+            <NInputNumber
               v-else-if="f.type === 'number'"
-              :model-value="Number(configValues[f.key] ?? 0)"
+              :value="Number(configValues[f.key] ?? 0)"
               :min="f.min"
               :max="f.max"
-              controls-position="right"
-              @update:model-value="(v: number | undefined) => setField(f.key, Number(v ?? 0))"
+              @update:value="(v: number | null) => setField(f.key, Number(v ?? 0))"
             />
-            <el-select
+            <NSelect
               v-else-if="f.type === 'select'"
-              :model-value="configValues[f.key]"
-              @update:model-value="(v: unknown) => setField(f.key, v)"
-            >
-              <el-option v-for="o in f.options ?? []" :key="String(o.value)" :label="o.label" :value="o.value" />
-            </el-select>
-            <el-input
+              :value="(configValues[f.key] ?? null) as never"
+              :options="(f.options ?? []) as never"
+              @update:value="(v: unknown) => setField(f.key, v)"
+            />
+            <NInput
               v-else
-              :model-value="String(configValues[f.key] ?? '')"
-              @update:model-value="(v: string) => setField(f.key, v)"
+              :value="String(configValues[f.key] ?? '')"
+              @update:value="(v: string) => setField(f.key, v)"
             />
           </div>
         </div>
       </div>
-      <el-input v-else v-model="configRaw" type="textarea" :rows="8" class="mono" />
+      <NInput v-else v-model:value="configRaw" type="textarea" :rows="8" class="mono" />
       <template #footer>
-        <el-button @click="configOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveConfig">{{ t('plugins.saveConfig') }}</el-button>
+        <NButton @click="configOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="saveConfig">{{ t('plugins.saveConfig') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
-    <el-dialog v-model="dnsOpen" :title="t('gateway.dnsAccount')" width="min(520px, 94vw)">
-      <el-form label-position="top">
-        <el-form-item :label="t('gateway.name')"><el-input v-model="dnsForm.name" /></el-form-item>
-        <el-form-item :label="t('gateway.dnsToken')">
-          <el-input v-model="dnsForm.apiToken" type="password" show-password :placeholder="t('gateway.dnsTokenHint')" />
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsZone')">
-          <el-input v-model="dnsForm.zoneId" :placeholder="t('gateway.dnsZoneHint')" />
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsPublicIp')">
+    <NModal
+      :show="dnsOpen"
+      preset="card"
+      :title="t('gateway.dnsAccount')"
+      :style="{ width: 'min(520px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="dnsOpen = $event"
+    >
+      <div class="dns-form">
+        <div class="field">
+          <div class="label">{{ t('gateway.name') }}</div>
+          <NInput v-model:value="dnsForm.name" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsToken') }}</div>
+          <NInput
+            v-model:value="dnsForm.apiToken"
+            type="password"
+            show-password-on="click"
+            :placeholder="t('gateway.dnsTokenHint')"
+          />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsZone') }}</div>
+          <NInput v-model:value="dnsForm.zoneId" :placeholder="t('gateway.dnsZoneHint')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsPublicIp') }}</div>
           <div class="row-inline">
-            <el-input v-model="dnsForm.publicIp" :placeholder="t('gateway.dnsPublicIpHint')" />
-            <el-button @click="detectIp">{{ t('gateway.dnsDetect') }}</el-button>
+            <NInput v-model:value="dnsForm.publicIp" :placeholder="t('gateway.dnsPublicIpHint')" />
+            <NButton @click="detectIp">{{ t('gateway.dnsDetect') }}</NButton>
           </div>
-        </el-form-item>
-        <el-checkbox v-model="dnsForm.autoDns">{{ t('gateway.dnsAuto') }}</el-checkbox>
-      </el-form>
+        </div>
+        <NCheckbox v-model:checked="dnsForm.autoDns">{{ t('gateway.dnsAuto') }}</NCheckbox>
+      </div>
       <template #footer>
-        <el-button :loading="busy === 'test'" @click="testDns">{{ t('gateway.dnsTest') }}</el-button>
-        <el-button @click="dnsOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveDns">{{ t('common.save') }}</el-button>
+        <NButton :loading="busy === 'test'" @click="testDns">{{ t('gateway.dnsTest') }}</NButton>
+        <NButton @click="dnsOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="saveDns">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
@@ -569,6 +628,20 @@ onMounted(load);
   display: flex;
   gap: 8px;
   width: 100%;
+}
+.dns-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dns-form .label {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-bottom: 6px;
+}
+.row-actions {
+  display: flex;
+  gap: 8px;
 }
 .mono {
   font-family: var(--mono);
