@@ -429,8 +429,8 @@ onMounted(load);
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 16px;
+  border-radius: var(--radius-tile);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .card.off {
@@ -558,9 +558,10 @@ onMounted(load);
   margin: 0 0 12px;
 }
 .table-card {
+  padding: 8px 14px 10px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   overflow: hidden;
   box-shadow: var(--shadow-soft);
 }

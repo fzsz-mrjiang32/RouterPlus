@@ -53,6 +53,8 @@ export interface EngineTierDef {
     rewriteReqBody: boolean;
     /** 响应头改写（保护头按响应方向判定，set-cookie 原样透传） */
     rewriteResHeaders: boolean;
+    /** 响应体 jsonPath 改写（缓冲 body → 模板解析 → 点路径覆写 → 重算长度） */
+    rewriteResBody: boolean;
     worker: boolean;
     trafficLog: boolean;
   };
@@ -86,6 +88,7 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewriteSteps: false,
       rewriteReqBody: false,
       rewriteResHeaders: false,
+      rewriteResBody: false,
       worker: false,
       trafficLog: false,
     },
@@ -112,6 +115,7 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewriteSteps: true,
       rewriteReqBody: true,
       rewriteResHeaders: true,
+      rewriteResBody: true,
       worker: false,
       trafficLog: true,
     },
@@ -139,6 +143,7 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewriteSteps: true,
       rewriteReqBody: true,
       rewriteResHeaders: true,
+      rewriteResBody: true,
       worker: false,
       trafficLog: true,
     },
@@ -168,6 +173,7 @@ export const ENGINE_TIERS: Readonly<Record<EngineTier, EngineTierDef>> = {
       rewriteSteps: true,
       rewriteReqBody: true,
       rewriteResHeaders: true,
+      rewriteResBody: true,
       worker: true,
       trafficLog: true,
     },

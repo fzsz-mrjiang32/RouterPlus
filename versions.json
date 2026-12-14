@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a9",
-    "versionCode": 108,
-    "tag": "v2.0.0-a9",
-    "releasedAt": "2026-12-14T08:17:38+08:00",
-    "changelog": "引擎补齐响应头改写与请求体替换；手机端状态码/内网 IP 展示与首页运行概览"
+    "version": "2.0.0-a10",
+    "versionCode": 109,
+    "tag": "v2.0.0-a10",
+    "releasedAt": "2026-12-14T09:27:20.835+08:00",
+    "changelog": "引擎响应体 jsonPath 改写与点路径对齐；全站 UI 统一、间距修复、可见性轮询性能"
   },
   "versions": [
+    {
+      "version": "2.0.0-a10",
+      "versionCode": 109,
+      "tag": "v2.0.0-a10",
+      "releasedAt": "2026-12-14T09:27:20.835+08:00",
+      "changelog": "引擎响应体 jsonPath 改写与点路径对齐；全站 UI 统一、间距修复、可见性轮询性能"
+    },
     {
       "version": "2.0.0-a9",
       "versionCode": 108,

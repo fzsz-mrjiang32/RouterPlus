@@ -29,9 +29,35 @@
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
     sans-serif;
 
-  --radius-card: 22px;
+  /* 圆角阶梯：hero(登录/引导) 24 > 页面主卡 20 > 次级卡/表格 16 > 内嵌面板 14 > 控件 10。
+     只允许这五档，新组件按语义选档，不要凭手感写 18/22 之类的中间值。 */
+  --radius-hero: 24px;
+  --radius-card: 20px;
+  --radius-tile: 16px;
+  --radius-panel: 14px;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 28px 64px -28px rgba(16, 24, 40, 0.22);
   --shadow-soft: 0 1px 2px rgba(16, 24, 40, 0.05);
+
+  /* ==========================================================================
+     间距标尺 —— 4px 基准，只允许这几档
+     --------------------------------------------------------------------------
+     历史问题：卡片内边距出现过 10/12/14/16/18/20/22 七种写法，同一屏里
+     「标题贴边、说明留白过大」并存。这里收敛成 4 的倍数，并给容器留三个语义别名：
+     - --pad-card：页面主卡内边距（标题 + 内容）
+     - --pad-card-sm：次级卡 / 表格卡内边距
+     - --gap-card / --gap-tile：卡片网格间距
+     ========================================================================== */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --pad-card: 20px 22px;
+  --pad-card-sm: 16px 18px;
+  --gap-card: 16px;
+  --gap-tile: 12px;
 
   /* ==========================================================================
      控件尺寸令牌 —— 全站按钮 / 输入框 / 下拉 / 数字框 / 日期选择器的唯一高度来源
@@ -250,10 +276,10 @@ a {
   box-shadow: var(--shadow-card);
 }
 .card--pad {
-  padding: 20px 22px;
+  padding: var(--pad-card);
 }
 .card--tight {
-  padding: 16px 18px;
+  padding: var(--pad-card-sm);
 }
 .card-head {
   display: flex;
@@ -277,8 +303,8 @@ a {
 .group {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 0 16px;
+  border-radius: var(--radius-panel);
+  padding: 0 var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .group + .group {
@@ -564,7 +590,7 @@ a {
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--gap-card);
 }
 @media (max-width: 899px) {
   .stat-grid {
@@ -573,10 +599,10 @@ a {
   }
 }
 .stat-card {
-  padding: 18px 20px;
+  padding: var(--sp-4) var(--sp-5);
   background: var(--surface);
   border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 18px;
+  border-radius: var(--radius-tile);
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 20px 40px -32px rgba(16, 24, 40, 0.22);
 }
 .stat-value {
@@ -657,7 +683,7 @@ a {
   padding: 34px 30px 30px;
   background: var(--surface);
   border: 1px solid rgba(15, 23, 42, 0.06);
-  border-radius: 24px;
+  border-radius: var(--radius-hero);
   box-shadow: var(--shadow-card);
 }
 .login-logo {

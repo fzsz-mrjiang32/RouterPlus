@@ -578,7 +578,7 @@ onMounted(load);
   width: 150px;
 }
 .table-card {
-  padding: 6px 18px 10px;
+  padding: 10px 18px 12px;
   /* 极端窄屏：宁可让卡片横向滚动，也不要把末列裁掉 */
   overflow-x: auto;
   overflow-y: hidden;

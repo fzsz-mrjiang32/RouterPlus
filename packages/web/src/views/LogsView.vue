@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { gql } from '../api';
 import { t } from '../i18n';
 import { formatTime } from '../utils/time';
+import { useVisibilityPoll } from '../composables/useVisibilityPoll';
 
 /**
  * v0.11.6：内嵌在「设置」里时由外层页头负责标题，避免出现两个页头。
@@ -81,12 +82,11 @@ function levelClass(lv: string): string {
   return '';
 }
 
-let timer: number | undefined;
+const logPoll = useVisibilityPoll(() => pullNew(), 3000);
 onMounted(async () => {
   await load();
-  timer = window.setInterval(() => void pullNew(), 3000);
+  logPoll.start();
 });
-onUnmounted(() => window.clearInterval(timer));
 watch(level, () => void load());
 </script>
 

@@ -535,6 +535,67 @@ impl CompiledRuleSet {
             .next_back()
     }
 
+    /// 命中规则是否含**响应体** jsonPath 改写步骤（热路径快速判定）。
+    ///
+    /// 含此类步骤时必须：① 请求侧强制 `accept-encoding: identity`（避免 gzip 体无法解析）；
+    /// ② 响应侧缓冲完整 body 做 JSON 改写。没有时零开销、保持流式转发。
+    #[inline]
+    pub fn has_body_rewrite_for(&self, matched_idx: &[u32]) -> bool {
+        matched_idx.iter().any(|&i| {
+            self.rules
+                .get(i as usize)
+                .map(|r| {
+                    r.rewrite_steps
+                        .iter()
+                        .any(|s| matches!(s, crate::rewrite::RewriteStep::JsonPath { .. }))
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    /// 对缓冲的响应体应用 jsonPath 改写步骤（对齐 TS `patchBody`）。
+    ///
+    /// 按命中顺序依次应用每条规则的 jsonPath 步骤；value 为字符串时走模板解析；
+    /// body 非 JSON 对象 / 解析失败时原样返回 None（不改字节、不改长度）。
+    /// @return Some(新 body 字节) 表示发生了改写，None 表示未改写。
+    pub fn apply_body_rewrites(
+        &self,
+        matched_idx: &[u32],
+        body: &[u8],
+        ctx: &crate::template::TemplateCtx<'_>,
+    ) -> Option<Vec<u8>> {
+        let mut parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
+        // TS patchBody 要求解析结果是对象（排除数组与标量）
+        if !parsed.is_object() {
+            return None;
+        }
+        let mut touched = false;
+        for &i in matched_idx {
+            let Some(rule) = self.rules.get(i as usize) else {
+                continue;
+            };
+            for step in &rule.rewrite_steps {
+                if let crate::rewrite::RewriteStep::JsonPath { path, value } = step {
+                    // 字符串值走模板解析（对齐 TS `resolveTemplate`）；其余类型原样下发
+                    let resolved = match value {
+                        serde_json::Value::String(s) => {
+                            serde_json::Value::String(crate::template::resolve_template(s, ctx))
+                        }
+                        other => other.clone(),
+                    };
+                    if crate::rewrite::apply_json_path(&mut parsed, path, resolved) {
+                        touched = true;
+                    }
+                }
+            }
+        }
+        if touched {
+            serde_json::to_vec(&parsed).ok()
+        } else {
+            None
+        }
+    }
+
     /// 命中规则是否含脚本步（供排查/统计；真正的回退由 server 侧守卫决定）。
     pub fn has_script_step_for(&self, matched_idx: &[u32]) -> bool {
         matched_idx.iter().any(|&i| {

@@ -185,45 +185,231 @@ fn compile_regex(cfg: &RegexRewriteConfig) -> Result<regex::Regex, ()> {
     b.build().map_err(|_| ())
 }
 
-/// 点路径覆写（`a.b.0.c`）：与 TS `applyObjectPatch` 同语义，路径不存在则不创建。
-fn apply_json_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) -> bool {
-    let parts: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
-    if parts.is_empty() {
+/// 路径中的危险片段：一律拒绝，避免通过 patch 污染原型链。
+/// 与 TS `FORBIDDEN_SEGMENTS` 逐字一致。
+fn is_forbidden_segment(seg: &str) -> bool {
+    seg.eq_ignore_ascii_case("__proto__")
+        || seg.eq_ignore_ascii_case("constructor")
+        || seg.eq_ignore_ascii_case("prototype")
+}
+
+/// 对已解析的 JSON 值逐条应用点路径覆写（原地修改）。
+///
+/// 语义与 TS `applyObjectPatch` **完全一致**（头改写 JSON_PATH 模式与响应体共用）：
+/// - 普通路径：覆写指定字段；中间段缺失时**创建** `{}`（TS `jsonSetPath` 行为）；
+/// - `path+` 结尾：追加模式（字符串 CSV 去重追加 / 数组按 elemID 去重追加）；
+/// - 危险段（`__proto__`/`constructor`/`prototype`）一律跳过；
+/// - 数组索引越界 / 非数字段返回 false（不扩张数组）。
+///
+/// @return 是否至少有一条路径成功修改。
+pub fn apply_object_patch(
+    root: &mut serde_json::Value,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    let mut changed = false;
+    for (path, value) in patch {
+        if json_set_path(root, path, value.clone()) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// 单条点路径覆写：头改写 JSON_PATH 模式与响应体 jsonPath 步骤共用入口。
+pub fn apply_json_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) -> bool {
+    json_set_path(root, path, value)
+}
+
+/// 按点路径在 root 中设置或追加值（对齐 TS `jsonSetPath`）。
+fn json_set_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) -> bool {
+    let (body, append_mode) = match path.strip_suffix('+') {
+        Some(p) => (p, true),
+        None => (path, false),
+    };
+    let parts: Vec<&str> = body.split('.').collect();
+    if parts.is_empty() || parts.iter().any(|s| is_forbidden_segment(s)) {
         return false;
     }
+
     let mut cur = root;
-    for seg in &parts[..parts.len() - 1] {
-        match cur {
-            serde_json::Value::Object(map) => match map.get_mut(*seg) {
-                Some(next) => cur = next,
-                None => return false,
-            },
-            serde_json::Value::Array(arr) => match seg.parse::<usize>().ok().and_then(|i| arr.get_mut(i)) {
-                Some(next) => cur = next,
-                None => return false,
-            },
-            _ => return false,
-        }
-    }
-    let last = parts[parts.len() - 1];
-    match cur {
-        serde_json::Value::Object(map) => {
-            if map.contains_key(last) {
-                map.insert(last.to_string(), value);
-                true
-            } else {
-                false
+    for (i, seg) in parts.iter().enumerate() {
+        let last = i == parts.len() - 1;
+        if !last {
+            match cur {
+                serde_json::Value::Object(map) => {
+                    // TS：中间段缺失或为 null 时创建空对象继续下钻
+                    if !map.contains_key(*seg) || map.get(*seg).map(|v| v.is_null()).unwrap_or(true) {
+                        map.insert(seg.to_string(), serde_json::Value::Object(serde_json::Map::new()));
+                    }
+                    cur = map.get_mut(*seg).unwrap();
+                }
+                serde_json::Value::Array(arr) => {
+                    let idx = match seg.parse::<usize>() {
+                        Ok(i) if i < arr.len() => i,
+                        _ => return false,
+                    };
+                    cur = &mut arr[idx];
+                }
+                _ => return false,
             }
+            continue;
         }
-        serde_json::Value::Array(arr) => match last.parse::<usize>() {
-            Ok(i) if i < arr.len() => {
-                arr[i] = value;
-                true
+
+        // 最后一段：设置或追加（显式 return，循环体本身返回 ()）
+        return match cur {
+            serde_json::Value::Object(map) => {
+                if !append_mode {
+                    map.insert(seg.to_string(), value);
+                    true
+                } else {
+                    json_append_map(map, seg, value)
+                }
+            }
+            serde_json::Value::Array(arr) => {
+                let idx = match seg.parse::<usize>() {
+                    Ok(i) if i < arr.len() => i,
+                    _ => return false,
+                };
+                if append_mode {
+                    let (next, changed) = json_append_value(&arr[idx], &value);
+                    if changed {
+                        arr[idx] = next;
+                    }
+                    changed
+                } else {
+                    arr[idx] = value;
+                    true
+                }
             }
             _ => false,
-        },
-        _ => false,
+        };
     }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// 在对象的指定 key 上追加值（对齐 TS `jsonAppendMap`）。
+fn json_append_map(node: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: serde_json::Value) -> bool {
+    let Some(existing) = node.get(key).cloned() else {
+        node.insert(key.to_string(), value);
+        return true;
+    };
+    if existing.is_null() {
+        node.insert(key.to_string(), value);
+        return true;
+    }
+    let (next, changed) = json_append_value(&existing, &value);
+    if changed {
+        node.insert(key.to_string(), next);
+    }
+    changed
+}
+
+/// 将 value 追加到 existing 上（对齐 TS `jsonAppendValue`）。
+/// - string：逗号分隔去重追加；
+/// - array：按 elemID（packageName / name）去重追加；
+/// - 其他：不修改。
+fn json_append_value(existing: &serde_json::Value, value: &serde_json::Value) -> (serde_json::Value, bool) {
+    if let Some(text) = existing.as_str() {
+        let Some(toks) = csv_tokens(value) else {
+            return (existing.clone(), false);
+        };
+        let mut have: Vec<String> = Vec::new();
+        for t in split_csv(text) {
+            if !have.contains(&t) {
+                have.push(t);
+            }
+        }
+        let mut changed = false;
+        for t in toks {
+            if t.is_empty() || have.contains(&t) {
+                continue;
+            }
+            have.push(t);
+            changed = true;
+        }
+        return (
+            serde_json::Value::String(have.join(",")),
+            changed,
+        );
+    }
+
+    if let Some(arr) = existing.as_array() {
+        let mut have: Vec<String> = arr.iter().map(elem_id).collect();
+        let mut next = arr.clone();
+        let mut changed = false;
+        for e in multi(value) {
+            let id = elem_id(&e);
+            if id.is_empty() || have.contains(&id) {
+                continue;
+            }
+            have.push(id);
+            next.push(e);
+            changed = true;
+        }
+        return (serde_json::Value::Array(next), changed);
+    }
+
+    (existing.clone(), false)
+}
+
+/// 拆分为去空、trim 后的 CSV token（对齐 TS `splitCSV`）。
+fn split_csv(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// 将 value 转为 CSV token 数组（对齐 TS `csvTokens`）。
+fn csv_tokens(value: &serde_json::Value) -> Option<Vec<String>> {
+    if let Some(s) = value.as_str() {
+        return Some(split_csv(s));
+    }
+    if let Some(arr) = value.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
+        for e in arr {
+            if !e.is_string() {
+                return None;
+            }
+            out.push(e.as_str().unwrap().to_string());
+        }
+        return Some(out);
+    }
+    if let Some(n) = value.as_number() {
+        return Some(vec![n.to_string()]);
+    }
+    if let Some(b) = value.as_bool() {
+        return Some(vec![b.to_string()]);
+    }
+    None
+}
+
+/// 单值包装为单元素数组（对齐 TS `multi`）。
+fn multi(value: &serde_json::Value) -> Vec<serde_json::Value> {
+    if let Some(arr) = value.as_array() {
+        arr.clone()
+    } else {
+        vec![value.clone()]
+    }
+}
+
+/// 为数组元素生成去重标识（对齐 TS `elemID`）：
+/// 对象优先 packageName，其次 name，否则 JSON 序列化。
+fn elem_id(e: &serde_json::Value) -> String {
+    if let Some(obj) = e.as_object() {
+        if let Some(pkg) = obj.get("packageName").and_then(|v| v.as_str()) {
+            if !pkg.is_empty() {
+                return format!("pkg:{}", pkg);
+            }
+        }
+        if let Some(name) = obj.get("name").and_then(|v| v.as_str()) {
+            if !name.is_empty() {
+                return format!("name:{}", name);
+            }
+        }
+    }
+    serde_json::to_string(e).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -258,16 +444,72 @@ mod tests {
     }
 
     #[test]
-    fn json_path_mode_patches_existing_key_only() {
+    fn json_path_mode_creates_missing_keys() {
+        // v2.0.0-a9：点路径语义对齐 TS applyObjectPatch——中间段缺失时创建 {}，
+        // 不再静默跳过（旧实现的 patches_existing_key_only 是语义偏差）。
         let cfg = HeaderRewriteConfig::parse(
             r#"{"mode":"JSON_PATH","target":"X-Meta","jsonPath":{"user.role":"admin","missing.k":"v"}}"#,
         )
         .unwrap();
         let out = apply_header_rewrite(&hm(&[("x-meta", r#"{"user":{"role":"guest"}}"#)]), &cfg, Direction::Req);
-        assert_eq!(
-            out.get("x-meta").map(String::as_str),
-            Some(r#"{"user":{"role":"admin"}}"#)
-        );
+        let parsed: serde_json::Value = serde_json::from_str(out.get("x-meta").unwrap()).unwrap();
+        assert_eq!(parsed["user"]["role"], "admin");
+        assert_eq!(parsed["missing"]["k"], "v", "缺失中间键应被创建");
+    }
+
+    #[test]
+    fn object_patch_append_csv_dedups() {
+        let mut root: serde_json::Value = serde_json::from_str(r#"{"tags":"a,b"}"#).unwrap();
+        let patch: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"tags+":"b,c,d"}"#).unwrap();
+        assert!(apply_object_patch(&mut root, &patch));
+        assert_eq!(root["tags"], "a,b,c,d", "CSV 追加需去重并保持顺序");
+        // 全部重复 -> 无变化
+        let patch2: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"tags+":"a,b"}"#).unwrap();
+        assert!(!apply_object_patch(&mut root, &patch2));
+    }
+
+    #[test]
+    fn object_patch_append_array_dedups_by_package_name() {
+        let mut root: serde_json::Value = serde_json::from_str(
+            r#"{"list":[{"packageName":"com.a","v":1}]}"#,
+        )
+        .unwrap();
+        let patch: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"list+":[{"packageName":"com.a","v":2},{"packageName":"com.b","v":3}]}"#,
+        )
+        .unwrap();
+        assert!(apply_object_patch(&mut root, &patch));
+        let list = root["list"].as_array().unwrap();
+        assert_eq!(list.len(), 2, "packageName 相同视为同一元素，不追加");
+        assert_eq!(list[1]["packageName"], "com.b");
+    }
+
+    #[test]
+    fn object_patch_rejects_forbidden_segments() {
+        let mut root: serde_json::Value = serde_json::from_str(r#"{"a":1}"#).unwrap();
+        let patch: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+            r#"{"__proto__.x":"evil","constructor.y":"evil","prototype.z":"evil"}"#,
+        )
+        .unwrap();
+        assert!(!apply_object_patch(&mut root, &patch), "危险段应全部跳过");
+        assert_eq!(root, serde_json::from_str::<serde_json::Value>(r#"{"a":1}"#).unwrap());
+    }
+
+    #[test]
+    fn object_patch_array_index_and_creation() {
+        let mut root: serde_json::Value = serde_json::from_str(r#"{"arr":[{"x":1}]}"#).unwrap();
+        let patch: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"arr.0.y":2,"deep.new.leaf":"ok"}"#).unwrap();
+        assert!(apply_object_patch(&mut root, &patch));
+        assert_eq!(root["arr"][0]["y"], 2);
+        assert_eq!(root["deep"]["new"]["leaf"], "ok");
+        // 数组越界不扩张数组
+        let patch2: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(r#"{"arr.9.z":1}"#).unwrap();
+        assert!(!apply_object_patch(&mut root, &patch2));
+        assert_eq!(root["arr"].as_array().unwrap().len(), 1);
     }
 
     #[test]

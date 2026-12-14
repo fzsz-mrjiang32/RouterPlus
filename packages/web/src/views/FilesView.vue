@@ -673,8 +673,12 @@ onMounted(() => {
 .hint {
   margin: 0 0 12px;
   font-size: 11.5px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--muted);
+}
+/* 连续两行提示（容量说明 + 位置说明）属于同一段语义，行间只留半档 */
+.hint + .hint {
+  margin-top: -6px;
 }
 /* 拖拽上传落区：dragover 高亮（F11.4-②） */
 .drop-zone {

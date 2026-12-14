@@ -18,9 +18,15 @@
  * GitHub / gh-proxy 权威域名拉取更新，并用 manifest 里的 sha256 校验内容完整性。
  *
  * 用法：
+ *   node scripts/ota-release.mjs --notes docs/releases/a10.md --summary '一行摘要'
  *   node scripts/ota-release.mjs                       # 用 version.json 的版本
  *   node scripts/ota-release.mjs --version 0.11.8-rc1
  *   node scripts/ota-release.mjs --out dist/ota/custom
+ *
+ * --notes       : 「本次更新」markdown 片段文件；渲染进 RELEASE.md 固定模板
+ * --changelog   : 一行摘要，写入 versions.json + release-meta.json 的标题
+ * --summary     : --changelog 的别名
+ * 文案格式规范与交付步骤见 docs/release-process.md。
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -33,6 +39,11 @@ function arg(name, fallback = '') {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
+
+// 发布参数统一在顶部解析，供文案渲染、versions.json 与 release-meta 共用。
+// --notes 指向「本次更新」markdown 片段；--changelog 是一行摘要（写入 versions.json）。
+const changelogArg = arg('changelog') || arg('summary');
+const notesFile = arg('notes');
 
 const versionFile = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8'));
 const version = arg('version') || versionFile.version;
@@ -111,7 +122,12 @@ console.log('[4/5] 生成 manifest 并自检 sha256');
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const updateSha = sha256(readFileSync(scriptDst));
 const projectSha = sha256(Buffer.from(b64, 'utf8'));
-const generatedAt = new Date().toISOString();
+// 统一用 +08:00 时区的 ISO 时间：versions.json 的 releasedAt 与历史条目口径一致，
+// 避免事后手工改时间戳（a9 曾因 UTC/本地混用需要补丁提交）。
+const generatedAt = (() => {
+  const d = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  return d.toISOString().replace('Z', '+08:00');
+})();
 
 // 不再含 signature 字段；运行端靠权威源 + sha256 一致性保证安全。
 // 第2条：加入 versionCode（整型）——运行端据此判断新旧，不再解析展示版本字符串。
@@ -124,36 +140,29 @@ const ok =
   sha256(readFileSync(scriptDst)) === manifest.files['update.sh'] &&
   sha256(readFileSync(b64Path)) === manifest.files['project.b64'];
 
-const release = `# rpplus ${version}
-
-- 展示版本：\`${version}\` · 整型版本号：\`${versionCode}\`（OTA 按此判断新旧）
-- 产物：\`project.b64\` / \`update.sh\` / \`manifest.json\`
-- 更新源：GitHub / gh-proxy 权威域名（运行端白名单校验，无需签名密钥）
-- sha256：
-  - update.sh  \`${updateSha}\`
-  - project.b64 \`${projectSha}\`
-- 自检（manifest 与落盘产物一致性）：${ok ? '通过' : '**失败**'}
-
-## 部署端配置
-
-运行端只需在「设置 → 更新源」填入权威源地址（如 GitHub raw 或 gh-proxy 镜像），
-无需配置任何签名公钥。更新端会校验来源域名，并用 manifest 的 sha256 校验文件完整性。
-
-## 更新源目录结构
-
-\`\`\`
-<OTA 源根地址>/
-  manifest.json
-  update.sh         # 运行端拉的就是这个文件名（GitHub Release 上的实际资产名）
-  project.b64
-\`\`\`
-
-> v1.0.1 起运行端同时兼容 \`update.sh\` 与 \`update-script\` 两个名字
-> （后者是对象存储时代的别名，WAF 对 .sh 后缀不友好才这么叫）。
-> **GitHub Release 直接上传本目录的三个文件即可，不需要改名。**
-> 历史上 v1.0.0 的 release 只有 \`update.sh\`，而当时的 deploy.sh 写死 \`update-script\`，
-> 导致所有镜像 404、日志却只写「下载失败」——这个坑已在 deploy.sh 里修掉。
-`;
+// Release 文案格式固定到模板 scripts/ota/release-body.template.md：
+// 固定头/尾由模板维护，人只写「本次更新」片段（--notes 文件）。
+// 渲染出的 RELEASE.md 即 GitHub Release 的 body 原文，不再在对话里手工拼接。
+let notesText = '';
+if (notesFile) {
+  const notesPath = path.resolve(root, notesFile);
+  if (!existsSync(notesPath)) {
+    console.error(`缺少 --notes 文件: ${notesPath}`);
+    process.exit(1);
+  }
+  notesText = readFileSync(notesPath, 'utf8').trim();
+} else {
+  notesText = changelogArg.trim() || '（本次更新说明未提供）';
+}
+const templatePath = path.join(root, 'scripts/ota/release-body.template.md');
+const template = readFileSync(templatePath, 'utf8');
+const release = template
+  .replaceAll('{{VERSION}}', version)
+  .replaceAll('{{VERSION_CODE}}', String(versionCode))
+  .replaceAll('{{SHA_UPDATE}}', updateSha)
+  .replaceAll('{{SHA_PROJECT}}', projectSha)
+  .replaceAll('{{SELF_CHECK}}', ok ? '通过' : '**失败**')
+  .replaceAll('{{NOTES}}', notesText);
 writeFileSync(path.join(outDir, 'RELEASE.md'), release);
 
 // ---------- 5) 维护仓库根目录 versions.json（应用内检查更新的稳定元数据） ----------
@@ -162,7 +171,6 @@ writeFileSync(path.join(outDir, 'RELEASE.md'), release);
 console.log('[5/5] 更新仓库根目录 versions.json');
 const versionsPath = path.join(root, 'versions.json');
 const releaseTag = `v${version}`;
-const changelogArg = arg('changelog');
 let entry = { version, versionCode, tag: releaseTag, releasedAt: generatedAt, changelog: changelogArg || '' };
 let versionsDoc = { latest: entry, versions: [] };
 try {
@@ -190,13 +198,34 @@ try {
 }
 writeFileSync(versionsPath, `${JSON.stringify(versionsDoc, null, 2)}\n`);
 
+if (!ok) {
+  console.error('自检失败：manifest 与落盘产物不一致，不要发布。');
+  process.exit(1);
+}
+
+// release-meta.json：把「这次要发什么」固化成机器可读契约，
+// scripts/github-release.mjs 只读它，不依赖对话里手敲的 tag / name / 资产列表。
+const releaseMeta = {
+  version,
+  versionCode,
+  tag: releaseTag,
+  // Release 标题固定格式，文案规范见 docs/release-process.md
+  name: `${releaseTag} (versionCode=${versionCode}) — ${changelogArg || version}`,
+  bodyFile: path.join(outDir, 'RELEASE.md'),
+  // 含 semver 预发布后缀（如 -a10 / -b2 / -rc1）即标 prerelease；正式版为 false
+  prerelease: /-[0-9A-Za-z.-]+$/.test(version),
+  assets: ['manifest.json', 'update.sh', 'project.b64'].map((name) => ({
+    name,
+    path: path.join(outDir, name),
+  })),
+  generatedAt,
+};
+writeFileSync(path.join(outDir, 'release-meta.json'), `${JSON.stringify(releaseMeta, null, 2)}\n`);
+
 console.log('');
 console.log(`版本      ${version} (versionCode=${versionCode})`);
 console.log(`产物目录  ${outDir}`);
 console.log(`update.sh ${updateSha}`);
 console.log(`project   ${projectSha}`);
 console.log(`自检      ${ok ? '通过' : '失败'}`);
-if (!ok) {
-  console.error('自检失败：manifest 与落盘产物不一致，不要发布。');
-  process.exit(1);
-}
+console.log(`发布契约  ${path.join(outDir, 'release-meta.json')}`);

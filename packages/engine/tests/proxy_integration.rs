@@ -22,6 +22,13 @@ async fn upstream_handler(req: Request<Body>) -> impl IntoResponse {
         .unwrap_or("")
         .to_string();
     let debug = req.headers().get("x-debug").is_some();
+    // v2.0.0-a9：响应体改写测试需要确认上游收到强制的 accept-encoding: identity
+    let accept_encoding = req
+        .headers()
+        .get("accept-encoding")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     // v2.0.0-a8：请求体替换测试需要看到上游实际收到的 body
     let body_bytes = axum::body::to_bytes(req.into_body(), 65536)
         .await
@@ -37,6 +44,7 @@ async fn upstream_handler(req: Request<Body>) -> impl IntoResponse {
             "trace": trace,
             "debug": debug,
             "body": body_text,
+            "acceptEncoding": accept_encoding,
         })),
     )
 }
@@ -666,3 +674,78 @@ async fn rewrite_req_body_keeps_protected_response_headers() {
         .unwrap_or("");
     assert_ne!(len, "1", "响应方向的 content-length 属于保护头，不得被改写");
 }
+
+/// v2.0.0-a9：响应体 jsonPath 改写——命中规则含 jsonPath 步骤时，
+/// 引擎强制 accept-encoding: identity、缓冲响应体、按点路径改写并重算长度。
+#[tokio::test]
+async fn rewrite_response_body_via_json_path() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "body-1".into(),
+        match_method: "*".into(),
+        match_path: "/body".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
+        rewrite_steps: Some(
+            r#"[
+              {"op":"jsonPath","path":"path","value":"/rewritten"},
+              {"op":"jsonPath","path":"tags+","value":"alpha,beta"}
+            ]"#
+            .into(),
+        ),
+    }]);
+
+    let req = Request::builder()
+        .uri("http://engine.local/body")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    let header_len = resp.headers().get("content-length")
+        .and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["path"], "/rewritten", "jsonPath 应覆写已有字段");
+    assert_eq!(v["tags"], "alpha,beta", "path+ 应在缺失字段上创建");
+    assert_eq!(
+        v["acceptEncoding"], "identity",
+        "响应体改写必须强制上游不压缩，否则 JSON 无法解析"
+    );
+
+    // content-length 必须与实际改写后的字节数一致
+    assert_eq!(header_len, Some(body.len()), "改写后 content-length 应重算");
+}
+
+/// 响应体改写时字符串值走模板解析（{{method}} / {{path}}）。
+#[tokio::test]
+async fn rewrite_response_body_resolves_template() {
+    let upstream = spawn_upstream().await;
+    let state = engine_state(upstream);
+    state.replace_rules(vec![Rule {
+        id: "body-tpl".into(),
+        match_method: "*".into(),
+        match_path: "/tpl".into(),
+        action: RuleAction::Pass,
+        enabled: true,
+        rewrite_req_headers: None,
+        rewrite_res_headers: None,
+        rewrite_req_body: None,
+        rewrite_steps: Some(
+            r#"[{"op":"jsonPath","path":"method","value":"{{method}}-X"}]"#.into(),
+        ),
+    }]);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("http://engine.local/tpl")
+        .body(Body::empty())
+        .unwrap();
+    let resp = handle_request(state.clone(), req).await.unwrap();
+    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["method"], "POST-X", "jsonPath 字符串值应走模板解析");
+}
+

@@ -7,8 +7,8 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a9**（整型版本号 `versionCode=108`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
-- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
+- 当前版本：**v2.0.0-a10**（整型版本号 `versionCode=109`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
+- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)
 
 ![首页](docs/screenshots/welcome.png)
 
@@ -348,6 +348,7 @@ flowchart TB
 | WAF 访问控制（IP 封禁 / 白名单 / CIDR） | — | ✅ | ✅ | ✅ |
 | 请求头改写（FULL / JSON_PATH / REGEX / remove） | — | ✅ | ✅ | ✅ |
 | 改写步骤 rewriteSteps（确定性：setHeader / removeHeader / jsonPath / regex / setVar / delay） | 回退 | ✅ | ✅ | ✅ |
+| 响应体 jsonPath 改写（步骤 `op=jsonPath`，v2.0.0-a9 起缓冲 body + 模板解析 + 重算长度） | 回退 | ✅ | ✅ | ✅ |
 | 改写步骤中的脚本步（`op=script`） | 回退 | 回退 | 回退 | ✅ |
 | 响应头改写（FULL / JSON_PATH / REGEX / remove） | 回退 | ✅ | ✅ | ✅ |
 | 请求体整体替换（`rewriteReqBody`） | 回退 | ✅ | ✅ | ✅ |
@@ -557,7 +558,7 @@ RouterPlus/
 │     ├─ views/              各功能页（含 WorkersView / WelcomeView）
 │     ├─ stores/             Pinia（主题 / 插件状态等）
 │     └─ composables/        仓库动态 / 浏览频率等
-├─ docs/                     客户端协议、API 密钥、策略字段、部署说明
+├─ docs/                     客户端协议、API 密钥、策略字段、部署说明、UI 风格规范
 └─ scripts/start.sh          单进程启动（迁移 + 服务）
 ```
 

@@ -1034,7 +1034,7 @@ onUnmounted(() => {
 }
 
 .table-card {
-  padding: 6px 14px 10px;
+  padding: 10px 14px 12px;
   /* RP++：桌面表格列宽已整体收紧到 ~1060px，常规 1280/1366 屏无需横向滚动。
      极窄窗口仍允许滚动，但不裁剪末列；overflow-y 保持 hidden 避免与列 tooltip 打架。 */
   overflow-x: auto;

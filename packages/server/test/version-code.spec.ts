@@ -41,7 +41,7 @@ describe('version.json 版本单一真相', () => {
   it('version 与 versionCode 均存在且类型正确', () => {
     const root = path.resolve(__dirname, '../../..');
     const parsed = JSON.parse(readFileSync(path.join(root, 'version.json'), 'utf8'));
-    expect(parsed.version).toBe('2.0.0-a9');
-    expect(parsed.versionCode).toBe(108);
+    expect(parsed.version).toBe('2.0.0-a10');
+    expect(parsed.versionCode).toBe(109);
   });
 });

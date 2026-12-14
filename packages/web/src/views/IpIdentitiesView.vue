@@ -873,9 +873,10 @@ onMounted(load);
   line-height: 1.5;
 }
 .table-card {
+  padding: 8px 14px 10px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   overflow: hidden;
   box-shadow: var(--shadow-soft);
 }

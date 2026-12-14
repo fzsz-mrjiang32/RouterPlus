@@ -12,9 +12,9 @@
  * - `rewrite` / `passthrough` / `allow` 动作本身不改动作，仍是 `pass`；
  *   但规则携带的 `rewriteReqHeaders`（请求头改写，v2.0.0-a7）与 `rewriteSteps`
  *   （确定性改写步骤，v2.0.0-a8）会随载荷下发，由引擎在转发前应用。
- *   引擎尚未实现的部分（rewriteSteps 中的 `op=script` 步 / rewriteReqBody /
- *   rewriteResHeaders）由 engine.service 的 `dataPlaneBlockers` 守卫，命中时整体
- *   回退稳定内核，不会静默失效；
+ *   v2.0.0-a9 起 rewriteReqBody / rewriteResHeaders / rewriteSteps 的 jsonPath 步骤
+ *   （响应体改写）均已由数据面真实执行；仍未迁移的只有 `op=script` 步（需 JS 沙箱），
+ *   由 engine.service 的 `dataPlaneBlockers` 守卫，命中时整体回退稳定内核，不会静默失效；
  * - 动作优先级对齐 TS：`drop > redirect > deny > mock`（由 engine 侧 Picker 保证）。
  * - `matchPath` 为空表示**根路径**（历史 bug 曾把空值当通配，见 common/path.ts 注释），
  *   所以这里补 `/` 而不是 `*`。

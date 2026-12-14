@@ -242,7 +242,7 @@ onMounted(() => {
   gap: 12px;
 }
 .card {
-  padding: 18px;
+  padding: var(--sp-4) var(--sp-5);
 }
 .card.wide {
   grid-column: 1 / -1;

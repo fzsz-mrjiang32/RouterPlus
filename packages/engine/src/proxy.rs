@@ -19,6 +19,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, Uri};
 use axum::response::Response;
 use bytes::Bytes;
 use http_body::{Frame, SizeHint};
+use http_body_util::BodyExt;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -394,6 +395,64 @@ impl Drop for LatencyGuard<'_> {
     }
 }
 
+/// 应用响应侧头改写（响应头配置 + `dir=res` 步骤）到已收集的上游响应头集合。
+///
+/// 抽成函数是因为响应体改写分支（缓冲）与流式分支都要走这一步，避免两处逻辑漂移。
+/// 保护头按响应方向判定；set-cookie 允许多值，改写链只处理单值映射，这里补回原值。
+fn rewrite_response_headers(
+    out_headers: &mut HeaderMap,
+    ctx: &RequestContext,
+    state: &EngineState,
+) {
+    if !(ctx.has_rewrite && state.capabilities.rewrite) {
+        return;
+    }
+    let mut plain = crate::rewrite::HeaderMap::new();
+    for (k, v) in out_headers.iter() {
+        if let Ok(s) = v.to_str() {
+            plain.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+        }
+    }
+    let vars = std::collections::BTreeMap::new();
+    let req_plain = crate::rewrite::HeaderMap::new();
+    let tpl_ctx = crate::template::TemplateCtx {
+        client_ip: &ctx.client_ip,
+        method: &ctx.method,
+        path: ctx.path.trim_start_matches('/'),
+        host: &ctx.host,
+        query: &ctx.query,
+        req_headers: &req_plain,
+        vars: &vars,
+        user: None,
+    };
+    let snapshot = state.rules.load();
+    if let Some(next) = snapshot.apply_response_rewrites(&ctx.matched_idx, &plain, &tpl_ctx) {
+        let cookies: Vec<_> = out_headers
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .cloned()
+            .collect();
+        apply_rewritten_headers(out_headers, &next, crate::rewrite::Direction::Res);
+        for c in cookies {
+            out_headers.append(axum::http::header::SET_COOKIE, c);
+        }
+    }
+}
+
+/// 缓冲响应体改写后，按实际发出的字节结算统计（流式分支由 AccountingBody 完成）。
+fn settle_buffered_response(state: &EngineState, ctx: &RequestContext, started: Instant, bytes: u64) {
+    state.stats.add_bytes(Direction::Out, bytes);
+    state
+        .stats
+        .record_latency_us(started.elapsed().as_micros() as u64);
+    for r in &ctx.matched_rules {
+        state.stats.record_dim(Dimension::Rule, r, bytes, false);
+    }
+    if !ctx.host.is_empty() {
+        state.stats.record_dim(Dimension::Host, &ctx.host, bytes, false);
+    }
+}
+
 pub async fn handle_request(
     state: Arc<EngineState>,
     req: Request<Body>,
@@ -543,12 +602,16 @@ pub async fn handle_request(
     // v2.0.0-a8 请求体整体替换（rewriteReqBody）：命中规则中最后一条有值的生效。
     // 只替换 body 并重算 content-length，其余语义（方法/查询/头）保持不变。
     let mut body_override_len: Option<usize> = None;
+    // v2.0.0-a9 响应体 jsonPath 改写：命中规则含 jsonPath 步骤时，需要拿到解压后的
+    // JSON 原文，因此强制上游返回 identity（否则 gzip/br 体无法解析）。
+    let mut need_body_rewrite = false;
     if state.capabilities.rewrite {
         let snapshot = state.rules.load();
         if let Some(text) = snapshot.request_body_override(&ctx.matched_idx) {
             body_override_len = Some(text.len());
             body = Body::from(text.to_string());
         }
+        need_body_rewrite = snapshot.has_body_rewrite_for(&ctx.matched_idx);
     }
     // v2.0.0-a3 站点路由：档位开启 site_routing 且快照命中站点时，按站点上游 + 重写路径转发；
     // 否则回落默认上游（Lite 档位 / 无匹配站点，行为与旧版完全一致）。
@@ -617,6 +680,14 @@ pub async fn handle_request(
                 }
             }
         }
+
+        // 响应体改写需要 JSON 原文：覆盖客户端的 accept-encoding，
+        // 强制上游不压缩（对齐 TS `mustReadBody` 分支）。
+        if need_body_rewrite {
+            if let Ok(v) = axum::http::HeaderValue::from_str("identity") {
+                out_headers.insert(axum::http::header::ACCEPT_ENCODING, v);
+            }
+        }
     }
 
     match state.client.request(out_req).await {
@@ -628,68 +699,92 @@ pub async fn handle_request(
             } else {
                 Outcome::Error
             });
-            // 字节数与延迟在响应体流结束时结算（见 AccountingBody）
-            let accounted = AccountingBody {
-                inner: up_body,
-                stats: state.stats.clone(),
-                rules: ctx.matched_rules.clone(),
-                host: ctx.host.clone(),
-                started,
-                bytes: 0,
-                settled: false,
-            };
-            // 回写上游响应头（同样过滤 hop-by-hop，由本端重新协商分块/长度）
-            let mut resp = Response::new(Body::new(accounted));
-            *resp.status_mut() = parts.status;
-            let out_headers = resp.headers_mut();
-            out_headers.reserve(parts.headers.len());
+
+            // 收集上游响应头（过滤 hop-by-hop，由本端重新协商分块/长度）
+            let mut headers = HeaderMap::new();
+            headers.reserve(parts.headers.len());
             for (k, v) in parts.headers {
                 if let Some(k) = k {
                     if !is_hop_by_hop(k.as_str()) {
-                        out_headers.insert(k, v);
+                        headers.insert(k, v);
                     }
                 }
             }
 
-            // v2.0.0-a8 响应头改写 + `dir=res` 步骤：拿到上游响应后、回写客户端前应用。
-            // 保护头按响应方向判定（content-encoding / content-length 不可改），
-            // set-cookie 由调用方原样透传（TS 同样不受头改写影响）。
-            if ctx.has_rewrite && state.capabilities.rewrite {
-                let mut plain = crate::rewrite::HeaderMap::new();
-                for (k, v) in out_headers.iter() {
-                    if let Ok(s) = v.to_str() {
-                        plain.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+            if need_body_rewrite {
+                // ---- 缓冲改写分支：需要 JSON 原文，无法流式 ----
+                // 请求侧已强制 accept-encoding: identity，这里拿到的是未压缩体。
+                let collected = up_body.collect().await;
+                let bytes = match collected {
+                    Ok(c) => c.to_bytes().to_vec(),
+                    Err(e) => {
+                        tracing::warn!("缓冲上游响应体失败: {e}");
+                        state.stats.outcome(Outcome::Error);
+                        record_dims(&state.stats, &ctx, 0, true);
+                        return Err(StatusCode::BAD_GATEWAY);
                     }
-                }
-                let vars = std::collections::BTreeMap::new();
-                let req_plain = crate::rewrite::HeaderMap::new();
-                let tpl_ctx = crate::template::TemplateCtx {
-                    client_ip: &ctx.client_ip,
-                    method: &ctx.method,
-                    path: ctx.path.trim_start_matches('/'),
-                    host: &ctx.host,
-                    query: &ctx.query,
-                    req_headers: &req_plain,
-                    vars: &vars,
-                    user: None,
                 };
-                let snapshot = state.rules.load();
-                if let Some(next) =
-                    snapshot.apply_response_rewrites(&ctx.matched_idx, &plain, &tpl_ctx)
-                {
-                    let cookies: Vec<_> = out_headers
-                        .get_all(axum::http::header::SET_COOKIE)
-                        .iter()
-                        .cloned()
-                        .collect();
-                    apply_rewritten_headers(out_headers, &next, crate::rewrite::Direction::Res);
-                    // set-cookie 允许多值，改写链只处理单值映射，这里补回原值
-                    for c in cookies {
-                        out_headers.append(axum::http::header::SET_COOKIE, c);
+                let sent = bytes.len() as u64;
+
+                // jsonPath 步骤改写（按命中顺序，字符串值走模板解析）
+                let mut out_bytes = bytes;
+                if state.capabilities.rewrite {
+                    let vars = std::collections::BTreeMap::new();
+                    let req_plain = crate::rewrite::HeaderMap::new();
+                    let tpl_ctx = crate::template::TemplateCtx {
+                        client_ip: &ctx.client_ip,
+                        method: &ctx.method,
+                        path: ctx.path.trim_start_matches('/'),
+                        host: &ctx.host,
+                        query: &ctx.query,
+                        req_headers: &req_plain,
+                        vars: &vars,
+                        user: None,
+                    };
+                    let snapshot = state.rules.load();
+                    if let Some(rewritten) =
+                        snapshot.apply_body_rewrites(&ctx.matched_idx, &out_bytes, &tpl_ctx)
+                    {
+                        out_bytes = rewritten;
                     }
                 }
+
+                // 响应头改写（与流式分支共用同一套逻辑）
+                rewrite_response_headers(&mut headers, &ctx, &state);
+
+                // 重算 content-length（改写后长度可能变化）；identity 下无 content-encoding。
+                if let Ok(v) = axum::http::HeaderValue::from_str(&out_bytes.len().to_string()) {
+                    headers.insert(axum::http::header::CONTENT_LENGTH, v);
+                }
+                // 删除 transfer-encoding：本端已拿到完整 body，按固定长度回写。
+                headers.remove(axum::http::header::TRANSFER_ENCODING);
+
+                settle_buffered_response(&state, &ctx, started, sent);
+
+                let mut resp = Response::new(Body::from(out_bytes));
+                *resp.status_mut() = parts.status;
+                *resp.headers_mut() = headers;
+                Ok(resp)
+            } else {
+                // ---- 流式分支（既有路径，零缓冲、零额外分配） ----
+                let accounted = AccountingBody {
+                    inner: up_body,
+                    stats: state.stats.clone(),
+                    rules: ctx.matched_rules.clone(),
+                    host: ctx.host.clone(),
+                    started,
+                    bytes: 0,
+                    settled: false,
+                };
+                let mut resp = Response::new(Body::new(accounted));
+                *resp.status_mut() = parts.status;
+                let out_headers = resp.headers_mut();
+                *out_headers = headers;
+
+                // v2.0.0-a8 响应头改写 + `dir=res` 步骤
+                rewrite_response_headers(out_headers, &ctx, &state);
+                Ok(resp)
             }
-            Ok(resp)
         }
         Err(e) => {
             let _latency = LatencyGuard {

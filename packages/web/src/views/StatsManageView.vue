@@ -358,15 +358,17 @@ async function clearEverything(): Promise<void> {
 .db-pie-center { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .db-pie-center strong { font-size: 15px; color: var(--ink); }
 .db-pie-center span { font-size: 11px; color: var(--muted); }
-.db-legend { flex: 1 1 280px; min-width: 240px; }
-.db-legend-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; color: var(--ink); border-bottom: 1px solid var(--line); }
+/* min-width: 0 必须显式写：flex 子项默认 min-width:auto，长名称会把整行撑出容器，
+   右侧百分比被卡片裁掉（截图里 52.0% 只剩 52.0）。 */
+.db-legend { flex: 1 1 280px; min-width: 0; }
+.db-legend-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; color: var(--ink); border-bottom: 1px solid var(--line); min-width: 0; }
 .db-legend-row i { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
-.db-legend-name { flex: 1; }
-.db-legend-row b { font-variant-numeric: tabular-nums; }
-.db-legend-row small { width: 48px; text-align: right; color: var(--muted); }
+.db-legend-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-legend-row b { font-variant-numeric: tabular-nums; flex: none; }
+.db-legend-row small { flex: 0 0 52px; text-align: right; color: var(--muted); }
 
 .panel {
-  padding: 18px;
+  padding: var(--sp-4) var(--sp-5);
 }
 .panel-title {
   margin: 0 0 6px;

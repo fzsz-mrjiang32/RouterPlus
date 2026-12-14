@@ -11,6 +11,7 @@ import { withBase } from '../base';
 import { t } from '../i18n';
 import { readSilentRefresh } from '../utils/prefs';
 import { useQueryTab } from '../composables/useQueryTab';
+import { useVisibilityPoll } from '../composables/useVisibilityPoll';
 import type { Stats, StatusBuckets } from '../types';
 
 /** GraphQL 字段清单：SSE 推送的数据结构与之一致（同一个 trafficService.stats） */
@@ -53,8 +54,10 @@ const silent = ref(readSilentRefresh());
 const sseLive = ref(false);
 
 let es: EventSource | null = null;
-let pollTimer: number | undefined;
 let sseWarned = false;
+
+/* 轮询兜底统一走可见性感知 composable：后台停发、回前台补一次、慢请求去重 */
+const dashboardPoll = useVisibilityPoll(() => load(false), POLL_INTERVAL_MS);
 
 const hitRate = computed(() => {
   if (!stats.value || stats.value.total === 0) return 0;
@@ -369,17 +372,11 @@ function startSse(): void {
 
 /* ---------------- 轮询兜底 ---------------- */
 function stopPolling(): void {
-  if (pollTimer !== undefined) {
-    window.clearInterval(pollTimer);
-    pollTimer = undefined;
-  }
+  dashboardPoll.stop();
 }
 
 function startPolling(): void {
-  stopPolling();
-  pollTimer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') void load(false);
-  }, POLL_INTERVAL_MS);
+  dashboardPoll.start();
 }
 
 onMounted(async () => {
@@ -448,11 +445,10 @@ onUnmounted(() => {
     <!-- v0.11.4：流量消耗（单位可调，默认 MB）；v0.11.6：按小时条形图 -->
     <div class="card card--pad traffic-card">
       <div class="traffic-side">
-        <div class="card-head traffic-head">
-          <div>
-            <h2 class="card-title">{{ t('dashboard.trafficVolume') }}</h2>
-            <div class="traffic-foot mono">{{ t('dashboard.trafficRange').replace('{h}', String(stats?.rangeHours ?? 24)) }}</div>
-          </div>
+        <!-- 标题与单位切换同一行；统计口径单独一行占满宽度。
+             旧结构把副标题塞在标题的 flex 子项里，单位段一挤就折成「…最近 24 / 小时」。 -->
+        <div class="traffic-head">
+          <h2 class="card-title">{{ t('dashboard.trafficVolume') }}</h2>
           <div class="seg seg--unit">
             <button
               v-for="u in BYTE_UNITS"
@@ -465,6 +461,7 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+        <div class="traffic-foot mono">{{ t('dashboard.trafficRange').replace('{h}', String(stats?.rangeHours ?? 24)) }}</div>
         <div class="traffic-value">
           {{ trafficTotal }}<small>{{ byteUnit }}</small>
         </div>
@@ -1066,11 +1063,23 @@ onUnmounted(() => {
   padding-right: 18px;
 }
 .traffic-head {
-  align-items: flex-start;
-  margin-bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
 }
 .traffic-head .card-title {
-  margin-bottom: 2px;
+  margin: 0;
+  white-space: nowrap;
+}
+/* 统计口径单独一行，不再和单位切换抢宽度 */
+.traffic-foot {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .seg--unit {
   flex: none;
@@ -1093,10 +1102,6 @@ onUnmounted(() => {
   color: var(--muted);
   margin-left: 5px;
   letter-spacing: 0;
-}
-.traffic-foot {
-  font-size: 11px;
-  color: var(--muted);
 }
 .traffic-legend {
   display: flex;

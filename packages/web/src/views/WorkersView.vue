@@ -361,14 +361,14 @@ onMounted(async () => {
 .resource-bar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 14px 18px;
   margin-bottom: 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .resource-title {
   display: inline-flex;
@@ -384,8 +384,9 @@ onMounted(async () => {
 }
 .resource-env {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
 }
 .worker-list {
   display: flex;

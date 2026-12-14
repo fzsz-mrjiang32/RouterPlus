@@ -668,9 +668,9 @@ const greeting = computed(() => t('welcome.greeting'));
 .repo-section {
   display: flex;
   flex-direction: column;
-  padding: 18px;
+  padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
@@ -708,8 +708,8 @@ const greeting = computed(() => t('welcome.greeting'));
 }
 .repo-item {
   display: flex;
-  gap: 10px;
-  padding: 9px 4px;
+  gap: 11px;
+  padding: 11px 6px;
   border-bottom: 1px solid var(--line-soft);
 }
 .repo-item:last-child {
@@ -717,8 +717,8 @@ const greeting = computed(() => t('welcome.greeting'));
 }
 .repo-badge {
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   border-radius: 8px;
@@ -765,11 +765,16 @@ const greeting = computed(() => t('welcome.greeting'));
 .repo-title:hover {
   color: var(--accent);
 }
+/* 提交说明最多两行：一条长描述会把整列撑高、把后续条目挤出可视区 */
 .repo-desc {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   font-size: 11px;
   color: var(--muted);
-  line-height: 1.5;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .repo-view {
   width: 100%;
