@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { computed, h } from 'vue';
+import { NDropdown } from 'naive-ui';
+import type { DropdownOption } from 'naive-ui';
 import LucideIcon from '../LucideIcon.vue';
 import CopyMenu from './CopyMenu.vue';
 import RuleTrace from '../RuleTrace.vue';
@@ -126,6 +127,13 @@ function jump(key: 'client' | 'origin'): void {
   emit('jump', key);
 }
 
+const moreOptions = computed<DropdownOption[]>(() => [
+  { key: 'replayDraft', label: t('detail.useDraftReplay') },
+  { key: 'compare', label: t('traffic.compare') },
+  { key: 'block', label: t('traffic.blockRoute') },
+  { key: 'hostHtml', label: t('hostHtml.title') },
+]);
+
 function onMoreCommand(command: string): void {
   if (command === 'replayDraft') emit('replayDraft');
   else if (command === 'block') emit('block');
@@ -177,20 +185,12 @@ function onMoreCommand(command: string): void {
         :unlocked-keys="unlockedKeys ?? []"
         :body-override="bodyOverride ?? null"
       />
-      <ElDropdown trigger="click" @command="onMoreCommand">
+      <NDropdown trigger="click" :options="moreOptions" @select="onMoreCommand">
         <button class="btn btn--sm" type="button">
           <LucideIcon name="ellipsis" :size="13" />
           {{ t('common.more') }}
         </button>
-        <template #dropdown>
-          <ElDropdownMenu>
-            <ElDropdownItem command="replayDraft">{{ t('detail.useDraftReplay') }}</ElDropdownItem>
-            <ElDropdownItem command="compare">{{ t('traffic.compare') }}</ElDropdownItem>
-            <ElDropdownItem command="block">{{ t('traffic.blockRoute') }}</ElDropdownItem>
-            <ElDropdownItem command="hostHtml">{{ t('hostHtml.title') }}</ElDropdownItem>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
+      </NDropdown>
     </div>
     <div class="ov-hint mono">{{ t('detail.blockRouteHint') }} · {{ sizeText(row.respSize) }}</div>
   </section>

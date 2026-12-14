@@ -2,16 +2,10 @@
 import { computed, watch } from 'vue';
 import { RouterView } from 'vue-router';
 import { darkTheme, NConfigProvider, type GlobalThemeOverrides } from 'naive-ui';
-import zhCn from 'element-plus/es/locale/lang/zh-cn';
-import en from 'element-plus/es/locale/lang/en';
-import { locale } from './i18n';
 import { useThemeStore } from './stores/theme';
 import { buildNaiveDarkTheme, buildNaiveLightTheme } from './ui/naive-theme';
 import { syncDiscreteTheme } from './ui/feedback';
 import OnboardingGuide from './components/OnboardingGuide.vue';
-
-/** Element Plus 内置文案（加载中 / 无数据 / 分页等）跟随界面语言 */
-const elLocale = computed(() => (locale.value === 'zh' ? zhCn : en));
 
 const theme = useThemeStore();
 
@@ -33,11 +27,9 @@ watch(
 </script>
 
 <template>
-  <el-config-provider :locale="elLocale">
-    <NConfigProvider :theme="naiveTheme" :theme-overrides="naiveOverrides">
-      <RouterView />
-      <!-- v2.0.0-a3：首次进入的新手引导（可跳过，完成后不再自动弹） -->
-      <OnboardingGuide />
-    </NConfigProvider>
-  </el-config-provider>
+  <NConfigProvider :theme="naiveTheme" :theme-overrides="naiveOverrides">
+    <RouterView />
+    <!-- v2.0.0-a3：首次进入的新手引导（可跳过，完成后不再自动弹） -->
+    <OnboardingGuide />
+  </NConfigProvider>
 </template>

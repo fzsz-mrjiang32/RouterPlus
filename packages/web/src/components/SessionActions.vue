@@ -10,8 +10,9 @@
  * - 危险操作（封禁 / 注销）排在末尾并标红；
  * - 注销加 trash-2 图标，语义独立于「退出登录」。
  */
-import { computed } from 'vue';
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { computed, h } from 'vue';
+import { NDropdown } from 'naive-ui';
+import type { DropdownOption } from 'naive-ui';
 import LucideIcon from './LucideIcon.vue';
 import { t } from '../i18n';
 import type { SessionRow } from '../types';
@@ -63,10 +64,32 @@ const items = computed<ActionItem[]>(() => {
   });
   return list;
 });
+
+const options = computed<DropdownOption[]>(() =>
+  items.value.map((item, idx) => ({
+    key: item.key,
+    disabled: item.disabled || props.busy,
+    render: () =>
+      h(
+        'div',
+        {
+          class: ['session-menu-item', item.danger ? 'is-danger' : '', idx > 0 && items.value[idx].danger && !items.value[idx - 1].danger ? 'is-split' : ''],
+        },
+        [
+          h(LucideIcon, { name: item.icon, size: 13 }),
+          h('span', null, item.label),
+        ],
+      ),
+  })),
+);
+
+function onSelect(key: string): void {
+  emit('command', key);
+}
 </script>
 
 <template>
-  <ElDropdown trigger="click" placement="bottom-end" @command="(c: string) => emit('command', c)">
+  <NDropdown trigger="click" placement="bottom-end" :options="options" :disabled="busy" @select="onSelect">
     <button
       class="btn btn--sm session-actions-trigger"
       type="button"
@@ -76,23 +99,7 @@ const items = computed<ActionItem[]>(() => {
     >
       <LucideIcon name="ellipsis" :size="14" />
     </button>
-    <template #dropdown>
-      <ElDropdownMenu>
-        <ElDropdownItem
-          v-for="item in items"
-          :key="item.key"
-          :command="item.key"
-          :disabled="item.disabled || busy"
-          :class="{ 'is-danger': item.danger, 'is-split': item.danger }"
-        >
-          <span class="mi">
-            <LucideIcon :name="item.icon" :size="13" />
-            <span>{{ item.label }}</span>
-          </span>
-        </ElDropdownItem>
-      </ElDropdownMenu>
-    </template>
-  </ElDropdown>
+  </NDropdown>
 </template>
 
 <style scoped>
@@ -100,21 +107,29 @@ const items = computed<ActionItem[]>(() => {
   padding: 2px 6px;
   line-height: 1;
 }
-.mi {
+</style>
+
+<style>
+/* Naive UI 下拉菜单是 teleport 到 body 的，不能用 scoped */
+.session-menu-item {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
 }
-/* 危险项标红 + 上方分隔线（element-plus 菜单项类名在 teleport 后仍生效） */
-:deep(.el-dropdown-menu__item.is-danger) {
+.session-menu-item.is-danger {
   color: var(--danger, #d9534f);
   border-top: 1px solid var(--line);
   margin-top: 2px;
 }
-:deep(.el-dropdown-menu__item.is-danger:hover) {
+.n-dropdown-option-body--active .session-menu-item.is-danger,
+.n-dropdown-option-body:hover .session-menu-item.is-danger {
   background: var(--danger-8, rgba(217, 83, 79, 0.08));
 }
-:deep(.el-dropdown-menu__item.is-split:not(:first-child)) {
+.session-menu-item.is-split {
   margin-top: 4px;
 }
 </style>
