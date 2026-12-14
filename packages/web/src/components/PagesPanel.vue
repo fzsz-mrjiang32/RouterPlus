@@ -20,6 +20,7 @@
  */
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { NInput, NModal, NSelect, NSwitch } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import PageHeader from './PageHeader.vue';
@@ -76,6 +77,10 @@ const NAME_RE = /^[a-zA-Z0-9_+\-./ ]{1,80}$/;
 const FOLDER_RE = /^[a-zA-Z0-9_\- ]{1,120}$/;
 
 const folderOptions = computed(() => folders.value.map((f) => ({ name: f.name, fileCount: f.fileCount })));
+/** NSelect 文件夹选项（filterable + tag 允许创建新目录名） */
+const folderSelectOptions = computed(() =>
+  folderOptions.value.map((f) => ({ label: `${f.name}（${f.fileCount}）`, value: f.name })),
+);
 
 /** 文件夹是否真实存在：绑定不存在的文件夹时页面必然 404，提前提示 */
 const folderMissing = computed(
@@ -350,42 +355,37 @@ onMounted(async () => {
       </article>
     </div>
 
-    <el-dialog
-      v-model="dialogOpen"
+    <NModal
+      :show="dialogOpen"
+      preset="card"
       :title="editingId ? t('rp.pages.edit') : t('rp.pages.new')"
-      width="520px"
-      append-to-body
+      :style="{ width: '520px', maxWidth: '96vw' }"
+      :bordered="false"
+      @update:show="dialogOpen = $event"
     >
       <div class="form">
         <div class="field">
           <div class="label">{{ t('rp.pages.name') }}</div>
-          <el-input v-model="form.name" :placeholder="t('rp.pages.namePh')" />
+          <NInput v-model:value="form.name" :placeholder="t('rp.pages.namePh')" />
           <div class="hint">{{ t('rp.pages.nameHint') }}</div>
         </div>
 
         <div class="field">
           <div class="label">{{ t('rp.pages.folder') }}</div>
-          <el-select
-            v-model="form.folderName"
+          <NSelect
+            v-model:value="form.folderName"
+            :options="folderSelectOptions"
             filterable
-            allow-create
-            default-first-option
+            tag
             :placeholder="t('rp.pages.folderPh')"
-          >
-            <el-option
-              v-for="f in folderOptions"
-              :key="f.name"
-              :label="`${f.name}（${f.fileCount}）`"
-              :value="f.name"
-            />
-          </el-select>
+          />
           <div v-if="folderMissing" class="hint hint--warn">{{ t('rp.pages.folderMissing') }}</div>
           <div v-else class="hint">{{ t('rp.pages.folderHint') }}</div>
         </div>
 
         <div class="field">
           <div class="label">{{ t('rp.pages.routePrefix') }}</div>
-          <el-input v-model="form.routePrefix" placeholder="/docs 或 example.com/docs" class="mono" />
+          <NInput v-model:value="form.routePrefix" placeholder="/docs 或 example.com/docs" class="mono" />
           <div v-if="prefixConflict" class="hint hint--warn">
             {{ t('rp.pages.prefixConflict', { name: prefixConflict.name }) }}
           </div>
@@ -394,7 +394,7 @@ onMounted(async () => {
 
         <div class="field">
           <div class="label">{{ t('rp.pages.hosts') }}</div>
-          <el-input v-model="form.hosts" placeholder="example.com, *.example.com" class="mono" />
+          <NInput v-model:value="form.hosts" placeholder="example.com, *.example.com" class="mono" />
           <div class="hint">{{ t('rp.pages.hostsHint') }}</div>
         </div>
 
@@ -406,17 +406,17 @@ onMounted(async () => {
         <div class="grid-2">
           <div class="field">
             <div class="label">{{ t('rp.pages.indexFile') }}</div>
-            <el-input v-model="form.indexFile" placeholder="index.html" class="mono" />
+            <NInput v-model:value="form.indexFile" placeholder="index.html" class="mono" />
           </div>
           <div class="field">
             <div class="label">{{ t('rules.enabled') }}</div>
-            <el-switch v-model="form.enabled" />
+            <NSwitch v-model:value="form.enabled" />
           </div>
         </div>
 
         <div class="field">
           <div class="label">{{ t('rules.note') }}</div>
-          <el-input v-model="form.note" />
+          <NInput v-model:value="form.note" />
         </div>
       </div>
 
@@ -427,7 +427,7 @@ onMounted(async () => {
           {{ saving ? t('common.loading') : t('common.save') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

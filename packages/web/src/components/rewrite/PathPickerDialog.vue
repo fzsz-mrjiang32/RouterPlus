@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { NInput, NModal, NRadio, NRadioGroup } from 'naive-ui';
 import { ElMessage } from '../../ui/feedback';
 import { generateRewriteStep, ruleJsonSample } from '../../api';
 import { t } from '../../i18n';
@@ -129,12 +130,13 @@ function confirmAdd(): void {
 </script>
 
 <template>
-  <el-dialog
-    v-model="open"
+  <NModal
+    :show="open"
+    preset="card"
     :title="t('rewriteTools.generate')"
-    :width="isMobile ? '100%' : '940px'"
-    :fullscreen="isMobile"
-    align-center
+    :style="{ width: isMobile ? '100%' : '940px', maxWidth: '96vw' }"
+    :bordered="false"
+    @update:show="open = $event"
   >
     <div v-if="loading" class="hint">{{ t('rewriteTools.sampleLoading') }}</div>
 
@@ -154,19 +156,19 @@ function confirmAdd(): void {
       <section class="pane">
         <div class="field">
           <div class="label">{{ t('rewriteTools.path') }}</div>
-          <el-input :model-value="selectedPath" readonly :placeholder="t('rewriteTools.pathPlaceholder')" />
+          <NInput :value="selectedPath" readonly :placeholder="t('rewriteTools.pathPlaceholder')" />
         </div>
         <div class="field">
           <div class="label">{{ t('rewriteTools.value') }}</div>
-          <el-input v-model="valueText" :placeholder="t('rewriteTools.value')" />
+          <NInput v-model:value="valueText" :placeholder="t('rewriteTools.value')" />
           <div class="hint">当前值：{{ selectedValue === null ? 'null' : JSON.stringify(selectedValue) }}</div>
         </div>
         <div class="field">
           <div class="label">{{ t('rewriteTools.valueMode') }}</div>
-          <el-radio-group v-model="valueMode">
-            <el-radio value="literal">{{ t('rewriteTools.modeLiteral') }}</el-radio>
-            <el-radio value="type-preserve">{{ t('rewriteTools.modePreserve') }}</el-radio>
-          </el-radio-group>
+          <NRadioGroup v-model:value="valueMode">
+            <NRadio value="literal">{{ t('rewriteTools.modeLiteral') }}</NRadio>
+            <NRadio value="type-preserve">{{ t('rewriteTools.modePreserve') }}</NRadio>
+          </NRadioGroup>
         </div>
         <button class="btn btn--primary btn--sm" :disabled="generating" type="button" @click="generate">
           {{ generating ? t('common.loading') : t('rewriteTools.generateStep') }}
@@ -189,7 +191,7 @@ function confirmAdd(): void {
         </button>
       </div>
     </template>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

@@ -6,7 +6,8 @@
  * 与插件配置的语义混在一起，运维要翻两层才能封一个 IP。
  * 这里单列为一个设置分类：默认处置方式 + 封禁列表 + 新增/解封。
  */
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { NInput, NSelect } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
@@ -24,6 +25,12 @@ const rows = ref<BannedIp[]>([]);
 const loading = ref(false);
 const busy = ref(false);
 const form = reactive({ ip: '', reason: '', expiresAt: '', method: 'drop' });
+
+/** 处置方式下拉（Naive NSelect options，label 跟随语言） */
+const methodOptions = computed(() => [
+  { label: t('ipBan.methodDrop'), value: 'drop' },
+  { label: t('ipBan.method403'), value: 'status403' },
+]);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -89,10 +96,7 @@ onMounted(load);
           <div class="row-label">{{ t('ipBan.defaultMethod') }}</div>
           <div class="row-hint">{{ t('ipBan.defaultMethodHint') }}</div>
         </div>
-        <el-select v-model="form.method" style="width: 190px">
-          <el-option :label="t('ipBan.methodDrop')" value="drop" />
-          <el-option :label="t('ipBan.method403')" value="status403" />
-        </el-select>
+        <NSelect v-model:value="form.method" :options="methodOptions" style="width: 190px" />
       </div>
     </div>
 
@@ -103,9 +107,9 @@ onMounted(load);
       </div>
 
       <div class="ban-form">
-        <el-input v-model="form.ip" :placeholder="t('ipBan.ipPlaceholder')" class="w-ip mono" />
-        <el-input v-model="form.reason" :placeholder="t('ipBan.reasonPlaceholder')" class="w-reason" />
-        <el-input v-model="form.expiresAt" :placeholder="t('ipBan.expiresPlaceholder')" class="w-expire" />
+        <NInput v-model:value="form.ip" :placeholder="t('ipBan.ipPlaceholder')" class="w-ip mono" />
+        <NInput v-model:value="form.reason" :placeholder="t('ipBan.reasonPlaceholder')" class="w-reason" />
+        <NInput v-model:value="form.expiresAt" :placeholder="t('ipBan.expiresPlaceholder')" class="w-expire" />
         <button class="btn btn--primary" :disabled="busy || !form.ip.trim()" @click="ban">
           {{ t('ipBan.ban') }}
         </button>

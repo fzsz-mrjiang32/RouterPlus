@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue';
+import { NInput, NModal, NSelect } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 // Monaco 按需加载（打开重放面板时才拉取）
 const CodeEditor = defineAsyncComponent(() => import('./CodeEditor.vue'));
@@ -34,6 +35,7 @@ const visible = computed({
 });
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
+const methodOptions = methods.map((m) => ({ label: m, value: m }));
 
 /** 这些头由服务端重算，重放时不沿用 */
 const SKIP_HEADERS = ['host', 'content-length', 'connection', 'accept-encoding'];
@@ -215,13 +217,13 @@ const resultText = computed(() => result.value?.body ?? '');
 </script>
 
 <template>
-  <el-dialog
-    v-model="visible"
+  <NModal
+    :show="visible"
+    preset="card"
     :title="t('replay.title')"
-    :width="isMobile ? '100%' : '720px'"
-    :fullscreen="isMobile"
-    align-center
-    append-to-body
+    :style="{ width: isMobile ? '100%' : '720px', maxWidth: '96vw' }"
+    :bordered="false"
+    @update:show="visible = $event"
   >
     <div class="replay">
       <p class="hint">{{ t('replay.hint') }}</p>
@@ -229,17 +231,15 @@ const resultText = computed(() => result.value?.body ?? '');
       <div class="grid-3">
         <div>
           <div class="label">{{ t('replay.method') }}</div>
-          <el-select v-model="form.method">
-            <el-option v-for="m in methods" :key="m" :label="m" :value="m" />
-          </el-select>
+          <NSelect v-model:value="form.method" :options="methodOptions" />
         </div>
         <div>
           <div class="label">{{ t('replay.path') }}</div>
-          <el-input v-model="form.path" placeholder="user/user/getUserStrategy" />
+          <NInput v-model:value="form.path" placeholder="user/user/getUserStrategy" />
         </div>
         <div>
           <div class="label">{{ t('replay.query') }}</div>
-          <el-input v-model="form.query" placeholder="a=1&b=2" />
+          <NInput v-model:value="form.query" placeholder="a=1&b=2" />
         </div>
       </div>
 
@@ -290,7 +290,7 @@ const resultText = computed(() => result.value?.body ?? '');
         <CodeViewer v-else :value="resultBody" :language="resultLanguage" :max-height="320" />
       </div>
     </div>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

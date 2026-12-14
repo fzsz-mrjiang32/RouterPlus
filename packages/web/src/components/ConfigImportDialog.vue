@@ -6,6 +6,7 @@
  * 口令只存在于组件内存，关闭弹窗即清空；差异值由后端类别化，不含敏感明文。
  */
 import { computed, ref, watch } from 'vue';
+import { NModal, NInput } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { importConfig, previewConfigImport } from '../api';
 import { t } from '../i18n';
@@ -131,13 +132,13 @@ async function confirm(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <NModal
+    :show="modelValue"
+    preset="card"
     :title="t('config.importSection')"
-    width="min(720px, 96vw)"
-    :fullscreen="false"
-    align-center
-    @update:model-value="close"
+    :style="{ width: 'min(720px, 96vw)', maxWidth: '96vw' }"
+    :bordered="false"
+    @update:show="close"
   >
     <p class="desc">{{ t('config.importDesc') }}</p>
 
@@ -152,7 +153,7 @@ async function confirm(): Promise<void> {
 
     <div class="field">
       <div class="label">{{ t('config.passphrase') }}</div>
-      <el-input v-model="passphrase" type="password" show-password autocomplete="off" />
+      <NInput v-model:value="passphrase" type="password" show-password-on="click" autocomplete="off" />
       <div class="hint">{{ t('config.passphraseHint') }}</div>
     </div>
 
@@ -214,7 +215,7 @@ async function confirm(): Promise<void> {
         </button>
       </div>
     </template>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

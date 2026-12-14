@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { NInput, NSelect } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 import { t } from '../i18n';
 import JsonTreeView from './rewrite/JsonTreeView.vue';
@@ -57,6 +58,8 @@ const KIND_OPTIONS: Array<{ value: JsonKind; labelKey: string }> = [
   { value: 'array', labelKey: 'jsonEditor.typeArray' },
 ];
 const kindLabel = (k: JsonKind): string => t(KIND_OPTIONS.find((o) => o.value === k)?.labelKey ?? 'jsonEditor.typeString');
+/** NSelect 用 options 数组（label 跟随语言） */
+const kindOptions = computed(() => KIND_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) })));
 
 function parseText(raw: string): void {
   const text = String(raw ?? '');
@@ -307,33 +310,37 @@ function formatJson(): void {
         <template v-else>
           <div class="jfe-row">
             <label class="jfe-label">{{ t('jsonEditor.type') }}</label>
-            <el-select :model-value="editKind" size="small" class="jfe-kind" @change="onKindChange">
-              <el-option v-for="o in KIND_OPTIONS" :key="o.value" :label="t(o.labelKey)" :value="o.value" />
-            </el-select>
+            <NSelect
+              :value="editKind"
+              :options="kindOptions"
+              size="small"
+              class="jfe-kind"
+              @update:value="(v: unknown) => onKindChange(v as JsonKind)"
+            />
             <span class="jfe-badge mono" :class="`jfe-badge--${editKind}`">{{ kindLabel(editKind) }}</span>
           </div>
 
           <div class="jfe-row jfe-row--col">
             <label class="jfe-label">{{ t('jsonEditor.value') }}</label>
-            <el-input
+            <NInput
               v-if="editKind === 'object' || editKind === 'array'"
-              v-model="editText"
+              v-model:value="editText"
               type="textarea"
               :rows="compact ? 3 : 5"
               class="mono jfe-textarea"
               :placeholder="editKind === 'array' ? '[]' : '{}'"
             />
-            <el-input
+            <NInput
               v-else-if="editKind === 'boolean'"
-              :model-value="editText"
+              :value="editText"
               size="small"
               class="mono"
               :placeholder="t('jsonEditor.boolHint')"
-              @update:model-value="(v: string) => (editText = v)"
+              @update:value="(v: string) => (editText = v)"
             />
-            <el-input
+            <NInput
               v-else
-              v-model="editText"
+              v-model:value="editText"
               size="small"
               class="mono"
               :placeholder="t('jsonEditor.valuePlaceholder')"
@@ -349,7 +356,7 @@ function formatJson(): void {
           <div v-if="selectedPath !== 'data'" class="jfe-sub">
             <div class="jfe-sub-title">{{ t('jsonEditor.renameTitle') }}</div>
             <div class="jfe-row">
-              <el-input v-model="keyName" size="small" class="mono" :placeholder="t('jsonEditor.keyPlaceholder')" />
+              <NInput v-model:value="keyName" size="small" class="mono" :placeholder="t('jsonEditor.keyPlaceholder')" />
               <button class="btn btn--sm" type="button" @click="applyRename">{{ t('jsonEditor.rename') }}</button>
             </div>
           </div>
@@ -357,17 +364,15 @@ function formatJson(): void {
           <div class="jfe-sub">
             <div class="jfe-sub-title">{{ t('jsonEditor.addTitle') }}</div>
             <div class="jfe-row">
-              <el-select v-model="addKind" size="small" class="jfe-kind">
-                <el-option v-for="o in KIND_OPTIONS" :key="o.value" :label="t(o.labelKey)" :value="o.value" />
-              </el-select>
-              <el-input
+              <NSelect v-model:value="addKind" :options="kindOptions" size="small" class="jfe-kind" />
+              <NInput
                 v-if="selectedPath === 'data' || selectedKind === 'object' || !canHaveChildren"
-                v-model="addKey"
+                v-model:value="addKey"
                 size="small"
                 class="mono jfe-add-key"
                 :placeholder="t('jsonEditor.keyPlaceholder')"
               />
-              <el-input v-model="addValue" size="small" class="mono jfe-add-val" :placeholder="t('jsonEditor.addValuePh')" />
+              <NInput v-model:value="addValue" size="small" class="mono jfe-add-val" :placeholder="t('jsonEditor.addValuePh')" />
             </div>
             <div class="jfe-row jfe-row--actions">
               <button class="btn btn--sm" type="button" :disabled="!isContainerRoot()" @click="applyAdd(true)">

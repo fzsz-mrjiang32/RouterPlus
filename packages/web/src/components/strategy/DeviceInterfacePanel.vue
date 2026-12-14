@@ -7,6 +7,7 @@
  * 全不勾 = 72 项全部锁死——这是本面板最危险的误操作，必须用醒目提示。
  */
 import { computed } from 'vue';
+import { NAlert, NButton, NCollapse, NCollapseItem, NSwitch } from 'naive-ui';
 import type { StrategyCatalog } from '../../types';
 import { t } from '../../i18n';
 
@@ -65,12 +66,12 @@ function setAll(checked: boolean): void {
         <span class="di-count" :class="{ 'di-count--warn': isEmpty }">
           {{ allowedCount }} / {{ total }}
         </span>
-        <el-button size="small" text type="primary" @click="setAll(true)">{{ t('strategy.selectAll') }}</el-button>
-        <el-button size="small" text @click="setAll(false)">{{ t('strategy.clearAll') }}</el-button>
+        <NButton size="small" quaternary type="primary" @click="setAll(true)">{{ t('strategy.selectAll') }}</NButton>
+        <NButton size="small" quaternary @click="setAll(false)">{{ t('strategy.clearAll') }}</NButton>
       </div>
     </div>
 
-    <el-alert
+    <NAlert
       v-if="isEmpty"
       type="warning"
       :closable="false"
@@ -78,9 +79,9 @@ function setAll(checked: boolean): void {
       class="di-alert"
     />
 
-    <el-collapse v-if="catalog" class="di-groups" model-value="debug">
-      <el-collapse-item v-for="g in catalog.groups" :key="g.key" :name="g.key">
-        <template #title>
+    <NCollapse v-if="catalog" class="di-groups" :default-expanded-names="['debug']">
+      <NCollapseItem v-for="g in catalog.groups" :key="g.key" :name="g.key">
+        <template #header>
           <span class="di-group-title">{{ g.label }}</span>
           <span class="di-group-count">
             {{ g.switches.filter((s) => idAllowed(s.id)).length }} / {{ g.switches.length }}
@@ -88,13 +89,13 @@ function setAll(checked: boolean): void {
         </template>
         <div class="di-switches">
           <label v-for="s in g.switches" :key="s.id" class="di-switch-item" :class="{ on: idAllowed(s.id) }">
-            <el-switch :model-value="idAllowed(s.id)" size="small" @update:model-value="(v: unknown) => toggle(s.id, Boolean(v))" />
+            <NSwitch :value="idAllowed(s.id)" size="small" @update:value="(v: unknown) => toggle(s.id, Boolean(v))" />
             <span class="di-switch-label">{{ s.label }}</span>
             <span class="di-switch-id">{{ s.id }}</span>
           </label>
         </div>
-      </el-collapse-item>
-    </el-collapse>
+      </NCollapseItem>
+    </NCollapse>
     <div v-else class="di-loading">{{ t('common.loading') }}</div>
   </div>
 </template>

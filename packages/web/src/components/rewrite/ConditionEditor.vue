@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { NInput, NSelect } from 'naive-ui';
 import { t } from '../../i18n';
 import {
   CMP_VALUES,
@@ -72,6 +73,11 @@ const fieldOptions = computed(() =>
 const cmpOptions = computed(() =>
   CMP_VALUES.map((value) => ({ value, label: t(`condition.${CMP_LABEL[value] ?? 'cmpEq'}`) })),
 );
+
+const logicOptions = computed(() => [
+  { value: 'and', label: t('condition.logicAnd') },
+  { value: 'or', label: t('condition.logicOr') },
+]);
 
 /** 把当前可视化状态同步给父组件（JSON 模式下不覆盖用户手写文本） */
 function emitCurrent(): void {
@@ -211,23 +217,20 @@ function valueHint(leaf: CondLeafState): string {
 
     <!-- JSON 兜底：结构超出可视化范围时用 -->
     <div v-if="jsonMode" class="json-box">
-      <el-input
-        :model-value="jsonText"
+      <NInput
+        :value="jsonText"
         type="textarea"
         :rows="8"
         class="mono"
         placeholder='{"op":"pred","field":"status","cmp":"gte","value":400}'
-        @update:model-value="onJsonInput"
+        @update:value="onJsonInput"
       />
     </div>
 
     <template v-else>
       <div class="logic-row">
         <span class="logic-label">{{ t('condition.logic') }}</span>
-        <el-select v-model="state.logic" class="logic-select" size="small">
-          <el-option :label="t('condition.logicAnd')" value="and" />
-          <el-option :label="t('condition.logicOr')" value="or" />
-        </el-select>
+        <NSelect v-model:value="state.logic" :options="logicOptions" class="logic-select" size="small" />
       </div>
 
       <p v-if="state.leaves.length === 0 && state.groups.length === 0" class="cond-empty">
@@ -236,20 +239,22 @@ function valueHint(leaf: CondLeafState): string {
 
       <!-- 根组条件行 -->
       <div v-for="leaf in state.leaves" :key="leaf.id" class="cond-row">
-        <el-select v-model="leaf.root" class="f-field" size="small" @change="onRootChange(leaf)">
-          <el-option v-for="opt in fieldOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-        </el-select>
-        <el-input
+        <NSelect
+          :value="leaf.root"
+          :options="fieldOptions"
+          class="f-field"
+          size="small"
+          @update:value="(v: unknown) => { leaf.root = String(v); onRootChange(leaf); }"
+        />
+        <NInput
           v-if="isDottedRoot(leaf.root)"
-          v-model="leaf.sub"
+          v-model:value="leaf.sub"
           class="f-sub"
           size="small"
           :placeholder="t('condition.subKeyPlaceholder')"
         />
-        <el-select v-model="leaf.cmp" class="f-cmp" size="small">
-          <el-option v-for="opt in cmpOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-        </el-select>
-        <el-input v-model="leaf.value" class="f-value" size="small" :placeholder="valuePlaceholder(leaf)" />
+        <NSelect v-model:value="leaf.cmp" :options="cmpOptions" class="f-cmp" size="small" />
+        <NInput v-model:value="leaf.value" class="f-value" size="small" :placeholder="valuePlaceholder(leaf)" />
         <button class="icon-btn" type="button" :title="t('condition.removeRow')" @click="removeRow(state, leaf.id)">
           ✕
         </button>
@@ -259,29 +264,28 @@ function valueHint(leaf: CondLeafState): string {
       <!-- 嵌套组（最多 2 个，内部仅一层条件行） -->
       <div v-for="group in state.groups" :key="group.id" class="cond-group">
         <div class="group-head">
-          <el-select v-model="group.logic" class="logic-select" size="small">
-            <el-option :label="t('condition.logicAnd')" value="and" />
-            <el-option :label="t('condition.logicOr')" value="or" />
-          </el-select>
+          <NSelect v-model:value="group.logic" :options="logicOptions" class="logic-select" size="small" />
           <button class="icon-btn" type="button" :title="t('condition.removeGroup')" @click="removeNestedGroup(group.id)">
             ✕
           </button>
         </div>
         <div v-for="leaf in group.leaves" :key="leaf.id" class="cond-row">
-          <el-select v-model="leaf.root" class="f-field" size="small" @change="onRootChange(leaf)">
-            <el-option v-for="opt in fieldOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-          </el-select>
-          <el-input
+          <NSelect
+            :value="leaf.root"
+            :options="fieldOptions"
+            class="f-field"
+            size="small"
+            @update:value="(v: unknown) => { leaf.root = String(v); onRootChange(leaf); }"
+          />
+          <NInput
             v-if="isDottedRoot(leaf.root)"
-            v-model="leaf.sub"
+            v-model:value="leaf.sub"
             class="f-sub"
             size="small"
             :placeholder="t('condition.subKeyPlaceholder')"
           />
-          <el-select v-model="leaf.cmp" class="f-cmp" size="small">
-            <el-option v-for="opt in cmpOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-          </el-select>
-          <el-input v-model="leaf.value" class="f-value" size="small" :placeholder="valuePlaceholder(leaf)" />
+          <NSelect v-model:value="leaf.cmp" :options="cmpOptions" class="f-cmp" size="small" />
+          <NInput v-model:value="leaf.value" class="f-value" size="small" :placeholder="valuePlaceholder(leaf)" />
           <button class="icon-btn" type="button" :title="t('condition.removeRow')" @click="removeRow(group, leaf.id)">
             ✕
           </button>

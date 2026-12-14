@@ -8,6 +8,7 @@
  * - 修掉「已添加 {n} 个条件」占位符没被替换的问题（t() 必须传 vars）。
  */
 import { computed, nextTick, ref } from 'vue';
+import { NModal } from 'naive-ui';
 import LucideIcon from '../LucideIcon.vue';
 import { t } from '../../i18n';
 // 类型与常量放在同目录的 traffic-filter.ts（<script setup> 不允许 export）
@@ -275,14 +276,15 @@ defineExpose({
     </div>
 
     <!-- 筛选弹窗：窄屏也完整可见 -->
-    <el-dialog
-      v-model="dialogOpen"
+    <NModal
+      :show="dialogOpen"
+      preset="card"
       :title="t('traffic.filterTitle')"
-      width="560px"
+      :style="{ width: '560px', maxWidth: '94vw' }"
       class="filter-dialog"
-      append-to-body
-      :close-on-click-modal="true"
-      @closed="picking = null"
+      :bordered="false"
+      :mask-closable="true"
+      @update:show="(v: boolean) => { dialogOpen = v; if (!v) picking = null; }"
     >
       <div class="fdlg">
         <!-- 时间范围（v0.11.7：从页面顶部搬进来） -->
@@ -462,7 +464,7 @@ defineExpose({
           </div>
         </div>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
@@ -853,11 +855,11 @@ defineExpose({
 </style>
 
 <style>
-/* 弹窗本体：窄屏留边，避免 560px 固定宽在手机上溢出 */
+/* 弹窗本体：窄屏留边，避免 560px 固定宽在手机上溢出（Naive NModal card） */
 .filter-dialog {
   max-width: 94vw;
 }
-.filter-dialog .el-dialog__body {
-  padding-top: 8px;
+.filter-dialog .n-card__content {
+  padding-top: var(--sp-2);
 }
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { NButton, NInput, NModal, NRadio, NRadioGroup } from 'naive-ui';
 import { ElMessage } from '../../ui/feedback';
 import LucideIcon from '../LucideIcon.vue';
 import CrawlerRadarChart from './CrawlerRadarChart.vue';
@@ -194,20 +195,27 @@ watch(
       </div>
     </div>
 
-    <el-dialog v-model="markDialogOpen" :title="t('crawler.markPathTitle')" width="min(380px, 92vw)" append-to-body>
+    <NModal
+      :show="markDialogOpen"
+      preset="card"
+      :title="t('crawler.markPathTitle')"
+      :style="{ width: 'min(380px, 92vw)' }"
+      :bordered="false"
+      @update:show="markDialogOpen = $event"
+    >
       <p class="mark-hint">{{ t('crawler.markPathHint') }}</p>
       <label class="mark-label">{{ t('traffic.path') }}</label>
-      <el-input v-model="markPath" :placeholder="t('crawler.pathPlaceholder')" maxlength="200" />
+      <NInput v-model:value="markPath" :placeholder="t('crawler.pathPlaceholder')" maxlength="200" />
       <label class="mark-label">{{ t('crawler.matchType') }}</label>
-      <el-radio-group v-model="markType">
-        <el-radio value="prefix">{{ t('crawler.matchPrefix') }}</el-radio>
-        <el-radio value="exact">{{ t('crawler.matchExact') }}</el-radio>
-      </el-radio-group>
+      <NRadioGroup v-model:value="markType">
+        <NRadio value="prefix">{{ t('crawler.matchPrefix') }}</NRadio>
+        <NRadio value="exact">{{ t('crawler.matchExact') }}</NRadio>
+      </NRadioGroup>
       <template #footer>
-        <el-button @click="markDialogOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="markSaving" @click="submitMark">{{ t('common.confirm') }}</el-button>
+        <NButton @click="markDialogOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="markSaving" @click="submitMark">{{ t('common.confirm') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </section>
 </template>
 

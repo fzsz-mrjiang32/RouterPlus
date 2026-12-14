@@ -11,6 +11,7 @@
  * 这里按应用逐条编辑：选「精确禁用」时才展开组件码，避免跨应用选错码。
  */
 import { computed, reactive } from 'vue';
+import { NButton, NCheckbox, NSelect } from 'naive-ui';
 import type { StrategyCatalog } from '../../types';
 import { t } from '../../i18n';
 
@@ -124,14 +125,13 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
         <div class="cs-app-head">
           <span class="cs-app-name">{{ g.appName }}</span>
           <span class="cs-app-id">{{ g.appId }}</span>
-          <el-select
-            :model-value="modeOf(g.appName)"
+          <NSelect
+            :value="modeOf(g.appName)"
             size="small"
             class="cs-mode"
-            @update:model-value="(v: unknown) => setMode(g.appName, g.appId, String(v))"
-          >
-            <el-option v-for="m in catalog.componentModes" :key="m.value" :value="m.value" :label="m.label" />
-          </el-select>
+            :options="catalog.componentModes"
+            @update:value="(v: unknown) => setMode(g.appName, g.appId, String(v))"
+          />
           <span v-if="modeOf(g.appName) === '2'" class="cs-code-count">
             {{ codesOf(g.appName).length }} / {{ g.items.length }}
           </span>
@@ -142,13 +142,13 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
         <template v-if="modeOf(g.appName) === '2'">
           <div class="cs-codes">
             <label v-for="c in g.items" :key="c.id" class="cs-code" :class="{ on: codeChecked(g.appName, c.id) }">
-              <el-checkbox
-                :model-value="codeChecked(g.appName, c.id)"
+              <NCheckbox
+                :checked="codeChecked(g.appName, c.id)"
                 size="small"
-                @update:model-value="(v: unknown) => toggleCode(g.appName, g.appId, c.id, Boolean(v))"
+                @update:checked="(v: unknown) => toggleCode(g.appName, g.appId, c.id, Boolean(v))"
               >
                 {{ c.label }}
-              </el-checkbox>
+              </NCheckbox>
               <span class="cs-code-id">{{ c.id }}</span>
             </label>
           </div>
@@ -157,15 +157,15 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
         <div v-if="recordsOf(g.appName).length > 1" class="cs-warning">
           {{ t('strategy.componentDuplicate', { n: recordsOf(g.appName).length }) }}
         </div>
-        <el-button
+        <NButton
           v-if="modeOf(g.appName) === '1' && codesOf(g.appName).length > 0"
           size="small"
-          text
+          quaternary
           type="warning"
           @click="clearCodes(g.appName, g.appId)"
         >
           {{ t('strategy.componentClearCodes') }}
-        </el-button>
+        </NButton>
       </div>
     </div>
     <div v-else class="cs-loading">{{ t('common.loading') }}</div>

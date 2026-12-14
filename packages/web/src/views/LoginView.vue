@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { NInput } from 'naive-ui';
 import { t } from '../i18n';
 import { ApiError } from '../api';
 import { useAuthStore } from '../stores/auth';
@@ -41,11 +42,11 @@ async function submit(): Promise<void> {
 
       <h1 class="login-title">{{ t('login.title') }}</h1>
 
-      <el-input
-        v-model="password"
+      <NInput
+        v-model:value="password"
         type="password"
         :placeholder="t('login.placeholder')"
-        show-password
+        show-password-on="click"
         autofocus
         class="login-input"
         :class="{ 'is-error': !!error }"

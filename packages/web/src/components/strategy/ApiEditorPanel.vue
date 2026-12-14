@@ -13,6 +13,7 @@
  *   2. 从流量页导入真实响应（fetchTrafficDetail(id).respBody）。
  */
 import { computed, nextTick, ref, watch } from 'vue';
+import { NButton, NRadioButton, NRadioGroup, NSelect } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../../ui/feedback';
 import JsonFieldEditor from '../JsonFieldEditor.vue';
 import CodeEditor from '../CodeEditor.vue';
@@ -22,6 +23,19 @@ import { t } from '../../i18n';
 
 const selectedKey = ref<string>(API_PRESETS[0]?.key ?? '');
 const preset = computed<ApiPreset | null>(() => API_PRESETS.find((p) => p.key === selectedKey.value) ?? null);
+
+/** NSelect 分组选项（API_PRESET_GROUPS 为分组名数组） */
+const presetGroupOptions = computed(() =>
+  API_PRESET_GROUPS.map((g) => ({
+    type: 'group' as const,
+    label: g,
+    key: g,
+    children: API_PRESETS.filter((p) => p.group === g).map((p) => ({
+      label: `${p.label} · ${p.method}`,
+      value: p.key,
+    })),
+  })),
+);
 
 /** 当前编辑的响应文本（完整信封） */
 const responseText = ref('');
@@ -127,22 +141,13 @@ watch(
   <div class="api-editor">
     <div class="api-toolbar">
       <label class="api-label">接口</label>
-      <el-select v-model="selectedKey" size="small" class="api-select">
-        <el-option-group v-for="g in API_PRESET_GROUPS" :key="g" :label="g">
-          <el-option
-            v-for="p in API_PRESETS.filter((x) => x.group === g)"
-            :key="p.key"
-            :label="`${p.label} · ${p.method}`"
-            :value="p.key"
-          />
-        </el-option-group>
-      </el-select>
-      <el-button size="small" @click="loadPreset">载入骨架</el-button>
-      <el-button size="small" :loading="busy" @click="importFromTraffic">从流量导入</el-button>
+      <NSelect v-model:value="selectedKey" :options="presetGroupOptions" size="small" class="api-select" />
+      <NButton size="small" @click="loadPreset">载入骨架</NButton>
+      <NButton size="small" :loading="busy" @click="importFromTraffic">从流量导入</NButton>
       <div class="api-spacer" />
-      <el-button size="small" type="primary" :loading="busy" @click="generateRule">
+      <NButton size="small" type="primary" :loading="busy" @click="generateRule">
         {{ t('strategy.generateRule') }}
-      </el-button>
+      </NButton>
     </div>
 
     <div v-if="preset" class="api-meta">
@@ -151,10 +156,10 @@ watch(
     </div>
 
     <div class="api-view-switch">
-      <el-radio-group v-model="view" size="small">
-        <el-radio-button value="form">字段 + 源码</el-radio-button>
-        <el-radio-button value="json">纯源码</el-radio-button>
-      </el-radio-group>
+      <NRadioGroup v-model:value="view" size="small">
+        <NRadioButton value="form">字段 + 源码</NRadioButton>
+        <NRadioButton value="json">纯源码</NRadioButton>
+      </NRadioGroup>
       <span v-if="!valid.ok" class="api-error">{{ valid.error }}</span>
       <span v-else class="api-ok">✓ JSON 有效</span>
     </div>

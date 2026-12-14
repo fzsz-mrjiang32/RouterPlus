@@ -6,7 +6,8 @@
  * - 4xx 非正常业务状态码加分，5xx 强制不计分（521/530/999 是反爬拦截码例外）；
  * - 自动封禁按滑动窗口计数，达标后封 IP，同网段达到阈值再封整段。
  */
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { NInputNumber, NSelect, NSwitch } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
@@ -46,6 +47,12 @@ const saving = ref(false);
 
 /** 可编辑的状态码：只列 4xx 与反爬拦截码，5xx 明确不给入口 */
 const EDITABLE_STATUSES = ['400', '401', '403', '404', '405', '406', '410', '429', '999', '521', '530'];
+
+/** 处置方式下拉（Naive NSelect 用 options 数组；label 跟随语言） */
+const methodOptions = computed(() => [
+  { label: t('ipBan.methodDrop'), value: 'drop' },
+  { label: t('ipBan.method403'), value: 'status403' },
+]);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -91,21 +98,21 @@ onMounted(load);
           <div class="row-label">{{ t('antibot.enabled') }}</div>
           <div class="row-hint">{{ t('antibot.enabledHint') }}</div>
         </div>
-        <el-switch v-model="form.enabled" />
+        <NSwitch v-model:value="form.enabled" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.highThreshold') }}</div>
           <div class="row-hint">{{ t('antibot.highThresholdHint') }}</div>
         </div>
-        <el-input-number v-model="form.highThreshold" :min="1" :max="100" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.highThreshold" :min="1" :max="100" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.mediumThreshold') }}</div>
           <div class="row-hint">{{ t('antibot.mediumThresholdHint') }}</div>
         </div>
-        <el-input-number v-model="form.mediumThreshold" :min="1" :max="100" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.mediumThreshold" :min="1" :max="100" style="width: 150px" />
       </div>
     </div>
 
@@ -117,7 +124,7 @@ onMounted(load);
       <div class="sp-grid">
         <div v-for="code in EDITABLE_STATUSES" :key="code" class="sp-item">
           <span class="sp-code mono">{{ code }}</span>
-          <el-input-number v-model="form.statusPoints[code]" :min="0" :max="100" size="small" controls-position="right" />
+          <NInputNumber v-model:value="form.statusPoints[code]" :min="0" :max="100" size="small" />
         </div>
       </div>
     </div>
@@ -128,59 +135,56 @@ onMounted(load);
           <div class="row-label">{{ t('antibot.autoBanEnabled') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanEnabledHint') }}</div>
         </div>
-        <el-switch v-model="form.autoBan.enabled" />
+        <NSwitch v-model:value="form.autoBan.enabled" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanScore') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanScoreHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.score" :min="1" :max="100" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.score" :min="1" :max="100" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanWindow') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanWindowHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.windowMin" :min="1" :max="1440" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.windowMin" :min="1" :max="1440" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanHits') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanHitsHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.hits" :min="1" :max="1000" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.hits" :min="1" :max="1000" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanTtl') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanTtlHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.ttlHours" :min="0" :max="8760" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.ttlHours" :min="0" :max="8760" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanCidr') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanCidrHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.cidrPrefix" :min="0" :max="32" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.cidrPrefix" :min="0" :max="32" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanCidrMin') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanCidrMinHint') }}</div>
         </div>
-        <el-input-number v-model="form.autoBan.cidrMin" :min="1" :max="1000" controls-position="right" style="width: 150px" />
+        <NInputNumber v-model:value="form.autoBan.cidrMin" :min="1" :max="1000" style="width: 150px" />
       </div>
       <div class="row-item">
         <div class="row-main">
           <div class="row-label">{{ t('antibot.autoBanMethod') }}</div>
           <div class="row-hint">{{ t('antibot.autoBanMethodHint') }}</div>
         </div>
-        <el-select v-model="form.autoBan.method" style="width: 190px">
-          <el-option :label="t('ipBan.methodDrop')" value="drop" />
-          <el-option :label="t('ipBan.method403')" value="status403" />
-        </el-select>
+        <NSelect v-model:value="form.autoBan.method" :options="methodOptions" style="width: 190px" />
       </div>
     </div>
 

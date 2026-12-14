@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, defineAsyncComponent } from 'vue';
+import { NModal, NRadio, NRadioGroup } from 'naive-ui';
 import { ElMessage } from '../../ui/feedback';
 import { appendRewriteStep } from '../../api';
 import { t } from '../../i18n';
@@ -106,14 +107,21 @@ function onStepsChange(value: string): void {
 
     <PathPickerDialog v-model="pickerOpen" :rule-id="ruleId" @confirm="onConfirm" />
 
-    <el-dialog v-model="scriptOpen" :title="t('rewriteTools.addScript')" width="min(720px, 96vw)" align-center>
+    <NModal
+      :show="scriptOpen"
+      preset="card"
+      :title="t('rewriteTools.addScript')"
+      :style="{ width: 'min(720px, 96vw)' }"
+      :bordered="false"
+      @update:show="scriptOpen = $event"
+    >
       <p class="hint">{{ t('rewriteTools.scriptHint') }}</p>
       <div class="script-phase">
         <span class="label">{{ t('rewriteTools.scriptPhase') }}</span>
-        <el-radio-group v-model="scriptPhase">
-          <el-radio value="req">{{ t('rewriteTools.phaseReq') }}</el-radio>
-          <el-radio value="res">{{ t('rewriteTools.phaseRes') }}</el-radio>
-        </el-radio-group>
+        <NRadioGroup v-model:value="scriptPhase">
+          <NRadio value="req">{{ t('rewriteTools.phaseReq') }}</NRadio>
+          <NRadio value="res">{{ t('rewriteTools.phaseRes') }}</NRadio>
+        </NRadioGroup>
       </div>
       <CodeEditor v-model="scriptCode" language="javascript" :min-height="240" :max-height="420" />
       <details class="script-example">
@@ -124,7 +132,7 @@ function onStepsChange(value: string): void {
         <button class="btn" @click="scriptOpen = false">{{ t('common.cancel') }}</button>
         <button class="btn btn--primary" @click="addScriptStep">{{ t('rewriteTools.addBtn') }}</button>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

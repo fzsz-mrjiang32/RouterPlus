@@ -7,6 +7,7 @@
  */
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { NInput, NInputNumber, NModal, NSwitch } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -290,19 +291,26 @@ onMounted(async () => {
     </div>
 
     <!-- 编辑弹窗 -->
-    <el-dialog v-model="dialogOpen" :title="editingId ? t('rp.workers.editWorker') : t('rp.workers.newWorker')" width="min(860px, 96vw)" align-center>
+    <NModal
+      :show="dialogOpen"
+      preset="card"
+      :title="editingId ? t('rp.workers.editWorker') : t('rp.workers.newWorker')"
+      :style="{ width: 'min(860px, 96vw)' }"
+      :bordered="false"
+      @update:show="dialogOpen = $event"
+    >
       <div class="form-field">
         <label>{{ t('rp.workers.name') }}</label>
-        <el-input v-model="form.name" :placeholder="t('rp.workers.name')" />
+        <NInput v-model:value="form.name" :placeholder="t('rp.workers.name')" />
       </div>
       <div class="form-field">
         <label>{{ t('rp.workers.route') }}</label>
-        <el-input v-model="form.route" class="mono" :placeholder="t('rp.workers.routeHint')" />
+        <NInput v-model:value="form.route" class="mono" :placeholder="t('rp.workers.routeHint')" />
         <span class="hint">{{ t('rp.workers.routeHint') }}</span>
       </div>
       <div class="form-field">
         <label>{{ t('rp.workers.hosts') }}</label>
-        <el-input v-model="form.hosts" class="mono" placeholder="example.com, *.example.com" />
+        <NInput v-model:value="form.hosts" class="mono" placeholder="example.com, *.example.com" />
         <span class="hint">{{ t('rp.workers.hostsHint') }}</span>
       </div>
       <div class="form-field" v-if="form.route || form.hosts">
@@ -315,11 +323,11 @@ onMounted(async () => {
         <span class="hint">{{ t('rp.workers.codeHint') }}</span>
       </div>
       <div class="form-field inline">
-        <el-switch v-model="form.enabled" /> <span>{{ t('rp.workers.enabled') }}</span>
+        <NSwitch v-model:value="form.enabled" /> <span>{{ t('rp.workers.enabled') }}</span>
       </div>
       <div class="form-field">
         <label>{{ t('rp.workers.timeoutMs') }}</label>
-        <el-input-number v-model="form.timeoutMs" :min="0" :max="30000" :step="500" />
+        <NInputNumber v-model:value="form.timeoutMs" :min="0" :max="30000" :step="500" />
         <span class="hint">{{ t('rp.workers.timeoutHint') }}</span>
       </div>
       <template #footer>
@@ -328,10 +336,17 @@ onMounted(async () => {
           {{ saving ? t('common.loading') : t('rp.workers.save') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- 试运行弹窗 -->
-    <el-dialog v-model="runOpen" :title="t('rp.workers.runTitle')" width="min(720px, 96vw)" align-center>
+    <NModal
+      :show="runOpen"
+      preset="card"
+      :title="t('rp.workers.runTitle')"
+      :style="{ width: 'min(720px, 96vw)' }"
+      :bordered="false"
+      @update:show="runOpen = $event"
+    >
       <div class="form-field">
         <label>{{ t('rp.workers.runInput') }}</label>
         <CodeEditor v-model="runInput" language="json" :min-height="120" :max-height="240" />
@@ -354,7 +369,7 @@ onMounted(async () => {
         </div>
         <div class="run-duration mono">{{ runResult.durationMs }} ms</div>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

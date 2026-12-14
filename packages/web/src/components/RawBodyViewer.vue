@@ -11,6 +11,7 @@
  * - 打开即记审计（markRawViewed），入口旁给出「含敏感信息」警示。
  */
 import { computed, ref, watch } from 'vue';
+import { NModal } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 import { downloadRaw, markRawViewed, rawDownloadUrl, copyText } from '../api';
 import { t } from '../i18n';
@@ -182,12 +183,14 @@ async function copyShortLink(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    v-model="open"
+  <NModal
+    :show="open"
+    preset="card"
     :title="t('raw.title')"
-    width="min(760px, 96vw)"
-    append-to-body
-    :close-on-click-modal="false"
+    :style="{ width: 'min(760px, 96vw)', maxWidth: '96vw' }"
+    :bordered="false"
+    :mask-closable="false"
+    @update:show="open = $event"
   >
     <template v-if="row">
       <!-- 敏感信息警示：原文始终未打码 -->
@@ -240,7 +243,7 @@ async function copyShortLink(): Promise<void> {
         <span class="hint-inline">{{ t('raw.linkHint') }}</span>
       </div>
     </template>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

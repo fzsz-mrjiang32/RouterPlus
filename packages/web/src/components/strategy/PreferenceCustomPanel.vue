@@ -10,6 +10,7 @@
  * 嵌套对象 / Map / List 只给 JSON 子视图，避免用假表单误导。
  */
 import { computed, reactive, ref, watch } from 'vue';
+import { NCollapse, NCollapseItem, NInput, NRadioButton, NRadioGroup, NSelect } from 'naive-ui';
 import type { StrategyCatalog } from '../../types';
 import { t } from '../../i18n';
 
@@ -21,6 +22,14 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
 /** v0.11.2：跨分组搜索字段（字段名 / 中文名 / 嵌套子字段） */
 const fieldSearch = ref('');
+
+/** 三态布尔下拉选项（Naive NSelect options） */
+const boolOptions = computed(() => [
+  { value: 'unset', label: t('strategy.unset') },
+  { value: 'true', label: 'true' },
+  { value: 'false', label: 'false' },
+]);
+const boolNullableOptions = computed(() => [...boolOptions.value, { value: 'null', label: 'null' }]);
 
 const rawTab = ref<'form' | 'json'>('form');
 const rawText = ref(typeof props.modelValue === 'string' ? props.modelValue : '');
@@ -239,30 +248,30 @@ function switchTab(next: 'form' | 'json'): void {
       <p class="pref-tip">
         {{ t('strategy.preferenceTip', { n: catalog?.count ?? 208 }) }}
       </p>
-      <el-input
-        v-model="fieldSearch"
+      <NInput
+        v-model:value="fieldSearch"
         size="small"
         class="pref-search"
         :placeholder="t('strategy.searchFields')"
         clearable
       />
       <div class="pref-tabs">
-        <el-radio-group :model-value="rawTab" size="small" @update:model-value="(v: unknown) => switchTab(String(v) as 'form' | 'json')">
-          <el-radio-button value="form">{{ t('strategy.tabForm') }}</el-radio-button>
-          <el-radio-button value="json">{{ t('strategy.tabJson') }}</el-radio-button>
-        </el-radio-group>
+        <NRadioGroup :value="rawTab" size="small" @update:value="(v: unknown) => switchTab(String(v) as 'form' | 'json')">
+          <NRadioButton value="form">{{ t('strategy.tabForm') }}</NRadioButton>
+          <NRadioButton value="json">{{ t('strategy.tabJson') }}</NRadioButton>
+        </NRadioGroup>
         <span v-if="issueCount" class="pref-issues">{{ t('strategy.issues', { n: issueCount }) }}</span>
       </div>
     </div>
 
     <template v-if="rawTab === 'json'">
-      <el-input
-        :model-value="rawText"
+      <NInput
+        :value="rawText"
         type="textarea"
         :rows="22"
         class="pref-raw"
         spellcheck="false"
-        @update:model-value="(v: unknown) => onRawInput(String(v))"
+        @update:value="(v: string) => onRawInput(v)"
       />
     </template>
 
@@ -275,9 +284,9 @@ function switchTab(next: 'form' | 'json'): void {
         {{ t('strategy.preferenceType', { key: m.key, expected: m.expected, actual: m.actual }) }}
       </div>
 
-      <el-collapse v-if="catalog" class="pref-groups">
-        <el-collapse-item v-for="g in filteredGroups" :key="g.key" :name="g.key">
-          <template #title>
+      <NCollapse v-if="catalog" class="pref-groups">
+        <NCollapseItem v-for="g in filteredGroups" :key="g.key" :name="g.key">
+          <template #header>
             <span class="pref-group-title">{{ g.label }}</span>
             <span class="pref-group-count">{{ g.fields.length }}</span>
           </template>
@@ -286,48 +295,44 @@ function switchTab(next: 'form' | 'json'): void {
               <label class="pref-label" :title="f.key">{{ f.label }}</label>
               <div class="pref-control">
                 <!-- 三态布尔：未配置 / true / false（bool? 额外保留 null） -->
-                <el-select
+                <NSelect
                   v-if="f.type === 'bool' || f.type === 'bool?'"
-                  :model-value="boolValue(f.key)"
+                  :value="boolValue(f.key)"
+                  :options="f.type === 'bool?' ? boolNullableOptions : boolOptions"
                   size="small"
                   class="pref-input"
-                  @update:model-value="(v: unknown) => onBool(f.key, String(v))"
-                >
-                  <el-option value="unset" :label="t('strategy.unset')" />
-                  <el-option value="true" label="true" />
-                  <el-option value="false" label="false" />
-                  <el-option v-if="f.type === 'bool?'" value="null" label="null" />
-                </el-select>
+                  @update:value="(v: unknown) => onBool(f.key, String(v))"
+                />
 
-                <el-input
+                <NInput
                   v-else-if="f.type === 'str' || f.type === 'num'"
-                  :model-value="parsed.value?.[f.key] === undefined ? '' : String(parsed.value[f.key])"
+                  :value="parsed.value?.[f.key] === undefined ? '' : String(parsed.value[f.key])"
                   size="small"
                   class="pref-input"
                   :placeholder="t('strategy.unset')"
-                  @update:model-value="(v: unknown) => onScalar(f.key, String(v), f.type === 'num')"
+                  @update:value="(v: string) => onScalar(f.key, v, f.type === 'num')"
                 />
 
-                <el-input
+                <NInput
                   v-else
-                  :model-value="complexDrafts[f.key] ?? ''"
+                  :value="complexDrafts[f.key] ?? ''"
                   type="textarea"
                   :rows="3"
                   class="pref-input"
                   spellcheck="false"
                   :placeholder="f.type === 'list' ? '[]' : '{}'"
-                  @update:model-value="(v: unknown) => onComplexInput(f.key, String(v))"
+                  @update:value="(v: string) => onComplexInput(f.key, v)"
                   @blur="onComplexBlur(f.key, f.type)"
                 />
                 <div v-if="f.type === 'object' && nestedFields(f.key).length" class="pref-nested">
                   <div v-for="n in nestedFields(f.key)" :key="n" class="pref-nested-row">
                     <label :title="n">{{ n }}</label>
-                    <el-input
-                      :model-value="nestedValue(f.key, n)"
+                    <NInput
+                      :value="nestedValue(f.key, n)"
                       size="small"
                       class="pref-input"
                       :placeholder="t('strategy.unset')"
-                      @update:model-value="(v: unknown) => onNestedInput(f.key, n, String(v))"
+                      @update:value="(v: string) => onNestedInput(f.key, n, v)"
                     />
                   </div>
                 </div>
@@ -335,8 +340,8 @@ function switchTab(next: 'form' | 'json'): void {
               <span class="pref-key">{{ f.key }}</span>
             </div>
           </div>
-        </el-collapse-item>
-      </el-collapse>
+        </NCollapseItem>
+      </NCollapse>
       <div v-else class="pref-loading">{{ t('common.loading') }}</div>
     </template>
   </div>

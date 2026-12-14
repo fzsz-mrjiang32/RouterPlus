@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { NInput, NInputNumber, NModal, NRadio, NRadioGroup, NSelect, NSwitch, NTabPane, NTabs } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import CopyIcon from '../components/CopyIcon.vue';
@@ -125,11 +126,55 @@ const isRedirect = computed(() => form.action === 'redirect');
 const isBlock = computed(() => form.action === 'block');
 /** F10.17：透传动作（转发到站点上游或指定 URL） */
 const isPassthrough = computed(() => form.action === 'passthrough');
+
+/* ---------- Naive UI NSelect options（原 el-option 静态/列表项） ---------- */
+const methodOptions = [
+  { label: '*', value: '*' },
+  ...['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ label: m, value: m })),
+];
+const siteOptions = computed(() =>
+  sites.value.map((s) => ({ label: `${s.name} (:${s.listenPort})`, value: s.id })),
+);
+const ruleGroupOptions = computed(() => ruleGroups.value.map((g) => ({ label: g.name, value: g.id })));
+const userGroupScopeOptions = computed(() =>
+  userGroups.value.flatMap((g) => [
+    { label: `${t('rules.include')} ${g.name}`, value: `include:${g.id}` },
+    { label: `${t('rules.exclude')} ${g.name}`, value: `exclude:${g.id}` },
+  ]),
+);
+const actionOptions = computed(() => [
+  { label: t('rules.interceptAndReturn'), value: 'mock' },
+  { label: t('rules.rewrite'), value: 'rewrite' },
+  { label: t('rules.passthrough'), value: 'passthrough' },
+  { label: t('rules.actionDrop'), value: 'drop' },
+  { label: t('rules.actionRedirect'), value: 'redirect' },
+  { label: t('rules.actionBlock'), value: 'block' },
+]);
+const redirectStatusOptions = [
+  { label: '301', value: 301 },
+  { label: '302', value: 302 },
+  { label: '307', value: 307 },
+  { label: '308', value: 308 },
+];
+const passthroughPathModeOptions = computed(() => [
+  { label: t('rules.ptPathInherit'), value: 'inherit' },
+  { label: t('rules.ptPathPrefixOpt'), value: 'prefix' },
+  { label: t('rules.ptPathCustom'), value: 'custom' },
+  { label: t('rules.ptPathFixed'), value: 'fixed' },
+]);
+const rewriteModeOptions = [
+  { label: 'AUTO', value: 'AUTO' },
+  { label: 'LEGACY', value: 'LEGACY' },
+  { label: 'HEADERS', value: 'HEADERS' },
+  { label: 'STEPS', value: 'STEPS' },
+];
 /** 响应文件只对 mock / rewrite 有意义 */
 const showFile = computed(() => isMock.value || isRewrite.value);
 
 /** 弹窗标签页：rewrite 页仅 rewrite 动作存在；json 页集中承载所有 JSON 字段 */
 const dialogTab = ref<'basic' | 'condition' | 'rewrite' | 'json'>('basic');
+/** 批量移动到分组的下拉选中值（Naive NSelect 受控） */
+const batchGroupId = ref<string | null>(null);
 
 watch(
   () => form.action,
@@ -988,7 +1033,7 @@ onMounted(async () => {
               <LucideIcon name="chevron-down" :size="14" />
             </button>
           </div>
-          <el-switch v-model="rule.enabled" @change="toggle(rule)" />
+          <NSwitch v-model:value="rule.enabled" @update:value="toggle(rule)" />
           <button class="btn btn--sm" @click="openEdit(rule)">{{ t('common.edit') }}</button>
         </div>
       </article>
@@ -1023,15 +1068,15 @@ onMounted(async () => {
           <button class="btn btn--sm" :disabled="!selectedIds.length" @click="batch('batchSetPriority', { start: 100, step: 10 })">
             {{ t('batch.priority') }}
           </button>
-          <el-select
+          <NSelect
+            v-model:value="batchGroupId"
+            :options="ruleGroupOptions"
             :placeholder="t('batch.moveToGroup')"
             clearable
             class="batch-select"
             :disabled="!selectedIds.length"
-            @change="onGroupChange"
-          >
-            <el-option v-for="g in ruleGroups" :key="g.id" :label="g.name" :value="g.id" />
-          </el-select>
+            @update:value="(v: unknown) => onGroupChange((v ?? null) as string | null)"
+          />
           <button class="btn btn--sm" :disabled="!selectedIds.length" @click="batch('moveRulesToGroup', { groupId: null })">
             {{ t('batch.moveOut') }}
           </button>
@@ -1085,20 +1130,17 @@ onMounted(async () => {
             <div class="form">
               <div class="field">
                 <div class="label">{{ t('rules.name') }}</div>
-              <el-input v-model="form.name" />
+              <NInput v-model:value="form.name" />
             </div>
 
             <div class="grid-2">
               <div class="field">
                 <div class="label">{{ t('rules.method') }}</div>
-                <el-select v-model="form.matchMethod">
-                  <el-option label="*" value="*" />
-                  <el-option v-for="m in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" :key="m" :label="m" :value="m" />
-                </el-select>
+                <NSelect v-model:value="form.matchMethod" :options="methodOptions" />
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.path') }}</div>
-                <el-input v-model="form.matchPath" :placeholder="t('rules.pathPlaceholder')" />
+                <NInput v-model:value="form.matchPath" :placeholder="t('rules.pathPlaceholder')" />
                 <div class="hint">{{ t('rules.pathHint') }}</div>
               </div>
             </div>
@@ -1112,26 +1154,19 @@ onMounted(async () => {
             <div class="form">
               <div class="field">
                 <div class="label">{{ t('rules.scope') }}</div>
-              <el-select v-model="form.scopeSiteIds" multiple clearable :placeholder="t('rules.scopeGlobal')">
-                <el-option v-for="s in sites" :key="s.id" :label="`${s.name} (:${s.listenPort})`" :value="s.id" />
-              </el-select>
+              <NSelect v-model:value="form.scopeSiteIds" :options="siteOptions" multiple clearable :placeholder="t('rules.scopeGlobal')" />
               <div class="hint">{{ t('rules.scopeHint') }}</div>
             </div>
 
             <div class="field">
               <div class="label">{{ t('rules.ruleGroup') }}</div>
-              <el-select v-model="form.ruleGroupId" clearable :placeholder="t('rules.noGroup')">
-                <el-option v-for="g in ruleGroups" :key="g.id" :label="g.name" :value="g.id" />
-              </el-select>
+              <NSelect v-model:value="form.ruleGroupId" :options="ruleGroupOptions" clearable :placeholder="t('rules.noGroup')" />
               <div v-if="defaultsApplied" class="hint hint--ok">{{ t('ruleFilter.defaultsApplied') }}</div>
             </div>
 
             <div class="field">
               <div class="label">{{ t('rules.userGroupScope') }}</div>
-              <el-select v-model="form.userGroupScope" clearable :placeholder="t('rules.userScopeNone')">
-                <el-option v-for="g in userGroups" :key="g.id" :label="`${t('rules.include')} ${g.name}`" :value="`include:${g.id}`" />
-                <el-option v-for="g in userGroups" :key="`x-${g.id}`" :label="`${t('rules.exclude')} ${g.name}`" :value="`exclude:${g.id}`" />
-              </el-select>
+              <NSelect v-model:value="form.userGroupScope" :options="userGroupScopeOptions" clearable :placeholder="t('rules.userScopeNone')" />
             </div>
 
             </div>
@@ -1147,29 +1182,22 @@ onMounted(async () => {
                 <!-- v0.11.8：动作类型允许编辑后修改（此前 disabled，只能删了重建，
                      连带丢掉命中统计与流量历史里的规则引用）。save() 的 payload 已按当前
                      动作自动清空其余动作的专属字段，所以切换后保存即是干净的。 -->
-                <el-select v-model="form.action">
-                  <el-option :label="t('rules.interceptAndReturn')" value="mock" />
-                  <el-option :label="t('rules.rewrite')" value="rewrite" />
-                  <el-option :label="t('rules.passthrough')" value="passthrough" />
-                  <el-option :label="t('rules.actionDrop')" value="drop" />
-                  <el-option :label="t('rules.actionRedirect')" value="redirect" />
-                  <el-option :label="t('rules.actionBlock')" value="block" />
-                </el-select>
+                <NSelect v-model:value="form.action" :options="actionOptions" />
                   <div v-if="editingId" class="hint">{{ t('rules.actionSwitchHint') }}</div>
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.delay') }}</div>
-                <el-input v-model.number="form.delayMs" type="number" />
+                <NInputNumber v-model:value="form.delayMs" :min="0" />
               </div>
             </div>
 
             <!-- drop：断开方式 -->
             <div v-if="isDrop" class="field">
               <div class="label">{{ t('rules.dropMode') }}</div>
-              <el-radio-group v-model="form.dropMode">
-                <el-radio value="silent">{{ t('rules.dropModeSilent') }}</el-radio>
-                <el-radio value="reset">{{ t('rules.dropModeReset') }}</el-radio>
-              </el-radio-group>
+              <NRadioGroup v-model:value="form.dropMode">
+                <NRadio value="silent">{{ t('rules.dropModeSilent') }}</NRadio>
+                <NRadio value="reset">{{ t('rules.dropModeReset') }}</NRadio>
+              </NRadioGroup>
               <div class="hint">
                 {{ form.dropMode === 'reset' ? t('rules.dropModeResetHint') : t('rules.dropModeSilentHint') }}
               </div>
@@ -1184,12 +1212,7 @@ onMounted(async () => {
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.redirectStatus') }}</div>
-                <el-select v-model="form.redirectStatus">
-                  <el-option :label="t('rules.redirect301')" :value="301" />
-                  <el-option :label="t('rules.redirect302')" :value="302" />
-                  <el-option :label="t('rules.redirect307')" :value="307" />
-                  <el-option :label="t('rules.redirect308')" :value="308" />
-                </el-select>
+                <NSelect v-model:value="form.redirectStatus" :options="redirectStatusOptions" />
               </div>
             </template>
 
@@ -1200,10 +1223,10 @@ onMounted(async () => {
             <template v-else-if="isPassthrough">
               <div class="field">
                 <div class="label">{{ t('rules.passthroughMode') }}</div>
-                <el-radio-group v-model="form.passthroughMode">
-                  <el-radio value="inherit">{{ t('rules.ptInherit') }}</el-radio>
-                  <el-radio value="url">{{ t('rules.ptUrl') }}</el-radio>
-                </el-radio-group>
+                <NRadioGroup v-model:value="form.passthroughMode">
+                  <NRadio value="inherit">{{ t('rules.ptInherit') }}</NRadio>
+                  <NRadio value="url">{{ t('rules.ptUrl') }}</NRadio>
+                </NRadioGroup>
                 <div class="hint">{{ form.passthroughMode === 'url' ? t('rules.ptUrlHint') : t('rules.ptInheritHint') }}</div>
               </div>
               <div v-if="form.passthroughMode === 'url'" class="field">
@@ -1213,12 +1236,7 @@ onMounted(async () => {
               </div>
               <div v-if="form.passthroughMode === 'url'" class="field">
                 <div class="label">{{ t('rules.ptPathMode') }}</div>
-                <el-select v-model="form.passthroughPathMode">
-                  <el-option :label="t('rules.ptPathInherit')" value="inherit" />
-                  <el-option :label="t('rules.ptPathPrefixOpt')" value="prefix" />
-                  <el-option :label="t('rules.ptPathCustom')" value="custom" />
-                  <el-option :label="t('rules.ptPathFixed')" value="fixed" />
-                </el-select>
+                <NSelect v-model:value="form.passthroughPathMode" :options="passthroughPathModeOptions" />
                 <div class="hint">{{ t('rules.ptPathHint') }}</div>
               </div>
               <div v-if="form.passthroughMode === 'url' && form.passthroughPathMode === 'prefix'" class="field">
@@ -1230,7 +1248,7 @@ onMounted(async () => {
             <template v-if="isMock">
               <div class="field">
                 <div class="label">{{ t('rules.interceptAndReturnStatus') }}</div>
-                <el-input v-model.number="form.mockStatus" type="number" />
+                <NInputNumber v-model:value="form.mockStatus" :min="0" :max="599" />
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.interceptAndReturnBody') }}</div>
@@ -1247,12 +1265,7 @@ onMounted(async () => {
             <div class="form">
               <div class="field">
                 <div class="label">{{ t('rules.rewriteMode') }}</div>
-                <el-select v-model="form.rewriteMode">
-                  <el-option label="AUTO" value="AUTO" />
-                  <el-option label="LEGACY" value="LEGACY" />
-                  <el-option label="HEADERS" value="HEADERS" />
-                  <el-option label="STEPS" value="STEPS" />
-                </el-select>
+                <NSelect v-model:value="form.rewriteMode" :options="rewriteModeOptions" />
                 <div class="hint">{{ t('rules.rewriteModeHint') }}</div>
               </div>
 
@@ -1280,12 +1293,12 @@ onMounted(async () => {
               <div class="hint">{{ t('rules.responseFileManaged') }}</div>
               <div class="switch-row">
                 <span class="row-label">{{ t('rules.smartContentType') }}</span>
-                <el-switch v-model="form.smartContentType" />
+                <NSwitch v-model:value="form.smartContentType" />
                 <span class="hint">{{ t('rules.smartContentTypeHint') }}</span>
               </div>
               <div v-if="!form.smartContentType" class="field field--nested">
                 <div class="label">{{ t('rules.responseFileType') }}</div>
-                <el-input v-model="form.responseFileType" :placeholder="t('rules.responseFileTypePlaceholder')" />
+                <NInput v-model:value="form.responseFileType" :placeholder="t('rules.responseFileTypePlaceholder')" />
               </div>
               <!-- F1.11：显式接受 html/htm，后端 AssetService 已支持并智能推断 text/html -->
               <input
@@ -1307,11 +1320,11 @@ onMounted(async () => {
               <div class="grid-2">
                 <div class="field">
                   <div class="label">{{ t('rules.note') }}</div>
-                <el-input v-model="form.note" />
+                <NInput v-model:value="form.note" />
               </div>
               <div class="field">
                 <div class="label">{{ t('rules.enabled') }}</div>
-                <el-switch v-model="form.enabled" />
+                <NSwitch v-model:value="form.enabled" />
               </div>
               </div>
             </div>
@@ -1324,10 +1337,10 @@ onMounted(async () => {
           <!-- 覆写上游响应码：与触发条件同页，便于「命中条件 → 改写状态码」一次配好 -->
           <div class="field condition-override">
             <div class="label">{{ t('rules.overrideStatus') }}</div>
-            <el-input
-              v-model.number="form.overrideStatus"
-              type="number"
+            <NInput
+              :value="form.overrideStatus === '' ? '' : String(form.overrideStatus)"
               :placeholder="t('rules.overrideStatusPlaceholder')"
+              @update:value="(v: string) => (form.overrideStatus = v === '' ? '' : Number(v))"
             />
             <div class="hint">{{ t('rules.overrideStatusHint') }}</div>
           </div>
@@ -1345,7 +1358,7 @@ onMounted(async () => {
 
             <div class="field">
               <div class="label">{{ t('rules.rewriteReqBody') }}</div>
-              <el-input v-model="form.rewriteReqBody" type="textarea" :rows="2" />
+              <NInput v-model:value="form.rewriteReqBody" type="textarea" :rows="2" />
             </div>
             <p class="hint">{{ t('rules.jsonFieldsMovedHint') }}</p>
           </div>

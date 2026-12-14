@@ -7,7 +7,7 @@
  * F12.1：渲染前套用加密串启发式过滤（存量污染长串不展示），超长值截断 + tooltip。
  */
 import { computed } from 'vue';
-import { ElTooltip } from 'element-plus';
+import { NModal, NTooltip } from 'naive-ui';
 import { ElMessage } from '../ui/feedback';
 import { copyText } from '../api';
 import CopyIcon from './CopyIcon.vue';
@@ -64,12 +64,13 @@ async function copyAll(): Promise<void> {
 </script>
 
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <NModal
+    :show="modelValue"
+    preset="card"
     :title="t('credentials.title')"
-    width="min(460px, 94vw)"
-    align-center
-    @update:model-value="close"
+    :style="{ width: 'min(460px, 94vw)', maxWidth: '94vw' }"
+    :bordered="false"
+    @update:show="close"
   >
     <p class="desc">{{ t('credentials.desc') }}</p>
 
@@ -77,11 +78,14 @@ async function copyAll(): Promise<void> {
       <div v-for="field in fields" :key="field.key" class="cred-row" :class="{ 'cred-row--primary': field.primary }">
         <span class="cred-label">{{ field.label }}</span>
         <!-- F12.1：超长值截断展示，全文走 tooltip（存量加密串已被过滤，不会出现长串） -->
-        <el-tooltip :content="field.value" placement="top" :disabled="field.value.length <= 48">
-          <span class="cred-value" :class="{ mono: field.mono, muted: field.value === t('common.none') }">
-            {{ field.value }}
-          </span>
-        </el-tooltip>
+        <NTooltip placement="top" :disabled="field.value.length <= 48">
+          <template #trigger>
+            <span class="cred-value" :class="{ mono: field.mono, muted: field.value === t('common.none') }">
+              {{ field.value }}
+            </span>
+          </template>
+          {{ field.value }}
+        </NTooltip>
         <!-- F10.2：复制按钮图标化（aria/title 保留「复制」文案） -->
         <CopyIcon :value="field.value" :label="t('credentials.copy')" />
       </div>
@@ -94,7 +98,7 @@ async function copyAll(): Promise<void> {
         <button class="btn btn--sm btn--primary" type="button" @click="close">{{ t('common.close') }}</button>
       </div>
     </template>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

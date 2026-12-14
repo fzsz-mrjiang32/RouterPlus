@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { NButton, NInput, NInputNumber, NSelect, NSwitch } from 'naive-ui';
 import type { StrategyFieldDef } from '../../types';
 import { t } from '../../i18n';
 
@@ -90,13 +91,13 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
           <span class="sf-label">{{ def.label }}</span>
           <span class="sf-count">{{ items.length }}</span>
           <span v-if="def.hint" class="sf-hint">{{ def.hint }}</span>
-          <el-button size="small" text type="primary" @click="addItem">{{ t('strategy.addItem') }}</el-button>
+          <NButton size="small" quaternary type="primary" @click="addItem">{{ t('strategy.addItem') }}</NButton>
         </div>
         <div v-if="items.length === 0" class="sf-empty">{{ t('strategy.emptyList') }}</div>
         <div v-for="(item, idx) in items" :key="idx" class="sf-item">
           <div class="sf-item-head">
             <span class="sf-item-title">{{ itemLabel(item, idx) }}</span>
-            <el-button size="small" text type="danger" @click="removeItem(idx)">{{ t('common.delete') }}</el-button>
+            <NButton size="small" quaternary type="error" @click="removeItem(idx)">{{ t('common.delete') }}</NButton>
           </div>
           <StrategyField
             v-for="child in def.fields"
@@ -113,19 +114,22 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
     <div v-else class="sf-leaf">
       <label class="sf-label" :title="def.hint || ''">{{ def.label }}</label>
       <div class="sf-control">
-        <el-select v-if="def.options" v-model="value" size="small" class="sf-input">
-          <el-option v-for="opt in def.options" :key="opt" :label="opt" :value="opt" />
-        </el-select>
-        <el-switch v-else-if="def.type === 'bool'" v-model="value" />
-        <el-input-number
-          v-else-if="def.type === 'int' || def.type === 'long'"
-          v-model="value as number"
+        <NSelect
+          v-if="def.options"
+          v-model:value="value as string"
+          :options="def.options.map((o) => ({ label: o, value: o }))"
           size="small"
-          :controls="false"
+          class="sf-input"
+        />
+        <NSwitch v-else-if="def.type === 'bool'" v-model:value="value as boolean" />
+        <NInputNumber
+          v-else-if="def.type === 'int' || def.type === 'long'"
+          v-model:value="value as number"
+          size="small"
           class="sf-input sf-input--num"
         />
-        <el-input v-else-if="def.type === 'string[]'" v-model="arrayText" size="small" class="sf-input" :placeholder="t('strategy.commaHint')" />
-        <el-input v-else v-model="value as string" size="small" class="sf-input" />
+        <NInput v-else-if="def.type === 'string[]'" v-model:value="arrayText" size="small" class="sf-input" :placeholder="t('strategy.commaHint')" />
+        <NInput v-else v-model:value="value as string" size="small" class="sf-input" />
       </div>
       <span v-if="def.hint" class="sf-hint sf-hint--inline">{{ def.hint }}</span>
     </div>

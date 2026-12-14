@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { NDropdown } from 'naive-ui';
 import { ElMessage } from '../../ui/feedback';
 import LucideIcon from '../LucideIcon.vue';
 import { copyText } from '../../api';
@@ -30,10 +31,16 @@ const absoluteUrl = computed(() => {
   return `${location.origin}${path}${query}`;
 });
 
-function onCommand(command: string): void {
+/** Naive UI 下拉选项：label 跟随语言，key 即复制格式 */
+const dropdownOptions = computed(() =>
+  COPY_FORMATS.map((item) => ({ label: t(item.labelKey), key: item.key })),
+);
+
+function onCommand(command: string | number): void {
+  const key = String(command);
   const row = props.row;
   if (!row) return;
-  const format = command as CopyFormatKey;
+  const format = key as CopyFormatKey;
   const code = generateCopy(format, {
     method: row.method.toUpperCase(),
     url: absoluteUrl.value,
@@ -45,20 +52,13 @@ function onCommand(command: string): void {
 </script>
 
 <template>
-  <el-dropdown trigger="click" @command="onCommand">
+  <NDropdown trigger="click" :options="dropdownOptions" @select="onCommand">
     <!-- F10.2：触发按钮图标化（图标 + 展开箭头），aria/title 保留「复制为」文案 -->
     <button class="btn btn--sm copy-trigger" type="button" :title="t('traffic.copyAs')" :aria-label="t('traffic.copyAs')">
       <LucideIcon name="copy" :size="13" />
       <LucideIcon name="chevron-down" :size="11" />
     </button>
-    <template #dropdown>
-      <el-dropdown-menu>
-        <el-dropdown-item v-for="item in COPY_FORMATS" :key="item.key" :command="item.key">
-          {{ t(item.labelKey) }}
-        </el-dropdown-item>
-      </el-dropdown-menu>
-    </template>
-  </el-dropdown>
+  </NDropdown>
 </template>
 
 <style scoped>

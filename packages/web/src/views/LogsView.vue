@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { NButton, NSelect, NSwitch } from 'naive-ui';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { gql } from '../api';
@@ -30,6 +31,9 @@ const lastSeq = ref(0);
 const box = ref<HTMLDivElement | null>(null);
 
 const filteredLabel = computed(() => (level.value === 'all' ? t('logs.all') : level.value.toUpperCase()));
+const levelOptions = computed(() =>
+  levels.map((lv) => ({ value: lv, label: lv === 'all' ? t('logs.all') : lv.toUpperCase() })),
+);
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -94,25 +98,23 @@ watch(level, () => void load());
   <div>
     <PageHeader v-if="!embedded" :title="t('logs.title')" :subtitle="t('logs.subtitle')">
       <template #actions>
-        <el-button :loading="loading" @click="load"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</el-button>
+        <NButton :loading="loading" @click="load"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</NButton>
       </template>
     </PageHeader>
 
     <div class="log-bar card">
-      <el-select v-model="level" class="lv-select">
-        <el-option v-for="lv in levels" :key="lv" :label="lv === 'all' ? t('logs.all') : lv.toUpperCase()" :value="lv" />
-      </el-select>
+      <NSelect v-model:value="level" :options="levelOptions" class="lv-select" />
       <span class="tag">{{ filteredLabel }}</span>
       <span class="grow"></span>
-      <el-button v-if="embedded" size="small" :loading="loading" @click="load">
+      <NButton v-if="embedded" size="small" :loading="loading" @click="load">
         <span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}
-      </el-button>
+      </NButton>
       <label class="sw">
-        <el-switch v-model="auto" size="small" />
+        <NSwitch v-model:value="auto" size="small" />
         <span>{{ t('logs.autoRefresh') }}</span>
       </label>
       <label class="sw">
-        <el-switch v-model="follow" size="small" />
+        <NSwitch v-model:value="follow" size="small" />
         <span>{{ t('logs.follow') }}</span>
       </label>
     </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NSwitch, NTag } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -31,6 +32,13 @@ const regionText = ref('');
 const deviceLookupEnabled = ref(false);
 /** F10.3：服务端排序（lastSeen | count | ip | tag；desc）。空串=默认顺序 */
 const sortField = ref('');
+/** 排序字段下拉（Naive NSelect options；clearable 时值为 null） */
+const sortOptions = computed(() => [
+  { label: t('ipIdentity.lastSeen'), value: 'lastSeen' },
+  { label: t('ipIdentity.count'), value: 'count' },
+  { label: 'IP', value: 'ip' },
+  { label: t('ipBatch.tag'), value: 'tag' },
+]);
 const rows = ref<IpIdentityRow[]>([]);
 /** 本机地址：封禁等于把自己锁死，按钮直接禁用（服务端仍会二次拦截） */
 const localIps = ref<string[]>([]);
@@ -377,24 +385,24 @@ onMounted(load);
         </button>
       </div>
       <div class="filter-right">
-        <el-input
-          v-model="keyword"
+        <NInput
+          v-model:value="keyword"
           class="search"
           clearable
           :placeholder="t('ipIdentity.keyword')"
           @keyup.enter="load"
           @clear="load"
         />
-        <el-input
-          v-model="countriesText"
+        <NInput
+          v-model:value="countriesText"
           class="geo-input mono"
           clearable
           :placeholder="t('ipIdentity.countriesPh')"
           @keyup.enter="load"
           @clear="load"
         />
-        <el-input
-          v-model="regionText"
+        <NInput
+          v-model:value="regionText"
           class="geo-input"
           clearable
           :placeholder="t('ipIdentity.regionPh')"
@@ -402,16 +410,18 @@ onMounted(load);
           @clear="load"
         />
         <label class="bound-switch">
-          <el-switch v-model="onlyBound" size="small" @change="load" />
+          <NSwitch v-model:value="onlyBound" size="small" @update:value="load" />
           <span>{{ t('ipIdentity.onlyBound') }}</span>
         </label>
         <!-- F10.3：服务端排序 -->
-        <el-select v-model="sortField" clearable class="sort-select" :placeholder="t('ipIdentity.sortBy')" @change="load">
-          <el-option :label="t('ipIdentity.lastSeen')" value="lastSeen" />
-          <el-option :label="t('ipIdentity.count')" value="count" />
-          <el-option label="IP" value="ip" />
-          <el-option :label="t('ipBatch.tag')" value="tag" />
-        </el-select>
+        <NSelect
+          v-model:value="sortField"
+          :options="sortOptions"
+          clearable
+          class="sort-select"
+          :placeholder="t('ipIdentity.sortBy')"
+          @update:value="load"
+        />
       </div>
     </div>
 
@@ -421,21 +431,21 @@ onMounted(load);
       <div class="lookup-row">
         <span class="lookup-title">{{ t('deviceLookup.deleteTitle') }}</span>
         <span class="lookup-input">
-          <el-input
-            v-model="lookupDeviceId"
+          <NInput
+            v-model:value="lookupDeviceId"
             class="mono"
             :placeholder="t('deviceLookup.placeholder')"
           />
         </span>
-        <el-button
-          type="danger"
-          plain
+        <NButton
+          type="error"
+          ghost
           :loading="deletingIdentity"
           :disabled="!lookupDeviceId.trim()"
           @click="deleteIdentityRecord"
         >
           {{ t('deviceLookup.delete') }}
-        </el-button>
+        </NButton>
       </div>
       <p class="hint lookup-hint">{{ t('deviceLookup.deleteHint') }}</p>
     </div>
@@ -476,9 +486,9 @@ onMounted(load);
             <input type="checkbox" :checked="selectedIps.includes(row.ip)" @change="toggleIp(row.ip)" />
           </label>
           <span class="mono ip">{{ row.ip }}</span>
-          <el-tag v-if="row.banned" type="danger" size="small" effect="dark">{{ t('ipIdentity.banned') }}</el-tag>
-          <el-tag v-else-if="isBound(row)" type="success" size="small">{{ t('ipIdentity.boundTag') }}</el-tag>
-          <el-tag v-if="row.whitelisted" type="warning" size="small">{{ t('ipBatch.whitelisted') }}</el-tag>
+          <NTag v-if="row.banned" type="error" size="small">{{ t('ipIdentity.banned') }}</NTag>
+          <NTag v-else-if="isBound(row)" type="success" size="small">{{ t('ipIdentity.boundTag') }}</NTag>
+          <NTag v-if="row.whitelisted" type="warning" size="small">{{ t('ipBatch.whitelisted') }}</NTag>
         </div>
         <div class="cr-meta">
           <span class="mono">{{ t('ipIdentity.count') }} · {{ row.count }}</span>
@@ -488,42 +498,42 @@ onMounted(load);
         <div class="cr-identity">
           <!-- F12.2：UID 为主键（mono 置顶），userName 为副行 -->
           <template v-if="uidOf(row)">
-            <el-tag type="success" size="small" class="mono">{{ uidOf(row) }}</el-tag>
+            <NTag type="success" size="small" class="mono">{{ uidOf(row) }}</NTag>
             <span v-if="nameOf(row)" class="sub-name">{{ nameOf(row) }}</span>
           </template>
           <!-- F10.9：同 IP 多用户绑定的其余用户 -->
-          <el-tag
+          <NTag
             v-for="u in extraUsers(row)"
             :key="`${u.accountKey ?? ''}-${u.userName ?? ''}`"
             type="info"
             size="small"
-            effect="plain"
+            :bordered="false"
             class="mono"
-          >{{ userPrimary(u) }}</el-tag>
+          >{{ userPrimary(u) }}</NTag>
           <span v-if="!uidOf(row) && !extraUsers(row).length" class="muted">{{ t('ipIdentity.unknown') }}</span>
         </div>
         <div class="cr-foot">
           <span class="muted small">{{ row.geo || t('common.none') }}</span>
-          <el-button
+          <NButton
             v-if="row.banned"
             size="small"
             :loading="busyIp === row.ip"
             @click="unban(row)"
           >
             {{ t('ipIdentity.unban') }}
-          </el-button>
-          <el-button
+          </NButton>
+          <NButton
             v-else
             size="small"
-            type="danger"
-            plain
+            type="error"
+            ghost
             :loading="busyIp === row.ip"
             :disabled="isLocal(row.ip)"
             :title="isLocal(row.ip) ? t('ipIdentity.localBanBlocked') : ''"
             @click="openBan(row)"
           >
             {{ isLocal(row.ip) ? t('ipIdentity.local') : t('ipIdentity.ban') }}
-          </el-button>
+          </NButton>
         </div>
       </div>
       <div v-if="rows.length === 0 && !loading" class="empty">{{ t('ipIdentity.empty') }}</div>
@@ -622,35 +632,49 @@ onMounted(load);
     </div>
 
     <!-- 批量封禁弹窗：原因 + drop/403 -->
-    <el-dialog v-model="batchBanOpen" :title="t('ipBatch.banTitle')" width="min(380px, 92vw)">
+    <NModal
+      :show="batchBanOpen"
+      preset="card"
+      :title="t('ipBatch.banTitle')"
+      :style="{ width: 'min(380px, 92vw)' }"
+      :bordered="false"
+      @update:show="batchBanOpen = $event"
+    >
       <p class="ban-dialog-ip mono">{{ t('ipBatch.selected', { n: selectedIps.length }) }}</p>
-      <el-input v-model="batchBanReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
+      <NInput v-model:value="batchBanReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
       <div class="label-space">{{ t('ipBatch.method') }}</div>
-      <el-radio-group v-model="batchBanMethod" class="ban-method">
-        <el-radio value="drop">{{ t('traffic.banMethodDrop') }}</el-radio>
-        <el-radio value="status403">{{ t('traffic.banMethod403') }}</el-radio>
-      </el-radio-group>
+      <NRadioGroup v-model:value="batchBanMethod" class="ban-method">
+        <NRadio value="drop">{{ t('traffic.banMethodDrop') }}</NRadio>
+        <NRadio value="status403">{{ t('traffic.banMethod403') }}</NRadio>
+      </NRadioGroup>
       <template #footer>
-        <el-button @click="batchBanOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="danger" :loading="busyIp === '@batch'" @click="confirmBatchBan">
+        <NButton @click="batchBanOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="error" :loading="busyIp === '@batch'" @click="confirmBatchBan">
           {{ t('ipBatch.ban') }}
-        </el-button>
+        </NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- 封禁弹窗：原因 + 处置方式 -->
-    <el-dialog v-model="banDialogOpen" :title="t('ipIdentity.ban')" width="min(380px, 92vw)">
+    <NModal
+      :show="banDialogOpen"
+      preset="card"
+      :title="t('ipIdentity.ban')"
+      :style="{ width: 'min(380px, 92vw)' }"
+      :bordered="false"
+      @update:show="banDialogOpen = $event"
+    >
       <p class="ban-dialog-ip mono">{{ banDialogIp }}</p>
-      <el-input v-model="banReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
-      <el-radio-group v-model="banMethod" class="ban-method">
-        <el-radio value="drop">{{ t('traffic.banMethodDrop') }}</el-radio>
-        <el-radio value="status403">{{ t('traffic.banMethod403') }}</el-radio>
-      </el-radio-group>
+      <NInput v-model:value="banReason" :placeholder="t('ipIdentity.banReasonPlaceholder')" clearable />
+      <NRadioGroup v-model:value="banMethod" class="ban-method">
+        <NRadio value="drop">{{ t('traffic.banMethodDrop') }}</NRadio>
+        <NRadio value="status403">{{ t('traffic.banMethod403') }}</NRadio>
+      </NRadioGroup>
       <template #footer>
-        <el-button @click="banDialogOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="danger" :loading="!!busyIp" @click="confirmBan">{{ t('ipIdentity.ban') }}</el-button>
+        <NButton @click="banDialogOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="error" :loading="!!busyIp" @click="confirmBan">{{ t('ipIdentity.ban') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

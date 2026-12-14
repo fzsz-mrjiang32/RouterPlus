@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { NButton, NInput, NInputNumber, NModal } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../../ui/feedback';
 import { ApiError, createHtmlHostRule } from '../../api';
 import { t } from '../../i18n';
@@ -83,7 +84,14 @@ watch(visible, (open) => {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="t('hostHtml.title')" width="min(420px, 94vw)" append-to-body>
+  <NModal
+    :show="visible"
+    preset="card"
+    :title="t('hostHtml.title')"
+    :style="{ width: 'min(420px, 94vw)' }"
+    :bordered="false"
+    @update:show="visible = $event"
+  >
     <p class="host-desc">{{ t('hostHtml.desc') }}</p>
     <label class="host-label">{{ t('hostHtml.file') }}</label>
     <div class="host-file">
@@ -94,14 +102,14 @@ watch(visible, (open) => {
       <span class="mono muted host-filename">{{ fileName || '—' }}</span>
     </div>
     <label class="host-label">{{ t('hostHtml.path') }}</label>
-    <el-input v-model="path" :placeholder="t('hostHtml.pathPlaceholder')" />
+    <NInput v-model:value="path" :placeholder="t('hostHtml.pathPlaceholder')" />
     <label class="host-label">{{ t('hostHtml.status') }}</label>
-    <el-input v-model.number="status" type="number" :min="100" :max="599" />
+    <NInputNumber v-model:value="status" :min="100" :max="599" />
     <template #footer>
-      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
-      <el-button type="primary" :loading="saving" @click="submit()">{{ t('hostHtml.submit') }}</el-button>
+      <NButton @click="visible = false">{{ t('common.cancel') }}</NButton>
+      <NButton type="primary" :loading="saving" @click="submit()">{{ t('hostHtml.submit') }}</NButton>
     </template>
-  </el-dialog>
+  </NModal>
 </template>
 
 <style scoped>

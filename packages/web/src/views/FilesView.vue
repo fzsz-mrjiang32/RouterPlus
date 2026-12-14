@@ -9,6 +9,7 @@
  */
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { NDrawer, NDrawerContent, NInput, NModal } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -461,7 +462,7 @@ onMounted(() => {
           {{ t('files.scopeRuleAssets') }}
         </button>
       </div>
-      <el-input v-model="keyword" clearable :placeholder="t('files.filterPlaceholder')" class="search" />
+      <NInput v-model:value="keyword" clearable :placeholder="t('files.filterPlaceholder')" class="search" />
       <span class="pill">{{ t('common.total', { n: visibleRows.length }) }}</span>
     </div>
     <p class="hint">{{ t('files.note', { mb: limitMb }) }} {{ t('files.dropHint') }}</p>
@@ -536,12 +537,14 @@ onMounted(() => {
     </div>
 
     <!-- 上传前列表纵览（F11.4-④）：文件名 / 大小 / 逐文件状态 -->
-    <el-dialog
-      v-model="pendingOpen"
+    <NModal
+      :show="pendingOpen"
+      preset="card"
       :title="t('files.pendingTitle', { n: pendingItems.length })"
-      width="min(560px, 94vw)"
-      align-center
-      :close-on-click-modal="!uploading"
+      :style="{ width: 'min(560px, 94vw)' }"
+      :bordered="false"
+      :mask-closable="!uploading"
+      @update:show="pendingOpen = $event"
     >
       <ul class="pending-list">
         <li v-for="(item, i) in pendingItems" :key="`${item.name}-${i}`" class="pending-item">
@@ -568,10 +571,11 @@ onMounted(() => {
           {{ uploading ? t('files.uploading') : t('files.pendingConfirm') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- 权限信息抽屉（F11.4-⑥）：所有者 / 权限位 / 大小 / 时间，只读 -->
-    <el-drawer v-model="detailOpen" :title="t('files.detailTitle')" size="min(420px, 92vw)">
+    <NDrawer v-model:show="detailOpen" :width="'min(420px, 92vw)'" placement="right">
+      <NDrawerContent :title="t('files.detailTitle')" closable>
       <div v-if="detailFile" class="detail-body">
         <div class="detail-row">
           <span class="detail-label">{{ t('files.name') }}</span>
@@ -609,9 +613,17 @@ onMounted(() => {
         </template>
         <p v-else class="foot-hint">{{ t('common.loading') }}</p>
       </div>
-    </el-drawer>
+      </NDrawerContent>
+    </NDrawer>
 
-    <el-dialog v-model="previewOpen" :title="previewFile?.originalName ?? ''" width="min(720px, 94vw)" align-center>
+    <NModal
+      :show="previewOpen"
+      preset="card"
+      :title="previewFile?.originalName ?? ''"
+      :style="{ width: 'min(720px, 94vw)' }"
+      :bordered="false"
+      @update:show="previewOpen = $event"
+    >
       <div v-if="previewKind === 'image'" class="preview-box">
         <img :src="previewUrl" :alt="previewFile?.originalName ?? ''" />
       </div>
@@ -622,7 +634,7 @@ onMounted(() => {
       <template #footer>
         <button class="btn btn--sm btn--primary" type="button" @click="closePreview">{{ t('common.close') }}</button>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
