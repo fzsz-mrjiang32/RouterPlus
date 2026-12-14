@@ -5,7 +5,7 @@ import path from 'node:path';
 import { formRequest, type HttpResult } from './http';
 import { buildDevice } from './device';
 import { loadCrypto, type CryptoMode } from './crypto';
-import { loadSession, saveSession, type SessionFile } from './session';
+import { loadSession, saveSession, tokenTransport, type SessionFile } from './session';
 import { PROTOCOL, EXIT, type Envelope } from './protocol';
 
 /** 版本号与 package.json 同源，避免 CLI 显示的版本落后于发布版本。 */
@@ -113,9 +113,14 @@ async function doLogin(opts: LoginOpts): Promise<SessionFile | null> {
     loginAt: now,
     lastOkAt: now,
     raw: res.text,
+    tokenIn: opts.tokenIn ?? 'query',
+    tokenField: opts.tokenField ?? 'token',
   };
 
-  process.stdout.write(`[ok] 登录成功 userId=${session.userId || '(未知)'} token=${token!.slice(0, 6)}…\n`);
+  process.stdout.write(
+    `[ok] 登录成功 userId=${session.userId || '(未知)'} token=${token!.slice(0, 6)}… ` +
+      `（后续命令 token 传递方式：${session.tokenIn}/${session.tokenField}）\n`,
+  );
   if (opts.save) {
     saveSession(opts.save, session);
     process.stdout.write(`[ok] 会话已写入 ${opts.save}\n`);
@@ -151,12 +156,14 @@ program
   .requiredOption('--session <file>', '会话文件')
   .action(async (o) => {
     const s = loadSession(o.session);
+    const transport = tokenTransport(s);
     const res = await formRequest({
       base: s.base,
       path: PROTOCOL.userStatus.path,
       method: 'GET',
       token: s.token,
-      tokenIn: 'query',
+      tokenIn: transport.tokenIn,
+      tokenField: transport.tokenField,
     });
     const env = parseEnvelope(res);
     if (!env) fail(EXIT.GENERIC, `非 JSON 响应：\n${res.text}`);
@@ -169,7 +176,8 @@ program
   .requiredOption('--session <file>', '会话文件')
   .action(async (o) => {
     const s = loadSession(o.session);
-    // 客户端"退出管控"前调用的口令校验接口；CLI 侧用它验证 token 是否仍被服务端接受
+    // 客户端"退出管控"前调用的口令校验接口；CLI 侧用它验证 token 是否仍被服务端接受。
+    // 该接口按协议约定把 token 作为表单字段发送，不走 query/header 鉴权通道。
     const res = await formRequest({
       base: s.base,
       path: PROTOCOL.logoutControl.path,
@@ -187,6 +195,7 @@ program
   .option('--interval <sec>', '轮询间隔（秒）', '60')
   .action(async (o) => {
     const s = loadSession(o.session);
+    const transport = tokenTransport(s);
     const interval = Math.max(5, Number(o.interval) || 60) * 1000;
     let stopped = false;
     const tick = async () => {
@@ -197,7 +206,8 @@ program
           path: PROTOCOL.userStatus.path,
           method: 'GET',
           token: s.token,
-          tokenIn: 'query',
+          tokenIn: transport.tokenIn,
+          tokenField: transport.tokenField,
         });
         const env = parseEnvelope(res);
         const ts = new Date().toLocaleTimeString();
@@ -248,6 +258,7 @@ program
     process.stdout.write('[ok] 登录请求已被服务端接受，若单点策略生效，原在线设备应退回未登录态。\n');
     if (o.keepalive === false) return;
 
+    const transport = tokenTransport(session!);
     const interval = Math.max(5, Number(o.interval) || 60) * 1000;
     const tick = async () => {
       try {
@@ -256,7 +267,8 @@ program
           path: PROTOCOL.userStatus.path,
           method: 'GET',
           token: session!.token,
-          tokenIn: 'query',
+          tokenIn: transport.tokenIn,
+          tokenField: transport.tokenField,
         });
         const env = parseEnvelope(res);
         process.stdout.write(`[keepalive] status=${env?.status} msg=${env?.msg}\n`);
@@ -269,5 +281,9 @@ program
   });
 
 program.parseAsync(process.argv).catch((err: unknown) => {
-  fail(EXIT.NETWORK, `[fatal] ${err instanceof Error ? err.message : String(err)}`);
+  const message = err instanceof Error ? err.message : String(err);
+  // formRequest 网络重试耗尽后抛出的错误带固定前缀；其余多为本地文件/JSON/配置错误。
+  // 区分退出码便于脚本调用方判断「重试网络」还是「修正本地输入」。
+  const code = message.startsWith('网络请求连续失败') ? EXIT.NETWORK : EXIT.GENERIC;
+  fail(code, `[fatal] ${message}`);
 });
