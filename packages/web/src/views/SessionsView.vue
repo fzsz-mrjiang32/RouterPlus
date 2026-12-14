@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
+import { computed, h, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
+import { NDropdown, NSelect, NTooltip, NDataTable } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import LucideIcon from '../components/LucideIcon.vue';
 import { useRouter } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
@@ -381,6 +382,97 @@ function selectAllRows(): void {
   selected.value = selected.value.length === rows.value.length ? [] : [...rows.value];
 }
 
+/* ---------------------------- 桌面表格列定义（Naive UI DataTable） ---------------------------- */
+const groupOptions = computed(() => (userGroups.value ?? []).map((g) => ({ label: g.name, value: g.id })));
+
+const batchMoreOptions = computed(() => [
+  { label: t('batch.exportResponses'), key: 'exportResponses' },
+  { label: t('batch.export'), key: 'export' },
+  { label: t('sessions.ban'), key: 'banSessions' },
+  { label: t('sessions.unban'), key: 'unbanSessions' },
+  { label: t('sessionBatch.banDevices'), key: 'banDevices' },
+  { label: t('batch.moveOut'), key: 'moveOut' },
+  { label: t('batch.kick'), key: 'kick' },
+]);
+
+const checkedRowKeys = computed(() => selectedIds.value);
+
+function onCheckedRowKeys(keys: Array<string | number>): void {
+  selected.value = rows.value.filter((r) => keys.includes(r.id));
+}
+
+const columns = computed<DataTableColumns<SessionRow>>(() => [
+  { type: 'selection' },
+  {
+    title: t('sessions.account'),
+    key: 'accountKey',
+    minWidth: 150,
+    render: (row) =>
+      h('div', { class: 'acc' }, [
+        h(
+          NTooltip,
+          { placement: 'top', disabled: (row.accountKey ?? '').length <= 48 },
+          {
+            trigger: () => h('span', { class: 'acc-name mono ellipsis' }, uidText(row)),
+            default: () => row.accountKey || '',
+          },
+        ),
+        row.userName && row.accountKey
+          ? h('span', { class: 'acc-sub ellipsis' }, row.userName)
+          : null,
+      ]),
+  },
+  {
+    title: t('sessions.deviceKey'),
+    key: 'deviceKey',
+    minWidth: 210,
+    render: (row) =>
+      row.deviceKey
+        ? h('div', { class: 'key-cell' }, [
+            h('span', { class: 'mono ellipsis key-text' }, row.deviceKey),
+            h(CopyIcon, { value: row.deviceKey, label: t('sessions.copyKey') }),
+          ])
+        : h('span', { class: 'muted' }, t('common.none')),
+  },
+  {
+    title: t('sessions.source'),
+    key: 'source',
+    minWidth: 84,
+    render: (row) => h('span', { class: 'pill' }, row.source),
+  },
+  {
+    title: t('sessions.token'),
+    key: 'token',
+    minWidth: 76,
+    render: () => h('span', { class: 'mono muted' }, '***'),
+  },
+  {
+    title: t('sessions.lastSeen'),
+    key: 'lastSeenAt',
+    minWidth: 106,
+    render: (row) => h('span', { class: 'mono', title: formatTime(row.lastSeenAt) }, formatRelative(row.lastSeenAt)),
+  },
+  {
+    title: t('sessions.status'),
+    key: 'status',
+    minWidth: 96,
+    render: (row) => [
+      h('span', { class: `pill ${statusClass(row)}` }, statusText(row)),
+      row.banReason
+        ? h('span', { class: 'mono muted ban-reason ellipsis', title: row.banReason }, row.banReason)
+        : null,
+    ],
+  },
+  {
+    title: t('sessions.actions'),
+    key: 'actions',
+    minWidth: 112,
+    align: 'right',
+    render: (row) =>
+      h(SessionActions, { row, busy: busyId.value === row.id, onCommand: (c: string) => onCommand(c, row) }),
+  },
+]);
+
 onMounted(load);
 </script>
 
@@ -413,95 +505,37 @@ onMounted(load);
         <button class="btn btn--sm" :disabled="!selectedIds.length" @click="viewTraffic()">
           {{ t('batch.viewTraffic') }}
         </button>
-        <el-select
+        <NSelect
           :placeholder="t('batch.moveToGroup')"
+          :options="groupOptions"
           clearable
           class="batch-select"
-          @change="onGroupChange"
-        >
-          <el-option v-for="g in userGroups" :key="g.id" :label="g.name" :value="g.id" />
-        </el-select>
+          @update:value="onGroupChange"
+        />
         <!-- v0.11.8：大量批量操作收进「更多」下拉，工具条保持清爽 -->
-        <ElDropdown trigger="click" @command="onBatchCommand">
+        <NDropdown trigger="click" :options="batchMoreOptions" @select="onBatchCommand">
           <button class="btn btn--sm" type="button" :disabled="!selectedIds.length">
             <LucideIcon name="ellipsis" :size="13" />
             {{ t('common.more') }}
           </button>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem command="exportResponses">{{ t('batch.exportResponses') }}</ElDropdownItem>
-              <ElDropdownItem command="export">{{ t('batch.export') }}</ElDropdownItem>
-              <ElDropdownItem command="banSessions">{{ t('sessions.ban') }}</ElDropdownItem>
-              <ElDropdownItem command="unbanSessions">{{ t('sessions.unban') }}</ElDropdownItem>
-              <ElDropdownItem command="banDevices">{{ t('sessionBatch.banDevices') }}</ElDropdownItem>
-              <ElDropdownItem command="moveOut">{{ t('batch.moveOut') }}</ElDropdownItem>
-              <ElDropdownItem command="kick" divided>{{ t('batch.kick') }}</ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
+        </NDropdown>
       </div>
     </div>
 
     <!-- 桌面表格 -->
     <div v-if="!isMobile" class="card table-card">
-      <el-table :data="rows" @selection-change="onSelectionChange">
-        <el-table-column type="selection" width="44" />
-        <!-- 全部列用 min-width：总和小于容器时按比例铺满，大于容器时出横向滚动条 -->
-        <el-table-column :label="t('sessions.account')" min-width="150">
-          <template #default="{ row }">
-            <div class="acc">
-              <!-- F12.2：UID 为主（mono 置顶），userName 为副行 -->
-              <el-tooltip :content="row.accountKey || ''" placement="top" :disabled="(row.accountKey ?? '').length <= 48">
-                <span class="acc-name mono ellipsis">{{ uidText(row) }}</span>
-              </el-tooltip>
-              <span v-if="row.userName && row.accountKey" class="acc-sub ellipsis">{{ row.userName }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.deviceKey')" min-width="210">
-          <template #default="{ row }">
-            <div v-if="row.deviceKey" class="key-cell">
-              <span class="mono ellipsis key-text">{{ row.deviceKey }}</span>
-              <!-- F10.2：复制按钮图标化 -->
-              <CopyIcon :value="row.deviceKey" :label="t('sessions.copyKey')" />
-            </div>
-            <span v-else class="muted">{{ t('common.none') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.source')" min-width="84">
-          <template #default="{ row }"><span class="pill">{{ row.source }}</span></template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.token')" min-width="76">
-          <template #default>
-            <span class="mono muted">***</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.lastSeen')" min-width="106">
-          <template #default="{ row }">
-            <span class="mono" :title="formatTime(row.lastSeenAt)">{{ formatRelative(row.lastSeenAt) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.status')" min-width="96">
-          <template #default="{ row }">
-            <span class="pill" :class="statusClass(row)">{{ statusText(row) }}</span>
-            <span v-if="row.banReason" class="mono muted ban-reason ellipsis" :title="row.banReason">
-              {{ row.banReason }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('sessions.actions')" min-width="112" align="right">
-          <template #default="{ row }">
-            <SessionActions
-              :row="row"
-              :busy="busyId === row.id"
-              @command="onCommand($event, row)"
-            />
-          </template>
-        </el-table-column>
-        <template #empty>
-          <div class="empty">{{ t('sessions.empty') }}</div>
-        </template>
-      </el-table>
+      <NDataTable
+        :columns="columns"
+        :data="rows"
+        :row-key="(row: SessionRow) => row.id"
+        :checked-row-keys="checkedRowKeys"
+        :loading="loading"
+        :bordered="false"
+        :single-line="false"
+        size="small"
+        :scroll-x="1000"
+        @update:checked-row-keys="onCheckedRowKeys"
+      />
     </div>
 
     <!-- 移动卡片 -->
@@ -514,9 +548,12 @@ onMounted(load);
             <input type="checkbox" :checked="isRowSelected(row)" @change="toggleSelectRow(row)" />
           </label>
           <!-- F12.2：UID 为主键（mono），userName 副行 -->
-          <el-tooltip :content="row.accountKey || ''" placement="top" :disabled="(row.accountKey ?? '').length <= 48">
-            <span class="s-account mono ellipsis">{{ uidText(row) }}</span>
-          </el-tooltip>
+          <NTooltip :disabled="(row.accountKey ?? '').length <= 48">
+            <template #trigger>
+              <span class="s-account mono ellipsis">{{ uidText(row) }}</span>
+            </template>
+            {{ row.accountKey || '' }}
+          </NTooltip>
           <span class="pill" :class="statusClass(row)">{{ statusText(row) }}</span>
         </div>
         <div v-if="row.userName && row.accountKey" class="s-kv">
@@ -579,10 +616,13 @@ onMounted(load);
   width: 150px;
 }
 .table-card {
-  padding: 10px 18px 12px;
+  padding: 6px 8px 8px;
   /* 极端窄屏：宁可让卡片横向滚动，也不要把末列裁掉 */
   overflow-x: auto;
   overflow-y: hidden;
+}
+.table-card :deep(.n-data-table .n-data-table-td) {
+  vertical-align: top;
 }
 .acc {
   display: flex;

@@ -3,6 +3,7 @@
  * 规则组管理（F7）：新建 / 编辑 / 删除（detach|cascade）/ 批量启停 / 跳规则页过滤 / 默认参数 A 组 8 项。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
+import { NColorPicker, NInput, NInputNumber, NModal, NSelect } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import { useRouter } from 'vue-router';
@@ -48,6 +49,9 @@ const deleteTarget = ref<RuleGroup | null>(null);
 const deleteMode = ref<'detach' | 'cascade'>('cascade');
 
 const METHODS = ['*', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const methodOptions = METHODS.map((m) => ({ label: m, value: m }));
+const actionOptions = computed(() => ACTIONS.map((a) => ({ label: t(a.labelKey), value: a.value })));
+
 const ACTIONS = [
   { value: 'mock', labelKey: 'rules.interceptAndReturn' },
   { value: 'rewrite', labelKey: 'rules.rewrite' },
@@ -328,24 +332,27 @@ onMounted(load);
       </article>
     </div>
 
-    <el-dialog
-      v-model="dialogOpen"
+    <NModal
+      :show="dialogOpen"
+      preset="card"
       :title="editingId ? t('ruleGroups.editTitle') : t('ruleGroups.createTitle')"
-      width="min(560px, 94vw)"
-      align-center
+      :style="{ width: 'min(560px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="dialogOpen = $event"
     >
       <div class="form">
         <div class="field">
           <div class="label">{{ t('ruleGroups.name') }}</div>
-          <el-input v-model="form.name" />
+          <NInput v-model:value="form.name" />
         </div>
         <div class="field">
           <div class="label">{{ t('ruleGroups.description') }}</div>
-          <el-input v-model="form.description" type="textarea" :rows="2" />
+          <NInput v-model:value="form.description" type="textarea" :rows="2" />
         </div>
         <div class="field">
           <div class="label">{{ t('ruleGroups.color') }}</div>
-          <el-color-picker v-model="form.color" />
+          <NColorPicker v-model:value="form.color" :modes="['hex']" :show-alpha="false" />
         </div>
 
         <div class="defaults">
@@ -358,36 +365,32 @@ onMounted(load);
             </label>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultPriority') }}</div>
-              <el-input v-model.number="form.priority" type="number" />
+              <NInputNumber v-model:value="form.priority" :min="0" />
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultMatchMethod') }}</div>
-              <el-select v-model="form.matchMethod">
-                <el-option v-for="m in METHODS" :key="m" :label="m" :value="m" />
-              </el-select>
+              <NSelect v-model:value="form.matchMethod" :options="methodOptions" />
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultAction') }}</div>
-              <el-select v-model="form.action">
-                <el-option v-for="a in ACTIONS" :key="a.value" :label="t(a.labelKey)" :value="a.value" />
-              </el-select>
+              <NSelect v-model:value="form.action" :options="actionOptions" />
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultMockStatus') }}</div>
-              <el-input v-model.number="form.mockStatus" type="number" />
+              <NInputNumber v-model:value="form.mockStatus" :min="100" :max="599" />
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultDelayMs') }}</div>
-              <el-input v-model.number="form.delayMs" type="number" />
+              <NInputNumber v-model:value="form.delayMs" :min="0" />
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultScopeSiteIds') }}</div>
-              <el-input v-model="form.scopeSiteIds" clearable />
+              <NInput v-model:value="form.scopeSiteIds" clearable />
               <div class="hint">{{ t('ruleGroups.scopeIdsHint') }}</div>
             </div>
             <div class="field">
               <div class="label">{{ t('ruleGroups.defaultUserGroupScope') }}</div>
-              <el-input v-model="form.userGroupScope" clearable />
+              <NInput v-model:value="form.userGroupScope" clearable />
             </div>
           </div>
         </div>
@@ -400,9 +403,17 @@ onMounted(load);
           {{ saving ? t('common.loading') : t('ruleGroups.save') }}
         </button>
       </template>
-    </el-dialog>
+    </NModal>
 
-    <el-dialog v-model="deleteOpen" :title="t('ruleGroups.deleteTitle')" width="min(440px, 94vw)" align-center>
+    <NModal
+      :show="deleteOpen"
+      preset="card"
+      :title="t('ruleGroups.deleteTitle')"
+      :style="{ width: 'min(440px, 94vw)' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="deleteOpen = $event"
+    >
       <p class="delete-text">
         {{ t('ruleGroups.deleteConfirm', { name: deleteTarget?.name ?? '', n: ruleCounts[deleteTarget?.id ?? ''] ?? 0 }) }}
       </p>
@@ -420,7 +431,7 @@ onMounted(load);
         <button class="btn" @click="deleteOpen = false">{{ t('common.cancel') }}</button>
         <button class="btn btn--danger" @click="confirmDelete">{{ t('ruleGroups.delete') }}</button>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 

@@ -1088,12 +1088,14 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-dialog
-      v-model="dialogOpen"
+    <NModal
+      :show="dialogOpen"
+      preset="card"
       :title="editingId ? t('rules.editTitle') : t('rules.createTitle')"
-      :width="isMobile ? '100%' : '720px'"
-      :fullscreen="isMobile"
-      align-center
+      :style="{ width: isMobile ? '100%' : '720px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      @update:show="dialogOpen = $event"
     >
       <!-- v0.10.1：编辑态在弹窗顶部露出规则 ID，方便对日志/审计/客服排查时复制 -->
       <div v-if="editingId" class="dialog-id mono">
@@ -1119,9 +1121,9 @@ onMounted(async () => {
         <p class="hint">{{ t('wizard.lockHint') }}</p>
       </div>
 
-      <el-tabs v-else v-model="dialogTab" class="rule-tabs">
+      <NTabs v-else v-model:value="dialogTab" type="line" class="rule-tabs">
         <!-- ============ 基础设置 ============ -->
-        <el-tab-pane :label="t('rules.tabBasic')" name="basic">
+        <NTabPane :tab="t('rules.tabBasic')" name="basic">
           <p class="cat-hint">{{ t('ruleCategories.hint') }}</p>
 
           <!-- F8.1 分类 1：匹配条件 -->
@@ -1207,7 +1209,7 @@ onMounted(async () => {
             <template v-else-if="isRedirect">
               <div class="field">
                 <div class="label">{{ t('rules.redirectTo') }}</div>
-                <el-input v-model="form.redirectTo" :placeholder="t('rules.redirectToPlaceholder')" />
+                <NInput v-model="form.redirectTo" :placeholder="t('rules.redirectToPlaceholder')" />
                 <div class="hint">{{ t('rules.redirectToHint') }}</div>
               </div>
               <div class="field">
@@ -1231,7 +1233,7 @@ onMounted(async () => {
               </div>
               <div v-if="form.passthroughMode === 'url'" class="field">
                 <div class="label">{{ t('rules.ptUrlLabel') }}</div>
-                <el-input v-model="form.passthroughUrl" :placeholder="t('rules.ptUrlPh')" />
+                <NInput v-model="form.passthroughUrl" :placeholder="t('rules.ptUrlPh')" />
                 <div class="hint">{{ t('rules.ptUrlSecHint') }}</div>
               </div>
               <div v-if="form.passthroughMode === 'url'" class="field">
@@ -1241,7 +1243,7 @@ onMounted(async () => {
               </div>
               <div v-if="form.passthroughMode === 'url' && form.passthroughPathMode === 'prefix'" class="field">
                 <div class="label">{{ t('rules.ptPathPrefix') }}</div>
-                <el-input v-model="form.passthroughPathPrefix" placeholder="api/v2" />
+                <NInput v-model="form.passthroughPathPrefix" placeholder="api/v2" />
               </div>
             </template>
 
@@ -1329,10 +1331,10 @@ onMounted(async () => {
               </div>
             </div>
           </details>
-        </el-tab-pane>
+        </NTabPane>
 
         <!-- ============ 触发条件 ============ -->
-        <el-tab-pane :label="t('rules.tabCondition')" name="condition">
+        <NTabPane :tab="t('rules.tabCondition')" name="condition">
           <ConditionEditor v-model="form.condition" />
           <!-- 覆写上游响应码：与触发条件同页，便于「命中条件 → 改写状态码」一次配好 -->
           <div class="field condition-override">
@@ -1344,10 +1346,10 @@ onMounted(async () => {
             />
             <div class="hint">{{ t('rules.overrideStatusHint') }}</div>
           </div>
-        </el-tab-pane>
+        </NTabPane>
 
         <!-- ============ 响应改写（仅 rewrite）：可视化步骤工具 + 非 JSON 的请求体 ============ -->
-        <el-tab-pane v-if="isRewrite" :label="t('rules.tabRewrite')" name="rewrite">
+        <NTabPane v-if="isRewrite" :tab="t('rules.tabRewrite')" name="rewrite">
           <div class="form">
             <RewriteToolsPanel
               :rule-id="editingId ?? ''"
@@ -1362,10 +1364,10 @@ onMounted(async () => {
             </div>
             <p class="hint">{{ t('rules.jsonFieldsMovedHint') }}</p>
           </div>
-        </el-tab-pane>
+        </NTabPane>
 
         <!-- ============ JSON 字段：所有 JSON 配置集中在此，双栏图形化编辑 ============ -->
-        <el-tab-pane :label="t('rules.tabJsonFields')" name="json">
+        <NTabPane :tab="t('rules.tabJsonFields')" name="json">
           <div v-if="isMock" class="json-field-block">
             <div class="label">{{ t('rules.interceptAndReturnBody') }}</div>
             <JsonFieldEditor v-model="form.mockBody" softParse :max-height="260" :compact="true" />
@@ -1405,8 +1407,8 @@ onMounted(async () => {
           </template>
 
           <p v-if="!isMock && !isRewrite" class="hint">{{ t('rules.jsonFieldsEmptyHint') }}</p>
-        </el-tab-pane>
-      </el-tabs>
+        </NTabPane>
+      </NTabs>
 
       <template #footer>
         <div class="row">
@@ -1418,10 +1420,17 @@ onMounted(async () => {
           </button>
         </div>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- v0.9.5：从「文件管理 → 规则上传」选择响应文件（两端目录打通后文件互相可见） -->
-    <el-dialog v-model="pickOpen" :title="t('rules.responseFilePickTitle')" width="min(640px, 94vw)" align-center>
+    <NModal
+      :show="pickOpen"
+      preset="card"
+      :title="t('rules.responseFilePickTitle')"
+      :style="{ width: 'min(640px, 94vw)' }"
+      :bordered="false"
+      @update:show="pickOpen = $event"
+    >
       <div v-if="pickLoading" class="hint">{{ t('rules.responseFilePickLoading') }}</div>
       <div v-else-if="pickRows.length === 0" class="hint">{{ t('rules.responseFilePickEmpty') }}</div>
       <div v-else class="pick-list">
@@ -1438,10 +1447,17 @@ onMounted(async () => {
           <span class="mono muted pick-meta">{{ formatTime(row.uploadedAt) }}</span>
         </button>
       </div>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ G6：批量排序对话框（选中多规则后，规则间放 ↑ 按钮瞬移） ============ -->
-    <el-dialog v-model="batchSortOpen" :title="t('batch.sortTitle')" width="min(520px, 94vw)" align-center>
+    <NModal
+      :show="batchSortOpen"
+      preset="card"
+      :title="t('batch.sortTitle')"
+      :style="{ width: 'min(520px, 94vw)' }"
+      :bordered="false"
+      @update:show="batchSortOpen = $event"
+    >
       <p class="hint">{{ t('batch.sortHint') }}</p>
       <div class="batch-sort-list">
         <div v-for="(r, i) in batchSortRules" :key="r.id" class="batch-sort-row">
@@ -1465,17 +1481,31 @@ onMounted(async () => {
       <template #footer>
         <button class="btn" @click="batchSortOpen = false">{{ t('common.done') }}</button>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ v2.0.0-a14：规则组管理（原独立 Tab 收敛为弹窗） ============ -->
-    <el-dialog v-model="groupsDialogOpen" :title="t('rules.manageGroups')" width="min(900px, 96vw)" top="4vh" destroy-on-close>
+    <NModal
+      :show="groupsDialogOpen"
+      preset="card"
+      :title="t('rules.manageGroups')"
+      :style="{ width: 'min(900px, 96vw)' }"
+      :bordered="false"
+      @update:show="groupsDialogOpen = $event"
+    >
       <RuleGroupsPanel v-if="groupsDialogOpen" />
-    </el-dialog>
+    </NModal>
 
     <!-- ============ v2.0.0-a14：新建 WAF 策略（CIDR / 国家，对齐 CF，无设备号维度） ============ -->
-    <el-dialog v-model="wafDialogOpen" :title="t('rules.wafPolicy')" width="min(900px, 96vw)" top="4vh" destroy-on-close>
+    <NModal
+      :show="wafDialogOpen"
+      preset="card"
+      :title="t('rules.wafPolicy')"
+      :style="{ width: 'min(900px, 96vw)' }"
+      :bordered="false"
+      @update:show="wafDialogOpen = $event"
+    >
       <WafPolicyPanel v-if="wafDialogOpen" />
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
@@ -1907,7 +1937,7 @@ onMounted(async () => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
-.rule-tabs :deep(.el-tabs__header) {
+.rule-tabs :deep(.n-tabs-nav) {
   margin-bottom: 16px;
 }
 .hint {
