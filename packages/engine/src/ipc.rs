@@ -124,8 +124,8 @@ mod tests {
         ControlState {
             engine: Arc::new(EngineState::new("http://upstream".into())),
             modules: ModuleRegistry::new(),
-            version: "2.0.0-a8".into(),
-            version_code: 107,
+            version: "2.0.0-a9".into(),
+            version_code: 108,
             tier: "lite".into(),
         }
     }
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = axum::body::to_bytes(res.into_body(), 4096).await.unwrap();
         let         v: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(v["versionCode"], 107);
+        assert_eq!(v["versionCode"], 108);
     }
 
     #[tokio::test]

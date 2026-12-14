@@ -7,7 +7,7 @@
 > **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a8**（整型版本号 `versionCode=107`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
+- 当前版本：**v2.0.0-a9**（整型版本号 `versionCode=108`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)
 
 ![首页](docs/screenshots/welcome.png)
@@ -356,7 +356,7 @@ flowchart TB
 
 > **回退** = 只要当前配置里存在该项数据，`shouldHandle()` 直接返回 false，这些请求由 NestJS 稳定内核处理，功能不缺失（只是不用 Rust 数据面）。这是刻意的保守设计：宁可慢一点，也不能「标称支持、实际不执行」。
 >
-> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，v2.0.0-a8 补齐确定性改写步骤（模板变量、setVar 链式生效、延时预算）、响应头改写与请求体替换，并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
+> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，v2.0.0-a8 补齐确定性改写步骤（模板变量、setVar 链式生效、延时预算），v2.0.0-a9 补齐响应头改写与请求体整体替换，并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
 
 #### 规则匹配引擎（数据面重写第一块）
 
