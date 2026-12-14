@@ -1,0 +1,75 @@
+# 设计稿：WebSocket 规则
+
+> 状态：**设计稿，未实现**。当前 `ListenerManager.handleUpgrade()` 对所有 WebSocket 升级请求一律 `socket.destroy()`（站点开启 `blockWebsocket` 时记一条 warn）。本文给出让规则动作覆盖 WS 升级请求的方案。
+
+## 现状
+
+- 每个监听端口是 `http.Server` / `https.Server`，注册了 `server.on('upgrade', ...)`。
+- `handleUpgrade(port, req, socket)` 解析站点后直接断开，没有任何帧代理。
+- 站点实体有 `blockWebsocket` 字段，作为"是否显式拒绝 WS"的策略标记。
+
+## 目标
+
+让现有规则引擎的动作能作用于 WebSocket 升级请求：
+
+| 动作 | WS 语义 |
+|---|---|
+| 透传（passthrough / pass） | 把升级请求与后续帧双向转发到上游 WS 服务 |
+| Workers mock | 由 Worker 脚本接管握手，返回自定义响应或伪造首帧后关闭 |
+| 命中改写（rewrite） | 改写升级请求的 URL / 头（如 `Sec-WebSocket-Protocol`、`Authorization`）后再转发 |
+| block / deny | 升级阶段返回 403，不建立连接 |
+| drop | 直接断开 socket（现有行为） |
+| redirect | 返回 301/302 + `Location`，客户端连到新地址 |
+
+## 规则匹配复用
+
+升级请求本质是一条带 `Upgrade: websocket` 的 GET，规则 DSL 完全适用：
+
+- 复用 `resolveSite(port, host, path)` 得到站点与适用规则；
+- 复用 `isRuleMatch` 的条件求值（`method/path/query/header/user/clientIp`）——`header.upgrade = websocket` 可作为条件；
+- 按 `priority` 首条命中即生效，动作优先级同样 `drop > redirect > deny > mock`。
+
+因此**不需要新规则表**，只需在 `handleUpgrade` 里接一次规则判定，然后按动作分派。新增 `protocol: websocket` 条件字段让规则可专门作用于 WS（可选，也能用 `header.upgrade` 表达）。
+
+## 帧代理设计
+
+透传 / 改写动作需要真正的双向帧转发：
+
+```
+client ──upgrade+改写头──> upstream WS
+client <──101 Switching Protocols── upstream
+client <──────── raw frames ────────> upstream   (纯字节透传，不解析帧内容)
+```
+
+- 用 `node:http` 的 `request({ headers })` 发起上游升级，拿到 `HTTP/1.1 101` 与 `upgrade` 事件后拿到上游 socket。
+- 建立两路 `socket.pipe()`（client↔upstream），做 TCP 级字节透传——**不解析 WebSocket 帧**，避免处理分片 / 掩码 / ping-pong 的复杂度，也保证二进制帧零损。
+- 升级失败（上游非 101）时按状态码回写客户端并断开。
+- 连接生命周期：任一方 `close`/`error` 时销毁对端；`handleUpgrade` 里做好 sockets 集合管理，进程退出时统一清理。
+
+## Workers mock 的边界
+
+WS 场景下"mock"有两种语义，需明确选一种（评审点）：
+
+1. **握手期 mock**：Worker 在 `request` 钩子返回一个响应（status + headers + body），直接作为升级请求的 HTTP 响应返回，不建立 WS 连接。适合"伪造握手失败"或"返回一个 JSON 提示"。
+2. **帧级 mock**：建立 WS 连接后由 Worker 处理帧并回帧——需要解析帧协议并暴露 WS API 给脚本沙箱，工作量大得多。
+
+**建议一期只做 1（握手期 mock）**，复用现有 Worker `request(flow)` 钩子与受控执行，把 WS 升级当普通请求处理。帧级 mock 列为二期。
+
+## 与引擎档位的关系
+
+- NestJS 数据面：按上述方案实现，全部动作可用。
+- Rust 预览数据面：当前完全没有 WS 支持，且 `computeDataPlaneBlockers()` 已有"无 WS → 回退"的先例（`blockWebsocket`）。新增 `websocket` 能力位，任何 WS 升级请求由 NestJS 处理，不走 Rust 数据面。
+- 因此 WS 规则与 Rust engine 不冲突：WS 请求天然回退稳定内核。
+
+## 安全风险与验证点
+
+- **只透传不解析帧**意味着无法在帧级做内容过滤（这是有意的边界，需在 UI/文档说明，避免用户误以为能改写帧内容）。
+- 升级请求的头改写不能注入非法头（换行 / 保留头），复用现有头校验。
+- WS 长连接不进流量落库的"响应体"字段（无自然结束点），只记录升级请求本身（握手）与持续时间。
+- 恶意客户端长时间挂连：设置空闲超时（`RP_WS_IDLE_TIMEOUT`），超时断开。
+- 需要回归测试：透传双向字节一致、deny 返回 403、drop 断开、redirect 状态码、改写头生效、上游失败回写、空闲超时。
+
+## 分期
+
+1. 一期：passthrough（透传 + 头改写）、block/deny/drop/redirect、握手期 Workers mock、规则条件 `protocol=websocket`。
+2. 二期：帧级 mock、帧级可观测（消息数/字节数）、WS 专属流量记录。

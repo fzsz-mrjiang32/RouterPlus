@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * 导航 IA 结构锁定（架构 §I.1.1 / G.21，v1.0.1 口径）：
- * 1. dock 恰好 6 入口，且每个 dock 路径都能在侧栏 navGroups 里命中
+ * 1. dock 恰好 7 入口，且每个 dock 路径都能在侧栏 navGroups 里命中
  *    （navItems.find 过滤会让缺失项静默缩编——本 spec 防回归）；
  * 2. dockMore「更多」弹层不复活；
  * 3. router.ts 旧路径 redirect 表逐条无死链：redirect 目标必须是真实路由，
@@ -94,7 +94,7 @@ function viewSourceOf(targetPath: string): string | undefined {
   return readFileSync(path.join(WEB_SRC, comp.replace(/^\.\//, '')), 'utf8');
 }
 
-describe('v1.0.1 导航收敛：侧栏与底栏同源 6 项', () => {
+describe('导航收敛：侧栏与底栏同源 7 项', () => {
   /** 从 navGroups 声明区抽出所有带 dock:true 的 path */
   function dockPaths(): string[] {
     const navSrc = shellSrc.slice(shellSrc.indexOf('const navGroups'), shellSrc.indexOf('const navItems'));
@@ -102,11 +102,11 @@ describe('v1.0.1 导航收敛：侧栏与底栏同源 6 项', () => {
     return entries.map((s) => /path: '([^']+)'/.exec(s)?.[1]).filter((p): p is string => !!p);
   }
 
-  it('底栏恰好 6 项、无重复（主页/流量/路由/站点/更多/设置）', () => {
+  it('底栏恰好 7 项、无重复（主页/概览/流量/路由/站点/更多/设置）', () => {
     const paths = dockPaths();
-    expect(paths).toHaveLength(6);
-    expect(new Set(paths).size).toBe(6);
-    for (const p of ['/', '/traffic', '/routing', '/gateway', '/more', '/settings']) {
+    expect(paths).toHaveLength(7);
+    expect(new Set(paths).size).toBe(7);
+    for (const p of ['/', '/overview', '/traffic', '/routing', '/gateway', '/more', '/settings']) {
       expect(paths).toContain(p);
     }
   });

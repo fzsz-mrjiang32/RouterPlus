@@ -37,9 +37,9 @@ interface NavGroup {
 }
 
 /**
- * RP++ 导航统一：手机与电脑共用**完全相同**的 6 项、同源数据。
+ * RP++ 导航统一：手机与电脑共用**完全相同**的 7 项、同源数据。
  *
- * 6 项：主页 / 流量 / 路由 / 站点 / 更多功能 / 设置。
+ * 7 项：主页 / 概览 / 流量 / 路由 / 站点 / 更多功能 / 设置。
  *
  * v1.0.1 导航重构：
  * - 「规则」升级为「路由」：规则 / 规则组 / WAF / 策略 / Workers / Pages 六个 Tab
@@ -47,7 +47,7 @@ interface NavGroup {
  * - Workers 不再单独占导航项，并入「路由」页；
  * - 新增「更多功能」：文件管理 / 会话 / IP 身份 / 插件 / 统计 / 日志 / 关于 / 文档，
  *   以及原先挂在设置页顶部的三个快捷链接——设置页只留配置项；
- * - 「概览」仍只在主页快捷入口与统计区进入，不占导航位。
+ * - 「概览」重新进入主导航（此前只在主页快捷入口里，入口形同消失），桌面侧栏与手机底栏同步可见。
  *
  * 侧栏可折叠（状态持久化到 localStorage），底栏从同一份 navItems 过滤生成，
  * 杜绝「侧栏有、底栏没有」这类两套清单漂移。
@@ -57,6 +57,7 @@ const navGroups: NavGroup[] = [
     key: 'nav.groupCore',
     items: [
       { path: '/', key: 'nav.home', icon: 'home', exact: true, dock: true },
+      { path: '/overview', key: 'nav.overview', icon: 'layout-dashboard', dock: true },
       { path: '/traffic', key: 'nav.traffic', icon: 'activity', dock: true },
       // 路由：匹配 / 拦截 / 改写 / 脚本 / 静态站点，一条链路一个页面
       { path: '/routing', key: 'nav.routing', icon: 'route', dock: true },
@@ -77,7 +78,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const navItems = navGroups.flatMap((g) => g.items);
-/** 底栏与侧栏同源：筛 dock 标记，永远 6 项（侧栏与底栏完全一致） */
+/** 底栏与侧栏同源：筛 dock 标记，当前 7 项（侧栏与底栏完全一致） */
 const dockPrimary: NavItem[] = navItems.filter((i) => i.dock);
 
 /** 侧栏折叠状态（持久化，记忆用户选择） */
@@ -499,10 +500,9 @@ onUnmounted(() => {
     </div>
 
     <!--
-      issue #2：窄屏底栏此前是 5 个主导航 + 搜索 + 主题 = 7 个等宽项，
-      320–380px 下每项只剩约 40px，标签被压扁、触控区域过小。
-      现在底栏固定 5 项（与 nav-ia 契约一致，不做「更多」弹层），
-      搜索改成**独立浮标**（不参与底栏宽度分配），主题切换回到「设置 → 外观」。
+      窄屏底栏 7 项（主页/概览/流量/路由/站点/更多/设置），与侧栏同源。
+      搜索不参与底栏宽度分配：改成**独立浮标**浮在底栏右上方，
+      主题切换回到「设置 → 外观」。7 项下极窄屏(≤380px)会进一步收紧字号与图标。
     -->
     <button
       v-show="!dockHidden && !modalOpen"
@@ -1026,19 +1026,25 @@ onUnmounted(() => {
   }
 }
 
-/* 极窄屏：5 项均分，标签不再被压到不可读 */
+/* 极窄屏：7 项均分，收紧间距/图标/字号，保证每项仍可读、触控区不小于 40px */
 @media (max-width: 380px) {
   .dock {
-    padding: 5px 4px;
+    padding: 5px 3px;
     gap: 0;
   }
   .dock-item {
     min-width: 0;
     height: 46px;
+    gap: 1px;
+  }
+  .dock-item :deep(svg) {
+    width: 17px;
+    height: 17px;
   }
   .dock-label {
-    font-size: 9.5px;
+    font-size: 9px;
     letter-spacing: 0;
+    transform: scale(0.9);
   }
 }
 

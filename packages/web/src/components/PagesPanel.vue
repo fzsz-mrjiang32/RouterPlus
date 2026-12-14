@@ -282,6 +282,7 @@ onMounted(async () => {
   <div>
     <PageHeader :title="t('rp.pages.title')" :subtitle="t('rp.pages.subtitle')">
       <template #actions>
+        <span class="pill pill--warn" :title="t('rp.pages.experimentalHint')">{{ t('common.experimental') }}</span>
         <button class="btn" :disabled="loading" @click="load">
           <LucideIcon name="refresh-cw" :size="14" />
           {{ t('common.refresh') }}

@@ -1263,14 +1263,25 @@ const upstreamHost = computed(() => {
   to { transform: rotate(360deg); }
 }
 
-/* v2.0.0-a5：移动端（btt 全屏抽屉）上下滑动手感优化。
- * 问题：el-drawer__body 默认 overflow:auto 但缺惯性滚动/滚动链隔离，手指滑动会带动
- * 背后的页面（滚动穿透）、嵌套代码块滑到底会"粘住"，体感卡顿。 */
+/* 移动端（btt 全屏抽屉）上下滑动手感修复，兼容 Firefox Android。
+ *
+ * 历史 bug：`touch-action: pan-y` 在 Firefox 移动版上会把纵向手势交给 JS、
+ * 反而让原生滚动失效（表现为「划不动」）；同时 el-drawer__body 没有显式的
+ * overflow-y / min-height，flex 子项在 Firefox 下高度被内容撑开而不产生滚动容器。
+ *
+ * 修复要点（对 WebKit / Gecko 都成立）：
+ *   1. 显式 overflow-y:auto + min-height:0，确保形成可滚动容器；
+ *   2. touch-action 用 auto（交回浏览器原生触摸滚动），不再强制 pan-y；
+ *   3. overscroll-behavior:contain 隔离滚动链，滑到底不带走背后页面；
+ *   4. -webkit-overflow-scrolling:touch 仅作 WebKit 惯性滚动增强，Firefox 忽略它无副作用。 */
 .traffic-drawer :deep(.el-drawer__body) {
-  -webkit-overflow-scrolling: touch;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
   overscroll-behavior: contain;
-  /* 关闭 iOS 橡皮筋回弹带来的"拖拽整页"错觉 */
-  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+  touch-action: auto;
+  -webkit-overflow-scrolling: touch;
 }
 /* 抽屉内可横向/纵向滚动的代码块、hex、表格：隔离滚动链，滑到底不带动抽屉 */
 .drawer-body :deep(.body-hex),
@@ -1278,6 +1289,8 @@ const upstreamHost = computed(() => {
 .drawer-body :deep(.el-table__body-wrapper) {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  /* 代码块允许两个方向滚动，别让 touch-action 卡住 Firefox */
+  touch-action: pan-x pan-y;
 }
 
 /* 时间线已迁入 WaterfallPanel（F10.16/F10.23） */

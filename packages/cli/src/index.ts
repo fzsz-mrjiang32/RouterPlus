@@ -1,14 +1,36 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { formRequest, type HttpResult } from './http';
 import { buildDevice } from './device';
 import { loadCrypto, type CryptoMode } from './crypto';
 import { loadSession, saveSession, type SessionFile } from './session';
 import { PROTOCOL, EXIT, type Envelope } from './protocol';
 
+/** 版本号与 package.json 同源，避免 CLI 显示的版本落后于发布版本。 */
+function readVersion(): string {
+  try {
+    const here = __dirname;
+    for (const rel of ['../package.json', '../../package.json']) {
+      try {
+        const pkg = JSON.parse(readFileSync(path.resolve(here, rel), 'utf8')) as { version?: string };
+        if (pkg.version) return pkg.version;
+      } catch {
+        /* 继续找下一个候选 */
+      }
+    }
+  } catch {
+    /* 兜底走静态版本 */
+  }
+  return '0.0.0';
+}
+
 const program = new Command();
-program.name('rpplus').description('RouterPlus++ 实验室 · 阶段一：设备密钥登录 / 保活 / 单点踢线').version('0.1.0');
+program
+  .name('rpplus')
+  .description('RouterPlus++ 客户端协议联调工具：设备登录 / 保活 / 状态查询 / 单点踢线')
+  .version(readVersion());
 
 function fail(code: number, message: string): never {
   process.stderr.write(message.endsWith('\n') ? message : message + '\n');

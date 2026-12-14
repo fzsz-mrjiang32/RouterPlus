@@ -1,5 +1,5 @@
 /**
- * OTA 更新源预设 + 测速（v2.0.0-a12）。
+ * OTA 更新源预设 + 测速（v2.0.0-a13）。
  *
  * 背景：此前更新源是设置页手填任意 URL，用户容易填错/填到不可信地址，且不知道哪个快。
  * 现在锁定为「GitHub 官方 + 国内加速站」这一组权威源（全部指向同一官方仓库 release），
@@ -12,7 +12,7 @@
 /** 官方仓库 slug（与 config.resolver / scripts 同口径） */
 const REPO_SLUG = 'fzsz-mrjiang32/RouterPlus';
 /** 预设的 tag：指向最新正式预发布；实际以各源 version.json 为准 */
-const RELEASE_TAG = 'v2.0.0-a12';
+const RELEASE_TAG = 'v2.0.0-a13';
 
 export interface OtaSourcePreset {
   /** 稳定标识（前端 key） */

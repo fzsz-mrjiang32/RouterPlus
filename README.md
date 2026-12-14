@@ -1,18 +1,19 @@
 # RouterPlus++ (RP++)
 
-**RouterPlus++（RP++）** 是一个自托管的**流量改写网关**与**可编程边缘运行时**：把反向代理、可编排规则引擎、静态页面（Pages）、轻量脚本运行时（Workers）和实时流量观测放进一个进程，单文件 SQLite 落库，不依赖任何外部服务。
+RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带流量观测。它在本机接收 HTTP/HTTPS 请求，按规则改写或拦截，再转发给上游；每个请求的分阶段耗时、命中了哪条规则、实际执行了什么，都会记录下来。数据存在单个 SQLite 文件里，不依赖外部服务。
 
-用它可以做到：把某个接口的响应换成你想要的、在请求到达上游前改写它、按条件拦截或跳转、把托管文件夹当作静态站点挂到路由上、用一段 JS 在请求链里做自定义处理，并看清每一个请求在 DNS / TCP / TLS / 响应各阶段花了多少时间。规则匹配了什么、实际执行了什么，都逐条记录。
+主要提供这些能力：按 host + 路径匹配规则改写请求/响应、mock 应答、拦截或跳转；把文件夹当作静态站点挂到路由上（Pages）；用 JavaScript 钩子在请求链里做自定义处理（Workers）；在流量面板里回看原文与耗时。
 
-> **使用边界**：这是给**自有设备与自有账号**做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，服务端到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
+> **使用边界**：这是给自有设备与自有账号做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，代理到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-a12**（整型版本号 `versionCode=111`，OTA 按此判断新旧）。三层架构预览：管理前端 / 管理后端 / Rust 核心 engine（多线程高并发）；内置模块入核心，boeyu 为独立模块；统计细化。含 v1.0.x 全部修复。
-- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)
+- 当前版本：**v2.0.0-a13**（整型版本号 `versionCode=112`，OTA 按此判断新旧）。数据面默认走 NestJS 稳定内核；Rust engine 是可选的预览数据面，能力尚未齐平，正在从管理后端拆成独立进程。
+- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)，引擎档位能力与 Nest/Rust 行为对照见 [docs/engine-capabilities.md](docs/engine-capabilities.md)
+- 规划中功能的架构设计稿（集群 / CDN / WebSocket 规则 / 按端口代理，均未实现）见 [docs/design/README.md](docs/design/README.md)
 
 ![首页](docs/screenshots/welcome.png)
 
-> 以下截图均采自 RP++ v1.0.0 运行时真机界面（1600×1000）。手机底栏与电脑侧栏共用同一份 6 项导航（主页 / 流量 / 路由 / 站点 / 更多功能 / 设置），以实际界面为准。
+> 以下截图均采自 RP++ v1.0.0 运行时真机界面（1600×1000）。手机底栏与电脑侧栏共用同一份 7 项导航（主页 / 概览 / 流量 / 路由 / 站点 / 更多功能 / 设置），以实际界面为准。
 
 ![概览](docs/screenshots/dashboard.png)
 
@@ -91,7 +92,7 @@
 
 - 首页快捷入口按**浏览频率**排序（localStorage 记录，点得越多排得越靠前）
 - 首页展示**仓库动态**：GitHub Release 与 Commit（桌面端在页面列表右侧、手机端在页面最下方；离线自动降级）
-- 手机底栏与电脑侧栏同源同一份 **6 项**清单（主页 / 流量 / 路由 / 站点 / 更多功能 / 设置），宽屏为侧栏、窄屏为底栏，不存在两套导航
+- 手机底栏与电脑侧栏同源同一份 **7 项**清单（主页 / 概览 / 流量 / 路由 / 站点 / 更多功能 / 设置），宽屏为侧栏、窄屏为底栏，不存在两套导航
 - **路由页**把请求处理链路的六个环节收进一个页面、六个平级 Tab：规则 → 规则组 → WAF → 策略 → Workers → Pages（不再有「Tab 里套 Tab」）
 - **更多功能**收拢低频入口：文件管理 / 会话 / IP 身份 / 插件 / 统计 / 日志 / 文档 / 关于；设置页只留真正的配置项
 - 旧地址（`/rules`、`/workers`、`/rule-groups`、`/strategy`、`/pages`、`/dns` 等）全部 redirect 到新位置，书签与外部文档链接不失效
@@ -312,26 +313,26 @@ curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 
 ## 架构
 
-### v2.0.0-a1：三层架构（预览）
+### 进程结构
 
-从 v2.0.0-a1 起改为三层，数据面用 Rust 核心 engine（tokio 多线程高并发）承载：
+生产默认形态是单进程：管理后端（NestJS）同时承担控制面与数据面。Rust engine 是一个**可选的预览数据面**——独立进程、tokio 多线程，但能力尚未齐平，切过去时缺的能力会自动回退到 NestJS 稳定内核。正在把 nest 数据面也拆成独立进程，与管理后端解耦。
 
 ```mermaid
 flowchart TB
-  WEB[管理前端 Vue 3] -->|GraphQL/REST| BE[管理后端 NestJS<br/>控制面：认证/配置/规则CRUD/流量查询]
-  BE -->|本地 IPC 下发规则/拉统计| ENG[核心 engine Rust+tokio<br/>数据面：转发/规则/WAF/统计]
-  CLIENT[客户端/设备] -->|HTTP| ENG
-  ENG -->|透传 正常TLS校验| UP[上游服务]
-  ENG -->|流量事件/统计| BE
+  WEB[管理前端 Vue 3] -->|GraphQL/REST| BE[管理后端 NestJS<br/>控制面 + 默认数据面]
+  BE -->|可选：IPC 下发规则/拉统计| ENG[预览数据面 Rust engine<br/>能力未齐平，缺项回退]
+  CLIENT[客户端/设备] -->|HTTP| BE
+  CLIENT -.->|切换后| ENG
+  BE -->|透传 正常TLS校验| UP[上游服务]
   BE --> DB[(SQLite)]
 ```
 
 - **管理前端**：`packages/web`（Vue 3），只做展示与操作，不碰数据面。
-- **管理后端**：`packages/server`（NestJS），控制面——认证、配置、规则 CRUD、流量查询、OTA。
-- **核心 engine**：`packages/engine`（Rust + tokio，多线程），数据面——HTTP 转发、规则动作（pass/mock/deny/drop/redirect）、站点路由、WAF 访问控制、请求头改写、细粒度统计（按 host/规则/IP + 延迟）。
+- **管理后端**：`packages/server`（NestJS），控制面（认证、配置、规则 CRUD、流量查询、OTA）+ 默认数据面（代理转发、规则、WAF、改写、Workers）。
+- **预览数据面 engine**：`packages/engine`（Rust + tokio），可选启用，当前实现 HTTP 转发、规则动作（pass/mock/deny/drop/redirect）、站点路由、WAF、头/体改写与统计；Workers 与脚本步尚未实现，命中这些配置时会整体回退 NestJS。
   - 启动：`pnpm build:engine && bash scripts/start-engine.sh --daemon`（数据面默认 `:18080`，控制面 `:19090`，均可用 `ENGINE_LISTEN`/`ENGINE_CONTROL` 改）。
   - 验证：`curl http://127.0.0.1:19090/health`（含 `versionCode`）、`/modules`（模块与能力）、`/stats`（多维统计）。
-- **模块系统重来**：内置核心能力（`core.dns-cert`/`core.security`/`core.multisite`，`builtin=true`）编译进 engine；**boeyu 是独立模块**（`builtin=false`），通过统一的 `Module trait` 接入，可独立增删——删除 boeyu 模块后 engine 主干不留其能力残壳。
+- **模块**：内置核心能力（DNS/证书、安全、多站点）编入主干；boeyu 通过统一 `Module trait` 接入，可作为独立模块增删。
 - **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
 - **应用内检查更新（v2.0.0-a6 修复）**：关于页「检查更新」从**仓库根目录 `versions.json`**读取最新版本元数据，走 `raw.githubusercontent.com/<repo>/main/versions.json` 稳定 URL（带 gh-proxy/ghfast 镜像兜底），与带 tag 的下载源彻底解耦——此前错误地拼 `releases/download/<tag>/version.json`，而 release 资产里根本没有该文件，导致永远显示「版本未知」。`versions.json` 由 `release:ota` 自动维护（`latest` + 最近 20 条历史），含 `version`/`versionCode`/`tag`/`changelog`；候选 URL 全部过白名单，自建源可设 `OTA_VERSION_META_URL` 覆盖（仍需含官方 slug）。
 
@@ -339,7 +340,7 @@ flowchart TB
 
 #### 引擎档位能力完整度（以「已实现」为准）
 
-档位注册表 `engine-tiers.ts` 里每个档位都有 `capabilities`（该档**应该**提供什么）和 `implemented`（数据面**现在真的**能执行什么）。两者不一致时不会静默失效——`EngineService.computeDataPlaneBlockers()` 会让相关流量整体回退 NestJS 稳定内核，并在日志与设置页说明原因。
+档位注册表 `engine-tiers.ts` 里每个档位都有 `capabilities`（该档**应该**提供什么）和 `implemented`（数据面**现在真的**能执行什么）。两者不一致时不会静默失效——`EngineService.computeDataPlaneBlockers()` 会让相关流量整体回退 NestJS 稳定内核，并在日志与设置页说明原因。**完整能力矩阵、Nest/Rust 动作命名映射（block→deny、passthrough/rewrite→pass+改写字段）见 [docs/engine-capabilities.md](docs/engine-capabilities.md)**，该文档是能力说明的真相源。
 
 | 能力 | rust-lite | rust-balanced | rust-full | nest |
 |---|---|---|---|---|

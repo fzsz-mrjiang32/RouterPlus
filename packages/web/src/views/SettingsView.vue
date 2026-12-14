@@ -273,6 +273,21 @@ const ENGINE_TIER_LABELS: Record<string, string> = {
   'rust-full': 'Rust [Preview] Full',
   nest: 'Nest [Production]',
 };
+
+/**
+ * 引擎档位能力对照（与 packages/server/src/engine/engine-tiers.ts 的 `implemented` 对齐）。
+ * 只展示"数据面真实能执行"的能力；标"回退"的项表示命中该配置时整股流量交回 NestJS 稳定内核，
+ * 功能不缺失。真相源在后端 engine-tiers.ts，改动能力时须同步此表与 docs/engine-capabilities.md。
+ */
+interface TierCapRow { key: string; lite: string; balanced: string; full: string; nest: string }
+const ENGINE_CAP_ROWS: TierCapRow[] = [
+  { key: '规则动作 pass/deny/drop/mock/redirect', lite: '✓', balanced: '✓', full: '✓', nest: '✓' },
+  { key: '站点路由 / WAF / 流量落库', lite: '回退', balanced: '✓', full: '✓', nest: '✓' },
+  { key: '请求/响应头改写 + 确定性改写步骤', lite: '回退', balanced: '✓', full: '✓', nest: '✓' },
+  { key: '请求体替换 / 响应体 jsonPath 改写', lite: '回退', balanced: '✓', full: '✓', nest: '✓' },
+  { key: 'Workers 脚本 / 脚本步 op=script', lite: '回退', balanced: '回退', full: '回退', nest: '✓' },
+  { key: 'Passthrough / 条件 DSL 完整语义', lite: '回退', balanced: '回退', full: '回退', nest: '✓' },
+];
 const engineBusy = ref(false);
 
 /** 引擎统计快照（控制面 /stats）→ 设置页的紧凑指标行 */
@@ -1284,6 +1299,7 @@ onMounted(() => {
         <section v-show="cat === 'network'" class="pane">
           <h2 class="pane-title">{{ t('settingsExtra.catNetwork') }}</h2>
 
+          <h3 class="subhead">{{ t('settingsExtra.netSubEngine') }}</h3>
           <!-- ============ v2.0.0 预览版引擎 ============ -->
           <div class="group engine-group">
             <div class="row-item">
@@ -1403,9 +1419,40 @@ onMounted(() => {
                 {{ t('settingsExtra.engineBinaryMissing') }}
               </p>
             </div>
+            <details class="engine-caps">
+              <summary>{{ t('settingsExtra.engineCapsTitle') }}</summary>
+              <div class="engine-caps__hint">{{ t('settingsExtra.engineCapsHint') }}</div>
+              <div class="engine-caps__scroll">
+                <table class="engine-caps__table">
+                  <thead>
+                    <tr>
+                      <th>{{ t('settingsExtra.engineCapName') }}</th>
+                      <th>Lite</th>
+                      <th>Balanced</th>
+                      <th>Full</th>
+                      <th>Nest</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in ENGINE_CAP_ROWS" :key="row.key">
+                      <td class="mono">{{ row.key }}</td>
+                      <td :class="row.lite === '✓' ? 'cap-yes' : 'cap-fallback'">{{ row.lite }}</td>
+                      <td :class="row.balanced === '✓' ? 'cap-yes' : 'cap-fallback'">{{ row.balanced }}</td>
+                      <td :class="row.full === '✓' ? 'cap-yes' : 'cap-fallback'">{{ row.full }}</td>
+                      <td :class="row.nest === '✓' ? 'cap-yes' : 'cap-fallback'">{{ row.nest }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="engine-caps__legend">
+                <span class="cap-yes">✓ {{ t('settingsExtra.engineCapYes') }}</span>
+                <span class="cap-fallback">{{ t('settingsExtra.engineCapFallback') }}</span>
+              </div>
+            </details>
             <p class="foot-hint warn">{{ t('settingsExtra.previewEngineWarn') }}</p>
           </div>
 
+          <h3 class="subhead">{{ t('settingsExtra.netSubProxy') }}</h3>
           <div class="group">
             <div class="row-item">
               <div class="row-main">
@@ -1466,30 +1513,7 @@ onMounted(() => {
                 />
               </div>
             </div>
-            <div class="row-item">
-              <div class="row-main">
-                <div class="row-label">{{ t('settingsExtra.bannedDefaultMethod') }}</div>
-                <div class="row-hint">{{ t('settingsExtra.bannedDefaultMethodHint') }}</div>
-              </div>
-              <div class="ctl ctl--sm">
-                <el-select v-model="form.bannedDefaultMethod" @change="saveBannedMethod">
-                  <el-option :label="t('traffic.banMethodDrop')" value="drop" />
-                  <el-option :label="t('traffic.banMethod403')" value="status403" />
-                </el-select>
-              </div>
-            </div>
-            <div class="row-item">
-              <div class="row-main">
-                <div class="row-label">{{ t('settingsExtra.banScope') }}</div>
-                <div class="row-hint">{{ t('settingsExtra.banScopeHint') }}</div>
-              </div>
-              <div class="ctl ctl--sm">
-                <el-select v-model="form.banScope" @change="saveBanScope">
-                  <el-option :label="t('settingsExtra.banScopeUser')" value="user" />
-                  <el-option :label="t('settingsExtra.banScopeUserAndIp')" value="userAndIp" />
-                </el-select>
-              </div>
-            </div>
+            <h3 class="subhead">{{ t('settingsExtra.netSubUpdate') }}</h3>
             <!-- v2.0.0-a5：OTA 权威源（GitHub + 国内加速站）+ 实时延迟 -->
             <div class="row-item row-item--stack">
               <div class="row-main">
@@ -1672,6 +1696,33 @@ onMounted(() => {
             </div>
             <p v-if="wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('common.loading') }}</p>
             <p v-else-if="!wafLoading && wafPresets.length === 0" class="foot-hint">{{ t('waf.loadFailed') }}</p>
+          </div>
+          <!-- IP 封禁的全局默认方式 / 作用域：属于安全策略，从「网络」归类移入 -->
+          <div class="group">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.bannedDefaultMethod') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.bannedDefaultMethodHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-select v-model="form.bannedDefaultMethod" @change="saveBannedMethod">
+                  <el-option :label="t('traffic.banMethodDrop')" value="drop" />
+                  <el-option :label="t('traffic.banMethod403')" value="status403" />
+                </el-select>
+              </div>
+            </div>
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.banScope') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.banScopeHint') }}</div>
+              </div>
+              <div class="ctl ctl--sm">
+                <el-select v-model="form.banScope" @change="saveBanScope">
+                  <el-option :label="t('settingsExtra.banScopeUser')" value="user" />
+                  <el-option :label="t('settingsExtra.banScopeUserAndIp')" value="userAndIp" />
+                </el-select>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -2480,5 +2531,79 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
+}
+/* 引擎档位能力对照（折叠） */
+.engine-caps {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 10px 14px;
+}
+.engine-caps > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  list-style: none;
+}
+.engine-caps > summary::-webkit-details-marker { display: none; }
+.engine-caps > summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 6px;
+  color: var(--muted);
+  transition: transform 0.18s ease;
+}
+.engine-caps[open] > summary::before { transform: rotate(90deg); }
+.engine-caps__hint {
+  margin: 8px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.engine-caps__scroll {
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+.engine-caps__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.engine-caps__table th,
+.engine-caps__table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.engine-caps__table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+.engine-caps__table td:first-child {
+  white-space: normal;
+  min-width: 220px;
+}
+.engine-caps__table .cap-yes { color: var(--ok, #16a34a); font-weight: 600; }
+.engine-caps__table .cap-fallback { color: var(--warn, #d97706); }
+.engine-caps__legend {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+/* 分类内子分组标题：让「网络」这类内容较多的分类层次清晰 */
+.subhead {
+  margin: 18px 0 8px;
+  padding-left: 9px;
+  border-left: 3px solid var(--accent, var(--ink-2));
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.subhead:first-of-type {
+  margin-top: 4px;
 }
 </style>

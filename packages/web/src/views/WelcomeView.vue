@@ -27,7 +27,7 @@ const { bump, sortByFrequency, totalVisits } = usePageFrequency();
 const { items: repoItems, loading: repoLoading, error: repoError, repoUrl } = useRepoActivity();
 
 /**
- * 快捷入口与主导航同口径（v1.0.1 的 6 项目录 + 页内 Tab 直达）：
+ * 快捷入口与主导航同口径（7 项目录 + 页内 Tab 直达）：
  * 这里不再写 `/rules`、`/workers` 这类旧地址——虽然 redirect 仍然有效，
  * 但每次点都多一跳，且入口名会与「路由」页的六个 Tab 说法不一致。
  */

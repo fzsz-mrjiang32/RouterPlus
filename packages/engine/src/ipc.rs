@@ -124,8 +124,8 @@ mod tests {
         ControlState {
             engine: Arc::new(EngineState::new("http://upstream".into())),
             modules: ModuleRegistry::new(),
-            version: "2.0.0-a12".into(),
-            version_code: 111,
+            version: "2.0.0-a13".into(),
+            version_code: 112,
             tier: "lite".into(),
         }
     }
