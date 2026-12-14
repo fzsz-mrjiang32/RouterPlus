@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus';
-import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NSwitch, NTag } from 'naive-ui';
+import { computed, h, onMounted, ref } from 'vue';
+import { NButton, NDataTable, NDropdown, NInput, NModal, NRadio, NRadioGroup, NSelect, NSwitch, NTag, NTooltip } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -218,6 +218,14 @@ async function unban(row: IpIdentityRow): Promise<void> {
 }
 
 /* v0.11.8：IP 批量操作收进「更多」下拉 */
+const ipBatchOptions = computed(() => [
+  { label: t('ipBatch.ban'), key: 'ban' },
+  { label: t('ipBatch.unban'), key: 'unban' },
+  { label: t('ipBatch.tag'), key: 'tag' },
+  { label: t('ipBatch.whitelist'), key: 'whitelist' },
+  { label: t('ipBatch.unwhitelist'), key: 'unwhitelist' },
+]);
+
 function onIpBatchCommand(command: string): void {
   if (command === 'ban') openBatchBan();
   else if (command === 'unban') void batchUnban();
@@ -355,6 +363,133 @@ async function deleteIdentityRecord(): Promise<void> {
   }
 }
 
+/* ---------------------- 桌面表格列定义（Naive UI DataTable） ---------------------- */
+const columns = computed<DataTableColumns<IpIdentityRow>>(() => [
+  {
+    title: '',
+    key: 'check',
+    width: 44,
+    render: (row) =>
+      h('input', {
+        type: 'checkbox',
+        checked: selectedIps.value.includes(row.ip),
+        onChange: () => toggleIp(row.ip),
+      }),
+  },
+  {
+    title: t('ipIdentity.ip'),
+    key: 'ip',
+    minWidth: 170,
+    render: (row) => h('span', { class: 'mono ip' }, row.ip),
+  },
+  {
+    title: t('ipIdentity.count'),
+    key: 'count',
+    minWidth: 180,
+    render: (row) =>
+      h('div', { class: 'count-cell' }, [
+        h('span', { class: 'count mono' }, String(row.count)),
+        h('span', { class: 'bar' }, [h('i', { style: { width: `${ratio(row)}%` } })]),
+      ]),
+  },
+  {
+    title: t('ipIdentity.lastSeen'),
+    key: 'lastSeen',
+    width: 130,
+    render: (row) => h('span', { title: formatTime(row.lastSeen) }, formatRelative(row.lastSeen)),
+  },
+  {
+    title: t('ipIdentity.geo'),
+    key: 'geo',
+    minWidth: 130,
+    render: (row) => h('span', { class: row.geo ? '' : 'muted' }, row.geo || t('common.none')),
+  },
+  {
+    title: t('ipIdentity.identity'),
+    key: 'identity',
+    minWidth: 190,
+    render: (row) => {
+      const nodes: Array<unknown> = [];
+      if (uidOf(row)) {
+        nodes.push(
+          h('div', { class: 'identity-cell' }, [
+            h(
+              NTooltip,
+              { placement: 'top', disabled: (row.accountKey ?? '').length <= 48 },
+              {
+                trigger: () => h(NTag, { type: 'success', size: 'small', class: 'mono uid-tag' }, { default: () => uidOf(row) }),
+                default: () => row.accountKey || uidOf(row),
+              },
+            ),
+            nameOf(row) ? h('span', { class: 'sub-name' }, nameOf(row)) : null,
+          ]),
+        );
+      }
+      for (const u of extraUsers(row)) {
+        nodes.push(
+          h(
+            NTooltip,
+            {
+              key: `d-${u.accountKey ?? ''}-${u.userName ?? ''}`,
+              placement: 'top',
+            },
+            {
+              trigger: () =>
+                h(
+                  NTag,
+                  { type: 'info', size: 'small', bordered: true, class: 'table-tag mono' },
+                  { default: () => userPrimary(u) },
+                ),
+              default: () => (u.userName ? `${u.userName} · ${formatTime(u.lastSeen)}` : formatTime(u.lastSeen)),
+            },
+          ),
+        );
+      }
+      if (!uidOf(row) && !extraUsers(row).length) {
+        nodes.push(h('span', { class: 'unknown-tag' }, t('ipIdentity.unknown')));
+      }
+      if (row.whitelisted) {
+        nodes.push(h(NTag, { type: 'warning', size: 'small', class: 'table-tag' }, { default: () => t('ipBatch.whitelisted') }));
+      }
+      if (row.tag) {
+        nodes.push(h('span', { class: 'tag-chip mono' }, row.tag));
+      }
+      return h('div', { class: 'identity-wrap' }, nodes as never);
+    },
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 130,
+    fixed: 'right',
+    render: (row) => {
+      const busy = busyIp.value === row.ip;
+      if (row.banned) {
+        return h('div', { class: 'action-cell' }, [
+          h(NTag, { type: 'error', size: 'small', class: 'ban-tag' }, { default: () => t('ipIdentity.banned') }),
+          h(
+            NButton,
+            { text: true, type: 'primary', loading: busy, onClick: () => unban(row) },
+            { default: () => t('ipIdentity.unban') },
+          ),
+        ]);
+      }
+      return h(
+        NButton,
+        {
+          text: true,
+          type: 'error',
+          loading: busy,
+          disabled: isLocal(row.ip),
+          title: isLocal(row.ip) ? t('ipIdentity.localBanBlocked') : '',
+          onClick: () => openBan(row),
+        },
+        { default: () => (isLocal(row.ip) ? t('ipIdentity.local') : t('ipIdentity.ban')) },
+      );
+    },
+  },
+]);
+
 onMounted(load);
 </script>
 
@@ -460,21 +595,12 @@ onMounted(load);
         {{ selectedIps.length === rows.length && rows.length > 0 ? t('batch.clear') : t('batch.selectAll') }}
       </button>
       <!-- v0.11.8：批量操作收进「更多」下拉 -->
-      <ElDropdown trigger="click" @command="onIpBatchCommand">
+      <NDropdown trigger="click" :options="ipBatchOptions" @select="onIpBatchCommand">
         <button class="btn btn--sm" type="button" :disabled="!selectedIps.length">
           <LucideIcon name="ellipsis" :size="13" />
           {{ t('common.more') }}
         </button>
-        <template #dropdown>
-          <ElDropdownMenu>
-            <ElDropdownItem command="ban">{{ t('ipBatch.ban') }}</ElDropdownItem>
-            <ElDropdownItem command="unban">{{ t('ipBatch.unban') }}</ElDropdownItem>
-            <ElDropdownItem command="tag">{{ t('ipBatch.tag') }}</ElDropdownItem>
-            <ElDropdownItem command="whitelist">{{ t('ipBatch.whitelist') }}</ElDropdownItem>
-            <ElDropdownItem command="unwhitelist">{{ t('ipBatch.unwhitelist') }}</ElDropdownItem>
-          </ElDropdownMenu>
-        </template>
-      </ElDropdown>
+      </NDropdown>
       <span class="hint batch-hint">{{ t('ipBatch.skippedLocal') }}</span>
     </div>
 
@@ -541,93 +667,16 @@ onMounted(load);
 
     <!-- 桌面端：表格 -->
     <div v-else class="table-card">
-      <el-table :data="rows" v-loading="loading" size="small" :row-class-name="rowClass" style="width: 100%">
-        <el-table-column width="44">
-          <template #default="{ row }">
-            <input type="checkbox" :checked="selectedIps.includes(row.ip)" @change="toggleIp(row.ip)" />
-          </template>
-        </el-table-column>
-        <el-table-column :label="t('ipIdentity.ip')" min-width="170">
-          <template #default="{ row }">
-            <span class="mono ip">{{ row.ip }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column :label="t('ipIdentity.count')" min-width="180">
-          <template #default="{ row }">
-            <div class="count-cell">
-              <span class="count mono">{{ row.count }}</span>
-              <span class="bar"><i :style="{ width: ratio(row) + '%' }"></i></span>
-            </div>
-          </template>
-        </el-table-column>
-
-        <el-table-column :label="t('ipIdentity.lastSeen')" width="130">
-          <template #default="{ row }">
-            <span :title="formatTime(row.lastSeen)">{{ formatRelative(row.lastSeen) }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column :label="t('ipIdentity.geo')" min-width="130">
-          <template #default="{ row }">
-            <span :class="{ muted: !row.geo }">{{ row.geo || t('common.none') }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column :label="t('ipIdentity.identity')" min-width="190">
-          <template #default="{ row }">
-            <!-- F12.2：UID 为主键（mono 置顶），userName 为副行；渲染过滤防存量长串 -->
-            <div v-if="uidOf(row)" class="identity-cell">
-              <el-tooltip :content="row.accountKey || uidOf(row)" placement="top" :disabled="(row.accountKey ?? '').length <= 48">
-                <el-tag type="success" size="small" class="mono uid-tag">{{ uidOf(row) }}</el-tag>
-              </el-tooltip>
-              <span v-if="nameOf(row)" class="sub-name">{{ nameOf(row) }}</span>
-            </div>
-            <!-- F10.9：同 IP 多用户绑定（userName 字段是最近绑定的那个，其余在此展示） -->
-            <template v-if="extraUsers(row).length">
-              <el-tooltip
-                v-for="u in extraUsers(row)"
-                :key="`d-${u.accountKey ?? ''}-${u.userName ?? ''}`"
-                :content="u.userName ? `${u.userName} · ${formatTime(u.lastSeen)}` : formatTime(u.lastSeen)"
-                placement="top"
-              >
-                <el-tag type="info" size="small" effect="plain" class="table-tag mono">{{ userPrimary(u) }}</el-tag>
-              </el-tooltip>
-            </template>
-            <span v-if="!uidOf(row) && !extraUsers(row).length" class="unknown-tag">{{ t('ipIdentity.unknown') }}</span>
-            <el-tag v-if="row.whitelisted" type="warning" size="small" class="table-tag">
-              {{ t('ipBatch.whitelisted') }}
-            </el-tag>
-            <span v-if="row.tag" class="tag-chip mono">{{ row.tag }}</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column :label="t('common.actions')" width="130" fixed="right">
-          <template #default="{ row }">
-            <el-tag v-if="row.banned" type="danger" size="small" class="ban-tag">{{ t('ipIdentity.banned') }}</el-tag>
-            <el-button
-              v-if="row.banned"
-              link
-              type="primary"
-              :loading="busyIp === row.ip"
-              @click="unban(row)"
-            >
-              {{ t('ipIdentity.unban') }}
-            </el-button>
-            <el-button
-              v-else
-              link
-              type="danger"
-              :loading="busyIp === row.ip"
-              :disabled="isLocal(row.ip)"
-              :title="isLocal(row.ip) ? t('ipIdentity.localBanBlocked') : ''"
-              @click="openBan(row)"
-            >
-              {{ isLocal(row.ip) ? t('ipIdentity.local') : t('ipIdentity.ban') }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <NDataTable
+        :columns="columns"
+        :data="rows"
+        :row-key="(row: IpIdentityRow) => row.ip"
+        :row-class-name="(row: IpIdentityRow) => rowClass({ row })"
+        :loading="loading"
+        :bordered="false"
+        size="small"
+        :scroll-x="1050"
+      />
       <div v-if="rows.length === 0 && !loading" class="empty">{{ t('ipIdentity.empty') }}</div>
     </div>
 
@@ -970,21 +1019,28 @@ onMounted(load);
 }
 
 /* 已绑定：左侧 3px 绿色描边 + 轻微底色，清晰但不刺眼 */
-:deep(.el-table .ip-bound > td:first-child) {
+:deep(.n-data-table-tr.ip-bound .n-data-table-td:first-child) {
   box-shadow: inset 3px 0 0 var(--ok);
 }
-:deep(.el-table .ip-bound > td) {
+:deep(.n-data-table-tr.ip-bound .n-data-table-td) {
   background: color-mix(in srgb, var(--ok) 5%, var(--surface));
 }
-:deep(.el-table .ip-bound:hover > td) {
+:deep(.n-data-table-tr.ip-bound:hover .n-data-table-td) {
   background: color-mix(in srgb, var(--ok) 9%, var(--surface)) !important;
 }
 /* 已封禁：叠加一层红色调，优先级高于绑定高亮 */
-:deep(.el-table .ip-banned > td) {
+:deep(.n-data-table-tr.ip-banned .n-data-table-td) {
   background: color-mix(in srgb, var(--bad) 5%, var(--surface));
 }
-:deep(.el-table .ip-banned:hover > td) {
+:deep(.n-data-table-tr.ip-banned:hover .n-data-table-td) {
   background: color-mix(in srgb, var(--bad) 9%, var(--surface)) !important;
+}
+.identity-wrap,
+.action-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
 
 /* 移动端卡片 */
