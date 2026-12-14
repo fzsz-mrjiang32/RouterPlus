@@ -1,6 +1,6 @@
 # 设计稿：集群（master / slave）
 
-> 状态：**设计稿，未实现**。本文给出可评审的架构方案，不含功能代码。评审通过后再分阶段落地。
+> 状态：**一期已实现（v2.0.0-a14）**。注册、全量快照下发、心跳、状态汇总、离线只读降级与管理 UI 骨架已落地；增量同步、多 master 选主、跨节点流量聚合仍在二期范围。以下为设计原文，实现与设计的差异在文末「实现说明」标注。
 
 ## 目标与边界
 
@@ -91,3 +91,17 @@ model ClusterState {
 - 快照里是否包含密钥类字段（API key 明文、JWT secret）：**必须排除**，只下发可安全复制的配置。
 - slave 本地只读库的迁移与主库版本不一致：下发快照携带 `schemaVersion`，不匹配则拒绝应用并告警。
 - 时钟漂移影响 configVersion/心跳判定：只用版本号与 lastSeenAt 相对时间，不依赖严格时钟一致。
+
+---
+
+## 实现说明（v2.0.0-a14 一期）
+
+一期代码已落地，以下为与设计的对应关系与差异：
+
+- **数据模型**：新增 `ClusterNode` / `ClusterState`（迁移 `20261226000000_cluster`），字段与设计稿一致，额外记录 `lastError` / `version` / `versionCode` / `listenAddr` 便于状态汇总。
+- **身份与鉴权**：`src/cluster/token.ts` 生成 `rpnode_` token、存 sha256 哈希、恒定时间比较；`node-token.guard.ts` 校验内部接口，独立于 JWT / API key。明文 token 只在「添加节点」时返回一次。
+- **同步协议**：`cluster.controller.ts` 提供 `register` / `snapshot` / `heartbeat`；`cluster.service.ts` 管理配置版本（ClusterState.configVersion）与全量快照；`slave-sync.service.ts` 在 `RP_CLUSTER_ROLE=slave` 时激活，注册 → 拉快照 → 心跳追平，master 不可达时保留上一版快照降级离线只读，`schemaVersion` 不匹配或版本乱序时拒绝应用。
+- **安全底线**：`snapshot.ts` 用**白名单**抽取可下发配置（`SAFE_CONFIG_FIELDS`），API key / JWT secret / OTA 分享码 / node token 哈希等敏感字段一律不进快照。
+- **管理 UI**：设置页新增「集群」分类（`components/ClusterPanel.vue`），含节点列表、添加/移除、配置版本发布、明文 token 一次性展示。
+- **数据面接入边界**：一期 slave 通过 `SlaveSyncService.getSnapshot()` 暴露已应用快照，但**尚未把快照规则注入代理热路径**——即 slave 目前完成配置同步与状态闭环，规则实际生效的联动留待二期接入点（设计稿"数据面与引擎"一节）。这是有意的边界，避免一期改造代理链路引入回归。
+- **节点级配置**：引擎档位 / OTA 源默认不下发（节点自治），`RP_CLUSTER_SYNC_ENGINE` 尚未实现；OTA 仍按节点单独升级。

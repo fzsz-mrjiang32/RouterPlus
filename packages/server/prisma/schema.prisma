@@ -731,3 +731,30 @@ model AuthAttempt {
 
   @@index([ip, ts])
 }
+
+/// 集群节点（master/slave）。master 持权威配置，slave 注册后拉取快照只读运行。
+/// token 只存哈希（rpnode_ 前缀的明文在 .env / 添加节点时一次性展示）。
+model ClusterNode {
+  id            String    @id @default(cuid())
+  nodeId        String    @unique
+  name          String
+  role          String    @default("slave")   // master | slave
+  tokenHash     String
+  status        String    @default("offline") // online | offline
+  configVersion Int       @default(0)
+  lastSeenAt    DateTime?
+  lastError     String?
+  version       String?
+  versionCode   Int?
+  listenAddr    String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status])
+}
+
+/// 集群键值状态（configVersion 等计数器）。
+model ClusterState {
+  key   String @id
+  value String
+}

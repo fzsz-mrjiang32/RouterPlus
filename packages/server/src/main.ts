@@ -92,6 +92,8 @@ async function bootstrap(): Promise<void> {
   app.use(`${consolePath}/rule-asset`, jsonParser);
   // API 密钥面（/api/v1）：外部系统用 JSON 调用，同样要解析 body
   app.use(`${consolePath}/api/v1`, jsonParser);
+  // 集群内部面（/cluster）：slave 注册/心跳/快照拉取用 JSON body（rpnode_ 鉴权）
+  app.use(`${consolePath}/cluster`, jsonParser);
   // 文件管理上传（F11.3）：解析层只设宽松天花板（默认 128MB，可用 UPLOAD_BODY_LIMIT 覆盖），
   // 精确上限由 AppConfig.maxUploadBytes 在 ManagedFileController 内校验（超限 413 可读报错）。
   // 天花板必须 ≥ 配置上限 × 1.4（base64 约膨胀 1.37 倍），保证「调大配置后无需重启即生效」。
@@ -173,6 +175,8 @@ async function bootstrap(): Promise<void> {
       // v0.11.6 修复：机器接口 /api/v1 的 GET（/traffic、/stats、/system…）以前不在白名单里，
       // 会被 SPA 回退吞掉、返回 index.html —— 调用方拿到 200 + 一堆 HTML，还以为接口通了。
       '/api/v1',
+      // v2.0.0-a14：集群内部 GET（/cluster/snapshot）不能被 SPA 回退吞掉
+      '/cluster',
     ];
     app.use(consolePath, (req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();

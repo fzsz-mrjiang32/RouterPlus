@@ -84,6 +84,12 @@ import { ResourceService } from './gateway/resource.service';
 import { RpplusResolver } from './graphql/rpplus.resolver';
 // v2.0.0：Rust engine 数据面生命周期管理
 import { EngineService } from './engine/engine.service';
+// v2.0.0-a14：集群 master/slave（注册 + 快照 + 心跳 + 状态汇总）
+import { ClusterService } from './cluster/cluster.service';
+import { ClusterController } from './cluster/cluster.controller';
+import { ClusterResolver } from './cluster/cluster.resolver';
+import { NodeTokenGuard } from './cluster/node-token.guard';
+import { SlaveSyncService } from './cluster/slave-sync.service';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -117,6 +123,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     EventsController,
     AssetController,
     ManagedFileController,
+    // v2.0.0-a14：集群内部接口（rpnode_ 鉴权）
+    ClusterController,
   ],
   providers: [
     RulesService,
@@ -200,6 +208,12 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     RpplusResolver,
     // v2.0.0：预览版 engine 数据面（进程生命周期 + 规则/上游同步）
     EngineService,
+    // v2.0.0-a14：集群
+    ClusterService,
+    NodeTokenGuard,
+    SlaveSyncService,
+    // ---- GraphQL ----
+    ClusterResolver,
   ],
 })
 export class AppModule implements NestModule {
