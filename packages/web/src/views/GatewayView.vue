@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { NCollapse, NCollapseItem, NButton, NCheckbox, NDataTable, NInput, NInputNumber, NModal, NRadioButton, NRadioGroup, NSelect, NSwitch, NTabPane, NTabs, NTooltip } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
@@ -976,31 +978,292 @@ async function loadAll(): Promise<void> {
 onMounted(loadAll);
 
 const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "Let's Encrypt" : p === 'selfsigned' ? 'Self-signed' : 'Manual'));
+
+/* ---------------- Naive UI 下拉选项 ---------------- */
+const portProtocolOptions = computed(() => [
+  { label: 'HTTP', value: 'http' },
+  { label: 'SOCKS5', value: 'socks5' },
+  { label: t('gateway.protocol.transparent'), value: 'transparent' },
+]);
+const portKindOptions = computed(() => [
+  { label: t('gateway.portHttps'), value: 'tls' },
+  { label: t('gateway.portHttp'), value: 'plain' },
+]);
+const schemeOptions = computed(() => [
+  { label: 'HTTPS', value: 'https' },
+  { label: 'HTTP', value: 'http' },
+]);
+const protocolsOptions = computed(() => [
+  { label: t('gateway.protocolsBoth'), value: 'both' },
+  { label: t('gateway.protocolsHttp'), value: 'http' },
+  { label: t('gateway.protocolsHttps'), value: 'https' },
+  { label: t('gateway.protocolsLegacy'), value: 'legacy' },
+]);
+const keyTypeOptions = computed(() => [
+  { label: 'ECDSA P-256', value: 'ec-256' },
+  { label: 'ECDSA P-384', value: 'ec-384' },
+  { label: 'RSA 2048', value: 'rsa-2048' },
+  { label: 'RSA 4096', value: 'rsa-4096' },
+]);
+const challengeOptions = computed(() => [
+  { label: 'DNS-01', value: 'dns-01' },
+  { label: 'HTTP-01', value: 'http-01' },
+]);
+const dnsAccountOptions = computed(() => accounts.value.map((a) => ({ label: a.name, value: a.id })));
+const accountNameOptions = dnsAccountOptions;
+const zoneOptions = computed(() => zones.value.map((z) => ({ label: `${z.name}${z.status ? ` · ${z.status}` : ''}`, value: z.id })));
+const certLabelOptions = computed(() => certs.value.map((c) => ({ label: c.domain, value: c.id })));
+const moduleOptions = computed(() => modules.value.map((m) => ({ label: m.name, value: m.id })));
+const siteScopeOptions = computed(() => sites.value.map((s) => ({ label: s.name, value: s.id })));
+const recTypeOptions = computed(() => REC_TYPES.map((v) => ({ label: v, value: v })));
+const ttlOptions = computed(() => TTL_OPTIONS.map((o) => ({ label: t(o.labelKey), value: o.value })));
+/** 身份模块类型（后端 kind 为自由字符串，这里给出内置三项） */
+const MODULE_KINDS = ['boeyu', 'header', 'jwt'] as const;
+function moduleKindLabel(kind: string): string {
+  const cap = kind.charAt(0).toUpperCase() + kind.slice(1);
+  const key = `gateway.kind${cap}`;
+  const label = t(key);
+  return label === key ? kind : label;
+}
+const modKindOptions = computed(() => MODULE_KINDS.map((k) => ({ label: moduleKindLabel(k), value: k })));
+
+/* ---------------- 表格列定义 ---------------- */
+const siteColumns = computed<DataTableColumns<Site>>(() => [
+  {
+    title: t('gateway.name'),
+    key: 'name',
+    minWidth: 150,
+    render: (row) =>
+      h('div', [
+        h('div', { class: 'cell-name' }, row.name),
+        h('div', { class: 'mono small muted' }, row.serverNames || t('gateway.allDomains')),
+      ]),
+  },
+  {
+    title: t('gateway.mapping'),
+    key: 'mapping',
+    minWidth: 260,
+    render: (row) => h('div', { class: 'mono small map-line' }, mappingOf(row)),
+  },
+  {
+    title: t('gateway.protocols'),
+    key: 'protocols',
+    width: 130,
+    render: (row) => h('span', { class: 'tag tag-info' }, protocolLabel(row)),
+  },
+  {
+    title: t('gateway.identityModule'),
+    key: 'identityModuleId',
+    minWidth: 110,
+    render: (row) => moduleName(row.identityModuleId),
+  },
+  {
+    title: t('gateway.enabled'),
+    key: 'enabled',
+    width: 74,
+    render: (row) =>
+      h(NSwitch, {
+        value: row.enabled,
+        size: 'small',
+        'onUpdate:value': () => toggleSite(row),
+      }),
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 130,
+    fixed: 'right',
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { text: true, type: 'primary', onClick: () => openEditSite(row) }, () => t('common.edit')),
+        h(NButton, { text: true, type: 'error', onClick: () => removeSite(row) }, () => t('common.delete')),
+      ]),
+  },
+]);
+
+const certColumns = computed<DataTableColumns<CertificateRow>>(() => [
+  {
+    title: t('gateway.certDomain'),
+    key: 'domain',
+    minWidth: 200,
+    render: (row) =>
+      h('div', [
+        h('div', { class: 'cell-name mono' }, row.domain),
+        row.altNames ? h('div', { class: 'small muted' }, row.altNames) : null,
+        row.hasKey === false ? h('div', { class: 'small bad' }, t('gateway.certNoKey')) : null,
+      ]),
+  },
+  {
+    title: t('gateway.certProvider'),
+    key: 'provider',
+    width: 130,
+    render: (row) => certProviderLabel.value(row.provider),
+  },
+  {
+    title: t('gateway.certStatus'),
+    key: 'status',
+    width: 120,
+    render: (row) =>
+      h(
+        'span',
+        { class: `tag ${row.status === 'active' ? 'tag-ok' : row.status === 'error' ? 'tag-bad' : 'tag-info'}` },
+        row.status,
+      ),
+  },
+  {
+    title: t('gateway.certExpires'),
+    key: 'daysLeft',
+    minWidth: 150,
+    render: (row) => {
+      if (row.daysLeft === null) return h('span', { class: 'muted' }, '—');
+      if (row.daysLeft < 0) return h('span', { class: 'bad' }, t('gateway.certDaysExpired'));
+      return h(
+        'span',
+        { class: row.daysLeft < 20 ? 'warn' : '' },
+        t('gateway.certDaysLeft').replace('{n}', String(row.daysLeft)),
+      );
+    },
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 210,
+    fixed: 'right',
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { text: true, type: 'primary', onClick: () => openCertDetail(row) }, () => t('gateway.certDetail')),
+        row.provider === 'letsencrypt'
+          ? h(
+              NButton,
+              { text: true, type: 'primary', loading: busy.value === row.id, onClick: () => issueCert(row) },
+              () => t('gateway.certIssue'),
+            )
+          : null,
+        h(NButton, { text: true, type: 'error', onClick: () => removeCert(row) }, () => t('common.delete')),
+      ]),
+  },
+]);
+
+const moduleColumns = computed<DataTableColumns<IdentityModule>>(() => [
+  { title: t('gateway.moduleName'), key: 'name', minWidth: 160 },
+  {
+    title: t('gateway.moduleKind'),
+    key: 'kind',
+    width: 130,
+    render: (row) => moduleKindLabel(row.kind),
+  },
+  {
+    title: t('gateway.moduleScope'),
+    key: 'siteIds',
+    minWidth: 220,
+    render: (row) =>
+      row.siteIds.length === 0
+        ? h('span', { class: 'muted' }, '—')
+        : h(
+            'div',
+            { class: 'scope-tags' },
+            row.siteIds.map((sid) => h('span', { key: sid, class: 'tag tag-info scope-tag' }, siteName(sid))),
+          ),
+  },
+  {
+    title: t('gateway.enabled'),
+    key: 'enabled',
+    width: 80,
+    render: (row) =>
+      h('span', { class: row.enabled ? 'tag tag-ok' : 'tag' }, row.enabled ? t('common.yes') : t('common.no')),
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 150,
+    fixed: 'right',
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { text: true, type: 'primary', onClick: () => openMod(row) }, () => t('common.edit')),
+        h(NButton, { text: true, type: 'error', onClick: () => removeMod(row) }, () => t('common.delete')),
+      ]),
+  },
+]);
+
+const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
+  {
+    title: t('dns.type'),
+    key: 'type',
+    width: 96,
+    render: (row) => h('span', { class: `type-tag ${recTypeClass(row.type)}` }, row.type),
+  },
+  {
+    title: t('dns.name'),
+    key: 'name',
+    minWidth: 180,
+    render: (row) => h('span', { class: 'mono' }, row.name),
+  },
+  {
+    title: t('dns.pointTo'),
+    key: 'content',
+    minWidth: 220,
+    render: (row) =>
+      isCfWorkersRecord(row)
+        ? h(NTooltip, { placement: 'top' }, {
+            trigger: () => h('span', { class: 'tag tag-info workers-tag' }, t('dns.workersDomain')),
+            default: () => row.content,
+          })
+        : h('span', { class: 'mono content-cell' }, row.content),
+  },
+  {
+    title: t('dns.ttl'),
+    key: 'ttl',
+    width: 90,
+    render: (row) => h('span', { class: 'muted' }, recTtlLabel(row.ttl)),
+  },
+  {
+    title: t('dns.proxied'),
+    key: 'proxied',
+    width: 90,
+    render: (row) =>
+      h('span', { class: row.proxied ? 'tag tag-ok' : 'tag' }, row.proxied ? t('dns.proxiedOn') : t('dns.proxiedOff')),
+  },
+  {
+    title: t('common.actions'),
+    key: 'actions',
+    width: 130,
+    fixed: 'right',
+    render: (row) =>
+      h('div', { class: 'row-actions' }, [
+        h(NButton, { text: true, type: 'primary', onClick: () => openRecEdit(row) }, () => t('common.edit')),
+        h(
+          NButton,
+          { text: true, type: 'error', loading: recBusyId.value === row.id, onClick: () => removeRec(row) },
+          () => t('common.delete'),
+        ),
+      ]),
+  },
+]);
 </script>
 
 <template>
   <div>
     <PageHeader :title="t('gateway.title')" :subtitle="t('gateway.subtitle')">
-      <el-button :loading="loading" @click="loadAll"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</el-button>
+      <NButton :loading="loading" @click="loadAll"><span class="btn-ico"><LucideIcon name="refresh-cw" :size="14" /></span>{{ t('common.refresh') }}</NButton>
     </PageHeader>
 
-    <el-tabs v-model="tab" class="tabs">
+    <NTabs v-model:value="tab" type="line" class="tabs" display-directive="show:lazy">
       <!-- ============ 站点 ============ -->
-      <el-tab-pane :label="t('gateway.tabSites')" name="sites">
+      <NTabPane :label="t('gateway.tabSites')" name="sites">
         <div class="bar">
-          <el-button type="primary" @click="openCreateSite"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newSite') }}</el-button>
-          <el-button @click="quickOpen = true">{{ t('gateway.quickTitle') }}</el-button>
+          <NButton type="primary" @click="openCreateSite"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newSite') }}</NButton>
+          <NButton @click="quickOpen = true">{{ t('gateway.quickTitle') }}</NButton>
         </div>
 
         <!-- 移动端：卡片列表，避免宽表格被迫左右滑动 -->
-        <div v-if="isMobile" class="site-cards" v-loading="loading">
+        <div v-if="isMobile" class="site-cards">
           <div v-for="row in sites" :key="row.id" class="site-card" :class="{ off: !row.enabled }">
             <div class="sc-head">
               <div class="sc-title">
                 <span class="cell-name">{{ row.name }}</span>
                 <span class="mono small muted">{{ row.serverNames || t('gateway.allDomains') }}</span>
               </div>
-              <el-switch :model-value="row.enabled" size="small" @change="toggleSite(row)" />
+              <NSwitch :value="row.enabled" size="small" @update:value="() => toggleSite(row)" />
             </div>
             <div class="sc-map mono">{{ mappingOf(row) }}</div>
             <div class="sc-tags">
@@ -1009,56 +1272,33 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               <span v-if="row.identityModuleId" class="tag">{{ moduleName(row.identityModuleId) }}</span>
             </div>
             <div class="sc-actions">
-              <el-button size="small" @click="openEditSite(row)">{{ t('common.edit') }}</el-button>
-              <el-button size="small" type="danger" plain @click="removeSite(row)">{{ t('common.delete') }}</el-button>
+              <NButton size="small" @click="openEditSite(row)">{{ t('common.edit') }}</NButton>
+              <NButton size="small" type="error" ghost @click="removeSite(row)">{{ t('common.delete') }}</NButton>
             </div>
           </div>
           <div v-if="sites.length === 0" class="empty muted">{{ t('gateway.noSite') }}</div>
         </div>
 
         <div v-else class="table-card">
-          <el-table :data="sites" v-loading="loading" size="small" style="width: 100%">
-            <el-table-column :label="t('gateway.name')" min-width="150">
-              <template #default="{ row }">
-                <div class="cell-name">{{ row.name }}</div>
-                <div class="mono small muted">{{ row.serverNames || t('gateway.allDomains') }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.mapping')" min-width="260">
-              <template #default="{ row }">
-                <div class="mono small map-line">{{ mappingOf(row) }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.protocols')" width="130">
-              <template #default="{ row }">
-                <span class="tag tag-info">{{ protocolLabel(row) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.identityModule')" min-width="110">
-              <template #default="{ row }">{{ moduleName(row.identityModuleId) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.enabled')" width="74">
-              <template #default="{ row }">
-                <el-switch :model-value="row.enabled" size="small" @change="toggleSite(row)" />
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('common.actions')" width="130" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openEditSite(row)">{{ t('common.edit') }}</el-button>
-                <el-button link type="danger" @click="removeSite(row)">{{ t('common.delete') }}</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <NDataTable
+            :columns="siteColumns"
+            :data="sites"
+            :row-key="(row: Site) => row.id"
+            :loading="loading"
+            :bordered="false"
+            size="small"
+            :scroll-x="860"
+          />
         </div>
-      </el-tab-pane>
+      </NTabPane>
 
       <!-- ============ 证书 ============ -->
-      <el-tab-pane :label="t('gateway.tabCerts')" name="certs">
+      <NTabPane :label="t('gateway.tabCerts')" name="certs">
         <div class="bar">
-          <el-button type="primary" @click="openCertDialog('acme')"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newCert') }}</el-button>
-          <el-button @click="openCertDialog('self')">{{ t('gateway.certSelfSigned') }}</el-button>
-          <el-button @click="openCertDialog('upload')">{{ t('gateway.certUpload') }}</el-button>
-          <el-button @click="openDns()">{{ t('gateway.dnsAccount') }}</el-button>
+          <NButton type="primary" @click="openCertDialog('acme')"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.newCert') }}</NButton>
+          <NButton @click="openCertDialog('self')">{{ t('gateway.certSelfSigned') }}</NButton>
+          <NButton @click="openCertDialog('upload')">{{ t('gateway.certUpload') }}</NButton>
+          <NButton @click="openDns()">{{ t('gateway.dnsAccount') }}</NButton>
         </div>
 
         <div class="dns-line" v-if="accounts.length">
@@ -1070,79 +1310,39 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
         </div>
 
         <div class="table-card">
-          <el-table :data="certs" v-loading="loading" size="small" style="width: 100%">
-            <el-table-column :label="t('gateway.certDomain')" min-width="200">
-              <template #default="{ row }">
-                <div class="cell-name mono">{{ row.domain }}</div>
-                <div class="small muted" v-if="row.altNames">{{ row.altNames }}</div>
-                <div v-if="row.hasKey === false" class="small bad">{{ t('gateway.certNoKey') }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.certProvider')" width="130">
-              <template #default="{ row }">{{ certProviderLabel(row.provider) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.certStatus')" width="120">
-              <template #default="{ row }">
-                <span class="tag" :class="row.status === 'active' ? 'tag-ok' : row.status === 'error' ? 'tag-bad' : 'tag-info'">
-                  {{ row.status }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.certExpires')" min-width="150">
-              <template #default="{ row }">
-                <span v-if="row.daysLeft === null" class="muted">—</span>
-                <span v-else-if="row.daysLeft < 0" class="bad">{{ t('gateway.certDaysExpired') }}</span>
-                <span v-else :class="{ warn: row.daysLeft < 20 }">{{ t('gateway.certDaysLeft').replace('{n}', String(row.daysLeft)) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('common.actions')" width="210" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openCertDetail(row)">{{ t('gateway.certDetail') }}</el-button>
-                <el-button v-if="row.provider === 'letsencrypt'" link type="primary" :loading="busy === row.id" @click="issueCert(row)">
-                  {{ t('gateway.certIssue') }}
-                </el-button>
-                <el-button link type="danger" @click="removeCert(row)">{{ t('common.delete') }}</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <NDataTable
+            :columns="certColumns"
+            :data="certs"
+            :row-key="(row: CertificateRow) => row.id"
+            :loading="loading"
+            :bordered="false"
+            size="small"
+            :scroll-x="810"
+          />
         </div>
         <div v-if="certs.length === 0" class="empty muted">{{ t('common.empty') }}</div>
-      </el-tab-pane>
+      </NTabPane>
 
       <!-- ============ 身份模块 ============ -->
-      <el-tab-pane :label="t('gateway.tabModules')" name="modules">
+      <NTabPane :label="t('gateway.tabModules')" name="modules">
         <div class="bar">
-          <el-button type="primary" @click="openMod()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('common.edit') }}</el-button>
+          <NButton type="primary" @click="openMod()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('common.edit') }}</NButton>
         </div>
         <div class="table-card">
-          <el-table :data="modules" v-loading="loading" size="small" style="width: 100%">
-            <el-table-column :label="t('gateway.moduleName')" min-width="160" prop="name" />
-            <el-table-column :label="t('gateway.moduleKind')" width="130">
-              <template #default="{ row }">{{ t('gateway.kind' + row.kind.charAt(0).toUpperCase() + row.kind.slice(1)) }}</template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.moduleScope')" min-width="220">
-              <template #default="{ row }">
-                <span v-if="row.siteIds.length === 0" class="muted">—</span>
-                <span v-for="sid in row.siteIds" :key="sid" class="tag tag-info scope-tag">{{ siteName(sid) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('gateway.enabled')" width="80">
-              <template #default="{ row }">
-                <span class="tag" :class="row.enabled ? 'tag-ok' : ''">{{ row.enabled ? t('common.yes') : t('common.no') }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="t('common.actions')" width="150" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openMod(row)">{{ t('common.edit') }}</el-button>
-                <el-button link type="danger" @click="removeMod(row)">{{ t('common.delete') }}</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <NDataTable
+            :columns="moduleColumns"
+            :data="modules"
+            :row-key="(row: IdentityModule) => row.id"
+            :loading="loading"
+            :bordered="false"
+            size="small"
+            :scroll-x="780"
+          />
         </div>
-      </el-tab-pane>
+      </NTabPane>
 
       <!-- ============ 端口（原 /gateway/ports 独立页下沉，F10.1） ============ -->
-      <el-tab-pane :label="t('nav.gatewayPorts')" name="ports">
+      <NTabPane :label="t('nav.gatewayPorts')" name="ports">
         <div class="ports">
           <div v-for="p in ports" :key="p.port" class="port" :class="{ off: !p.listening }">
             <div class="port-num mono">{{ p.port }}</div>
@@ -1152,7 +1352,7 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               <span v-if="p.protocol && p.protocol !== 'http'" class="tag tag-bad">{{ t('gateway.protocol.' + p.protocol) }}</span>
               <span v-if="p.console" class="tag tag-info">{{ t('gateway.portConsole') }}</span>
               <span class="muted">{{ p.sites }} {{ t('gateway.portSites') }}</span>
-              <el-button v-if="p.declared" size="small" type="danger" link @click="removePort(p.port)">{{ t('common.delete') }}</el-button>
+              <NButton v-if="p.declared" size="small" type="error" text @click="removePort(p.port)">{{ t('common.delete') }}</NButton>
             </div>
             <div v-if="p.note" class="muted small">{{ p.note }}</div>
             <div v-if="p.error" class="port-err">{{ p.error }}</div>
@@ -1161,22 +1361,18 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
         </div>
         <!-- v2.0.0-a14：手工端口（支持入站协议 http / socks5 / transparent） -->
         <div class="port-add">
-          <el-input v-model.number="portDraft.port" :placeholder="t('gateway.portPlaceholder')" type="number" size="small" style="width: 110px" />
-          <el-select v-model="portDraft.protocol" size="small" style="width: 130px">
-            <el-option value="http" :label="t('gateway.protocolHttp')" />
-            <el-option value="socks5" :label="t('gateway.protocol.socks5')" />
-            <el-option value="transparent" :label="t('gateway.protocol.transparent')" />
-          </el-select>
-          <el-input v-model="portDraft.note" :placeholder="t('gateway.portNotePlaceholder')" size="small" style="max-width: 200px" />
-          <el-button size="small" type="primary" @click="savePort">{{ t('gateway.portAdd') }}</el-button>
+          <NInputNumber v-model:value="portDraft.port" :placeholder="t('gateway.portPlaceholder')" :show-button="false" size="small" style="width: 110px" />
+          <NSelect v-model:value="portDraft.protocol" size="small" style="width: 130px" :options="portProtocolOptions" />
+          <NInput v-model:value="portDraft.note" :placeholder="t('gateway.portNotePlaceholder')" size="small" style="max-width: 200px" />
+          <NButton size="small" type="primary" @click="savePort">{{ t('gateway.portAdd') }}</NButton>
         </div>
         <p class="hint">{{ t('gateway.portsHint') }} {{ t('gateway.portsProtocolHint') }}</p>
-      </el-tab-pane>
+      </NTabPane>
 
       <!-- ============ DNS 账号（原 /gateway/dns 独立页下沉，F10.1） ============ -->
-      <el-tab-pane :label="t('nav.gatewayDns')" name="dns">
+      <NTabPane :label="t('nav.gatewayDns')" name="dns">
         <div class="bar">
-          <el-button type="primary" @click="openDns()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.dnsAccount') }}</el-button>
+          <NButton type="primary" @click="openDns()"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>{{ t('gateway.dnsAccount') }}</NButton>
         </div>
         <div v-if="accounts.length === 0" class="empty muted">{{ t('gateway.noDnsAccount') }}</div>
         <div class="dns-cards">
@@ -1191,8 +1387,8 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               <span :class="a.autoDns ? 'ok' : ''">{{ a.autoDns ? t('gateway.dnsAutoOn') : t('gateway.dnsAutoOff') }}</span>
             </div>
             <div class="dns-actions">
-              <el-button size="small" @click="openDns(a)">{{ t('common.edit') }}</el-button>
-              <el-button size="small" type="danger" plain @click="removeDns(a)">{{ t('common.delete') }}</el-button>
+              <NButton size="small" @click="openDns(a)">{{ t('common.edit') }}</NButton>
+              <NButton size="small" type="error" ghost @click="removeDns(a)">{{ t('common.delete') }}</NButton>
             </div>
           </div>
         </div>
@@ -1202,25 +1398,22 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
         <template v-if="accounts.length > 0">
           <div class="rec-section-title">{{ t('dns.title') }}</div>
           <div class="rec-selector">
-            <el-select v-model="recAccountId" class="rec-sel" :placeholder="t('dns.account')">
-              <el-option v-for="a in accounts" :key="a.id" :label="`${a.name} · ${a.apiTokenMasked}`" :value="a.id" />
-            </el-select>
-            <el-select
-              v-model="recZoneId"
+            <NSelect v-model:value="recAccountId" class="rec-sel" :placeholder="t('dns.account')" :options="dnsAccountOptions" />
+            <NSelect
+              v-model:value="recZoneId"
               class="rec-sel"
+              :options="zoneOptions"
               :placeholder="zonesLoading ? t('dns.loadingZones') : t('dns.zone')"
               :loading="zonesLoading"
-            >
-              <el-option v-for="z in zones" :key="z.id" :label="z.name" :value="z.id" />
-            </el-select>
-            <el-button type="primary" :disabled="!recZoneId" @click="openRecCreate"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>
+            />
+            <NButton type="primary" :disabled="!recZoneId" @click="openRecCreate"><span class="btn-ico"><LucideIcon name="plus" :size="14" /></span>
               {{ t('dns.newRecord') }}
-            </el-button>
+            </NButton>
             <span class="pill">{{ t('dns.total', { n: records.length }) }}</span>
           </div>
 
           <!-- 移动端卡片 -->
-          <div v-if="isMobile" class="rec-cards" v-loading="recordsLoading">
+          <div v-if="isMobile" class="rec-cards">
             <div v-for="row in records" :key="row.id" class="rec-card">
               <div class="rec-head">
                 <span class="type-tag" :class="recTypeClass(row.type)">{{ row.type }}</span>
@@ -1228,18 +1421,21 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               </div>
               <div class="mono rec-content">
                 <!-- CF Workers 自定义域名：AAAA + 100::/100::1 + proxied → 徽标，不展示占位值 -->
-                <el-tooltip v-if="isCfWorkersRecord(row)" :content="row.content" placement="top">
-                  <span class="tag tag-info workers-tag">{{ t('dns.workersDomain') }}</span>
-                </el-tooltip>
+                <NTooltip v-if="isCfWorkersRecord(row)" placement="top">
+                  <template #trigger>
+                    <span class="tag tag-info workers-tag">{{ t('dns.workersDomain') }}</span>
+                  </template>
+                  {{ row.content }}
+                </NTooltip>
                 <template v-else>{{ row.content }}</template>
               </div>
               <div class="rec-foot">
                 <span class="muted small">{{ t('dns.ttl') }} · {{ recTtlLabel(row.ttl) }}</span>
                 <span class="rec-actions">
-                  <el-button size="small" @click="openRecEdit(row)">{{ t('common.edit') }}</el-button>
-                  <el-button size="small" type="danger" plain :loading="recBusyId === row.id" @click="removeRec(row)">
+                  <NButton size="small" @click="openRecEdit(row)">{{ t('common.edit') }}</NButton>
+                  <NButton size="small" type="error" ghost :loading="recBusyId === row.id" @click="removeRec(row)">
                     {{ t('common.delete') }}
-                  </el-button>
+                  </NButton>
                 </span>
               </div>
             </div>
@@ -1248,92 +1444,70 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
 
           <!-- 桌面表格 -->
           <div v-else class="table-card">
-            <el-table :data="records" v-loading="recordsLoading" size="small" style="width: 100%">
-              <el-table-column :label="t('dns.type')" width="96">
-                <template #default="{ row }">
-                  <span class="type-tag" :class="recTypeClass(row.type)">{{ row.type }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('dns.name')" min-width="180">
-                <template #default="{ row }">
-                  <span class="mono">{{ row.name }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('dns.pointTo')" min-width="220">
-                <template #default="{ row }">
-                  <!-- CF Workers 自定义域名：显示徽标，tooltip 保留原始占位值 -->
-                  <el-tooltip v-if="isCfWorkersRecord(row)" :content="row.content" placement="top">
-                    <span class="tag tag-info workers-tag">{{ t('dns.workersDomain') }}</span>
-                  </el-tooltip>
-                  <span v-else class="mono content-cell">{{ row.content }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('dns.ttl')" width="90">
-                <template #default="{ row }">
-                  <span class="muted">{{ recTtlLabel(row.ttl) }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('dns.proxied')" width="90">
-                <template #default="{ row }">
-                  <span class="tag" :class="row.proxied ? 'tag-ok' : ''">{{ row.proxied ? t('dns.proxiedOn') : t('dns.proxiedOff') }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column :label="t('common.actions')" width="130" fixed="right">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="openRecEdit(row)">{{ t('common.edit') }}</el-button>
-                  <el-button link type="danger" :loading="recBusyId === row.id" @click="removeRec(row)">
-                    {{ t('common.delete') }}
-                  </el-button>
-                </template>
-              </el-table-column>
-            </el-table>
+            <NDataTable
+              :columns="recordColumns"
+              :data="records"
+              :row-key="(row: DnsRecord) => row.id"
+              :loading="recordsLoading"
+              :bordered="false"
+              size="small"
+              :scroll-x="880"
+            />
             <div v-if="records.length === 0 && !recordsLoading" class="empty muted">{{ t('dns.noRecords') }}</div>
           </div>
         </template>
-      </el-tab-pane>
-    </el-tabs>
+      </NTabPane>
+    </NTabs>
 
     <!-- ============ 站点弹窗 ============ -->
-    <el-dialog
-      v-model="siteDialog"
-      class="site-dialog"
-      :width="isMobile ? '96%' : '660px'"
+    <NModal
+      :show="siteDialog"
+      preset="card"
       :title="editingSiteId ? t('gateway.editSite') : t('gateway.newSite')"
-      append-to-body
-      :close-on-click-modal="false"
+      :style="{ width: isMobile ? '96vw' : '660px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      :mask-closable="false"
+      class="site-dialog"
+      @update:show="siteDialog = $event"
     >
-      <el-form label-position="top" class="form dlg-form">
+      <div class="form dlg-form">
         <div class="grid-2">
-          <el-form-item :label="t('gateway.name')"><el-input v-model="siteForm.name" /></el-form-item>
-          <el-form-item :label="t('gateway.enabled')">
-            <el-switch v-model="siteForm.enabled" />
-          </el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.name') }}</div><NInput v-model:value="siteForm.name" /></div>
+          <div class="field">
+          <div class="label">{{ t('gateway.enabled') }}</div>
+            <NSwitch v-model:value="siteForm.enabled" />
+          </div>
         </div>
 
-        <el-form-item :label="t('gateway.serverNames')">
-          <el-input v-model="siteForm.serverNames" placeholder="hello.example.com, www.hello.example.com" />
+        <div class="field">
+          <div class="label">{{ t('gateway.serverNames') }}</div>
+          <NInput v-model:value="siteForm.serverNames" placeholder="hello.example.com, www.hello.example.com" />
           <div class="hint">{{ t('gateway.serverNamesHint') }}</div>
-        </el-form-item>
+        </div>
 
         <!-- v0.10.0 G9：删除协议模式，直接给出 HTTP/HTTPS 端口列表 + 加号；HTTPS 每项可选证书 -->
         <div class="sec-label">{{ t('gateway.portBindings') }}</div>
         <div class="port-bindings">
           <div v-for="(b, i) in siteForm.portBindings" :key="i" class="port-binding-row">
-            <el-select v-model="b.tls" class="port-kind" size="small">
-              <el-option :label="t('gateway.portHttp')" :value="false" />
-              <el-option :label="t('gateway.portHttps')" :value="true" />
-            </el-select>
-            <el-input-number v-model="b.port" :min="1" :max="65535" controls-position="right" size="small" class="port-num" />
-            <el-select
+            <NSelect
+              :value="b.tls ? 'tls' : 'plain'"
+              class="port-kind"
+              size="small"
+              :options="portKindOptions"
+              @update:value="(v: string) => (b.tls = v === 'tls')"
+            />
+            <NInputNumber v-model:value="b.port" :min="1" :max="65535" :show-button="false" size="small" class="port-num" />
+            <NSelect
               v-if="b.tls"
-              v-model="b.certificateId"
+              v-model:value="b.certificateId"
               size="small"
               class="port-cert"
               clearable
+              :options="certLabelOptions"
               :placeholder="t('gateway.portCertDefault')"
-            >
-              <el-option v-for="c in certs" :key="c.id" :label="c.domain" :value="c.id" />
-            </el-select>
+            />
             <span v-else class="port-no-cert">{{ t('gateway.portPlaintext') }}</span>
             <button class="btn btn--sm btn--danger" type="button" @click="removePortBinding(i)">×</button>
           </div>
@@ -1344,66 +1518,73 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
           <div class="hint">{{ t('gateway.portBindingsHint') }}</div>
         </div>
 
-        <el-form-item :label="t('gateway.sourcePath')">
-          <el-input v-model="siteForm.sourcePath" class="mono" placeholder="/fzsz" />
+        <div class="field">
+          <div class="label">{{ t('gateway.sourcePath') }}</div>
+          <NInput v-model:value="siteForm.sourcePath" class="mono" placeholder="/fzsz" />
           <div class="hint">{{ t('gateway.sourcePathHint') }}</div>
-        </el-form-item>
+        </div>
 
         <div class="sec-label">{{ t('gateway.upstream') }}</div>
         <div class="grid-3">
-          <el-form-item :label="t('gateway.targetScheme')">
-            <el-select v-model="siteForm.targetScheme" style="width: 100%">
-              <el-option label="https" value="https" />
-              <el-option label="http" value="http" />
-            </el-select>
-          </el-form-item>
-          <el-form-item :label="t('gateway.targetHost')"><el-input v-model="siteForm.targetHost" /></el-form-item>
-          <el-form-item :label="t('gateway.targetPort')">
-            <el-input-number v-model="siteForm.targetPort" :min="1" :max="65535" controls-position="right" style="width: 100%" />
-          </el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetScheme') }}</div>
+            <NSelect v-model:value="siteForm.targetScheme" style="width: 100%" :options="schemeOptions" />
+          </div>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetHost') }}</div><NInput v-model:value="siteForm.targetHost" /></div>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetPort') }}</div>
+            <NInputNumber v-model:value="siteForm.targetPort" :min="1" :max="65535" :show-button="false" style="width: 100%" />
+          </div>
         </div>
 
-        <el-form-item :label="t('gateway.targetPathLabel')">
-          <el-input v-model="siteForm.targetPath" class="mono" placeholder="/boeyuLogs" />
+        <div class="field">
+          <div class="label">{{ t('gateway.targetPathLabel') }}</div>
+          <NInput v-model:value="siteForm.targetPath" class="mono" placeholder="/boeyuLogs" />
           <div class="hint">{{ t('gateway.targetPathHint') }}</div>
-        </el-form-item>
+        </div>
 
         <div class="map-preview mono">{{ mappingPreview }}</div>
 
         <div class="sec-label">{{ t('gateway.certSection') }}</div>
-        <el-radio-group v-model="siteCertMode" class="proto-group cert-mode-group">
-          <el-radio-button value="existing">{{ t('gateway.certModeExisting') }}</el-radio-button>
-          <el-radio-button value="le-dns">{{ t('gateway.certModeLeDns') }}</el-radio-button>
-          <el-radio-button value="le-http">{{ t('gateway.certModeLeHttp') }}</el-radio-button>
-          <el-radio-button value="self">{{ t('gateway.certModeSelf') }}</el-radio-button>
-          <el-radio-button value="upload">{{ t('gateway.certModeUpload') }}</el-radio-button>
-        </el-radio-group>
+        <NRadioGroup v-model:value="siteCertMode" class="proto-group cert-mode-group">
+          <NRadioButton value="existing">{{ t('gateway.certModeExisting') }}</NRadioButton>
+          <NRadioButton value="le-dns">{{ t('gateway.certModeLeDns') }}</NRadioButton>
+          <NRadioButton value="le-http">{{ t('gateway.certModeLeHttp') }}</NRadioButton>
+          <NRadioButton value="self">{{ t('gateway.certModeSelf') }}</NRadioButton>
+          <NRadioButton value="upload">{{ t('gateway.certModeUpload') }}</NRadioButton>
+        </NRadioGroup>
 
         <div v-if="siteCertMode === 'existing'" class="grid-2">
-          <el-form-item :label="t('gateway.certificate')">
-            <el-select v-model="siteForm.certificateId" clearable style="width: 100%" :placeholder="t('gateway.certPick')">
-              <el-option v-for="c in certs" :key="c.id" :label="certOptionLabel(c)" :value="c.id" />
-            </el-select>
+          <div class="field">
+          <div class="label">{{ t('gateway.certificate') }}</div>
+            <NSelect
+              v-model:value="siteForm.certificateId"
+              clearable
+              style="width: 100%"
+              :options="certLabelOptions"
+              :placeholder="t('gateway.certPick')"
+            />
             <div v-if="certs.length === 0" class="hint">
               {{ t('gateway.certNone') }} ·
               <a href="#" @click.prevent="tab = 'certs'">{{ t('gateway.tabCerts') }}</a>
             </div>
-          </el-form-item>
+          </div>
         </div>
-        <el-form-item v-else-if="siteCertMode === 'le-dns'" :label="t('gateway.dnsAccount')">
-          <el-select
-            v-model="siteCert.dnsAccountId"
+        <div v-else-if="siteCertMode === 'le-dns'" class="field">
+          <div class="label">{{ t('gateway.dnsAccount') }}</div>
+          <NSelect
+            v-model:value="siteCert.dnsAccountId"
             style="width: 100%"
+            :options="accountNameOptions"
             :placeholder="accounts.length ? t('gateway.certPickDns') : t('gateway.cfMissing')"
-          >
-            <el-option v-for="a in accounts" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
+          />
           <div v-if="accounts.length === 0" class="hint">
             {{ t('gateway.cfMissing') }} ·
             <a href="#" @click.prevent="tab = 'dns'">{{ t('gateway.goCf') }}</a>
           </div>
           <div class="hint">{{ t('gateway.certModeLeDnsHint') }}</div>
-        </el-form-item>
+        </div>
         <div v-else-if="siteCertMode === 'le-http'" class="cert-mode-body">
           <div class="hint">{{ t('gateway.certModeLeHttpHint') }}</div>
           <div v-if="siteIsWildcard" class="hint warn">{{ t('gateway.wildcardForceDns') }}</div>
@@ -1412,33 +1593,35 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
           <div class="hint">{{ t('gateway.certModeSelfHint') }}</div>
         </div>
         <template v-else>
-          <el-form-item :label="t('gateway.certPem')">
-            <el-input v-model="siteCert.certPem" type="textarea" :rows="5" class="mono" />
-          </el-form-item>
-          <el-form-item :label="t('gateway.certKeyPem')">
-            <el-input v-model="siteCert.keyPem" type="textarea" :rows="5" class="mono" />
-          </el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.certPem') }}</div>
+            <NInput v-model:value="siteCert.certPem" type="textarea" :rows="5" class="mono" />
+          </div>
+          <div class="field">
+          <div class="label">{{ t('gateway.certKeyPem') }}</div>
+            <NInput v-model:value="siteCert.keyPem" type="textarea" :rows="5" class="mono" />
+          </div>
         </template>
 
-        <el-form-item :label="t('gateway.identityModule')">
-          <el-select v-model="siteForm.identityModuleId" clearable style="width: 100%">
-            <el-option v-for="m in modules" :key="m.id" :label="m.name" :value="m.id" />
-          </el-select>
-        </el-form-item>
+        <div class="field">
+          <div class="label">{{ t('gateway.identityModule') }}</div>
+          <NSelect v-model:value="siteForm.identityModuleId" clearable style="width: 100%" :options="moduleOptions" />
+        </div>
 
-        <el-form-item :label="t('gateway.extraHeaders')">
-          <el-input v-model="siteForm.extraHeaders" class="mono" placeholder='{"X-Foo":"bar"}' />
-        </el-form-item>
+        <div class="field">
+          <div class="label">{{ t('gateway.extraHeaders') }}</div>
+          <NInput v-model:value="siteForm.extraHeaders" class="mono" placeholder='{"X-Foo":"bar"}' />
+        </div>
 
         <!-- 网络选项：4 个开关 + 缓存 TTL，折叠以免弹窗过长 -->
-        <el-collapse class="net-collapse">
-          <el-collapse-item name="net">
+        <NCollapse class="net-collapse" :default-expanded-names="[]">
+          <NCollapseItem name="net">
             <template #title>
               <span class="net-title">{{ t('gateway.networkOptions') }}</span>
             </template>
             <div class="net-grid">
               <div class="net-item">
-                <el-switch v-model="siteForm.blockExploits" size="small" />
+                <NSwitch v-model:value="siteForm.blockExploits" size="small" />
                 <div class="net-text">
                   <div class="net-name">{{ t('gateway.blockExploits') }}</div>
                   <div class="hint">{{ t('gateway.blockExploitsHint') }}</div>
@@ -1460,17 +1643,17 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               </div>
 
               <div class="net-item">
-                <el-switch v-model="siteForm.cacheEnabled" size="small" />
+                <NSwitch v-model:value="siteForm.cacheEnabled" size="small" />
                 <div class="net-text">
                   <div class="net-name">{{ t('gateway.cacheEnabled') }}</div>
                   <div class="hint">{{ t('gateway.cacheEnabledHint') }}</div>
                   <div v-if="siteForm.cacheEnabled" class="ttl-row">
-                    <el-input-number
-                      v-model="siteForm.cacheTtl"
+                    <NInputNumber
+                      v-model:value="siteForm.cacheTtl"
                       :min="1"
                       :max="86400"
                       size="small"
-                      controls-position="right"
+                      :show-button="false"
                       style="width: 120px"
                     />
                     <span class="muted small">{{ t('gateway.cacheTtl') }}</span>
@@ -1480,113 +1663,144 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
               </div>
             </div>
             <div class="hint">{{ t('gateway.networkHint') }}</div>
-          </el-collapse-item>
-        </el-collapse>
+          </NCollapseItem>
+        </NCollapse>
 
         <div class="switches">
-          <el-checkbox v-model="siteForm.preserveHost">{{ t('gateway.preserveHost') }}</el-checkbox>
+          <NCheckbox v-model:checked="siteForm.preserveHost">{{ t('gateway.preserveHost') }}</NCheckbox>
         </div>
-        <el-form-item :label="t('gateway.note')"><el-input v-model="siteForm.note" /></el-form-item>
-      </el-form>
+        <div class="field">
+          <div class="label">{{ t('gateway.note') }}</div><NInput v-model:value="siteForm.note" /></div>
+      </div>
       <template #footer>
-        <el-button @click="siteDialog = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="submitSite">{{ t('common.save') }}</el-button>
+        <NButton @click="siteDialog = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="submitSite">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ 快速接入 ============ -->
-    <el-dialog
-      v-model="quickOpen"
-      class="site-dialog"
+    <NModal
+      :show="quickOpen"
+      preset="card"
       :title="t('gateway.quickTitle')"
-      :width="isMobile ? '96%' : '540px'"
-      append-to-body
+      :style="{ width: isMobile ? '96vw' : '540px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      class="site-dialog"
+      @update:show="quickOpen = $event"
     >
       <p class="hint">{{ t('gateway.quickHint') }}</p>
-      <el-form label-position="top" class="dlg-form">
-        <el-form-item :label="t('gateway.quickDomain')"><el-input v-model="quick.domain" placeholder="hello.example.com" /></el-form-item>
-        <el-form-item :label="t('gateway.sourcePath')">
-          <el-input v-model="quick.sourcePath" class="mono" placeholder="/fzsz" />
+      <div class="dlg-form">
+        <div class="field">
+          <div class="label">{{ t('gateway.quickDomain') }}</div><NInput v-model:value="quick.domain" placeholder="hello.example.com" /></div>
+        <div class="field">
+          <div class="label">{{ t('gateway.sourcePath') }}</div>
+          <NInput v-model:value="quick.sourcePath" class="mono" placeholder="/fzsz" />
           <div class="hint">{{ t('gateway.sourcePathHint') }}</div>
-        </el-form-item>
+        </div>
         <div class="grid-3">
-          <el-form-item :label="t('gateway.targetScheme')">
-            <el-select v-model="quick.targetScheme"><el-option label="https" value="https" /><el-option label="http" value="http" /></el-select>
-          </el-form-item>
-          <el-form-item :label="t('gateway.targetHost')"><el-input v-model="quick.targetHost" /></el-form-item>
-          <el-form-item :label="t('gateway.targetPort')"><el-input-number v-model="quick.targetPort" :min="1" :max="65535" controls-position="right" style="width: 100%" /></el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetScheme') }}</div>
+            <NSelect v-model:value="quick.targetScheme" :options="schemeOptions" />
+          </div>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetHost') }}</div><NInput v-model:value="quick.targetHost" /></div>
+          <div class="field">
+          <div class="label">{{ t('gateway.targetPort') }}</div><NInputNumber v-model:value="quick.targetPort" :min="1" :max="65535" :show-button="false" style="width: 100%" /></div>
         </div>
-        <el-form-item :label="t('gateway.targetPathLabel')">
-          <el-input v-model="quick.targetPath" class="mono" placeholder="/boeyuLogs" />
-        </el-form-item>
+        <div class="field">
+          <div class="label">{{ t('gateway.targetPathLabel') }}</div>
+          <NInput v-model:value="quick.targetPath" class="mono" placeholder="/boeyuLogs" />
+        </div>
         <div class="grid-2">
-          <el-form-item :label="t('gateway.httpPort')">
-            <el-input-number v-model="quick.listenPort" :min="1" :max="65535" controls-position="right" style="width: 100%" />
-          </el-form-item>
-          <el-form-item :label="t('gateway.httpsPort')">
-            <el-input-number v-model="quick.tlsPort" :min="1" :max="65535" controls-position="right" style="width: 100%" />
-          </el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.httpPort') }}</div>
+            <NInputNumber v-model:value="quick.listenPort" :min="1" :max="65535" :show-button="false" style="width: 100%" />
+          </div>
+          <div class="field">
+          <div class="label">{{ t('gateway.httpsPort') }}</div>
+            <NInputNumber v-model:value="quick.tlsPort" :min="1" :max="65535" :show-button="false" style="width: 100%" />
+          </div>
         </div>
-        <el-form-item :label="t('gateway.protocols')">
-          <el-select v-model="quick.protocols" style="width: 100%">
-            <el-option :label="t('gateway.protocolsBoth')" value="both" />
-            <el-option :label="t('gateway.protocolsHttps')" value="https" />
-            <el-option :label="t('gateway.protocolsHttp')" value="http" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsAccount')">
-          <el-select v-model="quick.dnsAccountId" clearable style="width: 100%" :placeholder="accounts.length ? '' : t('gateway.cfMissing')">
-            <el-option v-for="a in accounts" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
-        </el-form-item>
-      </el-form>
+        <div class="field">
+          <div class="label">{{ t('gateway.protocols') }}</div>
+          <NSelect v-model:value="quick.protocols" style="width: 100%" :options="protocolsOptions" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsAccount') }}</div>
+          <NSelect
+            v-model:value="quick.dnsAccountId"
+            clearable
+            style="width: 100%"
+            :options="accountNameOptions"
+            :placeholder="accounts.length ? '' : t('gateway.cfMissing')"
+          />
+        </div>
+      </div>
       <template #footer>
-        <el-button @click="quickOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="busy === 'quick'" @click="runQuick">{{ t('gateway.quickRun') }}</el-button>
+        <NButton @click="quickOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="busy === 'quick'" @click="runQuick">{{ t('gateway.quickRun') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ 证书弹窗 ============ -->
-    <el-dialog v-model="certDialog" class="site-dialog" :title="t('gateway.newCert')" :width="isMobile ? '96%' : '560px'" append-to-body>
-      <el-form label-position="top">
-        <el-form-item :label="t('gateway.certDomain')"><el-input v-model="certForm.domain" placeholder="hello.example.com" /></el-form-item>
-        <el-form-item :label="t('gateway.certAltNames')"><el-input v-model="certForm.altNames" placeholder="www.hello.example.com" /></el-form-item>
+    <NModal
+      :show="certDialog"
+      preset="card"
+      :title="t('gateway.newCert')"
+      :style="{ width: isMobile ? '96vw' : '560px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      class="site-dialog"
+      @update:show="certDialog = $event"
+    >
+      <div class="dlg-form">
+        <div class="field">
+          <div class="label">{{ t('gateway.certDomain') }}</div><NInput v-model:value="certForm.domain" placeholder="hello.example.com" /></div>
+        <div class="field">
+          <div class="label">{{ t('gateway.certAltNames') }}</div><NInput v-model:value="certForm.altNames" placeholder="www.hello.example.com" /></div>
         <div v-if="certMode === 'acme'" class="grid-2">
-          <el-form-item :label="t('gateway.keyType')">
-            <el-select v-model="certForm.keyType" style="width: 100%">
-              <el-option :label="t('gateway.keyEc256')" value="ec-256" />
-              <el-option :label="t('gateway.keyEc384')" value="ec-384" />
-              <el-option :label="t('gateway.keyRsa2048')" value="rsa-2048" />
-            </el-select>
+          <div class="field">
+          <div class="label">{{ t('gateway.keyType') }}</div>
+            <NSelect v-model:value="certForm.keyType" style="width: 100%" :options="keyTypeOptions" />
             <div class="hint">{{ t('gateway.keyTypeHint') }}</div>
-          </el-form-item>
-          <el-form-item :label="t('gateway.challenge')">
-            <el-select v-model="certForm.challenge" style="width: 100%" :disabled="certIsWildcard">
-              <el-option :label="t('gateway.challengeDns')" value="dns-01" />
-              <el-option :label="t('gateway.challengeHttp')" value="http-01" :disabled="certIsWildcard" />
-            </el-select>
+          </div>
+          <div class="field">
+          <div class="label">{{ t('gateway.challenge') }}</div>
+            <NSelect v-model:value="certForm.challenge" style="width: 100%" :disabled="certIsWildcard" :options="challengeOptions" />
             <div v-if="certIsWildcard" class="hint warn">{{ t('gateway.wildcardForceDns') }}</div>
-          </el-form-item>
+          </div>
         </div>
-        <el-form-item v-if="certMode === 'acme'" :label="t('gateway.dnsAccount')">
-          <el-select v-model="certForm.dnsAccountId" style="width: 100%">
-            <el-option v-for="a in accounts" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
-        </el-form-item>
+        <div v-if="certMode === 'acme'" class="field">
+          <div class="label">{{ t('gateway.dnsAccount') }}</div>
+          <NSelect v-model:value="certForm.dnsAccountId" style="width: 100%" :options="accountNameOptions" />
+        </div>
         <template v-if="certMode === 'upload'">
-          <el-form-item :label="t('gateway.certPem')"><el-input v-model="certForm.certPem" type="textarea" :rows="5" class="mono" /></el-form-item>
-          <el-form-item :label="t('gateway.certKeyPem')"><el-input v-model="certForm.keyPem" type="textarea" :rows="5" class="mono" /></el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.certPem') }}</div><NInput v-model:value="certForm.certPem" type="textarea" :rows="5" class="mono" /></div>
+          <div class="field">
+          <div class="label">{{ t('gateway.certKeyPem') }}</div><NInput v-model:value="certForm.keyPem" type="textarea" :rows="5" class="mono" /></div>
         </template>
-      </el-form>
+      </div>
       <template #footer>
-        <el-button @click="certDialog = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="submitCert">{{ t('common.save') }}</el-button>
+        <NButton @click="certDialog = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="submitCert">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ 证书详情弹窗 ============ -->
-    <el-dialog v-model="certDetailOpen" class="site-dialog" :title="certDetail?.domain || t('gateway.certDetail')" :width="isMobile ? '96%' : '620px'" append-to-body>
-      <div v-loading="certDetailLoading" class="cert-detail">
+    <NModal
+      :show="certDetailOpen"
+      preset="card"
+      :title="certDetail?.domain || t('gateway.certDetail')"
+      :style="{ width: isMobile ? '96vw' : '620px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft' }"
+      class="site-dialog"
+      @update:show="certDetailOpen = $event"
+    >
+      <div class="cert-detail">
+        <div v-if="certDetailLoading" class="muted small">{{ t('common.loading') }}</div>
         <template v-if="certDetail">
           <div v-if="certDetail.status === 'error' && certDetail.lastError" class="cert-err">{{ certDetail.lastError }}</div>
           <div class="cert-grid">
@@ -1605,115 +1819,139 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
           </div>
         </template>
       </div>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ DNS 账号弹窗 ============ -->
-    <el-dialog v-model="dnsOpen" class="site-dialog" :title="t('gateway.dnsAccount')" :width="isMobile ? '96%' : '520px'" append-to-body>
-      <el-form label-position="top">
-        <el-form-item :label="t('gateway.name')"><el-input v-model="dnsForm.name" /></el-form-item>
-        <el-form-item :label="t('gateway.dnsToken')">
-          <el-input v-model="dnsForm.apiToken" type="password" show-password :placeholder="t('gateway.dnsTokenHint')" />
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsDomain')">
-          <el-input v-model="dnsForm.domain" :placeholder="t('gateway.dnsDomainHint')" />
+    <NModal
+      :show="dnsOpen"
+      preset="card"
+      :title="t('gateway.dnsAccount')"
+      :style="{ width: isMobile ? '96vw' : '520px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      class="site-dialog"
+      @update:show="dnsOpen = $event"
+    >
+      <div class="dlg-form">
+        <div class="field">
+          <div class="label">{{ t('gateway.name') }}</div><NInput v-model:value="dnsForm.name" /></div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsToken') }}</div>
+          <NInput v-model:value="dnsForm.apiToken" type="password" show-password-on="click" :placeholder="t('gateway.dnsTokenHint')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsDomain') }}</div>
+          <NInput v-model:value="dnsForm.domain" :placeholder="t('gateway.dnsDomainHint')" />
           <div class="hint">{{ t('gateway.dnsDomainHint2') }}</div>
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsZone')">
-          <el-input v-model="dnsForm.zoneId" :placeholder="t('gateway.dnsZoneHint')" />
-        </el-form-item>
-        <el-form-item :label="t('gateway.dnsPublicIp')">
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsZone') }}</div>
+          <NInput v-model:value="dnsForm.zoneId" :placeholder="t('gateway.dnsZoneHint')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.dnsPublicIp') }}</div>
           <div class="row-inline">
-            <el-input v-model="dnsForm.publicIp" :placeholder="t('gateway.dnsPublicIpHint')" />
-            <el-button @click="detectIp">{{ t('gateway.dnsDetect') }}</el-button>
+            <NInput v-model:value="dnsForm.publicIp" :placeholder="t('gateway.dnsPublicIpHint')" />
+            <NButton @click="detectIp">{{ t('gateway.dnsDetect') }}</NButton>
           </div>
-        </el-form-item>
-        <el-checkbox v-model="dnsForm.autoDns">{{ t('gateway.dnsAuto') }}</el-checkbox>
-      </el-form>
+        </div>
+        <NCheckbox v-model:checked="dnsForm.autoDns">{{ t('gateway.dnsAuto') }}</NCheckbox>
+      </div>
       <template #footer>
-        <el-button :loading="busy === 'dns-test'" @click="testDns">{{ t('gateway.dnsTest') }}</el-button>
-        <el-button @click="dnsOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveDns">{{ t('common.save') }}</el-button>
+        <NButton :loading="busy === 'dns-test'" @click="testDns">{{ t('gateway.dnsTest') }}</NButton>
+        <NButton @click="dnsOpen = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="saveDns">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ DNS 记录弹窗（v0.9.5 恢复） ============ -->
-    <el-dialog
-      v-model="recDialog"
-      class="site-dialog"
+    <NModal
+      :show="recDialog"
+      preset="card"
       :title="recEditingId ? t('dns.editRecord') : t('dns.newRecord')"
-      :width="isMobile ? '96%' : '520px'"
-      append-to-body
-      :close-on-click-modal="false"
+      :style="{ width: isMobile ? '96vw' : '520px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      :mask-closable="false"
+      class="site-dialog"
+      @update:show="recDialog = $event"
     >
-      <el-form label-position="top">
+      <div class="dlg-form">
         <div class="grid-2">
-          <el-form-item :label="t('dns.type')">
-            <el-select v-model="recForm.type" style="width: 100%">
-              <el-option v-for="ty in REC_TYPES" :key="ty" :label="ty" :value="ty" />
-            </el-select>
-          </el-form-item>
-          <el-form-item :label="t('dns.ttl')">
-            <el-select v-model="recForm.ttl" style="width: 100%">
-              <el-option v-for="o in TTL_OPTIONS" :key="o.value" :label="t(o.labelKey)" :value="o.value" />
-            </el-select>
+          <div class="field">
+          <div class="label">{{ t('dns.type') }}</div>
+            <NSelect v-model:value="recForm.type" style="width: 100%" :options="recTypeOptions" />
+          </div>
+          <div class="field">
+          <div class="label">{{ t('dns.ttl') }}</div>
+            <NSelect v-model:value="recForm.ttl" style="width: 100%" :options="ttlOptions" />
             <div class="hint">{{ t('dns.ttlHint') }}</div>
-          </el-form-item>
+          </div>
         </div>
-        <el-form-item :label="t('dns.name')">
-          <el-input v-model="recForm.name" class="mono" :placeholder="t('dns.namePlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('dns.content')">
-          <el-input
+        <div class="field">
+          <div class="label">{{ t('dns.name') }}</div>
+          <NInput v-model:value="recForm.name" class="mono" :placeholder="t('dns.namePlaceholder')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('dns.content') }}</div>
+          <NInput
             v-if="recForm.type === 'TXT'"
-            v-model="recForm.content"
+            v-model:value="recForm.content"
             type="textarea"
             :rows="3"
             class="mono"
             :placeholder="t('dns.contentPlaceholder')"
           />
-          <el-input v-else v-model="recForm.content" class="mono" :placeholder="t('dns.contentPlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('dns.proxied')">
-          <el-switch v-model="recForm.proxied" :disabled="!canProxy(recForm.type)" />
+          <NInput v-else v-model:value="recForm.content" class="mono" :placeholder="t('dns.contentPlaceholder')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('dns.proxied') }}</div>
+          <NSwitch v-model:value="recForm.proxied" :disabled="!canProxy(recForm.type)" />
           <div class="hint">{{ canProxy(recForm.type) ? t('dns.proxiedHint') : t('dns.proxiedUnsupported') }}</div>
-        </el-form-item>
-      </el-form>
+        </div>
+      </div>
       <template #footer>
-        <el-button @click="recDialog = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="recordsLoading" @click="submitRec">{{ t('common.save') }}</el-button>
+        <NButton @click="recDialog = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="recordsLoading" @click="submitRec">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
 
     <!-- ============ 模块弹窗 ============ -->
-    <el-dialog v-model="modDialog" class="site-dialog" :title="t('gateway.tabModules')" :width="isMobile ? '96%' : '560px'" append-to-body>
-      <el-form label-position="top">
+    <NModal
+      :show="modDialog"
+      preset="card"
+      :title="t('gateway.tabModules')"
+      :style="{ width: isMobile ? '96vw' : '560px' }"
+      :bordered="false"
+      :segmented="{ content: 'soft', footer: 'soft' }"
+      class="site-dialog"
+      @update:show="modDialog = $event"
+    >
+      <div class="dlg-form">
         <div class="grid-2">
-          <el-form-item :label="t('gateway.moduleName')"><el-input v-model="modForm.name" /></el-form-item>
-          <el-form-item :label="t('gateway.moduleKind')">
-            <el-select v-model="modForm.kind" style="width: 100%">
-              <el-option :label="t('gateway.kindBoeyu')" value="boeyu" />
-              <el-option :label="t('gateway.kindHeader')" value="header" />
-              <el-option :label="t('gateway.kindJwt')" value="jwt" />
-              <el-option :label="t('gateway.kindNone')" value="none" />
-            </el-select>
-          </el-form-item>
+          <div class="field">
+          <div class="label">{{ t('gateway.moduleName') }}</div><NInput v-model:value="modForm.name" /></div>
+          <div class="field">
+          <div class="label">{{ t('gateway.moduleKind') }}</div>
+            <NSelect v-model:value="modForm.kind" style="width: 100%" :options="modKindOptions" />
+          </div>
         </div>
-        <el-form-item :label="t('gateway.moduleConfig')">
-          <el-input v-model="modForm.config" type="textarea" :rows="4" class="mono" :placeholder="t('gateway.configHint')" />
-        </el-form-item>
-        <el-form-item :label="t('gateway.moduleScope')">
-          <el-select v-model="modForm.siteIds" multiple clearable style="width: 100%">
-            <el-option v-for="s in sites" :key="s.id" :label="`${s.name} (:${s.listenPort})`" :value="s.id" />
-          </el-select>
+        <div class="field">
+          <div class="label">{{ t('gateway.moduleConfig') }}</div>
+          <NInput v-model:value="modForm.config" type="textarea" :rows="4" class="mono" :placeholder="t('gateway.configHint')" />
+        </div>
+        <div class="field">
+          <div class="label">{{ t('gateway.moduleScope') }}</div>
+          <NSelect v-model:value="modForm.siteIds" multiple clearable style="width: 100%" :options="siteScopeOptions" />
           <div class="hint">{{ t('gateway.moduleScopeHint') }}</div>
-        </el-form-item>
-        <el-checkbox v-model="modForm.enabled">{{ t('gateway.enabled') }}</el-checkbox>
-      </el-form>
+        </div>
+        <NCheckbox v-model:checked="modForm.enabled">{{ t('gateway.enabled') }}</NCheckbox>
+      </div>
       <template #footer>
-        <el-button @click="modDialog = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="submitMod">{{ t('common.save') }}</el-button>
+        <NButton @click="modDialog = false">{{ t('common.cancel') }}</NButton>
+        <NButton type="primary" :loading="saving" @click="submitMod">{{ t('common.save') }}</NButton>
       </template>
-    </el-dialog>
+    </NModal>
   </div>
 </template>
 
@@ -2008,8 +2246,30 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
   margin-top: 4px;
   line-height: 1.45;
 }
-.form :deep(.el-form-item) {
-  margin-bottom: 10px;
+/* 弹窗表单：label + 控件 + hint 的纵向字段（原 el-form-item 布局） */
+.form,
+.dlg-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.field {
+  min-width: 0;
+}
+.field > .label {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.row-actions {
+  display: flex;
+  gap: 8px;
+}
+.scope-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* 分段小标题：把弹窗分成 入站 / 上游 两块，避免十几项平铺 */
@@ -2066,7 +2326,7 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
 .cert-mode-group {
   margin-bottom: 14px;
 }
-.cert-mode-group :deep(.el-radio-button) {
+.cert-mode-group :deep(.n-radio-button) {
   margin: 0 6px 6px 0;
 }
 .cert-mode-body {
@@ -2218,7 +2478,7 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
 }
 
 /* 弹窗：内容超高时自身滚动，绝不把页面撑出横向滚动条 */
-:global(.site-dialog .el-dialog__body) {
+:global(.site-dialog .n-card__content) {
   max-height: min(72vh, 760px);
   overflow-y: auto;
 }
@@ -2228,17 +2488,17 @@ const certProviderLabel = computed(() => (p: string) => (p === 'letsencrypt' ? "
     margin-top: 3vh !important;
     margin-bottom: 3vh !important;
   }
-  :global(.site-dialog .el-dialog__body) {
+  :global(.site-dialog .n-card__content) {
     max-height: 78vh;
     padding: 2px 14px 6px;
   }
-  :global(.site-dialog .el-dialog__header) {
+  :global(.site-dialog .n-card-header) {
     padding: 14px 16px 4px;
   }
-  :global(.site-dialog .el-dialog__footer) {
+  :global(.site-dialog .n-card__footer) {
     padding: 8px 14px 14px;
   }
-  :global(.site-dialog .el-radio-group) {
+  :global(.site-dialog .n-radio-group) {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
