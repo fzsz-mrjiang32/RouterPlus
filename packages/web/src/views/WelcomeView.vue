@@ -455,13 +455,15 @@ const greeting = computed(() => t('welcome.greeting'));
    * 需要「填满」的位置交给概览块自己吸收，而不是把整栏拉长。 */
   align-items: start;
 }
-/* 对齐：左栏也用与仓库动态一致的容器样式，两栏成为并排的一对 */
+/* v2.0.0-a14 对齐修复：左栏 padding 此前硬编码 18px，右栏仓库动态是
+   var(--sp-4) var(--sp-5)=16px 20px，两栏并排时内容左边缘/上边缘对不齐。
+   统一用同一组令牌，两栏成为真正对齐的一对。 */
 .quick-section {
   display: flex;
   flex-direction: column;
-  padding: 18px;
+  padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }

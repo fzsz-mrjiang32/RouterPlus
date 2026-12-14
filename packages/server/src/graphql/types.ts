@@ -810,32 +810,6 @@ export class DeviceIdentityModel {
   @Field() lastGeo!: string;
 }
 
-/** 规则过滤前置 dry-run 入参（F10.6；Q7 拍板：默认最近 24h） */
-@InputType()
-export class RuleDryRunInput {
-  @Field(() => String, { nullable: true }) path?: string;
-  @Field(() => String, { nullable: true }) clientIp?: string;
-  @Field(() => String, { nullable: true }) userName?: string;
-  @Field(() => String, { nullable: true }) deviceId?: string;
-  /** 样本窗口（小时），默认 24 */
-  @Field(() => Int, { nullable: true }) windowHours?: number;
-  /** 样本上限，默认 200 */
-  @Field(() => Int, { nullable: true }) limit?: number;
-}
-
-/** 规则 dry-run 结果：命中数 + 命中规则 id + 样本列表 */
-@ObjectType('RuleDryRunResult')
-export class RuleDryRunResultModel {
-  /** 样本窗口内的请求总数 */
-  @Field(() => Int) total!: number;
-  /** 命中任意规则的样本数 */
-  @Field(() => Int) matchedCount!: number;
-  /** 样本命中的规则 id 去重集合 */
-  @Field(() => [ID]) matchedIds!: string[];
-  /** 样本列表（TrafficLog 投影） */
-  @Field(() => [TrafficLogModel]) samples!: TrafficLogModel[];
-}
-
 /** 规则最近一次 JSON 响应样例（改写工具入参来源） */
 @ObjectType('JsonSample')
 export class JsonSampleModel {

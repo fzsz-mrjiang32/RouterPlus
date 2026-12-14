@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
+import { contentDisposition } from '../common/content-disposition';
 import { TrafficService } from './traffic.service';
 import { RawAccessGuard } from './raw-access.guard';
 
@@ -27,10 +28,7 @@ export class RawController {
     const parsedSide = side === 'req' ? 'req' as const : 'resp' as const;
     const { buf, contentType, filename } = await this.traffic.rawBody(id, parsedSide);
     res.setHeader('content-type', contentType);
-    res.setHeader(
-      'content-disposition',
-      `${inline === '1' ? 'inline' : 'attachment'}; filename="${filename}"`,
-    );
+    res.setHeader('content-disposition', contentDisposition(filename, inline === '1'));
     res.setHeader('content-length', String(buf.length));
     res.end(buf);
   }

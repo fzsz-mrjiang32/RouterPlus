@@ -841,21 +841,23 @@ onUnmounted(() => {
 .err {
   margin-bottom: 16px;
   color: var(--bad);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .live {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
 }
+/* v2.0.0-a14：间距统一交给 .dashboard 的 flex gap 管理，
+   移除这里与 gap 叠加的 margin（原来卡片间距 = 20px gap + 16px margin，忽大忽小）。 */
 .chart-card {
-  margin-top: 16px;
-  margin-bottom: 16px;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--sp-4);
+  margin-bottom: 0;
 }
 .legend {
   display: flex;

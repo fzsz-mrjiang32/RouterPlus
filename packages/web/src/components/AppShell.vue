@@ -37,9 +37,11 @@ interface NavGroup {
 }
 
 /**
- * RP++ 导航统一：手机与电脑共用**完全相同**的 7 项、同源数据。
+ * RP++ 导航统一：手机与电脑共用**完全相同**的 6 项、同源数据。
  *
- * 7 项：主页 / 概览 / 流量 / 路由 / 站点 / 更多功能 / 设置。
+ * 6 项：主页 / 概览 / 流量 / 站点与路由 / 更多功能 / 设置。
+ * v2.0.0-a14：「站点」与「路由」合并为单一「站点与路由」入口
+ * （站点接入与请求处理是同一条排查链路，不再来回跳）。
  *
  * v1.0.1 导航重构：
  * - 「规则」升级为「路由」：规则 / 规则组 / WAF / 策略 / Workers / Pages 六个 Tab
@@ -59,13 +61,9 @@ const navGroups: NavGroup[] = [
       { path: '/', key: 'nav.home', icon: 'home', exact: true, dock: true },
       { path: '/overview', key: 'nav.overview', icon: 'layout-dashboard', dock: true },
       { path: '/traffic', key: 'nav.traffic', icon: 'activity', dock: true },
-      // 路由：匹配 / 拦截 / 改写 / 脚本 / 静态站点，一条链路一个页面
-      { path: '/routing', key: 'nav.routing', icon: 'route', dock: true },
+      // 站点与路由：站点接入 + 请求处理合并（原「路由」「站点」两个入口）
+      { path: '/site-routing', key: 'nav.siteRouting', icon: 'route', dock: true },
     ],
-  },
-  {
-    key: 'nav.groupGateway',
-    items: [{ path: '/gateway', key: 'nav.gatewaySites', icon: 'globe', exact: true, dock: true }],
   },
   {
     key: 'nav.groupMore',
@@ -78,7 +76,7 @@ const navGroups: NavGroup[] = [
 ];
 
 const navItems = navGroups.flatMap((g) => g.items);
-/** 底栏与侧栏同源：筛 dock 标记，当前 7 项（侧栏与底栏完全一致） */
+/** 底栏与侧栏同源：筛 dock 标记，当前 6 项（侧栏与底栏完全一致） */
 const dockPrimary: NavItem[] = navItems.filter((i) => i.dock);
 
 /** 侧栏折叠状态（持久化，记忆用户选择） */
@@ -547,7 +545,7 @@ onUnmounted(() => {
 }
 .nav-group-label {
   padding: 0 12px 6px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -587,13 +585,13 @@ onUnmounted(() => {
   box-shadow: 0 6px 14px -8px rgba(15, 23, 42, 0.85);
 }
 .brand-name {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 700;
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
 .brand-ver {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   margin-top: 2px;
 }
@@ -610,7 +608,7 @@ onUnmounted(() => {
   padding: 0 12px;
   border-radius: 11px;
   color: var(--ink-2);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -638,7 +636,7 @@ onUnmounted(() => {
 }
 .rm-label {
   flex: 0 0 32px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 650;
   color: var(--muted);
 }
@@ -786,9 +784,9 @@ onUnmounted(() => {
 }
 .shell.sidebar-collapsed .sidebar-foot .lang-switch > button {
   min-width: 0;
-  height: 28px;
+  height: var(--ctl-h-sm);
   padding: 0;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .shell.sidebar-collapsed .lang-label {
   display: none;
@@ -870,7 +868,7 @@ onUnmounted(() => {
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.01em;
   text-decoration: none;

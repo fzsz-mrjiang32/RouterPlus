@@ -14,10 +14,27 @@ import { runInSandbox, type KVAdapter, type SandboxInput } from './worker-sandbo
 import { createSafeFetch } from './worker-net';
 import type { WorkerRunRequest, WorkerRunResponse } from './worker-pool';
 
-if (!parentPort) {
-  throw new Error('worker-runner 必须在 worker_threads 中运行');
+/**
+ * v2.0.0-a14：runner 同时支持两种宿主——
+ * - worker_threads：parentPort（默认，热路径低延迟）
+ * - child_process.fork：process.on('message') + process.send（进程级强隔离，
+ *   通过 WORKER_ISOLATION=process 启用）
+ * 两条通道的消息协议一致（{ type:'run', id, payload } → { type:'result', id, ... }）。
+ */
+interface Channel {
+  onMessage(cb: (msg: unknown) => void): void;
+  post(msg: unknown): void;
 }
-const port = parentPort;
+
+const channel: Channel | null = parentPort
+  ? { onMessage: (cb) => parentPort!.on('message', cb), post: (m) => parentPort!.postMessage(m) }
+  : typeof process !== 'undefined' && typeof process.send === 'function'
+    ? { onMessage: (cb) => process.on('message', cb), post: (m) => process.send!(m) }
+    : null;
+
+if (!channel) {
+  throw new Error('worker-runner 必须在 worker_threads 或 child_process 中运行');
+}
 
 function errorResponse(err: unknown, request: WorkerRunRequest): WorkerRunResponse {
   return {
@@ -78,14 +95,14 @@ async function runOne(payload: WorkerRunRequest): Promise<WorkerRunResponse> {
   };
 }
 
-port.on('message', (msg: unknown) => {
+channel.onMessage((msg: unknown) => {
   if (!msg || typeof msg !== 'object') return;
   const m = msg as { type?: string; id?: number; payload?: WorkerRunRequest };
   if (m.type !== 'run' || typeof m.id !== 'number' || !m.payload) return;
   const id = m.id;
   const payload = m.payload;
   void runOne(payload).then(
-    (res) => port.postMessage({ type: 'result', id, ...res }),
-    (err) => port.postMessage({ type: 'result', id, ...errorResponse(err, payload) }),
+    (res) => channel.post({ type: 'result', id, ...res }),
+    (err) => channel.post({ type: 'result', id, ...errorResponse(err, payload) }),
   );
 });

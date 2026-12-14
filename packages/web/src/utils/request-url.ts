@@ -3,12 +3,13 @@
  *
  * 过去流量里只记录 / 显示裸路径 `user/user/updateDeviceBatteryEx`，
  * 既看不出请求打到哪个域名，也把查询参数（deviceId=xxx）丢在另一个字段里。
- * 现在统一拼成完整 URL：
+ * 现在统一拼成**标准 URL**：
  *
- *   [ http://host:port/path ]? deviceId=xxx
+ *   http://host:port/path?deviceId=xxx
  *
- * 方括号内是「索引主体」——协议 + 域名 + 端口 + 路径（规则匹配真正关心的部分），
- * 方括号外 `?` 后是查询串。这样一眼能看出完整请求，复制/预填也不会丢 host。
+ * v2.0.0-a14 路径标准化：此前展示成 `[ http://host/path ]? query`，
+ * 方括号与空格既不符合 URL 规范，复制出来也不能直接访问。现在 display
+ * 与 absolute 一致——无方括号、无空格，可直接复制打开。
  *
  * 纯函数：不依赖 Vue / DOM，可被服务端单测逐字复用。
  */
@@ -25,7 +26,7 @@ export interface RequestUrlParts {
   base: string;
   /** 查询串（不含前导 ?），无则空串 */
   query: string;
-  /** 完整展示：[ http://host/path ]? query */
+  /** 完整展示：标准 URL http://host/path?query（与 absolute 一致） */
   display: string;
   /** 可直接复制的完整绝对 URL：http://host/path?query */
   absolute: string;
@@ -80,7 +81,8 @@ export function requestUrlParts(row: Pick<
 
   const query = String(row.query ?? '').trim().replace(/^\?/, '');
   const absolute = query ? `${base}?${query}` : base;
-  const display = query ? `[ ${base} ]? ${query}` : `[ ${base} ]`;
+  // v2.0.0-a14：路径标准化——去掉方括号与空格，展示即可复制的标准 URL
+  const display = absolute;
 
   return { scheme, host: hostWithPort, base, query, display, absolute };
 }

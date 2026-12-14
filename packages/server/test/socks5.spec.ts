@@ -8,6 +8,13 @@ import {
   CMD_CONNECT,
   METHOD_NO_AUTH,
   METHOD_NONE_ACCEPTABLE,
+  METHOD_USERNAME_PASSWORD,
+  parseAuthRequest,
+  authReply,
+  verifyAuth,
+  credentialsEqual,
+  AUTH_STATUS_OK,
+  AUTH_STATUS_FAIL,
 } from '../src/proxy/socks5';
 import { resolveOriginalDst, hasOriginalDstSupport } from '../src/proxy/transparent';
 
@@ -76,5 +83,47 @@ describe('transparent 原始目标解析（优雅降级）', () => {
   it('无效 fd 返回 null', () => {
     expect(resolveOriginalDst(undefined)).toBeNull();
     expect(resolveOriginalDst(-1)).toBeNull();
+  });
+});
+
+
+describe('SOCKS5 用户名/密码认证（RFC 1929，v2.0.0-a14 二期）', () => {
+  function authBuf(user: string, pass: string): Buffer {
+    const u = Buffer.from(user, 'utf8');
+    const p = Buffer.from(pass, 'utf8');
+    return Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]);
+  }
+
+  it('要求认证时选 0x02，客户端不支持则 0xff（不静默降级）', () => {
+    const g = parseGreeting(Buffer.from([0x05, 0x02, 0x00, 0x02]))!;
+    expect(selectMethod(g, true)).toBe(METHOD_USERNAME_PASSWORD);
+    const g2 = parseGreeting(Buffer.from([0x05, 0x01, 0x00]))!;
+    expect(selectMethod(g2, true)).toBe(METHOD_NONE_ACCEPTABLE);
+  });
+
+  it('解析认证请求（含 UTF-8 用户名）', () => {
+    expect(parseAuthRequest(authBuf('admin', 'p@ss'))).toEqual({ username: 'admin', password: 'p@ss' });
+  });
+
+  it('认证请求数据不足 / 版本错误返回 null', () => {
+    expect(parseAuthRequest(Buffer.from([0x01, 0x03, 0x61]))).toBeNull();
+    expect(parseAuthRequest(Buffer.from([0x02, 0x01, 0x61, 0x01, 0x62]))).toBeNull();
+  });
+
+  it('校验凭证正确/错误', () => {
+    expect(verifyAuth({ username: 'admin', password: 'p@ss' }, 'admin', 'p@ss')).toBe(true);
+    expect(verifyAuth({ username: 'admin', password: 'wrong' }, 'admin', 'p@ss')).toBe(false);
+    expect(verifyAuth({ username: 'hacker', password: 'p@ss' }, 'admin', 'p@ss')).toBe(false);
+  });
+
+  it('认证响应 STATUS 字节', () => {
+    expect(Array.from(authReply(AUTH_STATUS_OK))).toEqual([0x01, 0x00]);
+    expect(Array.from(authReply(AUTH_STATUS_FAIL))).toEqual([0x01, 0x01]);
+  });
+
+  it('凭证比较长度不等也不提前返回（无时序侧信道差异）', () => {
+    expect(credentialsEqual('a', 'aa')).toBe(false);
+    expect(credentialsEqual('', '')).toBe(true);
+    expect(credentialsEqual('admin', 'admin')).toBe(true);
   });
 });

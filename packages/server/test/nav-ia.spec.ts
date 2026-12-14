@@ -59,9 +59,13 @@ function parseRoutes(src: string): RouteEntry[] {
       const after = line.slice(fnRedirect.index);
       const target = /path:\s*'([^']+)'/.exec(after);
       if (!target) continue;
-      // tab/section 值可能是字面量，也可能是 `to.query.tab ?? 'rules'` 形式
-      const kv = /(?:tab|section):\s*(?:to\.query\.\w+\s*\?\?\s*)?'([^']*)'/.exec(after);
-      entries.push({ path: p, redirect: kv ? `${target[1]}?${kv[0].startsWith('section') ? 'section' : 'tab'}=${kv[1]}` : target[1] });
+      // view/tab/section 值可能是字面量，也可能是 `to.query.tab ?? 'rules'` 形式。
+      // v2.0.0-a14：站点与路由合并后 redirect 同时带 view 与 tab，全部收集。
+      const pairs: string[] = [];
+      for (const m of after.matchAll(/(view|tab|section):\s*(?:to\.query\.\w+\s*\?\?\s*)?'([^']*)'/g)) {
+        pairs.push(`${m[1]}=${m[2]}`);
+      }
+      entries.push({ path: p, redirect: pairs.length ? `${target[1]}?${pairs.join('&')}` : target[1] });
     }
   }
   return entries;
@@ -102,13 +106,16 @@ describe('导航收敛：侧栏与底栏同源 7 项', () => {
     return entries.map((s) => /path: '([^']+)'/.exec(s)?.[1]).filter((p): p is string => !!p);
   }
 
-  it('底栏恰好 7 项、无重复（主页/概览/流量/路由/站点/更多/设置）', () => {
+  it('底栏恰好 6 项、无重复（主页/概览/流量/站点与路由/更多/设置）', () => {
     const paths = dockPaths();
-    expect(paths).toHaveLength(7);
-    expect(new Set(paths).size).toBe(7);
-    for (const p of ['/', '/overview', '/traffic', '/routing', '/gateway', '/more', '/settings']) {
+    expect(paths).toHaveLength(6);
+    expect(new Set(paths).size).toBe(6);
+    for (const p of ['/', '/overview', '/traffic', '/site-routing', '/more', '/settings']) {
       expect(paths).toContain(p);
     }
+    // v2.0.0-a14：站点与路由已合并，旧的两个独立入口不得复活
+    expect(paths).not.toContain('/gateway');
+    expect(paths).not.toContain('/routing');
   });
 
   it('dockPrimary 从 navItems 单一数据源过滤生成，不再有独立 DOCK_PRIMARY_PATHS', () => {
@@ -192,14 +199,21 @@ describe('redirect 表无死链（旧入口全量 301 式迁移）', () => {
       expect(findRealRoute(targetPath), `${label} 死链`).toBeDefined();
     });
 
-    it(`${label}：目标视图支持对应 tab/section 键`, () => {
+    it(`${label}：目标视图支持对应 view/tab/section 键`, () => {
       if (!query || r.path.includes('pathMatch')) return;
       const comp = VIEW_OF[targetPath.replace(/\/$/, '')] ?? findRealRoute(targetPath)?.component;
       expect(comp).toBeDefined();
       const viewSrc = readFileSync(path.join(WEB_SRC, comp!.replace(/^\.\//, '')), 'utf8');
       for (const kv of query.split('&')) {
-        const value = kv.split('=')[1];
-        expect(viewSrc, `${label}：视图 ${comp} 未实现键值 '${value}'`).toContain(`'${value}'`);
+        const [key, value] = kv.split('=');
+        // v2.0.0-a14：site-routing 容器的 tab 由内嵌视图实现；view 由容器实现。
+        let checkSrc = viewSrc;
+        if (targetPath === '/site-routing' && key === 'tab') {
+          const siteTabs = ['sites', 'certs', 'modules', 'ports', 'dns'];
+          const embedded = siteTabs.includes(value) ? 'GatewayView.vue' : 'RoutingView.vue';
+          checkSrc = readFileSync(path.join(WEB_SRC, 'views', embedded), 'utf8');
+        }
+        expect(checkSrc, `${label}：视图 ${comp} 未实现键值 '${value}'`).toContain(`'${value}'`);
       }
     });
   }
@@ -208,16 +222,16 @@ describe('redirect 表无死链（旧入口全量 301 式迁移）', () => {
   it('抽查：规则/规则组/WAF/策略/Workers/Pages/IP 身份/DNS/端口/插件/统计/关于 迁移目标全部到位', () => {
     const flat = routes.map((r) => `${r.path}=>${r.redirect ?? ''}`).join('|');
     for (const pair of [
-      'rules=>/routing?tab=rules',
-      'rule-groups=>/routing?tab=groups',
-      'strategy=>/routing?tab=strategy',
-      'workers=>/routing?tab=workers',
-      'pages=>/routing?tab=pages',
+      'rules=>/site-routing?view=route&tab=rules',
+      'rule-groups=>/site-routing?view=route&tab=groups',
+      'strategy=>/site-routing?view=route&tab=strategy',
+      'workers=>/site-routing?view=route&tab=workers',
+      'pages=>/site-routing?view=route&tab=pages',
       'users/identities=>/sessions?tab=ip',
       'ip-identities=>/sessions?tab=ip',
-      'gateway/dns=>/gateway?tab=dns',
-      'dns=>/gateway?tab=dns',
-      'gateway/ports=>/gateway?tab=ports',
+      'gateway/dns=>/site-routing?view=site&tab=dns',
+      'dns=>/site-routing?view=site&tab=dns',
+      'gateway/ports=>/site-routing?view=site&tab=ports',
       'plugins=>/settings?section=plugins',
       'stats=>/settings?section=stats',
       'about=>/settings?section=about',

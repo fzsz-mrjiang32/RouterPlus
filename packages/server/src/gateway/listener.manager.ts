@@ -19,7 +19,10 @@ import {
   parseUpstreamWs,
 } from '../proxy/ws-proxy';
 // v2.0.0-a14：按端口入站协议（socks5 / transparent / http CONNECT）
-import { parseGreeting, selectMethod, methodReply, parseRequest, reply as socksReply, CMD_CONNECT } from '../proxy/socks5';
+import {
+  parseGreeting, selectMethod, methodReply, parseRequest, reply as socksReply, CMD_CONNECT,
+  parseAuthRequest, authReply, verifyAuth, AUTH_STATUS_OK, AUTH_STATUS_FAIL, METHOD_USERNAME_PASSWORD,
+} from '../proxy/socks5';
 import { isTargetAllowed, parseTcpAllowlist } from '../proxy/tcp-target';
 import { connectTarget, pipeTunnel } from '../proxy/tcp-tunnel';
 import { resolveOriginalDst } from '../proxy/transparent';
@@ -351,6 +354,13 @@ export class ListenerManager implements OnModuleDestroy {
     return parseTcpAllowlist(process.env.RP_TCP_ALLOWLIST);
   }
 
+  /** SOCKS5 认证凭证（v2.0.0-a14 二期）：两个都配才启用认证，否则保持无认证 */
+  private get socks5Credentials(): { user: string; pass: string } | null {
+    const user = String(process.env.RP_SOCKS5_USER ?? '');
+    const pass = String(process.env.RP_SOCKS5_PASS ?? '');
+    return user && pass ? { user, pass } : null;
+  }
+
   /** 为非 HTTP 入站协议开启 net.Server（socks5 / transparent） */
   private async openTcpPort(port: number, protocol: 'socks5' | 'transparent'): Promise<void> {
     const status: PortStatus = {
@@ -422,17 +432,36 @@ export class ListenerManager implements OnModuleDestroy {
 
   /** SOCKS5：greeting → 无认证 → CONNECT（带 SSRF 校验）→ TCP 透传 */
   private handleSocks5(socket: NetSocket): void {
-    let stage: 'greeting' | 'request' = 'greeting';
+    let stage: 'greeting' | 'auth' | 'request' = 'greeting';
     let buf = Buffer.alloc(0);
+    const creds = this.socks5Credentials;
     const onData = (chunk: Buffer): void => {
       buf = Buffer.concat([buf, chunk]);
       try {
         if (stage === 'greeting') {
           const g = parseGreeting(buf);
           if (!g) return;
-          const method = selectMethod(g);
+          const method = selectMethod(g, Boolean(creds));
           socket.write(methodReply(method));
+          if (method === METHOD_USERNAME_PASSWORD) {
+            buf = Buffer.alloc(0);
+            stage = 'auth';
+            return;
+          }
           if (method !== 0x00) { socket.destroy(); return; }
+          buf = Buffer.alloc(0);
+          stage = 'request';
+          return;
+        }
+        if (stage === 'auth') {
+          const auth = parseAuthRequest(buf);
+          if (!auth) return;
+          if (!creds || !verifyAuth(auth, creds.user, creds.pass)) {
+            socket.write(authReply(AUTH_STATUS_FAIL));
+            socket.destroy();
+            return;
+          }
+          socket.write(authReply(AUTH_STATUS_OK));
           buf = Buffer.alloc(0);
           stage = 'request';
           return;

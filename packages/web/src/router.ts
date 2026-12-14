@@ -36,20 +36,22 @@ export const router = createRouter({
         { path: 'dashboard', redirect: (to) => ({ path: '/overview', query: to.query }) },
         { path: 'traffic', name: 'traffic', component: () => import('./views/TrafficView.vue') },
 
-        // v1.0.1：「路由」页把请求处理链路的六个环节收进一个页面，六个 Tab 平铺。
-        // 规则 / 规则组 / WAF / 策略 / Workers / Pages —— 不再有二级 Tab 嵌套。
-        { path: 'routing', name: 'routing', component: () => import('./views/RoutingView.vue') },
+        // v2.0.0-a14：「站点与路由」合并为单一导航项，顶层 ?view=site|route 两个主分区，
+        // 分别内嵌 GatewayView（站点接入）与 RoutingView（请求处理）。
+        { path: 'site-routing', name: 'site-routing', component: () => import('./views/SiteRoutingView.vue') },
+        // 旧地址兼容：/routing 与 /gateway 都重定向到新页对应主分区，保留子 Tab query。
+        { path: 'routing', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route' } }) },
         // 「更多功能」：文件管理 / 会话 / IP 身份 / 插件 / 统计 / 日志 / 关于 / 文档
         // （原设置页顶部的三个快捷链接也收进这里）
         { path: 'more', name: 'more', component: () => import('./views/MoreView.vue') },
 
-        // ---- 旧地址兼容：全部 redirect 到 /routing 对应 Tab，书签与文档链接不失效 ----
-        { path: 'rules', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: to.query.tab ?? 'rules' } }) },
-        { path: 'workers', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'workers' } }) },
-        { path: 'rule-groups', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'groups' } }) },
-        { path: 'pages', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'pages' } }) },
+        // ---- 旧地址兼容：全部 redirect 到「站点与路由」对应分区+Tab，书签与文档链接不失效 ----
+        { path: 'rules', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route', tab: to.query.tab ?? 'rules' } }) },
+        { path: 'workers', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route', tab: 'workers' } }) },
+        { path: 'rule-groups', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route', tab: 'groups' } }) },
+        { path: 'pages', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route', tab: 'pages' } }) },
         // F13：策略编辑器（?traffic=<id> 从流量页直达）
-        { path: 'strategy', redirect: (to) => ({ path: '/routing', query: { ...to.query, tab: 'strategy' } }) },
+        { path: 'strategy', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'route', tab: 'strategy' } }) },
 
         // 会话页：页内 Tab（会话 / IP 身份）；IP 身份经 ?tab=ip 直达
         { path: 'sessions', name: 'sessions', component: () => import('./views/SessionsView.vue') },
@@ -58,11 +60,11 @@ export const router = createRouter({
         { path: 'users/identities', redirect: '/sessions?tab=ip' },
         { path: 'ip-identities', redirect: '/sessions?tab=ip' },
 
-        // 站点页：页内 Tab 追加 DNS / 端口 pane（原三 pane 不动）
-        { path: 'gateway', name: 'gateway', component: () => import('./views/GatewayView.vue') },
-        { path: 'gateway/ports', redirect: '/gateway?tab=ports' },
-        { path: 'gateway/dns', redirect: '/gateway?tab=dns' },
-        { path: 'dns', redirect: '/gateway?tab=dns' },
+        // 站点页旧地址：重定向到「站点与路由」的站点分区，保留 Tab
+        { path: 'gateway', redirect: (to) => ({ path: '/site-routing', query: { ...to.query, view: 'site', tab: to.query.tab ?? 'sites' } }) },
+        { path: 'gateway/ports', redirect: '/site-routing?view=site&tab=ports' },
+        { path: 'gateway/dns', redirect: '/site-routing?view=site&tab=dns' },
+        { path: 'dns', redirect: '/site-routing?view=site&tab=dns' },
 
         // 设置：单层锚点结构；统计/插件/日志/关于/文件下沉为 section（文件保留一级入口）
         { path: 'settings', name: 'settings', component: () => import('./views/SettingsView.vue') },

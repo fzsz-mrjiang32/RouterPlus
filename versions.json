@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a14",
-    "versionCode": 113,
-    "tag": "v2.0.0-a14",
-    "releasedAt": "2026-12-14T12:46:26.660+08:00",
-    "changelog": "四架构功能一期落地：集群master/slave、CDN缓存、WebSocket规则、按端口代理协议 + CLI完善（token传递bug修复/文档/单测）"
+    "version": "2.0.0-b1",
+    "versionCode": 114,
+    "tag": "v2.0.0-b1",
+    "releasedAt": "2026-12-14T14:20:12.623+08:00",
+    "changelog": "首个 beta：修复中文文件名下载500 + 统一UI规范与6项导航 + 交互式API文档 + SOCKS5认证与Workers进程隔离等二期能力"
   },
   "versions": [
+    {
+      "version": "2.0.0-b1",
+      "versionCode": 114,
+      "tag": "v2.0.0-b1",
+      "releasedAt": "2026-12-14T14:20:12.623+08:00",
+      "changelog": "首个 beta：修复中文文件名下载500 + 统一UI规范与6项导航 + 交互式API文档 + SOCKS5认证与Workers进程隔离等二期能力"
+    },
     {
       "version": "2.0.0-a14",
       "versionCode": 113,

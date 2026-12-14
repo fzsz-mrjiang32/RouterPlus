@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  *
  * 用户给的验收样例：
  *   path=user/user/updateDeviceBatteryEx, Host=mrjiang32.xyz:8080, query=deviceId=xxx
- *   → [ http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx ]? deviceId=xxx
+ *   → http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx?deviceId=xxx（v2.0.0-a14 标准化，无方括号/空格）
  */
 
 interface HeaderPair { key: string; value: string }
@@ -67,12 +67,12 @@ function requestUrlParts(row: Row) {
   const base = `${scheme}://${hostWithPort}${path}`;
   const query = String(row.query ?? '').trim().replace(/^\?/, '');
   const absolute = query ? `${base}?${query}` : base;
-  const display = query ? `[ ${base} ]? ${query}` : `[ ${base} ]`;
+  const display = absolute; // v2.0.0-a14：标准 URL，无方括号/空格
   return { scheme, host: hostWithPort, base, query, display, absolute };
 }
 
 describe('完整请求 URL（第3条）', () => {
-  it('验收样例：Host 带端口 + query → [ http://host:port/path ]? query', () => {
+  it('验收样例：Host 带端口 + query → 标准 URL（无方括号/空格）', () => {
     const parts = requestUrlParts({
       reqHeaders: JSON.stringify({ Host: 'mrjiang32.xyz:8080' }),
       path: 'user/user/updateDeviceBatteryEx',
@@ -81,7 +81,9 @@ describe('完整请求 URL（第3条）', () => {
     });
     expect(parts.base).toBe('http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx');
     expect(parts.query).toBe('deviceId=xxx');
-    expect(parts.display).toBe('[ http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx ]? deviceId=xxx');
+    expect(parts.display).toBe('http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx?deviceId=xxx');
+    expect(parts.display).not.toMatch(/[\[\]]/);
+    expect(parts.display).not.toContain(' ');
     expect(parts.absolute).toBe('http://mrjiang32.xyz:8080/user/user/updateDeviceBatteryEx?deviceId=xxx');
   });
 
@@ -93,7 +95,7 @@ describe('完整请求 URL（第3条）', () => {
       listenPort: 8443,
     });
     expect(parts.base).toBe('http://a.com:8443/api/x');
-    expect(parts.display).toBe('[ http://a.com:8443/api/x ]');
+    expect(parts.display).toBe('http://a.com:8443/api/x');
   });
 
   it('TLS / 443 → https 且不再追加默认端口', () => {

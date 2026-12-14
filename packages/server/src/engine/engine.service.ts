@@ -196,12 +196,14 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
    * - 规则带 `condition`（条件 DSL）→ 引擎未实现；
    * - 规则带 `rewriteSteps` 且含 `script` 步（需 JS 沙箱）→ 引擎只实现确定性步骤；
    * - 规则动作是 `passthrough`（改上游目标）→ 引擎未实现；
-   * - 存在启用的 Worker（JS 沙箱）→ 引擎未实现。
+   * - 存在启用的 Worker（JS 沙箱）→ 引擎未实现；
+   * - v2.0.0-a14：存在启用的 CDN 缓存规则 / 集群 slave 角色 → 引擎数据面会绕过
+   *   这些 NestJS 能力，必须回退稳定内核，避免"规则静默不生效"。
    */
   private async computeDataPlaneBlockers(): Promise<string[]> {
     const blockers: string[] = [];
     try {
-      const [rules, workers] = await Promise.all([
+      const [rules, workers, cacheRules] = await Promise.all([
         this.prisma.rule.findMany({
           where: { enabled: true },
           select: {
@@ -211,6 +213,7 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
           },
         }),
         this.prisma.worker.count({ where: { enabled: true, route: { not: '' } } }),
+        (this.prisma.cacheRule?.count({ where: { enabled: true } }) ?? Promise.resolve(0)).catch(() => 0),
       ]);
 
       const hasCondition = rules.some((r) => (r.condition ?? '').trim() !== '');
@@ -229,6 +232,12 @@ export class EngineService implements OnApplicationBootstrap, OnModuleDestroy {
       if (hasPassthrough) blockers.push('透传到指定 URL（passthrough）');
 
       if (workers > 0) blockers.push(`Worker 脚本（${workers} 个已挂载）`);
+
+      // v2.0.0-a14：以下新能力由 NestJS 数据面承接，engine 路径会绕过导致静默失效
+      if (cacheRules > 0) blockers.push(`CDN 缓存规则（${cacheRules} 条，引擎路径不缓存）`);
+      if (process.env.RP_CLUSTER_ROLE?.trim().toLowerCase() === 'slave') {
+        blockers.push('集群 slave 角色（快照规则由 NestJS 数据面执行）');
+      }
     } catch (e) {
       // 查不出来时不阻塞切流（保守方向是「能接管」，但要让 UI 知道判定失败）
       this.logger.warn(`数据面能力判定失败: ${String(e instanceof Error ? e.message : e)}`);

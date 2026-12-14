@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import path from 'node:path';
+import { contentDisposition } from '../common/content-disposition';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuditService } from '../audit/audit.service';
 import { auditMeta } from '../common/audit-context';
@@ -106,12 +106,10 @@ export class ManagedFileController {
       res.status(404).json({ ok: false, msg: '文件不存在' });
       return;
     }
-    const safeName = path.basename(meta.originalName).replace(/["\r\n]/g, '_');
     res.setHeader('content-type', meta.contentType || 'application/octet-stream');
-    res.setHeader(
-      'content-disposition',
-      `${inline === '1' ? 'inline' : 'attachment'}; filename="${safeName}"`,
-    );
+    // v2.0.0-a14 修复：非 ASCII 文件名（如"口令.html"）直接写 filename 会抛
+    // ERR_INVALID_CHAR → 下载/预览 500。统一走 RFC 5987 编码工具。
+    res.setHeader('content-disposition', contentDisposition(meta.originalName, inline === '1'));
     res.setHeader('content-length', String(buf.length));
     res.end(buf);
   }

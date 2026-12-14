@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { fork, type ChildProcess } from 'node:child_process';
 
 export interface WorkerRunRequest {
   script: string;
@@ -59,10 +60,46 @@ interface Task {
   timer: NodeJS.Timeout | null;
 }
 
+/**
+ * v2.0.0-a14：runner 宿主句柄。worker_threads 与 child_process 都提供
+ * 消息/错误/退出/终止能力，用统一接口抹平差异，池的调度逻辑无需分叉。
+ */
+interface RunnerHandle {
+  post(msg: unknown): void;
+  onMessage(cb: (msg: unknown) => void): void;
+  onError(cb: (err: Error) => void): void;
+  onExit(cb: (code: number | null) => void): void;
+  terminate(): Promise<number> | void;
+}
+
+function wrapThread(worker: Worker): RunnerHandle {
+  return {
+    post: (m) => worker.postMessage(m),
+    onMessage: (cb) => worker.on('message', cb),
+    onError: (cb) => worker.on('error', cb),
+    onExit: (cb) => worker.on('exit', cb),
+    terminate: () => worker.terminate(),
+  };
+}
+
+function wrapProcess(child: ChildProcess): RunnerHandle {
+  return {
+    post: (m) => {
+      child.send?.(m as Parameters<NonNullable<ChildProcess['send']>>[0]);
+    },
+    onMessage: (cb) => child.on('message', cb),
+    onError: (cb) => child.on('error', cb),
+    onExit: (cb) => child.on('exit', (code) => cb(code)),
+    terminate: () => {
+      child.kill('SIGTERM');
+    },
+  };
+}
+
 interface Slot {
-  worker: Worker;
+  worker: RunnerHandle;
   task: Task | null;
-  /** 线程创建时间，用于识别「刚启动就退出」的坏 runner，避免无限重建 */
+  /** 线程/进程创建时间，用于识别「刚启动就退出」的坏 runner，避免无限重建 */
   spawnedAt: number;
 }
 
@@ -158,14 +195,26 @@ export class WorkerThreadPool {
 
   private spawn(): void {
     if (this.destroyed) return;
-    const worker = new Worker(this.runnerPath);
-    const slot: Slot = { worker, task: null, spawnedAt: Date.now() };
+    // v2.0.0-a14：默认 worker_threads（低延迟）；WORKER_ISOLATION=process 时
+    // 用 child_process.fork 做 OS 进程级强隔离（每个 worker 独立 V8 堆与 GC）。
+    const processMode = process.env.WORKER_ISOLATION?.trim().toLowerCase() === 'process';
+    let handle: RunnerHandle;
+    let kind: string;
+    if (processMode) {
+      const child = fork(this.runnerPath, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      handle = wrapProcess(child);
+      kind = '进程';
+    } else {
+      handle = wrapThread(new Worker(this.runnerPath));
+      kind = '线程';
+    }
+    const slot: Slot = { worker: handle, task: null, spawnedAt: Date.now() };
     this.slots.push(slot);
-    worker.on('message', (msg: unknown) => this.onMessage(slot, msg));
-    worker.on('error', (err) => this.failSlot(slot, err instanceof Error ? err : new Error(String(err))));
-    worker.on('exit', (code) => {
+    handle.onMessage((msg: unknown) => this.onMessage(slot, msg));
+    handle.onError((err: Error) => this.failSlot(slot, err instanceof Error ? err : new Error(String(err))));
+    handle.onExit((code) => {
       if (this.destroyed) return;
-      this.failSlot(slot, new Error(`worker 线程退出 code=${code}`), true);
+      this.failSlot(slot, new Error(`worker ${kind}退出 code=${code}`), true);
     });
   }
 
@@ -239,7 +288,7 @@ export class WorkerThreadPool {
       if (slot.task || this.queue.length === 0) continue;
       const task = this.queue.shift() as Task;
       slot.task = task;
-      slot.worker.postMessage({ type: 'run', id: task.id, payload: task.payload });
+      slot.worker.post({ type: 'run', id: task.id, payload: task.payload });
       task.timer = setTimeout(() => this.onTimeout(slot), task.payload.timeoutMs + 1_000);
       task.timer.unref?.();
     }

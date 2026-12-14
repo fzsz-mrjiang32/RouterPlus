@@ -1,20 +1,27 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import LucideIcon from '../components/LucideIcon.vue';
 import CopyIcon from '../components/CopyIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
+// v2.0.0-a14：规则组管理 / WAF 策略合并到规则页的弹窗，按需加载
+const RuleGroupsPanel = defineAsyncComponent(() => import('./RuleGroupsView.vue'));
+const WafPolicyPanel = defineAsyncComponent(() => import('../components/WafAccessTab.vue'));
 import ConditionEditor from '../components/rewrite/ConditionEditor.vue';
 import RewriteToolsPanel from '../components/rewrite/RewriteToolsPanel.vue';
 import JsonFieldEditor from '../components/JsonFieldEditor.vue';
-import { formatBytes, gql, listManagedFiles, uploadRuleAsset, ruleDryRun } from '../api';
+import { formatBytes, gql, listManagedFiles, uploadRuleAsset } from '../api';
 import { t } from '../i18n';
 import { useIsCoarsePointer, useIsMobile } from '../composables/useMedia';
 import { useLongPressDragSort } from '../composables/useDragSort';
 import { dragPressMs } from '../composables/useDragPress';
 import { formatTime } from '../utils/time';
 import type { BatchResult, ExportResult, ManagedFile, Rule, RuleGroup, UserGroup } from '../types';
+
+/** v2.0.0-a14：规则组管理 / WAF 策略弹窗（原独立 Tab 收敛进规则页） */
+const groupsDialogOpen = ref(false);
+const wafDialogOpen = ref(false);
 
 const allRules = ref<Rule[]>([]);
 /** F7.3：?groupId= 自动开启过滤；allRules 保留全量，过滤只影响展示与批量选择 */
@@ -835,48 +842,6 @@ function applyPrefill(): void {
   void router.replace({ path: '/rules' });
 }
 
-/* ---------------------------- F10.6 dry-run ---------------------------- */
-const dryRunOpen = ref(false);
-const dryRunPath = ref('');
-const dryRunIp = ref('');
-const dryRunUser = ref('');
-const dryRunDevice = ref('');
-const dryRunning = ref(false);
-const dryRunResult = ref<{ total: number; matchedCount: number; samples: Array<{ ts: string; method: string; path: string; status: number }> } | null>(null);
-
-async function runDryRun(): Promise<void> {
-  dryRunning.value = true;
-  try {
-    const input: {
-      path?: string;
-      clientIp?: string;
-      userName?: string;
-      deviceId?: string;
-      windowHours: number;
-      limit: number;
-    } = { windowHours: 24, limit: 200 };
-    if (dryRunPath.value.trim()) input.path = dryRunPath.value.trim();
-    if (dryRunIp.value.trim()) input.clientIp = dryRunIp.value.trim();
-    if (dryRunUser.value.trim()) input.userName = dryRunUser.value.trim();
-    if (dryRunDevice.value.trim()) input.deviceId = dryRunDevice.value.trim();
-    const result = await ruleDryRun(input);
-    dryRunResult.value = {
-      total: result.total,
-      matchedCount: result.matchedCount,
-      samples: result.samples.slice(0, 20).map((s) => ({
-        ts: s.ts,
-        method: s.method,
-        path: s.path,
-        status: s.status,
-      })),
-    };
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
-  } finally {
-    dryRunning.value = false;
-  }
-}
-
 /* ---------------- 全局搜索定位（v0.10.1）：?focus=<ruleId> 滚动并高亮该规则 ---------------- */
 const focusId = ref('');
 let focusTimer = 0;
@@ -917,6 +882,15 @@ onMounted(async () => {
       :subtitle="touchUI ? t('rules.priorityHintMobile') : t('rules.priorityHintDesktop')"
     >
       <template #actions>
+        <!-- v2.0.0-a14：规则组 / WAF 收敛为规则页内的管理弹窗 -->
+        <button class="btn" @click="groupsDialogOpen = true" :title="t('rules.manageGroupsHint')">
+          <LucideIcon name="layers" :size="14" />
+          {{ t('rules.manageGroups') }}
+        </button>
+        <button class="btn" @click="wafDialogOpen = true" :title="t('rules.wafPolicyHint')">
+          <LucideIcon name="shield" :size="14" />
+          {{ t('rules.wafPolicy') }}
+        </button>
         <button class="btn" :class="{ 'btn--primary': batchMode }" @click="toggleBatchMode">
           {{ batchMode ? t('batch.exit') : t('batch.enter') }}
         </button>
@@ -931,57 +905,12 @@ onMounted(async () => {
     <div v-if="groupFilter" class="group-filter-banner">
       <span>{{ t('ruleFilter.active', { name: groupFilterName }) }}</span>
       <span class="grow"></span>
-      <button class="btn btn--sm" @click="groupFilter = ''; void router.push({ path: '/rules' })">
+      <button class="btn btn--sm" @click="groupFilter = ''; void router.push({ path: '/site-routing', query: { view: 'route', tab: 'rules' } })">
         {{ t('ruleFilter.clear') }}
       </button>
     </div>
 
     <div v-if="rules.length === 0 && !loading" class="card card--tight empty">{{ t('rules.empty') }}</div>
-
-    <!-- F10.6 dry-run：按条件在最近 24h 样本上试算匹配，不落库 -->
-    <details class="cat-group dry-run" :open="dryRunOpen">
-      <summary @click.prevent="dryRunOpen = !dryRunOpen">{{ t('rules.dryRun.title') }}</summary>
-      <div v-if="dryRunOpen" class="form">
-        <div class="grid-2">
-          <div class="field">
-            <div class="label">{{ t('rules.dryRun.path') }}</div>
-            <el-input v-model="dryRunPath" :placeholder="t('rules.dryRun.pathPh')" clearable />
-          </div>
-          <div class="field">
-            <div class="label">{{ t('rules.dryRun.ip') }}</div>
-            <el-input v-model="dryRunIp" clearable />
-          </div>
-          <div class="field">
-            <div class="label">{{ t('rules.dryRun.user') }}</div>
-            <el-input v-model="dryRunUser" clearable />
-          </div>
-          <div class="field">
-            <div class="label">{{ t('rules.dryRun.device') }}</div>
-            <el-input v-model="dryRunDevice" clearable />
-          </div>
-        </div>
-        <div class="row">
-          <span class="hint">{{ t('rules.dryRun.hint') }}</span>
-          <span class="grow"></span>
-          <button class="btn btn--sm btn--primary" :disabled="dryRunning" @click="runDryRun">
-            {{ dryRunning ? t('common.loading') : t('rules.dryRun.run') }}
-          </button>
-        </div>
-        <div v-if="dryRunResult" class="dry-run-result">
-          <span class="pill">{{ t('rules.dryRun.total', { n: dryRunResult.total }) }}</span>
-          <span class="pill pill--accent">{{ t('rules.dryRun.matched', { n: dryRunResult.matchedCount }) }}</span>
-          <div v-if="dryRunResult.samples.length" class="dry-samples">
-            <div v-for="(s, i) in dryRunResult.samples" :key="i" class="dry-sample mono">
-              <span class="muted">{{ formatTime(s.ts) }}</span>
-              <span class="pill pill--mono">{{ s.method }}</span>
-              <span class="dry-path ellipsis">/{{ s.path }}</span>
-              <span class="pill" :class="s.status >= 400 ? 'pill--bad' : 'pill--ok'">{{ s.status }}</span>
-            </div>
-          </div>
-          <div v-else class="hint">{{ t('rules.dryRun.empty') }}</div>
-        </div>
-      </div>
-    </details>
 
     <div class="rule-list">
       <article
@@ -1524,6 +1453,16 @@ onMounted(async () => {
         <button class="btn" @click="batchSortOpen = false">{{ t('common.done') }}</button>
       </template>
     </el-dialog>
+
+    <!-- ============ v2.0.0-a14：规则组管理（原独立 Tab 收敛为弹窗） ============ -->
+    <el-dialog v-model="groupsDialogOpen" :title="t('rules.manageGroups')" width="min(900px, 96vw)" top="4vh" destroy-on-close>
+      <RuleGroupsPanel v-if="groupsDialogOpen" />
+    </el-dialog>
+
+    <!-- ============ v2.0.0-a14：新建 WAF 策略（CIDR / 国家，对齐 CF，无设备号维度） ============ -->
+    <el-dialog v-model="wafDialogOpen" :title="t('rules.wafPolicy')" width="min(900px, 96vw)" top="4vh" destroy-on-close>
+      <WafPolicyPanel v-if="wafDialogOpen" />
+    </el-dialog>
   </div>
 </template>
 
@@ -1931,36 +1870,6 @@ onMounted(async () => {
 }
 .rule-stat {
   font-variant-numeric: tabular-nums;
-}
-.dry-run {
-  margin-bottom: 14px;
-}
-.dry-run .form {
-  padding-top: 4px;
-}
-.dry-run-result {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.dry-samples {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.dry-sample {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--ink-2);
-  min-width: 0;
-}
-.dry-path {
-  flex: 1;
-  min-width: 0;
 }
 .row {
   display: flex;

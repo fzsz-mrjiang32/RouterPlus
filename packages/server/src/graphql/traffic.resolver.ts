@@ -131,6 +131,9 @@ export function toTrafficModel(t: TrafficLog): TrafficLogModel {  return {
   };
 }
 
+/** 手动重试反查的节流窗口（ms）：窗口内重复点击复用上次结果，避免打爆外部接口 */
+const RETRY_THROTTLE_MS = 15_000;
+
 @Resolver(() => TrafficLogModel)
 @UseGuards(JwtAuthGuard)
 export class TrafficResolver {
@@ -138,6 +141,8 @@ export class TrafficResolver {
   private readonly ruleNames = new Map<string, string>();
   private ruleNamesAt = 0;
   private static readonly RULE_NAME_TTL = 10_000;
+  /** 手动反查重试节流：did → 上次结果（15s 内复用，缓解连点卡顿） */
+  private readonly retryRecent = new Map<string, { at: number; result: IdentityMergeResultModel }>();
 
   constructor(
     private readonly trafficService: TrafficService,
@@ -555,7 +560,16 @@ export class TrafficResolver {
     @Args('deviceId', { type: () => String }) deviceId: string,
     @Context() ctx?: ResolverContext,
   ): Promise<IdentityMergeResultModel> {
+    // v2.0.0-a14：手动重试节流。此前每次点击都 force 击穿 14 天缓存、重打外部
+    // 反查接口（5s 超时），连点/多人查同一设备会明显卡顿。15 秒内重复重试直接
+    // 复用上次结果（不再打接口、不再重复审计），超过窗口才真正重查。
+    const did = String(deviceId ?? '').trim().toUpperCase();
+    const now = Date.now();
+    const recent = this.retryRecent.get(did);
+    if (recent && now - recent.at < RETRY_THROTTLE_MS) return recent.result;
+
     const result = await this.identityMerge.resolveAndMerge(deviceId);
+    this.retryRecent.set(did, { at: now, result });
     await this.audit.record({
       action: 'deviceLookup.query',
       ...auditMeta(ctx),

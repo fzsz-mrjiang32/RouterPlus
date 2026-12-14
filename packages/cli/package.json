@@ -1,6 +1,6 @@
 {
   "name": "cli",
-  "version": "2.0.0-a14",
+  "version": "2.0.0-b1",
   "private": true,
   "description": "RouterPlus++ 设备协议联调工具：设备登录 / 保活 / 状态查询 / 单点踢线",
   "bin": {

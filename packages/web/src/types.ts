@@ -732,28 +732,6 @@ export interface DeviceIdentity {
   lastGeo: string;
 }
 
-/** F10.6：规则 dry-run 结果 */
-export interface RuleDryRunResult {
-  /** 样本窗口内的请求总数 */
-  total: number;
-  /** 命中任意规则的样本数 */
-  matchedCount: number;
-  /** 命中的规则 id 去重集合 */
-  matchedIds: string[];
-  /** 样本列表（TrafficLog 投影） */
-  samples: TrafficRow[];
-}
-
-/** F10.6：规则 dry-run 入参 */
-export interface RuleDryRunInput {
-  path?: string;
-  clientIp?: string;
-  userName?: string;
-  deviceId?: string;
-  windowHours?: number;
-  limit?: number;
-}
-
 /* ---------------------------- DNS（Cloudflare） ---------------------------- */
 
 export interface DnsZone {

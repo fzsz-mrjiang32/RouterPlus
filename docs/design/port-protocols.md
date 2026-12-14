@@ -1,6 +1,6 @@
 # 设计稿：按端口设置代理协议（http / socks5 / transparent）
 
-> 状态：**一期已实现（v2.0.0-a14）**：数据模型 protocol 字段、HTTP CONNECT 隧道、SOCKS5 无认证 CONNECT（带 SSRF 校验）、transparent 基础（优雅降级）与端口管理 UI 已落地；SOCKS5 用户名/密码、UDP ASSOCIATE、transparent IPv6 仍在二期。以下为设计原文，实现差异见文末「实现说明」。
+> 状态：**一期 + SOCKS5 认证二期已实现（v2.0.0-a14）**：数据模型 protocol 字段、HTTP CONNECT 隧道、SOCKS5 CONNECT（带 SSRF 校验）、transparent 基础（优雅降级）与端口管理 UI 已落地；**SOCKS5 用户名/密码认证（RFC 1929）二期已实现**（`RP_SOCKS5_USER`/`RP_SOCKS5_PASS` 配置启用，恒定时间比较，不配则保持无认证兼容）。UDP ASSOCIATE、transparent IPv6 仍在二期。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 目标
 
@@ -86,3 +86,13 @@ RP++ 定位是"自托管的流量代理与改写网关"——按端口支持 htt
 - **TCP 透传**：`src/proxy/tcp-tunnel.ts` 双向 `pipe`，任一方 close/error 销毁对端。隧道不落流量表响应体（无边界）。
 - **安全边界**：socks5 / transparent 端口**只做带访问控制的 TCP 转发，不执行 HTTP 规则改写**；仅 `http` 协议端口承载 HTTP 规则能力。UI 明确标注。
 - **降级**：非 http 端口用 `net.Server`（无 HTTP upgrade/TLS）；与主端口/控制台端口隔离（`consoleOnly` 强制 http），协议或 TLS 变更时自动重开端口。
+
+---
+
+## 二期实现说明（v2.0.0-a14 · SOCKS5 认证）
+
+- **协议**：`src/proxy/socks5.ts` 补齐 RFC 1929 用户名/密码认证——`selectMethod(greeting, authRequired)` 在要求认证时只选 0x02（客户端不支持则 0xff，**绝不静默降级到无认证**，避免认证被绕过）；`parseAuthRequest` / `authReply` / `verifyAuth` 为纯函数，16 项单测覆盖。
+- **凭证**：`RP_SOCKS5_USER` 与 `RP_SOCKS5_PASS` 同时配置才启用认证；未配置保持一期无认证行为，向下兼容现有部署。
+- **时序防护**：`credentialsEqual` 用恒定时间比较（长度不等也走完整循环），避免用户名/密码时序侧信道。
+- **状态机**：`ListenerManager.handleSocks5` 从 `greeting → request` 扩展为 `greeting → auth → request`，认证失败回 STATUS=0x01 并断开。
+- **仍在二期**：UDP ASSOCIATE（当前回 0x07 命令不支持）、transparent IPv6 / 原生 addon、更细的规则集成。

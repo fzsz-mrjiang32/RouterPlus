@@ -811,7 +811,8 @@ const upstreamHost = computed(() => {
       >
         <section class="conn">
           <div class="conn-cell">
-            <span class="label">{{ t('detail.client') }}</span>
+            <!-- v2.0.0-a14：与流量列表「来源 IP」列严格同名字段（clientIp），避免误把出口 IP 当客户端 -->
+            <span class="label">{{ t('traffic.clientIp') }}</span>
             <span class="mono">{{ row.clientIp || t('common.none') }}</span>
             <el-button
               v-if="row.clientIp"

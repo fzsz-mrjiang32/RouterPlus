@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import ClusterPanel from '../components/ClusterPanel.vue';
 import CdnPanel from '../components/CdnPanel.vue';
+import ApiDocsPanel from '../components/ApiDocsPanel.vue';
 import { withBase } from '../base';
 import { downloadText, exportBackup, exportConfig, fetchOtaSources, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
 import type { OtaSource } from '../types';
@@ -1777,6 +1778,12 @@ onMounted(() => {
           </div>
 
           <p class="foot-hint">{{ t('settingsExtra.apiKeySecurityHint') }}</p>
+
+          <!-- v2.0.0-a14：交互式 API 文档（拿到密钥后可在本页直接试调 /api/v1） -->
+          <details class="api-docs-fold">
+            <summary>{{ t('apiDocs.foldTitle') }}</summary>
+            <ApiDocsPanel />
+          </details>
         </section>
 
         <!-- ============ IP 封禁（v0.11.4 独立入口） ============ -->
@@ -2076,8 +2083,23 @@ onMounted(() => {
 .panes {
   min-width: 0;
 }
+/* v2.0.0-a14：统一设置页容器间距。
+   历史问题：只有 ".group + .group" 才有 margin-top，一旦 group 之间夹了 .subhead /
+   卡片 / 面板，间距就丢失，出现"个别容器贴在一起没间距"。
+   改为 lobotomized-owl：.pane 内所有相邻块级子元素统一加纵向间距，
+   .pane-title / .subhead 自带 margin，用 :where 排除避免叠加。 */
 .pane {
   animation: fade 0.18s ease;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.pane > :where(.pane-title, .subhead) {
+  margin-bottom: calc(var(--sp-4) * -1 + var(--sp-2));
+}
+/* 间距改由 .pane 的 gap 统一提供，抵消 .group 全局的相邻 margin，避免叠加 */
+.pane .group + .group {
+  margin-top: 0;
 }
 @keyframes fade {
   from {
@@ -2632,5 +2654,22 @@ onMounted(() => {
 }
 .subhead:first-of-type {
   margin-top: 4px;
+}
+/* v2.0.0-a14：交互式 API 文档折叠区 */
+.api-docs-fold {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-tile);
+  background: var(--surface);
+}
+.api-docs-fold > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: var(--text-md);
+  color: var(--ink);
+}
+.api-docs-fold[open] > summary {
+  margin-bottom: 16px;
 }
 </style>

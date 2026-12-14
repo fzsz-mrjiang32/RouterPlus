@@ -749,7 +749,6 @@ type Query {
   previewConfigImport(passphrase: String!, payload: String!): ConfigDiff!
   resourceUsage: ResourceUsage!
   rpplusStats: RpPlusStats!
-  ruleDryRun(input: RuleDryRunInput!): RuleDryRunResult!
   ruleGroups: [RuleGroup!]!
   ruleJsonSample(pathContains: String, ruleId: ID!): JsonSample!
   rules: [Rule!]!
@@ -839,22 +838,6 @@ type Rule {
   smartContentType: Boolean!
   updatedAt: DateTime!
   userGroupScope: String!
-}
-
-input RuleDryRunInput {
-  clientIp: String
-  deviceId: String
-  limit: Int
-  path: String
-  userName: String
-  windowHours: Int
-}
-
-type RuleDryRunResult {
-  matchedCount: Int!
-  matchedIds: [ID!]!
-  samples: [TrafficLog!]!
-  total: Int!
 }
 
 type RuleGroup {

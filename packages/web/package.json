@@ -1,6 +1,6 @@
 {
   "name": "web",
-  "version": "2.0.0-a14",
+  "version": "2.0.0-b1",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "routerplus contributors",
@@ -14,6 +14,7 @@
     "build": "vue-tsc --noEmit && vite build && node scripts/fix-base.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "lint": "vue-tsc --noEmit",
+    "lint:tokens": "node ../../scripts/check-design-tokens.mjs",
     "test": "echo \"web: no unit tests\" && exit 0"
   },
   "dependencies": {

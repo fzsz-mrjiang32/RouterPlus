@@ -3,7 +3,7 @@ import { BadRequestException, UseGuards } from '@nestjs/common';
 import type { Prisma, Rule } from '@prisma/client';
 import type { Request } from 'express';
 import { RulesService } from '../rules/rules.service';
-import { TrafficService, type TrafficFilter } from '../traffic/traffic.service';
+import { TrafficService } from '../traffic/traffic.service';
 import { HostHtmlService } from '../rules/host-html.service';
 import { RuleGroupService, mergeRuleDefaults } from '../rules/rule-group.service';
 import { RuleStatsService } from '../rules/rule-stats.service';
@@ -15,19 +15,14 @@ import { hasControlChar } from '../common/text-guard';
 import { validateExternalTargetUrl } from '../common/ssrf';
 import { auditMeta } from '../common/audit-context';
 import { AuditService } from '../audit/audit.service';
-import { isRuleMatch } from '../common/rule-match';
 import {
   BatchResultModel,
   CreateRuleInput,
   ExportResultModel,
   HostHtmlInput,
-  RuleDryRunInput,
-  RuleDryRunResultModel,
   RuleModel,
-  TrafficLogModel,
   UpdateRuleInput,
 } from './types';
-import { toTrafficModel } from './traffic.resolver';
 
 type ResolverContext = { req?: Request };
 
@@ -274,40 +269,6 @@ export class RulesResolver {
   @Query(() => [RuleModel])
   async rules(): Promise<RuleModel[]> {
     return (await this.rulesService.list()).map(toRuleModel);
-  }
-
-  /**
-   * 规则过滤前置 dry-run（F10.6）：对最近流量样本跑现有匹配引擎，
-   * 返回命中数 + 命中规则 id + 样本列表。不改转发、不动启用状态、不挂计数。
-   */
-  @Query(() => RuleDryRunResultModel)
-  async ruleDryRun(@Args('input', { type: () => RuleDryRunInput }) input: RuleDryRunInput): Promise<RuleDryRunResultModel> {
-    const windowHours = Math.min(Math.max(Math.trunc(input.windowHours ?? 24), 1), 24 * 30);
-    const limit = Math.min(Math.max(Math.trunc(input.limit ?? 200), 1), 500);
-    const from = new Date(Date.now() - windowHours * 3600_000);
-    const filter: TrafficFilter = { from, limit, offset: 0 };
-    if (input.path && input.path.trim()) filter.path = input.path.trim();
-    if (input.clientIp && input.clientIp.trim()) {
-      filter.fuzzyFields = ['sourceIp'];
-      filter.fuzzyText = input.clientIp.trim();
-    }
-    if (input.userName && input.userName.trim()) filter.userName = input.userName.trim();
-    if (input.deviceId && input.deviceId.trim()) filter.deviceId = input.deviceId.trim();
-
-    const { items } = await this.trafficService.query(filter);
-    const enabledRules = (await this.rulesService.list()).filter((r) => r.enabled);
-    const matchedIds = new Set<string>();
-    let matchedCount = 0;
-    const samples: TrafficLogModel[] = [];
-    for (const row of items) {
-      // dry-run 只复用匹配引擎（地址 + 方法），不触碰转发链路与规则启停
-      const hits = enabledRules.filter((r) => isRuleMatch(r, row.method, row.path));
-      if (hits.length === 0) continue;
-      matchedCount += 1;
-      for (const hit of hits) matchedIds.add(hit.id);
-      if (samples.length < limit) samples.push(toTrafficModel(row));
-    }
-    return { total: items.length, matchedCount, matchedIds: [...matchedIds], samples };
   }
 
   @Mutation(() => RuleModel)

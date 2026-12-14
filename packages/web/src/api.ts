@@ -35,8 +35,6 @@ import type {
   RewritePreview,
   Rule,
   RuleAssetUploadResult,
-  RuleDryRunInput,
-  RuleDryRunResult,
   RuleGroup,
   RuleGroupInput,
   StepPreview,
@@ -646,20 +644,6 @@ export async function fetchDeviceIdentity(deviceId: string): Promise<DeviceIdent
     { deviceId },
   );
   return data.deviceIdentity;
-}
-
-/** F10.6：规则过滤前置 dry-run（按条件在近期样本上试算匹配，不落库） */
-export async function ruleDryRun(input: RuleDryRunInput): Promise<RuleDryRunResult> {
-  const data = await gql<{ ruleDryRun: RuleDryRunResult }>(
-    `query RuleDryRun($input: RuleDryRunInput!) {
-      ruleDryRun(input: $input) {
-        total matchedCount matchedIds
-        samples { ${TRAFFIC_CORE_FIELDS} }
-      }
-    }`,
-    { input },
-  );
-  return data.ruleDryRun;
 }
 
 /** 单条详情：按需拉取头/体与实时爬虫评分 */
