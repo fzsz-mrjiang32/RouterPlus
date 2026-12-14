@@ -93,6 +93,8 @@ import { SlaveSyncService } from './cluster/slave-sync.service';
 // v2.0.0-a14：CDN 缓存规则 / 统计 / 清除
 import { CdnService } from './proxy/cdn.service';
 import { CdnResolver } from './proxy/cdn.resolver';
+// v2.0.0-a14：WebSocket 规则
+import { WsRuleService } from './proxy/ws-rules.service';
 
 const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
 
@@ -216,6 +218,7 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     NodeTokenGuard,
     SlaveSyncService,
     CdnService,
+    WsRuleService,
     // ---- GraphQL ----
     ClusterResolver,
     CdnResolver,

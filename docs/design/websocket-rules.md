@@ -1,6 +1,6 @@
 # 设计稿：WebSocket 规则
 
-> 状态：**设计稿，未实现**。当前 `ListenerManager.handleUpgrade()` 对所有 WebSocket 升级请求一律 `socket.destroy()`（站点开启 `blockWebsocket` 时记一条 warn）。本文给出让规则动作覆盖 WS 升级请求的方案。
+> 状态：**一期已实现（v2.0.0-a14）**：透传（字节级）/头改写/deny/drop/redirect/握手期 mock、规则复用与条件 DSL 已落地；帧级 mock 与帧级可观测仍在二期。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 现状
 
@@ -73,3 +73,16 @@ WS 场景下"mock"有两种语义，需明确选一种（评审点）：
 
 1. 一期：passthrough（透传 + 头改写）、block/deny/drop/redirect、握手期 Workers mock、规则条件 `protocol=websocket`。
 2. 二期：帧级 mock、帧级可观测（消息数/字节数）、WS 专属流量记录。
+
+---
+
+## 实现说明（v2.0.0-a14 一期）
+
+- **规则判定**：`src/proxy/ws-rules.service.ts` 复用 `RulesService.matchAll('GET', path, siteId)` + 条件 DSL（`evalCondition`，subject 注入 `upgrade=websocket` 头），按动作优先级 `drop > redirect > deny/block > mock > rewrite/passthrough` 选一条（`pickWsAction` 纯函数）。
+- **动作分派**：`ListenerManager.handleUpgrade()` 不再一律断开——站点 `blockWebsocket=true` 优先 403；规则动作分别为 403（deny/block）、断开（drop）、301/302/307/308（redirect）、握手期响应（mock）、透传（pass/passthrough）。
+- **帧透传**：`src/proxy/ws-proxy.ts` 用 `http(s).request` 发起上游升级，收到 101 后双向 `socket.pipe()` 做 TCP 级字节透传（**不解析帧**，与设计中"不解析帧"的边界一致）；上游非 101 回写状态码；任一方 close/error 销毁对端；空闲超时 `RP_WS_IDLE_TIMEOUT`（默认 120s）。
+- **上游来源**：规则 `passthroughUrl` 可指定完整 `ws(s)://` 上游；否则用站点 `target`（http→ws）+ targetPath。
+- **安全**：升级头经 `sanitizeUpgradeHeaders` 去掉逐跳头；所有回写响应头的 CRLF 注入值被丢弃（有回归测试）。头改写当前复用规则字段（passthroughUrl/redirectTo），细粒度 `Sec-WebSocket-Protocol`/`Authorization` 改写沿用规则条件与改写字段，无新增独立 WS 头编辑 UI。
+- **引擎关系**：WS 请求由 NestJS `handleUpgrade` 处理，天然不走 Rust 数据面（ Rust 无 WS 支持），无需新增回退位。
+- **降级**：`WsRuleService` 是可选依赖（`@Optional()`），测试夹具未注册时回退"一律断开"原行为，零回归。
+- **未实现**：帧级 mock（Worker 处理帧）、帧级可观测（消息数/字节数）、WS 专属流量记录、独立的 `protocol=websocket` 条件字段（当前用 `header.upgrade=websocket` 表达）——均列二期。

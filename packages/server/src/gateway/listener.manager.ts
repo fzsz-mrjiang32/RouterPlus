@@ -1,12 +1,22 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { createServer as createHttpServer, type IncomingMessage, type RequestListener, type Server } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { Duplex } from 'node:stream';
 import type { Site } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { SiteService, sitePortBindings, siteUsesTlsOn } from './site.service';
+import { SiteService, sitePortBindings, siteUsesTlsOn, siteUpstreamBase } from './site.service';
 import { TlsService } from './tls.service';
 import { markInboundTlsDone, markInboundTlsStart } from './inbound-tls';
+// v2.0.0-a14：WebSocket 规则（可选依赖，测试夹具未注册时回退原"一律断开"行为）
+import { WsRuleService } from '../proxy/ws-rules.service';
+import {
+  writeDeny,
+  writeRedirect,
+  writeMock,
+  sanitizeUpgradeHeaders,
+  tunnelUpgrade,
+  parseUpstreamWs,
+} from '../proxy/ws-proxy';
 
 export interface PortStatus {
   port: number;
@@ -58,7 +68,14 @@ export class ListenerManager implements OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly sites: SiteService,
     private readonly tls: TlsService,
+    @Optional() private readonly wsRules?: WsRuleService,
   ) {}
+
+  /** WS 空闲超时（可配） */
+  private get wsIdleTimeoutMs(): number {
+    const n = Number.parseInt(process.env.RP_WS_IDLE_TIMEOUT ?? '', 10);
+    return Number.isInteger(n) && n > 0 ? n : 120_000;
+  }
 
   onModuleDestroy(): void {
     for (const server of this.servers.values()) {
@@ -229,31 +246,75 @@ export class ListenerManager implements OnModuleDestroy {
   }
 
   /**
-   * WebSocket 升级处理。
+   * WebSocket 升级处理（v2.0.0-a14）。
    *
-   * 当前网关不实现 WS 反向代理（没有 upstream upgrade 通道），
-   * 所以升级请求一律断开；站点开启「阻止 WebSocket」时打 warn 便于区分是策略拦截
-   * 还是"本来就不支持"。判定异常也按断开处理，绝不把 socket 悬在那里。
+   * 规则动作分派：block/deny → 403；drop → 断开；redirect → 301/302；
+   * mock → 握手期响应；passthrough/rewrite → 字节透传到上游 WS。
+   * 站点开启「阻止 WebSocket」优先 deny。无站点或未启用 WS 规则模块时回退原"断开"行为。
+   * 判定异常一律断开，绝不把 socket 悬在那里。
    */
   private async handleUpgrade(port: number, req: IncomingMessage, socket: Duplex): Promise<void> {
-    const urlPath = (req.url ?? '/').split('?')[0];
+    const rawUrl = req.url ?? '/';
+    const urlPath = rawUrl.split('?')[0];
+    const host = String(req.headers.host ?? '');
     try {
       const hit = await this.sites.resolve(port, req.headers.host, urlPath);
-      if (hit?.site.blockWebsocket) {
-        this.logger.warn(
-          `站点「${hit.site.name}」已开启阻止 WebSocket，断开升级请求 ${String(req.headers.host ?? '')}${urlPath}`,
-        );
-      } else {
-        this.logger.debug(`WebSocket 升级请求无代理实现，已断开 ${String(req.headers.host ?? '')}${urlPath}`);
+      if (!hit?.site) {
+        this.logger.debug(`WebSocket 升级无匹配站点，断开 ${host}${urlPath}`);
+        socket.destroy();
+        return;
+      }
+      if (hit.site.blockWebsocket) {
+        this.logger.warn(`站点「${hit.site.name}」已开启阻止 WebSocket，拒绝升级 ${host}${urlPath}`);
+        writeDeny(socket);
+        return;
+      }
+      // WS 规则模块未注册（测试夹具/旧构建）：保持原行为直接断开
+      if (!this.wsRules) {
+        this.logger.debug(`WebSocket 规则模块未启用，断开 ${host}${urlPath}`);
+        socket.destroy();
+        return;
+      }
+
+      const headers = req.headers as Record<string, string>;
+      const decision = await this.wsRules.decide(urlPath, hit.site.id, headers, null);
+      switch (decision.kind) {
+        case 'drop':
+          this.logger.debug(`WS 规则 drop，断开 ${host}${urlPath}`);
+          socket.destroy();
+          return;
+        case 'deny':
+          writeDeny(socket);
+          return;
+        case 'redirect':
+          writeRedirect(socket, decision.status, decision.to);
+          return;
+        case 'mock':
+          writeMock(socket, decision.status, decision.headers, decision.body);
+          return;
+        case 'tunnel':
+        case 'pass': {
+          // 默认上游：站点 target（http→ws）；规则 tunnel 动作可指定完整 ws(s) URL
+          let upstream = decision.kind === 'tunnel' ? decision.upstream : '';
+          if (!upstream) {
+            const base = siteUpstreamBase(hit.site).replace(/^http/, 'ws');
+            const targetPath = hit.site.targetPath || '';
+            upstream = `${base.replace(/\/$/, '')}${targetPath.startsWith('/') ? targetPath : '/' + targetPath}`;
+          }
+          const wsUrl = parseUpstreamWs(upstream);
+          if (!wsUrl) {
+            this.logger.warn(`WebSocket 上游地址非法，断开 ${upstream}`);
+            socket.destroy();
+            return;
+          }
+          const cleanHeaders = sanitizeUpgradeHeaders(req.headers);
+          await tunnelUpgrade(socket, wsUrl, cleanHeaders, this.wsIdleTimeoutMs);
+          return;
+        }
       }
     } catch (e) {
-      this.logger.warn(`WebSocket 升级判定失败，按断开处理: ${String(e)}`);
-    } finally {
-      try {
-        socket.destroy();
-      } catch {
-        /* 忽略 */
-      }
+      this.logger.warn(`WebSocket 升级处理失败，按断开处理: ${String(e)}`);
+      try { socket.destroy(); } catch { /* 忽略 */ }
     }
   }
 
