@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a13",
-    "versionCode": 112,
-    "tag": "v2.0.0-a13",
-    "releasedAt": "2026-12-14T11:48:01.359+08:00",
-    "changelog": "产品定位与真实能力对齐：README去AI味/CLI更新/概览入口回归/Firefox滑动修复/引擎能力说明+实验性标记/设置分类整理 + 4个架构设计稿（集群/CDN/WebSocket/端口代理，未实现）"
+    "version": "2.0.0-a14",
+    "versionCode": 113,
+    "tag": "v2.0.0-a14",
+    "releasedAt": "2026-12-14T12:46:26.660+08:00",
+    "changelog": "四架构功能一期落地：集群master/slave、CDN缓存、WebSocket规则、按端口代理协议 + CLI完善（token传递bug修复/文档/单测）"
   },
   "versions": [
+    {
+      "version": "2.0.0-a14",
+      "versionCode": 113,
+      "tag": "v2.0.0-a14",
+      "releasedAt": "2026-12-14T12:46:26.660+08:00",
+      "changelog": "四架构功能一期落地：集群master/slave、CDN缓存、WebSocket规则、按端口代理协议 + CLI完善（token传递bug修复/文档/单测）"
+    },
     {
       "version": "2.0.0-a13",
       "versionCode": 112,
