@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-a8",
-    "versionCode": 107,
-    "tag": "v2.0.0-a8",
-    "releasedAt": "2026-12-13T13:24:57+08:00",
-    "changelog": "引擎落地确定性改写步骤 rewriteSteps（模板变量/setVar 链式/延时预算）；脚本步命中仍回退"
+    "version": "2.0.0-a9",
+    "versionCode": 108,
+    "tag": "v2.0.0-a9",
+    "releasedAt": "2026-12-14T08:17:38+08:00",
+    "changelog": "引擎补齐响应头改写与请求体替换；手机端状态码/内网 IP 展示与首页运行概览"
   },
   "versions": [
+    {
+      "version": "2.0.0-a9",
+      "versionCode": 108,
+      "tag": "v2.0.0-a9",
+      "releasedAt": "2026-12-14T08:17:38+08:00",
+      "changelog": "引擎补齐响应头改写与请求体替换；手机端状态码/内网 IP 展示与首页运行概览"
+    },
     {
       "version": "2.0.0-a8",
       "versionCode": 107,
