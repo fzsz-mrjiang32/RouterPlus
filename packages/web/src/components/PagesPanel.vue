@@ -20,7 +20,7 @@
  */
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import PageHeader from './PageHeader.vue';
 import { gql, listManagedFolders } from '../api';

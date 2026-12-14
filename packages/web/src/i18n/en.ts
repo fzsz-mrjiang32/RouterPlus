@@ -1308,6 +1308,14 @@ export default {
     aboutConsole: 'Console URL',
     aboutBackend: 'Stack',
   },
+  underAttack: {
+    title: 'Under Attack mode',
+    hint: 'Enable during CC floods / high-rate scans: applies per-IP rate limiting to all proxied requests, returning 429 over the quota. Over-limit requests skip rule matching and are not written to traffic logs, cutting CPU and disk pressure at the source. Admin whitelist IPs are exempt.',
+    stat: '{blocked} blocked so far · {ips} IPs currently limited · quota {rpm}/min',
+    restartHint: 'Emergency switch, applied instantly with no restart. It auto-disables on service restart to avoid long-term rate limiting of normal traffic.',
+    enabledMsg: 'Under Attack mode enabled',
+    disabledMsg: 'Under Attack mode disabled',
+  },
   wizard: {
     typeHint: 'Step 1: choose a rule type. It decides how this rule takes effect.',
     lockHint: 'The type cannot be changed after creation. Create a new rule to use a different type.',

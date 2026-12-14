@@ -11,7 +11,8 @@
  * - 不落库、不记录 token，纯浏览器端临时试调。
  */
 import { computed, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { NInput } from 'naive-ui';
+import { ElMessage } from '../ui/feedback';
 import { withBase } from '../base';
 import { t } from '../i18n';
 import {
@@ -107,7 +108,7 @@ const methodClass = (m: string) => `method-${m.toLowerCase()}`;
       </div>
       <div class="token-field">
         <span class="label">{{ t('apiDocs.token') }}</span>
-        <el-input v-model="token" type="password" show-password :placeholder="t('apiDocs.tokenPh')" clearable />
+        <NInput v-model:value="token" type="password" show-password-on="click" :placeholder="t('apiDocs.tokenPh')" clearable />
       </div>
     </div>
 
@@ -144,18 +145,18 @@ const methodClass = (m: string) => `method-${m.toLowerCase()}`;
         <div v-if="selected.params" class="try-fields">
           <div v-for="(_, key) in selected.params" :key="key" class="field">
             <div class="label">{{ key }}</div>
-            <el-input v-model="pathValues[key]" size="small" />
+            <NInput v-model:value="pathValues[key]" size="small" />
           </div>
         </div>
         <div v-if="selected.query" class="try-fields">
           <div v-for="(_, key) in selected.query" :key="key" class="field">
             <div class="label">{{ key }} (query)</div>
-            <el-input v-model="queryValues[key]" size="small" clearable />
+            <NInput v-model:value="queryValues[key]" size="small" clearable />
           </div>
         </div>
         <div v-if="selected.method === 'POST' || selected.method === 'PUT'" class="field">
           <div class="label">JSON body</div>
-          <el-input v-model="bodyText" type="textarea" :rows="4" class="mono" />
+          <NInput v-model:value="bodyText" type="textarea" :rows="4" class="mono" />
         </div>
 
         <div class="request-line mono" :title="requestUrl">{{ requestUrl }}</div>
@@ -189,10 +190,11 @@ const methodClass = (m: string) => `method-${m.toLowerCase()}`;
 .endpoint.on { background: var(--accent-8); }
 .endpoint .path { font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .method { flex: none; font-size: var(--text-2xs); font-weight: 800; padding: 2px 5px; border-radius: 5px; letter-spacing: 0.03em; }
-.method-get { color: #0f9d6b; background: rgba(15, 157, 107, 0.12); }
-.method-post { color: #2f5cf6; background: rgba(47, 92, 246, 0.12); }
-.method-put { color: #b45309; background: rgba(180, 83, 9, 0.12); }
-.method-delete { color: #e0483f; background: rgba(224, 72, 63, 0.12); }
+/* v2.0.0-b2：method 颜色改走设计令牌，深色主题自动适配（原字面量在深色下对比度不足） */
+.method-get { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+.method-post { color: var(--accent); background: var(--accent-8); }
+.method-put { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.method-delete { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .try-panel { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 16px; background: var(--surface); min-width: 0; }
 .try-title { display: flex; align-items: center; gap: 8px; font-size: var(--text-md); font-weight: 600; }
 .try-title .mono { overflow-wrap: anywhere; }

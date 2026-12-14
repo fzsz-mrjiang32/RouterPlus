@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import PageHeader from '../components/PageHeader.vue';
 import TrafficDrawer from '../components/TrafficDrawer.vue';

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import UnoCSS from 'unocss/vite';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +37,7 @@ function readRepoVersion(): RepoVersion {
 const repoVersion = readRepoVersion();
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), UnoCSS()],
   define: {
     __APP_VERSION__: JSON.stringify(repoVersion.display),
     __APP_VERSION_CODE__: JSON.stringify(repoVersion.code),

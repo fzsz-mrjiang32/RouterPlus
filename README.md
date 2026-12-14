@@ -10,6 +10,8 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 - 当前版本：**v2.0.0-b1**（整型版本号 `versionCode=114`，OTA 按此判断新旧）。数据面默认走 NestJS 稳定内核；Rust engine 是可选的预览数据面，能力尚未齐平，正在从管理后端拆成独立进程。
 - 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)，引擎档位能力与 Nest/Rust 行为对照见 [docs/engine-capabilities.md](docs/engine-capabilities.md)
 - 集群 / CDN / WebSocket 规则 / 按端口代理的架构设计与一期实现状态见 [docs/design/README.md](docs/design/README.md)（四个功能均已在 v2.0.0-a14 落地一期，未实现部分见各自文档）
+- 内存 / CPU 真实压测方法与结论见 [docs/diagnostics/memory-cpu-2026-12-14.md](docs/diagnostics/memory-cpu-2026-12-14.md)（结论：SSE/stats 路径无泄漏，真实场景 CPU <1%，已加固三个无界 Map）
+- UI 重构（UnoCSS 令牌化 + Naive UI 兼容层与渐进迁移）见 [docs/ui-refactor.md](docs/ui-refactor.md)；界面规范仍以 [docs/ui-style.md](docs/ui-style.md) 为准
 
 ![首页](docs/screenshots/welcome.png)
 
@@ -159,6 +161,7 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 - 活凭证只存进程内存（LRU，30 分钟 TTL），绝不落库；管理会话 signKey 由 `JWT_SECRET` + sid 运行时派生，不落库
 - 管理端 bcrypt + JWT（HttpOnly cookie，可在「设置 → 安全」开启仅 HTTPS 传输）+ 登录限流 + 单会话
 - 可信代理白名单、CORS 白名单均在「设置 → 安全」可视化配置、即时生效；`/events` 本机免认证默认关闭
+- **Under Attack 应急模式**：遭遇 CC 洪泛时在「设置 → 安全」一键开启全局每 IP 限流，超限直接 429、不进规则匹配、不落流量正文；管理员白名单 IP 豁免，重启自动关闭。详见 [docs/under-attack.md](docs/under-attack.md)
 
 ## 快速开始
 
@@ -556,9 +559,10 @@ RouterPlus/
 │     ├─ gateway/            站点、证书、ACME、监听端口、资源占用
 │     ├─ auth/               bcrypt + JWT + HMAC 验签
 │     └─ graphql/            code-first schema（含 Pages/Workers/resolver）
-├─ packages/web/             Vue 3 + Element Plus + Monaco
+├─ packages/web/             Vue 3 + Element Plus + Naive UI + UnoCSS + Monaco
 │  └─ src/
 │     ├─ views/              各功能页（含 WorkersView / WelcomeView）
+│     ├─ ui/                 Naive UI 兼容层（ElMessage 桥接）+ 主题桥接
 │     ├─ stores/             Pinia（主题 / 插件状态等）
 │     └─ composables/        仓库动态 / 浏览频率等
 ├─ docs/                     客户端协议、API 密钥、策略字段、部署说明、UI 风格规范

@@ -13,7 +13,7 @@
  *   2. 从流量页导入真实响应（fetchTrafficDetail(id).respBody）。
  */
 import { computed, nextTick, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../../ui/feedback';
 import JsonFieldEditor from '../JsonFieldEditor.vue';
 import CodeEditor from '../CodeEditor.vue';
 import { createMockRuleFromEditor, fetchTrafficDetail } from '../../api';

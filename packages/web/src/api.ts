@@ -48,6 +48,7 @@ import type {
   TrafficNear,
   TrafficPage,
   TrafficRow,
+  UnderAttackStatus,
   WafAccessRule,
   WafAccessRuleInput,
   WafImportResult,
@@ -1396,4 +1397,21 @@ export async function deleteStrategyTemplate(id: string): Promise<boolean> {
     { id },
   );
   return data.deleteStrategyTemplate;
+}
+
+/** Under Attack 应急模式：查询状态 */
+export async function getUnderAttack(): Promise<UnderAttackStatus> {
+  const data = await gql<{ underAttack: UnderAttackStatus }>(
+    `query UnderAttack { underAttack { enabled blockedTotal limitedIps rpm } }`,
+  );
+  return data.underAttack;
+}
+
+/** Under Attack 应急模式：开启 / 关闭（热生效，重启后恢复默认关闭） */
+export async function setUnderAttack(enabled: boolean): Promise<UnderAttackStatus> {
+  const data = await gql<{ setUnderAttack: UnderAttackStatus }>(
+    `mutation SetUnderAttack($enabled: Boolean!) { setUnderAttack(enabled: $enabled) { enabled blockedTotal limitedIps rpm } }`,
+    { enabled },
+  );
+  return data.setUnderAttack;
 }

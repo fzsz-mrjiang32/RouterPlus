@@ -1306,6 +1306,14 @@ export default {
     aboutConsole: '控制台地址',
     aboutBackend: '技术栈',
   },
+  underAttack: {
+    title: 'Under Attack 应急模式',
+    hint: '遭遇 CC 洪泛 / 高频扫射时开启：对全部代理请求启用每 IP 限流，超限直接返回 429，不进规则匹配、不落流量正文，从源头压低 CPU 与磁盘压力。管理员白名单 IP 不受影响。',
+    stat: '本次已拦截 {blocked} 次 · 当前 {ips} 个 IP 被限 · 配额 {rpm} 次/分',
+    restartHint: '这是应急开关，热生效、无需重启；服务重启后自动关闭，避免长期限速误伤正常流量。',
+    enabledMsg: 'Under Attack 模式已开启',
+    disabledMsg: 'Under Attack 模式已关闭',
+  },
   wizard: {
     typeHint: '第一步：选择规则类型。类型决定这条规则如何生效。',
     lockHint: '规则创建后类型不可更改；如需换类型，请新建一条规则。',

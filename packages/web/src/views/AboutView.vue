@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { authFetch, gql } from '../api';
 import { t } from '../i18n';
 import PageHeader from '../components/PageHeader.vue';

@@ -11,7 +11,7 @@
  * - 打开即记审计（markRawViewed），入口旁给出「含敏感信息」警示。
  */
 import { computed, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import { downloadRaw, markRawViewed, rawDownloadUrl, copyText } from '../api';
 import { t } from '../i18n';
 import { hexDump, shortCt } from '../utils/traffic-display';

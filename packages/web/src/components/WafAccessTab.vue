@@ -7,7 +7,7 @@
  * method=drop|status403（与 IP 封禁处置方式同口径）。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import PageHeader from './PageHeader.vue';
 import CountryPicker from './CountryPicker.vue';

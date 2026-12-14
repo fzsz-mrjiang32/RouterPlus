@@ -4,6 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 
 /** lastSeenAt 写库节流：同一会话 10 秒内只写一次，避免每个请求都打 SQLite */
 const TOUCH_THROTTLE_MS = 10_000;
+/** 节流表上限：单点登录通常只有 1 个活跃 sid，此处仅防异常情况下的无界增长 */
+const TOUCH_MAP_MAX = 256;
 
 /**
  * 管理端会话（单点登录）。
@@ -62,6 +64,10 @@ export class AdminSessionService {
     const now = Date.now();
     const last = this.touchedAt.get(sid) ?? 0;
     if (now - last < TOUCH_THROTTLE_MS) return;
+    if (!this.touchedAt.has(sid) && this.touchedAt.size >= TOUCH_MAP_MAX) {
+      const oldest = this.touchedAt.keys().next().value;
+      if (oldest !== undefined) this.touchedAt.delete(oldest);
+    }
     this.touchedAt.set(sid, now);
     try {
       await this.prisma.adminSession.update({ where: { id: sid }, data: { lastSeenAt: new Date(now) } });

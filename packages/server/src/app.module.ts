@@ -66,6 +66,8 @@ import { RawDownloadTokenService } from './traffic/raw-download-token.service';
 import { DeviceLookupService } from './traffic/device-lookup.service';
 import { IdentityMergeService } from './traffic/identity-merge.service';
 import { DeviceLookupBackfillService } from './traffic/device-lookup-backfill.service';
+import { UnderAttackService } from './traffic/under-attack.service';
+import { UnderAttackResolver } from './graphql/under-attack.resolver';
 import { DbSizeService } from './traffic/db-size.service';
 import { WafAccessResolver } from './graphql/waf-access.resolver';
 import { KickService } from './kick/kick.service';
@@ -157,6 +159,8 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     IdentityMergeService,
     // v2.0.0-a14：定时扫描「待识别」设备号，自动补反查 + 归集历史
     DeviceLookupBackfillService,
+    // Under Attack 应急模式：全局每 IP 限流（内存态，重启默认关闭）
+    UnderAttackService,
     // 设置 → 统计：数据库大小饼图
     DbSizeService,
     // F13：getUserStrategy 策略解析/生成/模板库
@@ -207,6 +211,7 @@ const CONSOLE_PATH = normalizeConsolePath(process.env.CONSOLE_PATH);
     StrategyResolver,
     // v0.11.1：API 密钥 + 用户策略（控制台侧）
     ApiKeyResolver,
+    UnderAttackResolver,
     DnsResolver,
     GatewayResolver,
     // RP++：Pages / Workers / 资源占用

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import { t } from '../i18n';
 import JsonTreeView from './rewrite/JsonTreeView.vue';
 import {

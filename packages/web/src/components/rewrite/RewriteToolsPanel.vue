@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, defineAsyncComponent } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../../ui/feedback';
 import { appendRewriteStep } from '../../api';
 import { t } from '../../i18n';
 import PathPickerDialog from './PathPickerDialog.vue';

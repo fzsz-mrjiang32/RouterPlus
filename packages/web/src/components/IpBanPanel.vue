@@ -7,7 +7,7 @@
  * 这里单列为一个设置分类：默认处置方式 + 封禁列表 + 新增/解封。
  */
 import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
 import { formatTime } from '../utils/time';

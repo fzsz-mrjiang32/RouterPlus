@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../../ui/feedback';
 import LucideIcon from '../LucideIcon.vue';
 import { copyText } from '../../api';
 import { t } from '../../i18n';

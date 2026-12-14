@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../../ui/feedback';
 import { previewRewrite, ruleJsonSample } from '../../api';
 import { t } from '../../i18n';
 import LucideIcon from '../LucideIcon.vue';

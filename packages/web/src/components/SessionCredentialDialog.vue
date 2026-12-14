@@ -7,7 +7,8 @@
  * F12.1：渲染前套用加密串启发式过滤（存量污染长串不展示），超长值截断 + tooltip。
  */
 import { computed } from 'vue';
-import { ElMessage, ElTooltip } from 'element-plus';
+import { ElTooltip } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import { copyText } from '../api';
 import CopyIcon from './CopyIcon.vue';
 import { t } from '../i18n';

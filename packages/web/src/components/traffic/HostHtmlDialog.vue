@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../../ui/feedback';
 import { ApiError, createHtmlHostRule } from '../../api';
 import { t } from '../../i18n';
 

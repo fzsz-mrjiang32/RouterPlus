@@ -3,7 +3,7 @@
  * 规则组管理（F7）：新建 / 编辑 / 删除（detach|cascade）/ 批量启停 / 跳规则页过滤 / 默认参数 A 组 8 项。
  */
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import LucideIcon from '../components/LucideIcon.vue';
 import { useRouter } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';

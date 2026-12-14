@@ -7,6 +7,9 @@ import 'element-plus/theme-chalk/dark/css-vars.css';
 import App from './App.vue';
 import { router } from './router';
 import { initLocale } from './i18n';
+// UnoCSS 令牌化原子样式层：所有类都引用 style.css 的设计令牌，
+// 必须放在 style.css 之前，让组件里已有的 scoped 样式仍可按需覆盖。
+import 'virtual:uno.css';
 import './style.css';
 import './styles/dark.css';
 import './styles/element-overrides.css';

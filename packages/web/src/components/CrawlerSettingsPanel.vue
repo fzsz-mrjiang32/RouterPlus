@@ -7,7 +7,7 @@
  * - 自动封禁按滑动窗口计数，达标后封 IP，同网段达到阈值再封整段。
  */
 import { onMounted, reactive, ref } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import { gql } from '../api';
 import { t } from '../i18n';
 

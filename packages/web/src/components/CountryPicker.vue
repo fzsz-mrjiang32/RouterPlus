@@ -9,7 +9,7 @@
  * 既保留兜底能力，又让值始终可见、可校验。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { ElMessageBox } from 'element-plus';
+import { ElMessageBox } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import { COUNTRY_OPTIONS, countryCode, countryLabel } from '../utils/geo-options';
 import { t } from '../i18n';

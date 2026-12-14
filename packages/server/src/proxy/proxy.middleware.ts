@@ -60,6 +60,7 @@ import { IdentityRunnerService } from '../gateway/identity-runner.service';
 import { IdentityModuleService } from '../gateway/identity-module.service';
 import { BannedIpService } from '../traffic/banned-ip.service';
 import { WafAccessService } from '../traffic/waf-access.service';
+import { UnderAttackService } from '../traffic/under-attack.service';
 import { UserGroupService } from '../traffic/user-group.service';
 import type { Readable } from 'node:stream';
 // v2.0.0：预览版 engine 数据面切流（可选依赖，测试夹具未注册时降级）
@@ -356,6 +357,8 @@ export function createProxyMiddleware(app: INestApplication) {
   const workerService = resolveOptional(WorkerService);
   // v2.0.0-a14：CDN（可选，未注册时回退原站点级缓存实例）
   const cdn = resolveOptional(CdnService);
+  // Under Attack 应急限流（可选，未注册时降级为不启用）
+  const underAttack = resolveOptional(UnderAttackService);
   /** 响应缓存实例：CDN 启用时用其持有的实例（统计/清除作用于同一份），否则用独立 LRU */
   const responseCache = cdn ? cdn.cache : new ResponseCache();
 
@@ -734,6 +737,21 @@ export function createProxyMiddleware(app: INestApplication) {
     } catch (e) {
       // 判定异常按放行处理：配置写坏不能断流（与封禁判定同口径）
       logger.warn(`WAF 访问控制判定失败，按放行处理: ${String(e)}`);
+    }
+
+    // ---------- Under Attack 应急限流（全局兜底，WAF 白名单豁免） ----------
+    // 遭遇 CC 洪泛时开启：每 IP 超配额直接 429，不进规则匹配、不落流量正文，
+    // 从源头压低数据面 CPU/内存/磁盘压力。关闭时 isBlocked 首行返回 false，零开销。
+    if (underAttack?.isEnabled()) {
+      const wafAllowed = !!wafHit && wafHit.includes('"action":"allow"');
+      if (!wafAllowed && underAttack.isBlocked(clientIp ?? '')) {
+        res.statusCode = 429;
+        res.setHeader('content-type', 'text/plain; charset=utf-8');
+        res.setHeader('retry-after', '60');
+        res.setHeader('x-rpplus-under-attack', '1');
+        res.end('429 Too Many Requests: under attack protection');
+        return;
+      }
     }
 
     // ---------- IP 封禁（早于站点解析与设备封禁） ----------

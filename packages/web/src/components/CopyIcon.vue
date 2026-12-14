@@ -3,7 +3,7 @@
  * F10.2 复制按钮图标化：全站「复制」文字按钮统一替换为本图标按钮。
  * 保留 toast 反馈与 a11y（title + aria-label），深浅色主题下用 currentColor。
  */
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 import LucideIcon from './LucideIcon.vue';
 import { copyText } from '../api';
 import { t } from '../i18n';

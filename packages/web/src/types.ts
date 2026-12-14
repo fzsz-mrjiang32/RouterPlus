@@ -1181,3 +1181,14 @@ export interface StrategyTemplate {
   createdAt: string;
   updatedAt: string;
 }
+
+/** Under Attack 应急限流状态（内存态，重启默认关闭） */
+export interface UnderAttackStatus {
+  enabled: boolean;
+  /** 本次开启期间累计拦截请求数 */
+  blockedTotal: number;
+  /** 当前窗口内被限流的 IP 数 */
+  limitedIps: number;
+  /** 每 IP 每窗口配额 */
+  rpm: number;
+}

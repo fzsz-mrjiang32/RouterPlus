@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../../ui/feedback';
 import LucideIcon from '../LucideIcon.vue';
 import CrawlerRadarChart from './CrawlerRadarChart.vue';
 import {

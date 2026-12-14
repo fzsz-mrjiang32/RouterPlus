@@ -5,7 +5,7 @@
  * 必须先查影响条数，再二次确认。
  */
 import { computed, onMounted, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import PageHeader from '../components/PageHeader.vue';
 import { clearAllStats, clearTrafficResponses, countTrafficToClear, fetchDatabaseSizes } from '../api';
 import { t } from '../i18n';

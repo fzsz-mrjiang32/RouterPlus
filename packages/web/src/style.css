@@ -422,33 +422,11 @@ a {
 
 /* ==========================================================================
    页面骨架
+   --------------------------------------------------------------------------
+   v2.0.0-b2：PageHeader 已迁移到 UnoCSS 令牌化原子类（见组件本身），
+   原先这里的 .page-head/.page-title/.page-sub/.head-actions 已移除，
+   避免「同一套样式两处维护」再次造成不一致。
    ========================================================================== */
-.page-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  margin-bottom: 22px;
-  flex-wrap: wrap;
-}
-.page-title {
-  margin: 0;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-.page-sub {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  color: var(--muted);
-  max-width: 720px;
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 
 /* ==========================================================================
    按钮
@@ -739,24 +717,5 @@ a {
   box-shadow: 0 16px 32px -24px rgba(47, 92, 246, 0.9);
 }
 
-/* ==========================================================================
-   v0.10.0 C2：手机端「页面按钮放到文案下方」，避免挤压成一团
-   ========================================================================== */
-@media (max-width: 767px) {
-  .page-head {
-    display: block;
-  }
-  .page-head .grow {
-    width: 100%;
-  }
-  .page-head .head-actions {
-    margin-top: 14px;
-    width: 100%;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .page-head .head-actions > * {
-    flex: 1 1 auto;
-  }
-}
+/* v2.0.0-b2：PageHeader 的移动端布局已内联为 UnoCSS 的 lt-md: 响应式变体，
+   原先这里的 @media (max-width:767px) .page-head 规则块已移除。 */

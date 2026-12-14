@@ -10,6 +10,8 @@ import * as liveCredentials from '../common/live-credentials';
 const KICK_LIMIT_PER_MINUTE = 20;
 const KICK_WINDOW_MS = 60_000;
 const KICK_TIMEOUT_MS = 8_000;
+/** 限流桶上限：防止不同 adminId 持续换新导致 Map 无界增长（内存隐患加固） */
+const KICK_RATE_MAX_ENTRIES = 512;
 /** 不沿用这些头：由本机重算或属于控制台自身鉴权 */
 const SKIP_HEADERS = new Set([
   'host',
@@ -60,6 +62,8 @@ export class KickService {
     const now = Date.now();
     const bucket = this.rates.get(key);
     if (!bucket || now - bucket.at > KICK_WINDOW_MS) {
+      // 顺手清理过期桶：只在需要写新桶时做，摊薄成本，避免每个请求 O(n)
+      if (!bucket && this.rates.size >= KICK_RATE_MAX_ENTRIES) this.pruneRates(now);
       this.rates.set(key, { count: 1, at: now });
       return;
     }
@@ -67,6 +71,18 @@ export class KickService {
       throw new HttpException({ status: 429, msg: 'too_many_kicks', data: null }, 429);
     }
     bucket.count += 1;
+  }
+
+  /** 删除过期桶；若仍超上限，淘汰最旧的一批（按 at 升序，Map 插入序近似时间序） */
+  private pruneRates(now: number): void {
+    for (const [k, v] of this.rates) {
+      if (now - v.at > KICK_WINDOW_MS) this.rates.delete(k);
+    }
+    while (this.rates.size >= KICK_RATE_MAX_ENTRIES) {
+      const oldest = this.rates.keys().next().value;
+      if (oldest === undefined) break;
+      this.rates.delete(oldest);
+    }
   }
 
   async kickSessions(ids: string[], adminId = 'admin'): Promise<KickResult[]> {

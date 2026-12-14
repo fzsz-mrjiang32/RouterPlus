@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../../ui/feedback';
 import { generateRewriteStep, ruleJsonSample } from '../../api';
 import { t } from '../../i18n';
 import { useIsMobile } from '../../composables/useMedia';

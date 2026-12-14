@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage } from '../ui/feedback';
 // Monaco 按需加载（打开重放面板时才拉取）
 const CodeEditor = defineAsyncComponent(() => import('./CodeEditor.vue'));
 const CodeViewer = defineAsyncComponent(() => import('./CodeViewer.vue'));

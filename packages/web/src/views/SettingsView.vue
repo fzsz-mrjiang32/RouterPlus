@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { RouterLink } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import ClusterPanel from '../components/ClusterPanel.vue';
 import CdnPanel from '../components/CdnPanel.vue';
 import ApiDocsPanel from '../components/ApiDocsPanel.vue';
 import { withBase } from '../base';
-import { downloadText, exportBackup, exportConfig, fetchOtaSources, gql, listManagedFolders, previewBackup, restoreBackup, updateOtaFullUrl } from '../api';
-import type { OtaSource } from '../types';
+import { downloadText, exportBackup, exportConfig, fetchOtaSources, getUnderAttack, gql, listManagedFolders, previewBackup, restoreBackup, setUnderAttack, updateOtaFullUrl } from '../api';
+import type { OtaSource, UnderAttackStatus } from '../types';
 import ConfigImportDialog from '../components/ConfigImportDialog.vue';
 import { locale, setLocale, t, type Locale } from '../i18n';
 import { ACCENTS, useThemeStore } from '../stores/theme';
@@ -86,10 +86,37 @@ async function loadAudit(): Promise<void> {
 }
 watch(cat, (next) => {
   if (next === 'audit') void loadAudit();
-  if (next === 'security') void loadWaf();
+  if (next === 'security') {
+    void loadWaf();
+    void loadUnderAttack();
+  }
   if (next === 'cluster') void clusterPanel.value?.load();
   if (next === 'cdn') void cdnPanel.value?.load();
 });
+
+/* ---------- Under Attack 应急限流（热生效，独立于需保存的表单） ---------- */
+const underAttack = ref<UnderAttackStatus | null>(null);
+const underAttackBusy = ref(false);
+async function loadUnderAttack(): Promise<void> {
+  try {
+    underAttack.value = await getUnderAttack();
+  } catch {
+    underAttack.value = null;
+  }
+}
+async function toggleUnderAttack(on: boolean): Promise<void> {
+  if (underAttackBusy.value) return;
+  underAttackBusy.value = true;
+  try {
+    underAttack.value = await setUnderAttack(on);
+    ElMessage.success(on ? t('underAttack.enabledMsg') : t('underAttack.disabledMsg'));
+  } catch (e) {
+    ElMessage.error(String(e));
+    await loadUnderAttack();
+  } finally {
+    underAttackBusy.value = false;
+  }
+}
 
 /* ---------------------------- WAF 预设组 ---------------------------- */
 /**
@@ -875,6 +902,7 @@ onMounted(() => {
   void loadFolders();
   void loadEngineStatus();
   void loadOtaSources();
+  void loadUnderAttack();
 });
 onUnmounted(() => window.clearInterval(healthTimer));
 
@@ -1590,6 +1618,27 @@ onMounted(() => {
         <!-- ============ 安全 ============ -->
         <section v-show="cat === 'security'" class="pane">
           <h2 class="pane-title">{{ t('settingsExtra.catSecurity') }}</h2>
+
+          <!-- Under Attack 应急模式：遭遇 CC/扫射时一键开启全局每 IP 限流，热生效 -->
+          <div class="group under-attack-group" :class="{ 'under-attack-group--on': underAttack?.enabled }">
+            <div class="row-item">
+              <div class="row-main">
+                <div class="row-label">{{ t('underAttack.title') }}</div>
+                <div class="row-hint">{{ t('underAttack.hint') }}</div>
+                <div v-if="underAttack?.enabled" class="row-hint under-attack-stat">
+                  {{ t('underAttack.stat', { blocked: underAttack.blockedTotal, ips: underAttack.limitedIps, rpm: underAttack.rpm }) }}
+                </div>
+              </div>
+              <el-switch
+                :model-value="underAttack?.enabled ?? false"
+                :disabled="underAttackBusy || !underAttack"
+                :loading="underAttackBusy"
+                @change="toggleUnderAttack"
+              />
+            </div>
+            <p class="foot-hint under-attack-foot">{{ t('underAttack.restartHint') }}</p>
+          </div>
+
           <div class="group">
             <div class="row-item">
               <div class="row-main">
@@ -2189,6 +2238,23 @@ onMounted(() => {
 }
 .security-group {
   margin-top: 16px;
+}
+
+/* Under Attack 应急模式卡片：开启时用警示色描边提醒当前处于限速状态 */
+.under-attack-group {
+  margin-top: var(--sp-1);
+  border-left: 3px solid var(--warn);
+  padding-left: var(--sp-3);
+}
+.under-attack-group--on {
+  background: rgba(180, 83, 9, 0.08);
+}
+.under-attack-stat {
+  color: var(--warn);
+  font-weight: 600;
+}
+.under-attack-foot {
+  margin: var(--sp-2) 0 0;
 }
 
 /* v0.10.4 长按门限滑杆：滑轨 + 实时数值 */

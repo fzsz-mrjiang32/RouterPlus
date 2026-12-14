@@ -10,6 +10,8 @@ export const API_KEY_PREFIX = 'npk_';
 const DISPLAY_PREFIX_LEN = 12;
 /** lastUsedAt 写库节流：同一密钥 60 秒内只写一次 */
 const TOUCH_THROTTLE_MS = 60_000;
+/** 节流表上限：删除密钥不留残留、异常海量 key 也不让 Map 无界增长 */
+const TOUCH_MAP_MAX = 2048;
 
 /**
  * 权限清单（v0.11.1）。
@@ -175,6 +177,7 @@ export class ApiKeyService {
 
   async remove(id: string): Promise<boolean> {
     await this.prisma.apiKey.delete({ where: { id } });
+    this.touchedAt.delete(id); // 不留已删除密钥的节流残留
     this.logger.log(`删除 API 密钥 ${id}`);
     return true;
   }
@@ -228,6 +231,11 @@ export class ApiKeyService {
     const now = Date.now();
     const last = this.touchedAt.get(id) ?? 0;
     if (now - last < TOUCH_THROTTLE_MS) return;
+    // 有界化：淘汰最早的条目，避免海量不同 key 使节流表无界增长
+    if (!this.touchedAt.has(id) && this.touchedAt.size >= TOUCH_MAP_MAX) {
+      const oldest = this.touchedAt.keys().next().value;
+      if (oldest !== undefined) this.touchedAt.delete(oldest);
+    }
     this.touchedAt.set(id, now);
     void this.prisma.apiKey
       .update({ where: { id }, data: { lastUsedAt: new Date(now) } })

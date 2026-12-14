@@ -73,6 +73,47 @@ type BatchResult {
   count: Int!
 }
 
+type CacheEntry {
+  expiresAt: Int!
+  hitCount: Int
+  key: String!
+  lastHitAt: Float
+  siteId: String
+  sizeBytes: Int!
+  status: Int!
+  storedAt: Int!
+}
+
+type CacheRule {
+  enabled: Boolean!
+  id: String!
+  pathPrefix: String!
+  priority: Int!
+  queryAllow: String!
+  queryMode: String!
+  siteId: String
+  ttlSeconds: Int!
+}
+
+input CacheRuleInput {
+  enabled: Boolean
+  id: String
+  pathPrefix: String
+  priority: Int
+  queryAllow: String
+  queryMode: String
+  siteId: String
+  ttlSeconds: Int
+}
+
+type CacheStats {
+  currentBytes: Float!
+  currentEntries: Int!
+  evictions: Int!
+  hits: Int!
+  misses: Int!
+}
+
 type Certificate {
   altNames: String!
   autoRenew: Boolean!
@@ -135,6 +176,31 @@ input ClearTrafficInput {
   all: Boolean
   before: DateTime
   mode: String!
+}
+
+type ClusterAddNodeResult {
+  node: ClusterNode!
+  token: String!
+}
+
+type ClusterNode {
+  configVersion: Int!
+  lastError: String
+  lastSeenAt: String
+  listenAddr: String
+  name: String!
+  nodeId: String!
+  role: String!
+  status: String!
+  version: String
+  versionCode: Int
+}
+
+type ClusterSummary {
+  configVersion: Int!
+  offline: Int!
+  online: Int!
+  total: Int!
 }
 
 type Config {
@@ -391,6 +457,7 @@ type GatewayPort {
   listening: Boolean!
   note: String
   port: Int!
+  protocol: String!
   sites: Int!
   source: String!
   tls: Boolean!
@@ -401,6 +468,7 @@ input GatewayPortInput {
   id: ID
   note: String
   port: Int!
+  protocol: String
   tls: Boolean
 }
 
@@ -512,6 +580,7 @@ type MethodCount {
 }
 
 type Mutation {
+  addClusterNode(name: String!): ClusterAddNodeResult!
   addCrawlerPathMark(matchType: String!, note: String, path: String!): CrawlerPathMark!
   appendRewriteStep(mode: String = "append", ruleId: ID!, step: String!): Boolean!
   banDevice(deviceKey: String!, reason: String): Boolean!
@@ -525,6 +594,7 @@ type Mutation {
   batchToggleRules(enabled: Boolean!, ids: [ID!]!): BatchResult!
   batchUnbanSessions(ids: [ID!]!): BatchResult!
   bindDeviceIdentityUsers(deviceId: String!, users: [DeviceUserInput!]!): DeviceIdentity
+  bumpClusterConfigVersion: Int!
   clearAllStats(input: ClearAllStatsInput!): ClearAllStatsResult!
   clearTrafficResponses(input: ClearTrafficInput!): ClearResult!
   createApiKey(input: CreateApiKeyInput!): CreatedApiKey!
@@ -541,6 +611,7 @@ type Mutation {
   createStrategyTemplate(input: CreateStrategyTemplateInput!): StrategyTemplate!
   createUserGroup(name: String!): UserGroup!
   createWafAccessRule(input: WafAccessRuleInput!): WafAccessRule!
+  deleteCacheRule(id: ID!): [CacheRule!]!
   deleteCertificate(id: ID!): Boolean!
   deleteDeviceIdentity(deviceId: String!): Boolean!
   deleteDnsAccount(id: ID!): Boolean!
@@ -574,6 +645,8 @@ type Mutation {
   moveRulesToGroup(groupId: ID, ids: [ID!]!): BatchResult!
   moveSessionsToGroup(groupId: ID, ids: [ID!]!): BatchResult!
   previewRewrite(jsonSample: String!, ruleId: ID!): RewritePreview!
+  purgeCache(siteId: String, url: String): Int!
+  removeClusterNode(nodeId: ID!): Boolean!
   removeCrawlerPathMark(id: ID!): Boolean!
   renameRuleGroup(id: ID!, name: String!): RuleGroup!
   renameUserGroup(id: ID!, name: String!): UserGroup!
@@ -585,6 +658,7 @@ type Mutation {
   revokeApiKey(id: ID!): Boolean!
   revokeSession(id: ID!): Boolean!
   runWorker(id: ID, input: String, script: String): WorkerRunResult!
+  saveCacheRule(input: CacheRuleInput!): [CacheRule!]!
   saveDnsAccount(apiToken: String, autoDns: Boolean, domain: String, id: String, name: String, publicIp: String, zoneId: String): DnsAccount!
   saveGatewayPort(input: GatewayPortInput!): [GatewayPort!]!
   savePage(input: PageInput!): [Page!]!
@@ -599,6 +673,7 @@ type Mutation {
   setIdentityModuleScope(id: ID!, siteIds: [String!]!): Boolean!
   setPreviewEngine(enabled: Boolean!): EngineToggleResult!
   setRulesUserGroupScope(ids: [ID!]!, scope: String!): BatchResult!
+  setUnderAttack(enabled: Boolean!): UnderAttackModel!
   switchEngineTier(tier: String!): EngineToggleResult!
   syncEngineRules: EngineToggleResult!
   tagIps(ips: [String!]!, tag: String): BatchResult!
@@ -697,9 +772,12 @@ type PluginSearchHit {
 
 type PortStatus {
   console: Boolean!
+  declared: Boolean
   error: String
   listening: Boolean!
+  note: String
   port: Int!
+  protocol: String
   sites: Int!
   tls: Boolean!
 }
@@ -715,8 +793,13 @@ type Query {
   auditLogs(limit: Int, offset: Int): AuditLogPage!
   bannedDevices: [BannedDevice!]!
   bannedIps: [BannedIp!]!
+  cacheEntries(limit: Int): [CacheEntry!]!
+  cacheRules: [CacheRule!]!
+  cdnStats: CacheStats!
   certificateDetail(id: ID!): CertificateDetail!
   certificates: [Certificate!]!
+  clusterNodes: [ClusterNode!]!
+  clusterSummary: ClusterSummary!
   config: Config!
   consoleLogs(level: String, limit: Int, offset: Int): ConsoleLogPage!
   consoleLogsSince(afterSeq: Int!, limit: Int): [ConsoleLog!]!
@@ -763,6 +846,7 @@ type Query {
   trafficDetail(id: ID!): TrafficLog!
   trafficNear(id: ID!, radius: Int): TrafficPage!
   trafficUserOptions(search: String): [String!]!
+  underAttack: UnderAttackModel!
   userGroups: [UserGroup!]!
   userPolicies(limit: Int, offset: Int, q: String): UserPolicyPage!
   userPolicy(userName: String!): UserPolicy
@@ -1176,6 +1260,13 @@ type TrafficPage {
   items: [TrafficLog!]!
   matchMode: String
   total: Int!
+}
+
+type UnderAttackModel {
+  blockedTotal: Float!
+  enabled: Boolean!
+  limitedIps: Float!
+  rpm: Int!
 }
 
 input UpdateConfigInput {

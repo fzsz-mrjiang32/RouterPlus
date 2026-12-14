@@ -6,7 +6,7 @@
  * 口令只存在于组件内存，关闭弹窗即清空；差异值由后端类别化，不含敏感明文。
  */
 import { computed, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from '../ui/feedback';
 import { importConfig, previewConfigImport } from '../api';
 import { t } from '../i18n';
 import { formatTime } from '../utils/time';
