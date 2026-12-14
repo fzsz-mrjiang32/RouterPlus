@@ -64,9 +64,63 @@ SVC_FOR_MIGRATE=""
 # =============================================================================
 RP_RUN_USER="${RP_RUN_USER:-rpplus}"
 RP_MANAGE_USER="${RP_MANAGE_USER:-1}"
+# 记录被加固的 systemd 单元与其备份，供回滚时撤销加固（避免升级失败留下半加固状态）
+HARDENED_UNIT_FILE=""
+HARDENED_UNIT_BAK=""
 
 # 当前是否 root（id -u 而非 whoami，后者在某些精简镜像里缺失）
 rp_is_root() { [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; }
+
+# v2.0.0-a12：让非 root 进程也能绑定特权端口（80/443）。
+# 生产 .env 默认 HTTP_PORT=80 / HTTPS_PORT=443（均 <1024），普通用户直接 bind 会 EACCES，
+# 服务起不来 → 反代/边缘回源失败 → 521/502。这是 a11 加固后主站挂掉的根因。
+# 方案：给 node 二进制加 cap_net_bind_service 能力（对 systemd 与 nohup 兜底都生效）。
+# 关键点（a12 实测）：
+#   - setcap 对「公共可读路径」的 node 有效：非 root 可绑 80/443；
+#   - 若 node 在 /root/.nvm（root home 700），rpplus 连二进制都遍历不到，setcap 无效，
+#     此时把 node 复制到部署目录下的 .rp-bin/（已 chown 给 rpplus），对它 setcap，
+#     并把该目录写入 RP_NODE_DIR，由 systemd Environment=PATH 与 nohup 前置 PATH 使用。
+#   - setcap 必须在 chown 之后执行（chown 会清除文件能力），故本函数在 chown_install_dir 之后调用。
+# 幂等：已有能力则跳过；失败只告警不中断（可用性优先，绝不因加固让服务起不来）。
+RP_NODE_DIR=""
+grant_port_binding() {
+  if [ "$RP_MANAGE_USER" != "1" ] || ! rp_is_root; then return 0; fi
+  # 解析服务实际使用的 node：优先 PATH，其次 nvm 版本号最大的
+  local node_bin=""
+  node_bin="$(command -v node 2>/dev/null || true)"
+  if [ -z "$node_bin" ] && [ -d /root/.nvm/versions/node ]; then
+    local nd
+    nd="$(ls -d /root/.nvm/versions/node/v* 2>/dev/null | sort -V | tail -1)"
+    [ -n "$nd" ] && [ -x "$nd/bin/node" ] && node_bin="$nd/bin/node"
+  fi
+  if [ -z "$node_bin" ] || [ ! -f "$node_bin" ]; then
+    log "警告：无法确定 node 路径，跳过特权端口加固（若用 80/443，非 root 将绑不上）"
+    return 0;
+  fi
+  # 若 node 在 root home（rpplus 不可遍历），复制一份到部署目录的公共位置
+  case "$node_bin" in
+    /root/*)
+      local rpbindir="$INSTALL_DIR/.rp-bin"
+      mkdir -p "$rpbindir" 2>/dev/null || true
+      cp -f "$node_bin" "$rpbindir/node" 2>/dev/null || {
+        log "警告：复制 node 到 $rpbindir 失败，跳过特权端口加固"
+        return 0;
+      }
+      chmod 755 "$rpbindir/node" 2>/dev/null || true
+      chown "$RP_RUN_USER:$RP_RUN_USER" "$rpbindir" "$rpbindir/node" 2>/dev/null || true
+      node_bin="$rpbindir/node"
+      RP_NODE_DIR="$rpbindir"
+      log "node 位于 root home，已复制到公共目录 $node_bin 供 $RP_RUN_USER 使用"
+      ;;
+  esac
+  command -v setcap >/dev/null 2>&1 || { log "警告：无 setcap，非 root 可能无法绑定 80/443（单元会加 AmbientCapabilities 兜底）"; return 0; }
+  if command -v getcap >/dev/null 2>&1 && getcap "$node_bin" 2>/dev/null | grep -q cap_net_bind_service; then
+    return 0;
+  fi
+  log "授予 node 绑定特权端口能力：$node_bin（cap_net_bind_service）…"
+  setcap 'cap_net_bind_service=+ep' "$node_bin" 2>/dev/null \
+    || log "警告：setcap $node_bin 失败（若用 80/443 端口，请改用高端口或检查 AmbientCapabilities）"
+}
 
 # 创建运行用户/组：仅 root 且用户不存在时创建系统账号（无登录 shell、无 home）。
 # 已存在则原样复用（幂等）；非 root 或关闭管理时静默跳过。
@@ -116,19 +170,50 @@ harden_systemd_unit() {
     log "警告：无法定位 $svc 单元文件，跳过 User/Group 加固（可手工加 User=$RP_RUN_USER）"
     return 0;
   fi
-  # 已有正确 User/Group 则不动；否则在 [Service] 段注入（幂等：先删旧键再插）
+  # 已有完整加固（User/Group + 特权端口能力）才跳过；否则重新注入。
+  # a12 关键：a11 加固过的单元只有 User/Group 没有 AmbientCapabilities，必须补上，
+  # 否则非 root 服务仍绑不上 80/443 → 主站 521。
   if grep -qE "^[[:space:]]*User=[[:space:]]*$RP_RUN_USER([[:space:]]|$)" "$unit_file" \
-     && grep -qE "^[[:space:]]*Group=[[:space:]]*$RP_RUN_USER([[:space:]]|$)" "$unit_file"; then
+     && grep -qE "^[[:space:]]*Group=[[:space:]]*$RP_RUN_USER([[:space:]]|$)" "$unit_file" \
+     && grep -qE "^[[:space:]]*AmbientCapabilities=.*CAP_NET_BIND_SERVICE" "$unit_file"; then
     return 0;
   fi
-  log "加固 systemd 单元 $svc：设置 User/Group=$RP_RUN_USER …"
-  cp -a "$unit_file" "$unit_file.rpplus-bak" 2>/dev/null || true
-  if grep -qE '^[[:space:]]*\[Service\]' "$unit_file"; then
-    sed -i -E "/^[[:space:]]*(User|Group)=/d" "$unit_file"
-    sed -i -E "/^[[:space:]]*\[Service\]/a User=$RP_RUN_USER\nGroup=$RP_RUN_USER" "$unit_file"
-  else
-    printf '\n[Service]\nUser=%s\nGroup=%s\n' "$RP_RUN_USER" "$RP_RUN_USER" >> "$unit_file"
+  log "加固 systemd 单元 $svc：设置 User/Group=$RP_RUN_USER + 绑定特权端口能力 …"
+  # 记录备份供回滚恢复；只备份一次（幂等，重复调用不覆盖原始备份）
+  HARDENED_UNIT_FILE="$unit_file"
+  HARDENED_UNIT_BAK="$unit_file.rpplus-bak"
+  [ -f "$HARDENED_UNIT_BAK" ] || cp -a "$unit_file" "$HARDENED_UNIT_BAK" 2>/dev/null || true
+  # 若 node 原本在 root home 且已复制到公共目录，注入 PATH 前置该目录，确保服务用的是带 cap 的 node
+  local path_line=""
+  if [ -n "$RP_NODE_DIR" ]; then
+    path_line="Environment=PATH=$RP_NODE_DIR:/usr/local/bin:/usr/bin:/bin"
   fi
+  if grep -qE '^[[:space:]]*\[Service\]' "$unit_file"; then
+    # 幂等：删旧键再插。AmbientCapabilities 让非 root 服务进程保留 CAP_NET_BIND_SERVICE，
+    # 从而能绑定 80/443；CapabilityBoundingSet 把能力集收敛到仅这一项，避免扩大权限面。
+    sed -i -E "/^[[:space:]]*(User|Group|AmbientCapabilities|CapabilityBoundingSet)=/d" "$unit_file"
+    # a12：RP_NODE_DIR 非空时才动 PATH，避免覆盖单元里用户自定义的 Environment=PATH
+    if [ -n "$RP_NODE_DIR" ]; then
+      sed -i -E "/^[[:space:]]*Environment=PATH=/d" "$unit_file"
+    fi
+    sed -i -E "/^[[:space:]]*\[Service\]/a User=$RP_RUN_USER\nGroup=$RP_RUN_USER\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n${path_line}" "$unit_file"
+    # 去掉可能的空 Environment= 行
+    [ -n "$path_line" ] || sed -i '/^Environment=PATH=$/d' "$unit_file" 2>/dev/null || true
+  else
+    {
+      printf '\n[Service]\nUser=%s\nGroup=%s\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' \
+        "$RP_RUN_USER" "$RP_RUN_USER"
+      [ -n "$path_line" ] && printf '%s\n' "$path_line"
+    } >> "$unit_file"
+  fi
+  systemctl daemon-reload 2>/dev/null || true
+}
+
+# 回滚加固：把 systemd 单元恢复成加固前的内容（升级失败时调用，避免服务以错误的 User 起不来）
+restore_hardened_unit() {
+  [ -n "$HARDENED_UNIT_FILE" ] && [ -f "$HARDENED_UNIT_BAK" ] || return 0
+  log "回滚 systemd 单元加固（恢复 $HARDENED_UNIT_FILE）…"
+  cp -a "$HARDENED_UNIT_BAK" "$HARDENED_UNIT_FILE" 2>/dev/null || true
   systemctl daemon-reload 2>/dev/null || true
 }
 
@@ -139,7 +224,14 @@ start_as_run_user() {
   if [ "$RP_MANAGE_USER" = "1" ] && rp_is_root \
      && command -v runuser >/dev/null 2>&1 \
      && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
-    ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+    # a12：node 在 root home 时，RP_NODE_DIR 指向公共 node 副本，前置到 PATH 让 start.sh 用到它
+    local run_env=""
+    [ -n "$RP_NODE_DIR" ] && run_env="env PATH=$RP_NODE_DIR:/usr/local/bin:/usr/bin:/bin"
+    if [ -n "$run_env" ]; then
+      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- $run_env nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+    else
+      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+    fi
     return $?
   fi
   return 1
@@ -613,6 +705,8 @@ restore_service_if_stopped() {
 rollback() {
   trap - ERR   # 防止回滚过程中的错误递归触发
   log "更新失败，瞬时回滚（mv 原目录回来）…"
+  # v2.0.0-a12：撤销 systemd 单元加固，否则服务仍以 rpplus 起不来（特权端口/路径问题）
+  restore_hardened_unit
   if [ "$SWAPPED" = 1 ] && [ -n "$OLD_DIR" ] && [ -d "$OLD_DIR" ]; then
     if [ -d "$INSTALL_DIR" ]; then
       # 新目录已建：把迁进去的用户数据 mv 回原目录（回滚后原样），再删新目录
@@ -767,6 +861,9 @@ fi
 # v2.0.0-a11：把新目录（含数据 / .env）属主交给运行账号，使非 root 服务进程可读写。
 # 放在 .env 抢救之后，确保新生成的 .env 也一并归属正确。
 chown_install_dir
+# v2.0.0-a12：给 node 绑定特权端口的能力（必须在 chown 之后——chown 会清除文件能力）。
+# 解决 80/443 端口下切非 root 后服务绑不上 → 主站 521/502 的问题。
+grant_port_binding
 
 # ---- 4.5 上传目录完整性校验（F10.26）：不一致立即中止（trap 会回滚） ----
 if [ -f "$WORK/assets-before.txt" ]; then

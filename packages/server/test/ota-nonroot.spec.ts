@@ -65,4 +65,38 @@ describe('update.sh 非 root 运行加固', () => {
     expect(updateSh).toMatch(/^chown_install_dir$/m);
     expect(updateSh).toContain('harden_systemd_unit "$SVC"');
   });
+
+  // ---------------- v2.0.0-a12：非 root 绑定特权端口（80/443）修复 ----------------
+  it('用 setcap 给 node 授予 cap_net_bind_service，覆盖 systemd 与 nohup 两种启动', () => {
+    expect(updateSh).toContain('grant_port_binding()');
+    expect(updateSh).toContain("setcap 'cap_net_bind_service=+ep'");
+    // 必须在 chown 之后调用（chown 会清除文件能力），且在任何服务重启之前
+    const chownRe = updateSh.search(/^chown_install_dir$/m);
+    const grantRe = updateSh.search(/^grant_port_binding$/m);
+    expect(chownRe, '存在 chown 调用').toBeGreaterThan(0);
+    expect(grantRe, '存在 grant 调用').toBeGreaterThan(0);
+    expect(grantRe, 'grant 必须在 chown 之后').toBeGreaterThan(chownRe);
+  });
+
+  it('node 在 root home 时复制到公共目录并注入 PATH，避免 rpplus 无法遍历 /root', () => {
+    expect(updateSh).toMatch(/\/root\/\*/);
+    expect(updateSh).toContain('.rp-bin');
+    expect(updateSh).toContain('RP_NODE_DIR="$rpbindir"');
+    expect(updateSh).toContain('Environment=PATH=$RP_NODE_DIR');
+  });
+
+  it('systemd 单元注入 AmbientCapabilities + CapabilityBoundingSet，补齐 a11 加固单元', () => {
+    expect(updateSh).toContain('AmbientCapabilities=CAP_NET_BIND_SERVICE');
+    expect(updateSh).toContain('CapabilityBoundingSet=CAP_NET_BIND_SERVICE');
+    // 幂等判断必须同时要求 AmbientCapabilities，否则 a11 遗留单元（只有 User/Group）不会被补能力
+    expect(updateSh).toMatch(/AmbientCapabilities=\.\*CAP_NET_BIND_SERVICE/);
+  });
+
+  it('回滚时撤销 systemd 单元加固，避免失败后服务以错误 User 起不来', () => {
+    expect(updateSh).toContain('restore_hardened_unit()');
+    expect(updateSh).toContain('HARDENED_UNIT_BAK="$unit_file.rpplus-bak"');
+    // rollback 内调用（恢复服务之前）
+    const rb = updateSh.slice(updateSh.indexOf('rollback()'), updateSh.indexOf('trap rollback ERR'));
+    expect(rb).toContain('restore_hardened_unit');
+  });
 });

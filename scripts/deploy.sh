@@ -552,6 +552,15 @@ else
   # v2.0.0-a11：无 systemd 时也尽量以非 root 运行账号拉起（与 update.sh 一致）
   RP_RUN_USER="${RP_RUN_USER:-rpplus}"
   RP_MANAGE_USER="${RP_MANAGE_USER:-1}"
+  # v2.0.0-a12：非 root 绑 80/443 需要 cap_net_bind_service（update.sh 已对 node 授权，
+  # 这里再兜一层，覆盖从 deploy.sh 单独重启的场景；node 在 root home 时 update.sh 已复制到 .rp-bin）
+  if [ "$RP_MANAGE_USER" = "1" ] && [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; then
+    _dnode="$(command -v node 2>/dev/null || true)"
+    if [ -n "$_dnode" ] && [ -f "$DIR/.rp-bin/node" ]; then _dnode="$DIR/.rp-bin/node"; fi
+    if [ -n "$_dnode" ] && command -v setcap >/dev/null 2>&1; then
+      setcap 'cap_net_bind_service=+ep' "$_dnode" 2>/dev/null || true
+    fi
+  fi
   if [ "$RP_MANAGE_USER" = "1" ] && [ "$(id -u 2>/dev/null || echo 1)" = "0" ] \
      && command -v runuser >/dev/null 2>&1 \
      && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
