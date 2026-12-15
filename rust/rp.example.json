@@ -28,7 +28,8 @@
   "panel": {
     "listen": "127.0.0.1:8081",
     "admin_password": "",
-    "static_upstream": "http://127.0.0.1:8083"
+    "static_upstream": "http://127.0.0.1:8083",
+    "console_path": "/_console"
   },
   "static_service": {
     "listen": "127.0.0.1:8083",

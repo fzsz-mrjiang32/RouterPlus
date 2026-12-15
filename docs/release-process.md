@@ -20,8 +20,8 @@
 | 正文 | `docs/releases/<version>.md` 原文，只写本次更改 | 见 `docs/releases/b1-1.md` |
 | 平台分发包 | `dist-<versionCode>_linux_<arch>.zip` | `dist-115_linux_x86-64.zip`、`dist-115_linux_arm64.zip` |
 
-- 分发包内即部署根目录结构（仓库跟踪文件 + `packages/server/dist` + `packages/web/dist`
-  + 对应架构的 `packages/engine/target/release/rpplus-engine`），x86-64 与 arm64 各一份。
+- 分发包内即部署根目录结构（仓库跟踪文件 + `packages/web/dist`
+  + 对应架构的 `rust/target/release/rp-{bootstrap,sqlite,engine,panel,static}`），x86-64 与 arm64 各一份。
 - 应用内 OTA 仍依赖 `manifest.json` / `update.sh` / `project.b64` 三件套，这三件继续作为资产上传。
 - 「本次更新」片段（`docs/releases/<version>.md`）写法约定：
   1. 按**主题**分 `###` 小节（引擎 / 前端 / 修复 / 性能…），不要流水账。
@@ -39,28 +39,25 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `version.json` | `version`、`versionCode` |
-| `package.json`、`packages/{cli,server,web}/package.json` | `version` |
-| `packages/engine/Cargo.toml` + `Cargo.lock` | `version`（lock 只改 `rpplus-engine` 块） |
-| `packages/server/src/version/build-version.ts` | `BUILD_VERSION`、`BUILD_VERSION_CODE` |
-| `packages/server/test/version-code.spec.ts` | 断言的 `version` / `versionCode` |
-| `packages/server/src/ota/ota-sources.ts` | `RELEASE_TAG`（顶部注释版本可一并更新） |
-| `packages/engine/src/config.rs` | `version_code` 默认值 + 测试断言 |
-| `packages/engine/src/ipc.rs` | health 测试的 `version` / `version_code` 断言 |
-| `README.md` | 第 10 行「当前版本」；历史教训段落保留旧版本号 |
+| `version.json` | `version`、`versionCode`（产品版本的唯一来源：`rp-panel` 用 `include_str!` 编译进去，改完必须重新 `cargo build`） |
+| `package.json`、`packages/web/package.json` | `version` |
+| `README.md` | 第 10 行「当前版本」 |
+| `rust/crates/rp-panel/src/api.rs` | 仅当 `version.json` 结构变化时需要动（`health_product_version_matches_version_json` 测试会守住一致性） |
+
+> 注意：代码注释里的 `v2.0.0-aN 起…` 是**功能引入版本**的历史叙述，不要改；`rust/Cargo.toml` 的 workspace `version`（当前 `2.4.0`）是 crate 版本，与产品版本无关。
 
 > 注意：代码注释里的 `v2.0.0-aN 起…` 是**功能引入版本**的历史叙述，不要改。
 
 ### 步骤 2：构建
 ```bash
-pnpm build          # web + server
-pnpm build:engine   # Rust engine release 二进制（必须进 OTA 包）
+pnpm build          # 控制台前端 → packages/web/dist
+pnpm build:rust     # Rust 五进程 release 二进制（必须进 OTA 包）
 ```
 
 ### 步骤 3：测试
 ```bash
-cd packages/engine && cargo test
-cd packages/server && npx vitest run
+pnpm test:rust                     # cargo test --workspace
+bash rust/scripts/e2e.sh release   # 五进程端到端冒烟（16 步断言）
 ```
 全绿才继续。
 
@@ -77,7 +74,7 @@ pnpm release:ota --notes docs/releases/<tag>.md --summary '<一行摘要>'
 脚本会复算 sha256 自检，失败即中止。此步还会更新根目录 `versions.json`。
 arm64 二进制需先交叉编译：
 `apt-get install -y gcc-aarch64-linux-gnu && rustup target add aarch64-unknown-linux-gnu &&`
-`cd packages/engine && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu`。
+`cd rust && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc cargo build --release --workspace --target aarch64-unknown-linux-gnu`。
 
 ### 步骤 6：提交并打标签
 ```bash

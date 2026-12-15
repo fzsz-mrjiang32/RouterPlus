@@ -236,6 +236,29 @@ fn waf_presets() -> Vec<Value> {
     .collect()
 }
 
+/// 配置视图：在 app_config 之上补计算字段（采样率默认值、otaFullUrl），与旧 ConfigModel 对齐。
+async fn config_view(st: &Arc<PanelState>) -> Result<Value, String> {
+    let mut cfg = st.rpc.call_ok("appConfig.get", json!({})).await?;
+    if let Some(obj) = cfg.as_object_mut() {
+        let rate = obj
+            .get("trafficLogSampleRate")
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())))
+            .unwrap_or(0.01);
+        obj.insert("trafficLogSampleRate".into(), json!(rate));
+        let base = obj.get("otaBaseUrl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let code = obj.get("otaShareCode").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let full = if base.is_empty() {
+            String::new()
+        } else if code.is_empty() {
+            base
+        } else {
+            format!("{base}?sharecode={code}")
+        };
+        obj.insert("otaFullUrl".into(), json!(full));
+    }
+    Ok(cfg)
+}
+
 /// 顶层字段解析。返回值就是该字段的完整 JSON，投影由调用方完成。
 async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value, String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -244,17 +267,11 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         // ── 查询：基础配置 ──
         "config" | "updateConfig" | "updateOtaFullUrl" => {
             if name == "config" {
-                let mut cfg = st.rpc.call_ok("appConfig.get", json!({})).await?;
-                if let Some(obj) = cfg.as_object_mut() {
-                    // 采样率以字符串存，前端当 number 用；补 camelCase 键
-                    let rate = obj.get("traffic_log_sample_rate").and_then(|v| v.as_str())
-                        .or_else(|| obj.get("trafficLogSampleRate").and_then(|v| v.as_str()))
-                        .and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.01);
-                    obj.insert("trafficLogSampleRate".into(), json!(rate));
-                }
-                Ok(cfg)
+                config_view(st).await
             } else {
-                st.rpc.call_ok("appConfig.update", args.clone()).await
+                let input = args.get("input").cloned().unwrap_or_else(|| args.clone());
+                st.rpc.call_ok("appConfig.update", json!({"config": input})).await?;
+                config_view(st).await
             }
         }
         "versionInfo" => {
@@ -608,7 +625,15 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             }
             Ok(json!({"succeeded": out.len(), "failed": 0}))
         }
-        "runWorker" | "saveProcessConfig" | "saveRuntimeConfig" | "setPreviewEngine" | "switchEngineTier"
+        "saveProcessConfig" => {
+            st.rpc.call_ok("appConfig.update", json!({"config": args.clone()})).await?;
+            Ok(json!("restarting"))
+        }
+        "saveRuntimeConfig" => {
+            st.rpc.call_ok("appConfig.update", json!({"config": args.clone()})).await?;
+            Ok(json!("ok"))
+        }
+        "runWorker" | "setPreviewEngine" | "switchEngineTier"
         | "syncEngineRules" | "restartGateway" | "bumpClusterConfigVersion" => Ok(json!({"ok": true, "enabled": false, "version": 1})),
 
         // ── 配置导出 / 导入（口令信封，与旧后端字节级兼容） ──

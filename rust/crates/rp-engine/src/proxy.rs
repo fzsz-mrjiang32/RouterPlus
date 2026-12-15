@@ -305,6 +305,189 @@ impl CacheWriter {
     }
 }
 
+/// 控制台请求的目标上游。
+enum ConsoleTarget {
+    /// 缺少尾斜杠的 `/_console` → 302 到 `/_console/`
+    Redirect(String),
+    /// 管理面板（登录 / GraphQL / REST / SSE）
+    Panel(String),
+    /// 静态服务（前端资源与 SPA 回退）
+    Static(String),
+}
+
+/// 控制台内部需要转给面板的路径前缀（去掉控制台前缀后的路径）。
+/// 其余请求（assets、favicon、前端路由）全部交给静态服务。
+const PANEL_PREFIXES: &[&str] = &[
+    "/api",
+    "/auth",
+    "/graphql",
+    "/health",
+    "/managed-files",
+    "/rule-asset",
+    "/ota",
+    "/replay",
+    "/events",
+    "/raw",
+    "/tools",
+    "/cluster",
+];
+
+fn is_panel_path(path: &str) -> bool {
+    PANEL_PREFIXES
+        .iter()
+        .any(|pre| path == *pre || path.starts_with(&format!("{pre}/")))
+}
+
+/// 判断请求是否属于控制台（或健康检查），并给出应转发的上游与去前缀后的路径。
+fn console_route(path: &str, base: &str) -> Option<ConsoleTarget> {
+    // 健康检查保持根路径可用（OTA / 部署脚本依赖 /api/health 与 /health）
+    if path == "/health" || path == "/api/health" {
+        return Some(ConsoleTarget::Panel(path.to_string()));
+    }
+    if path == base {
+        return Some(ConsoleTarget::Redirect(base.to_string()));
+    }
+    let rest = path.strip_prefix(base)?;
+    if !rest.starts_with('/') {
+        return None;
+    }
+    if is_panel_path(rest) {
+        Some(ConsoleTarget::Panel(rest.to_string()))
+    } else {
+        Some(ConsoleTarget::Static(rest.to_string()))
+    }
+}
+
+/// 把监听地址转成引擎可访问的上游 base URL（0.0.0.0 / [::] 折叠到环回）。
+fn upstream_base(addr: &str) -> String {
+    let a = addr.trim();
+    if a.starts_with("http://") || a.starts_with("https://") {
+        return a.trim_end_matches('/').to_string();
+    }
+    let host = if let Some(rest) = a.strip_prefix("0.0.0.0:") {
+        format!("127.0.0.1:{rest}")
+    } else if let Some(rest) = a.strip_prefix("[::]:") {
+        format!("127.0.0.1:{rest}")
+    } else if let Some(rest) = a.strip_prefix(':') {
+        format!("127.0.0.1:{rest}")
+    } else if a == "0.0.0.0" || a == "[::]" {
+        "127.0.0.1".to_string()
+    } else {
+        a.to_string()
+    };
+    format!("http://{host}")
+}
+
+/// 把控制台请求流式转发给面板或静态服务（不缓冲请求/响应体，支持上传与 SSE）。
+async fn handle_console(
+    st: &Arc<AppState>,
+    target: ConsoleTarget,
+    parts: axum::http::request::Parts,
+    body: Body,
+    peer_ip: IpAddr,
+) -> Response {
+    let query = parts.uri.query().unwrap_or("").to_string();
+    match target {
+        ConsoleTarget::Redirect(base) => {
+            let location = if query.is_empty() {
+                format!("{base}/")
+            } else {
+                format!("{base}/?{query}")
+            };
+            Response::builder()
+                .status(StatusCode::FOUND)
+                .header("location", location)
+                .body(Body::empty())
+                .unwrap_or_else(|_| Response::new(Body::empty()))
+        }
+        ConsoleTarget::Panel(path) => {
+            proxy_console_upstream(st, &st.cfg.panel.listen, &path, &query, parts, body, peer_ip).await
+        }
+        ConsoleTarget::Static(path) => {
+            proxy_console_upstream(st, &st.cfg.static_service.listen, &path, &query, parts, body, peer_ip).await
+        }
+    }
+}
+
+async fn proxy_console_upstream(
+    st: &Arc<AppState>,
+    upstream_addr: &str,
+    path: &str,
+    query: &str,
+    parts: axum::http::request::Parts,
+    body: Body,
+    peer_ip: IpAddr,
+) -> Response {
+    let base = upstream_base(upstream_addr);
+    let authority = base
+        .strip_prefix("http://")
+        .or_else(|| base.strip_prefix("https://"))
+        .unwrap_or(&base)
+        .to_string();
+    let url = if query.is_empty() {
+        format!("{base}{path}")
+    } else {
+        format!("{base}{path}?{query}")
+    };
+    let Ok(uri) = url.parse::<hyper::Uri>() else {
+        return text_response(StatusCode::BAD_GATEWAY, "控制台上游地址非法");
+    };
+
+    let mut headers = HeaderMap::new();
+    for (name, value) in parts.headers.iter() {
+        if hop_by_hop(name.as_str()) || name == HOST {
+            continue;
+        }
+        headers.append(name.clone(), value.clone());
+    }
+    if let Ok(v) = HeaderValue::from_str(&authority) {
+        headers.insert(HOST, v);
+    }
+    let xff = match headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        Some(prev) if !prev.is_empty() => format!("{prev}, {peer_ip}"),
+        _ => peer_ip.to_string(),
+    };
+    if let Ok(v) = HeaderValue::from_str(&xff) {
+        headers.insert(HeaderName::from_static("x-forwarded-for"), v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&peer_ip.to_string()) {
+        headers.insert(HeaderName::from_static("x-real-ip"), v);
+    }
+    headers.insert(HeaderName::from_static("x-forwarded-proto"), HeaderValue::from_static("http"));
+
+    let mut up_req = match Request::builder().method(parts.method.clone()).uri(uri).body(body) {
+        Ok(r) => r,
+        Err(_) => return text_response(StatusCode::BAD_GATEWAY, "构造控制台上游请求失败"),
+    };
+    *up_req.headers_mut() = headers;
+
+    // 控制台导出备份/配置可能较慢，给足 120s；流式响应由 hyper 直接透传。
+    let resp = match tokio::time::timeout(Duration::from_secs(120), st.client.request(up_req)).await {
+        Err(_) => return text_response(StatusCode::GATEWAY_TIMEOUT, "控制台响应超时"),
+        Ok(Err(e)) => {
+            tracing::debug!("控制台上游 {base} 不可达：{e}");
+            return text_response(StatusCode::BAD_GATEWAY, "控制台上游不可达");
+        }
+        Ok(Ok(r)) => r,
+    };
+
+    let status = resp.status();
+    let (rparts, rbody) = resp.into_parts();
+    let mut out_headers = HeaderMap::new();
+    for (name, value) in rparts.headers.iter() {
+        if hop_by_hop(name.as_str()) {
+            continue;
+        }
+        out_headers.append(name.clone(), value.clone());
+    }
+    let mut response = Response::builder()
+        .status(status)
+        .body(Body::new(rbody))
+        .unwrap_or_else(|_| Response::new(Body::empty()));
+    *response.headers_mut() = out_headers;
+    response
+}
+
 async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> Response {
     let started = Instant::now();
     let (parts, body) = req.into_parts();
@@ -313,8 +496,14 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         .get::<ClientIp>()
         .map(|c| c.0)
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    let method = parts.method.clone();
     let path = parts.uri.path().to_string();
+
+    // 0) 控制台 / 健康检查：数据面只做反代，不参与站点匹配、规则、WAF、缓存与流量统计。
+    if let Some(target) = console_route(&path, &st.cfg.console_path()) {
+        return handle_console(&st, target, parts, body, peer_ip).await;
+    }
+
+    let method = parts.method.clone();
     let query = parts.uri.query().unwrap_or("").to_string();
     let host_hdr = parts
         .headers

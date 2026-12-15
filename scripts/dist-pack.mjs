@@ -4,7 +4,7 @@
  *
  * 产物命名：`dist-<versionCode>_linux_<arch>.zip`，如 `dist-116_linux_x86-64.zip`、`dist-116_linux_arm64.zip`。
  * 包内结构 = 部署根目录结构（与 OTA 的 project.tar.gz 一致，解压即得可运行目录）：
- *   仓库跟踪文件（git archive）+ packages/server/dist + packages/web/dist
+ *   仓库跟踪文件（git archive）+ packages/web/dist
  *   + Rust 五进程二进制 rust/target/<triplet>/release/rp-{bootstrap,sqlite,engine,panel,static}
  *
  * 用法：
@@ -19,7 +19,7 @@ import path from 'node:path';
 
 export const root = path.resolve(import.meta.dirname, '..');
 
-/** Rust 五进程二进制名（start-rust.sh 默认入口依赖全部五个） */
+/** Rust 五进程二进制名（start.sh 默认入口依赖全部五个） */
 export const RUST_BINS = ['rp-bootstrap', 'rp-sqlite', 'rp-engine', 'rp-panel', 'rp-static'];
 
 /** 架构 → 交叉编译输出目录（相对仓库根），二进制落点仍统一写 rust/target/release/ */
@@ -33,7 +33,7 @@ export const ENGINE_BIN = Object.fromEntries(
   Object.entries(ARCH_TARGET_DIR).map(([arch, dir]) => [arch, `${dir}/rp-bootstrap`]),
 );
 
-/** 包内二进制落点固定：start-rust.sh 只认 rust/target/release/ */
+/** 包内二进制落点固定：start.sh 只认 rust/target/release/ */
 const RUST_DST_DIR = 'rust/target/release';
 
 export function distAssetName(versionCode, arch) {
@@ -60,7 +60,7 @@ export function packDist({ versionCode, arch, ref = 'HEAD', outDir }) {
       );
     }
   }
-  for (const rel of ['packages/server/dist/main.js', 'packages/web/dist/index.html']) {
+  for (const rel of ['packages/web/dist/index.html']) {
     if (!existsSync(path.join(root, rel))) throw new Error(`缺少 ${rel} —— 先执行 pnpm build`);
   }
 
@@ -76,7 +76,6 @@ export function packDist({ versionCode, arch, ref = 'HEAD', outDir }) {
     rmSync(tar, { force: true });
 
     // 2) 构建产物 + 对应架构的五进程二进制
-    cpSync(path.join(root, 'packages/server/dist'), path.join(stage, 'packages/server/dist'), { recursive: true });
     cpSync(path.join(root, 'packages/web/dist'), path.join(stage, 'packages/web/dist'), { recursive: true });
     const dstDir = path.join(stage, RUST_DST_DIR);
     mkdirSync(dstDir, { recursive: true });

@@ -7,8 +7,11 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 > **使用边界**：这是给自有设备与自有账号做协议联调、故障注入和流量分析用的实验工程。规则改写只发生在你部署的这一层，代理到上游始终走正常 TLS 校验。请勿用于绕过他人的设备管理策略。
 
 - 项目地址：<https://github.com/fzsz-mrjiang32/RouterPlus>
-- 当前版本：**v2.0.0-b3**（整型版本号 `versionCode=117`，OTA 按此判断新旧）。`pnpm start` 默认启动 Rust 五进程后端（bootstrap / sqlite / engine / panel / static），数据面与控制面已迁移；旧 NestJS 后端可用 `pnpm start:legacy` 或 `RP_USE_LEGACY=1` 回退。
-- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)，引擎档位能力与 Nest/Rust 行为对照见 [docs/engine-capabilities.md](docs/engine-capabilities.md)
+- 当前版本：**v2.0.0-b3**（整型版本号 `versionCode=117`，OTA 按此判断新旧）。后端已整体切换为 **Rust 五进程**（`rp-bootstrap` / `rp-sqlite` / `rp-engine` / `rp-panel` / `rp-static`），`pnpm start`（= `bash scripts/start.sh`）直接由 `rp-bootstrap` 拉起；旧 NestJS 实现归档在 [`archive/`](archive/README.md)，不参与构建与启动。
+- 一键部署见下方[部署](#部署)，完整 OTA 步骤见 [docs/deployment.md](docs/deployment.md)，界面规范见 [docs/ui-style.md](docs/ui-style.md)，发版流程与文案格式见 [docs/release-process.md](docs/release-process.md)
+- 迁移状态与逐模块对照见 [docs/rust-rewrite.md](docs/rust-rewrite.md)（已迁移 / 未迁移清单）；Nest 时代的引擎档位对照 [docs/engine-capabilities.md](docs/engine-capabilities.md) 已作为历史资料保留
+
+> **迁移状态（v2.0.0-b3）**：后端已是 Rust 五进程，NestJS 源码归档不再运行。数据面已覆盖站点路由、规则（`block` / `redirect` / `mock` / `proxy` 改写）、WAF、封禁（连接级 + nftables 内核态 + 异常行为自动封禁）、TLS 终止、响应缓存（CDN 规则 / Vary / SWR）与流量统计；控制面覆盖控制台全部页面（GraphQL 兼容层 + REST）、证书 / ACME、OTA。**尚未在 Rust 数据面实现**：改写步骤链、Pages / Workers 运行时、WebSocket 代理、集群与节点同步、多用户 / API Key / 用户策略——这些功能的界面与配置仍保留，但当前不会执行，详见 [docs/rust-rewrite.md](docs/rust-rewrite.md) 第 7 节。
 - 集群 / CDN / WebSocket 规则 / 按端口代理的架构设计与一期实现状态见 [docs/design/README.md](docs/design/README.md)（四个功能均已在 v2.0.0-a14 落地一期，未实现部分见各自文档）
 - 内存 / CPU 真实压测方法与结论见 [docs/diagnostics/memory-cpu-2026-12-14.md](docs/diagnostics/memory-cpu-2026-12-14.md)（结论：SSE/stats 路径无泄漏，真实场景 CPU <1%，已加固三个无界 Map）
 - UI 重构（UnoCSS 令牌化 + Naive UI 兼容层与渐进迁移）见 [docs/ui-refactor.md](docs/ui-refactor.md)；界面规范仍以 [docs/ui-style.md](docs/ui-style.md) 为准
@@ -152,106 +155,76 @@ RouterPlus++（RP++）是一个自托管的流量代理与改写网关，附带�
 
 ### 安全
 
-- 控制台 API 全字段 HMAC 签名（`METHOD\nPATH\nTS\nNONCE\nsha256(body)`，±300s 时钟容差，nonce 5 分钟防重放）；覆盖 `/graphql` `/replay` `/auth` `/tools` `/ota` `/rule-asset`。`/raw` 与 `/events` 因浏览器 `window.open` / `EventSource` 无法加自定义头，仅 JWT + 会话保护
+- 控制台 API 用会话令牌鉴权（`Authorization: Bearer` 或 HttpOnly `rp_token` cookie），会话存库、可单条注销；`/graphql` 与 `/api/*` 未带有效令牌一律 401。登录接口保持与旧前端同形（返回 `signKey` 供前端兼容），服务端不再要求 HMAC 验签
 - OTA 信任链：更新源必须落在 GitHub / gh-proxy 等权威域名（`isTrustedOtaSource`，权威 slug `fzsz-mrjiang32/RouterPlus`），`update.sh` / `project.b64` 的 sha256 与 manifest 逐一对齐；脚本落在数据目录私有子目录（0700/0600）执行，不再使用 `/tmp`。**已不再使用 manifest 签名**——历史私钥在多变环境里不可用，改为权威源白名单 + 哈希一致性
 - 出站 URL 强制同 origin + 同路径前缀，`../` 越界直接拒绝（SSRF）
 - 站点响应缓存**只服务匿名 GET**：带 `Authorization` / `Cookie`、响应带 `Vary`、请求声明 `no-store`/`no-cache` 的一律绕过（修复跨用户串号）
 - 代理请求体默认 32MB、上游响应体默认 64MB 硬上限，超限即断，防内存打爆
 - 入库脱敏两个**独立开关**（设置 → 安全，默认都关）：请求体脱敏（`maskSensitiveBody`）、请求头脱敏（`maskSensitiveHeaders`）。关闭时 `authorization` / `cookie` 原文落库——这是按令牌追踪用户的前提；打开后一律替换为 `***`，同时令牌只存哈希，追踪能力不变
-- 活凭证只存进程内存（LRU，30 分钟 TTL），绝不落库；管理会话 signKey 由 `JWT_SECRET` + sid 运行时派生，不落库
-- 管理端 bcrypt + JWT（HttpOnly cookie，可在「设置 → 安全」开启仅 HTTPS 传输）+ 登录限流 + 单会话
+- 管理端口令加盐哈希存储（兼容旧库导入的 bcrypt 哈希），显式配置 `ADMIN_PASSWORD` 时以配置为唯一有效口令；未配置时首次启动生成随机口令写入 `data/admin-password`（0600）
 - 可信代理白名单、CORS 白名单均在「设置 → 安全」可视化配置、即时生效；`/events` 本机免认证默认关闭
 - **Under Attack 应急模式**：遭遇 CC 洪泛时在「设置 → 安全」一键开启全局每 IP 限流，超限直接 429、不进规则匹配、不落流量正文；管理员白名单 IP 豁免，重启自动关闭。详见 [docs/under-attack.md](docs/under-attack.md)
 
 ## 快速开始
 
-需要 **Node.js ≥ 20** 与 **pnpm**。整套东西在树莓派 4 级别（1–2 GB 内存）即可常驻，内存占用约 120 MB。
+需要 **Rust 工具链（cargo ≥ 1.70，推荐 rustup）**、**Node.js ≥ 20** 与 **pnpm**（Node 只用于构建控制台前端）。整套东西在树莓派 4 级别（1–2 GB 内存）即可常驻。
 
 ```bash
 pnpm install
 cp .env.example .env
+# 编辑 .env：至少改 ADMIN_PASSWORD（留空则首次启动生成随机口令到 data/admin-password）
+pnpm build          # 构建控制台前端 → packages/web/dist
+pnpm build:rust     # cargo build --release → rust/target/release/rp-*
+pnpm start          # = bash scripts/start.sh → rp-bootstrap 拉起五个进程，默认 8080
 ```
 
-编辑 `.env`，至少改这两项：
+打开 `http://<机器IP>:8080/_console/`，用 `ADMIN_PASSWORD` 登录。控制台与静态资源都经引擎的 `/_console` 前缀反代进 `rp-panel` / `rp-static`，对外只暴露引擎端口。
 
-```ini
-ADMIN_PASSWORD="换成一个强密码"
-JWT_SECRET="换成一个 32 字节随机串"
-```
-
-> **默认上游的变化（RP++）**：运行期默认上游不再由 `UPSTREAM_BASE` 环境变量决定，改由「设置 → 网络 → 默认上游文件夹」承载——把文件管理里的某个文件夹设为默认上游，未命中站点的请求会先从这个文件夹回源。`UPSTREAM_BASE` 仅作为首次建库的初值与最终兜底地址。未命中站点时的回包规则可在「设置 → 网络 → 未匹配站点规则」以 JSON 编辑。
-
-然后：
+开发模式：
 
 ```bash
-pnpm db:migrate   # 建表（幂等）
-pnpm build        # 构建前端 + 服务端
-pnpm start        # 迁移 + 启动，默认 8080
+pnpm dev:web        # 5173，Vite 把 /_console、/health 代理到 127.0.0.1:8080
+# 后端热迭代：直接跑二进制，读 rust/rp.json 或 RP_CONFIG 指定的配置
+cd rust && cargo run -p rp-bootstrap -- run
 ```
 
-打开 `http://<机器IP>:8080/_console/`，用 `ADMIN_PASSWORD` 登录。
-
-开发模式（前后端分离热更新）：
-
-```bash
-pnpm dev:server   # 8080，nest --watch
-pnpm dev:web      # 5173，Vite 把 /graphql /auth /raw 代理到 8080
-```
+> **默认上游的变化（RP++）**：运行期默认上游由「设置 → 网络 → 默认上游文件夹」承载——把文件管理里的某个文件夹设为默认上游，未命中站点的请求会先从这个文件夹回源。未命中站点时的回包规则可在「设置 → 网络 → 未匹配站点规则」以 JSON 编辑。
 
 ## 配置
 
-`.env` 统一放在仓库根目录（`src/env.ts` 会依次尝试 `./.env` 与 `../../.env`）。除特别说明外，下列值都只在**数据库首次初始化**时作为初值写入，之后以库为准，在控制台对应设置页热改生效、无需重启。
+`.env` 统一放在仓库根目录，由 `scripts/start.sh` 读取并生成运行配置 `data/rp.runtime.json`（`RP_CONFIG` 可覆盖），再交给 `rp-bootstrap`。改端口 / 目录 / 口令需要重启；其余业务配置（上游、规则、站点、封禁方式、采样率、更新源等）存库，在控制台设置页保存后由事件广播热推给引擎，无需重启。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DATABASE_URL` | `file:./data/rpplus.db` | SQLite 路径，相对 `packages/server/prisma` |
-| `ADMIN_PASSWORD` | — | 仅用于首次初始化管理员哈希，之后改这里不生效 |
-| `JWT_SECRET` | — | JWT 签名密钥，建议 32 字节随机串 |
-| `JWT_TTL` | `12h` | 登录有效期 |
-| `UPSTREAM_BASE` | `https://s.boeyu.com` | 首次建库兜底上游地址；**运行期默认上游请改用「设置 → 网络 → 默认上游文件夹」** |
-| `DEFAULT_UPSTREAM_FOLDER` | 空 | RP++ 默认上游文件夹名（对应文件管理里的文件夹），仅首次建库初值；运行期在「设置 → 网络」改 |
-| `UNMATCHED_SITE_RULE` | 空 | RP++ 未匹配站点规则 JSON，仅首次建库初值；运行期在「设置 → 网络」改 |
-| `HTTP_PORT` | `8080` | 明文 HTTP 端口（平台注入的 `PORT` 优先；`.env.example` 里为 80） |
-| `HTTPS_PORT` | `8443` | TLS 端口，`TLS_ENABLED=0` 时关闭。代码默认 8443；`.env.example` 里写的是 443（绑定 443 需要 root，按部署方式自选） |
-| `TLS_ENABLED` | `1` | 是否启用 HTTPS 双栈 |
-| `BODY_LIMIT` | `2mb` | 请求体上限，超出部分截断 |
-| `CONSOLE_PATH` | `/_console` | 控制台挂载前缀，改后需重启 |
-| `CONSOLE_ENABLED` | `1` | 置 `0` 则关闭控制台，根路径完全让给代理 |
-| `HMAC_ENFORCE` | `1` | 控制台 API 强制验签，置 `0` 可临时关闭（排障用） |
-| `LOGIN_EXPIRED_STATUS` | 空 | 上游"登录失效"判定码，留空不改写 |
-| `OTA_BASE_URL` | 空 | OTA 更新源，留空关闭在线更新；也可在设置页改 |
-| `OTA_SHARE_CODE` | 空 | OTA 更新源分享码 |
-| `OTA_ALLOW_ANY_SOURCE` | `0` | 置 `1` 允许任意域名的更新源（自建内网镜像应急用）；默认只认 GitHub / gh-proxy 权威域名 |
+| `ADMIN_PASSWORD` / `RP_ADMIN_PASSWORD` | 空 | 控制台口令。留空 = 首次启动生成随机口令写入 `<数据目录>/admin-password`（0600）；显式设置后为唯一有效口令（同时清掉旧库导入的 bcrypt 哈希） |
+| `HTTP_PORT` / `PORT` | `8080` | 引擎明文端口（平台注入的 `PORT` 优先）；面板 / 静态 / 管理面顺延 `+1/+2/+3` 且只绑环回 |
+| `HTTPS_PORT` / `TLS_ENABLED` | `8443` / `1` | 引擎 TLS 端口；`TLS_ENABLED=0` 关闭。`.env.example` 里写的是 443（绑定低端口需要 root） |
+| `CONSOLE_PATH` / `RP_CONSOLE_PATH` | `/_console` | 控制台挂载前缀（经引擎反代到面板与静态）；改后需重启 |
+| `DATABASE_URL` | `file:./data/rpplus.db` | 仅用于定位**旧 Prisma 库**（相对路径按旧约定以 `packages/server/prisma` 为基准）。新库固定为 `<RP_DATA_DIR>/routerplus.db`；旧库存在时 `rp-sqlite` 首次启动自动导入，结果记在 `meta.legacy_imported`，重复启动不重复导入 |
+| `RP_DATA_DIR` / `RP_RUN_DIR` | `./data` / `./run` | 数据目录（库、初始口令、证书、运行配置）与运行目录（pid、socket） |
+| `RP_BAN_KERNEL` | `1` | 内核态封禁（nftables）；没有 `nft` / `CAP_NET_ADMIN` 时自动降级为仅用户态丢弃 |
+| `RP_BAN_WHITELIST` | 空 | 逗号分隔的 CIDR 白名单（库内白名单之外的静态补充） |
+| `RP_CACHE_MAX_ENTRIES` / `RP_CACHE_MAX_BODY_BYTES` | `200` / `524288` | CDN 响应缓存条目上限与单条响应体上限 |
+| `RP_TRAFFIC_LOG_SAMPLE_RATE` | `0.01` | 流量明细采样率（0~1；`1` = 全量落库，控制台可热改） |
+| `RP_LOG_LEVEL` | `info` | 日志级别 |
+| `OTA_BASE_URL` / `OTA_SHARE_CODE` | 空 | 在线更新源；也可在「设置 → 网络与 HTTPS」改，存库即时生效 |
 | `OTA_TRUSTED_REPOS` | `fzsz-mrjiang32/RouterPlus` | 权威源里允许的仓库 slug（逗号分隔）；fork 自建发布时改成自己的 |
-| `OTA_ALLOW_HTTP` | `0` | 置 `1` 允许 http 更新源（默认拒绝，防中间人换脚本） |
-| `COOKIE_SECURE` | `0` | 管理 cookie 仅经 HTTPS 传输（生产 TLS 后建议开启）。首选「设置 → 安全」页面开关 |
-| `CORS_ORIGINS` | 空 | 逗号分隔的 CORS 白名单；留空 = 反射任意 Origin。设置页可改 |
-| `TRUSTED_PROXIES` | 空 | 逗号分隔 IP/CIDR；设置后仅列表内来源可信 `X-Forwarded-For`。设置页可改 |
-| `MASK_SENSITIVE_BODY` | `0` | 落库前是否给请求体脱敏；设置页可改 |
-| `MASK_SENSITIVE_HEADERS` | `0` | 落库前是否给请求头（`authorization`/`cookie`）脱敏；设置页可改 |
-| `EVENTS_LOCAL_BYPASS` | `0` | 置 `1` 才允许本机免认证访问 `/events` 统计（默认关闭） |
-| `PROXY_MAX_REQ_BYTES` | 33554432 | 代理请求体上限（32MB），超限回 413 |
-| `PROXY_MAX_RES_BYTES` | 67108864 | 缓冲通路的上游响应体上限（64MB），超限中断转发（流式通路不受此限） |
-| `GRAPHQL_INTROSPECTION` | `0` | 置 `1` 开启 GraphQL introspection |
-| `IP_GEO_ENABLED` | `1` | IP 归属查询总开关，置 `0` 关闭（私网仍判「内网」） |
-| `IP_GEO_REMOTE` | `1` | 本地 ip2region 库查不到时，是否走云端（ipwho.is）兜底；结果按 /24 网段缓存；置 `0` 只保留本地库 |
+| `OTA_VERSION_META_URL` | 空 | 覆盖应用内「检查更新」读取的 `versions.json` 地址（仍需含官方 slug） |
 
-> `COOKIE_SECURE` / `CORS_ORIGINS` / `TRUSTED_PROXIES` / `MASK_SENSITIVE_*` 等自 v0.7.7 起存库热生效：控制台「设置 → 安全」里改完立即生效，不用编辑 `.env`、不用重启。`.env` 里的值只在数据库首次初始化时作为默认值。
-
-改 `AppConfig` 里的运行时配置（上游、默认上游文件夹、未匹配规则、封禁方式、错误率阈值、更新源等）不需要重启，在控制台设置页保存即生效。
+> `RP_CONFIG` 可指向自定义运行配置（`rust/rp.example.json` 是完整字段示例）；`scripts/start.sh` 默认生成的配置里，面板与静态只监听 `127.0.0.1`，对外只有引擎。
 
 ## 部署
 
-单机单进程，不需要 Docker、Redis 或任何数据库服务。
+单机部署，不需要 Docker、Redis 或任何数据库服务。五个进程都在本机，由 `rp-bootstrap` 编排。
 
 ```bash
 # 首次
-pnpm install && cp .env.example .env   # 改密码与密钥
-pnpm build
+pnpm install && cp .env.example .env   # 改 ADMIN_PASSWORD（可选改端口）
+pnpm build && pnpm build:rust
 pnpm start
 ```
 
-`scripts/start.sh` 只做两件事：`prisma migrate deploy`（幂等）+ `node packages/server/dist/main.js`。云平台注入 `PORT` 时会自动采用。
+`scripts/start.sh` 负责解析 `.env`、定位旧库路径、生成 `data/rp.runtime.json`，然后 `exec rp-bootstrap run` 拉起 sqlite → engine → panel → static。云平台注入 `PORT` 时会自动采用。
 
 systemd：
 
@@ -271,7 +244,7 @@ RestartSec=3
 WantedBy=multi-user.target
 ```
 
-备份就是复制一个文件：`packages/server/prisma/data/rpplus.db`。
+备份就是复制 `data/` 目录：`data/routerplus.db`（配置 / 规则 / 流量 / 会话 / 证书元数据）+ `data/tls/`（证书私钥）+ `.env`。
 
 > **不要把明文端口长期暴露到公网**。中间层需要明文 HTTP 才能让客户端跳过证书校验，因此 8080 应只对内网或 VPN 开放；确需公网访问时至少保留控制台密码并限制来源 IP。
 
@@ -292,7 +265,7 @@ pnpm build && pnpm release:ota            # 产物在 dist/ota/<version>/
 
 发布不再需要任何私钥（历史上要 `~/.rpplus/ota-sign-key.pem`，换台机器就没法发版）。安全性由「只从权威域名拉取 + sha256 一致性」保证：版本号或哈希被改，`update.sh` 校验不过就会中止并回滚。自建离线源需在实例上设 `OTA_ALLOW_ANY_SOURCE=1`，完整部署步骤见 [docs/deployment.md](docs/deployment.md)。
 
-`update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `prisma/data`）→ 装依赖 → 迁移 → 重启 → 健康检查，任一步失败自动回滚。
+`update.sh` 的执行顺序：下载 → 校验哈希 → 备份 → 解包到暂存目录 → 覆盖（保留 `.env` 与 `data/`）→ 重启 → 健康检查，任一步失败自动回滚。
 
 #### 下载源与镜像
 
@@ -318,97 +291,54 @@ curl -fsSL …/deploy.sh | OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 
 ## 架构
 
-### 进程结构
+### 五进程结构
 
-生产默认形态是单进程：管理后端（NestJS）同时承担控制面与数据面。Rust engine 是一个**可选的预览数据面**——独立进程、tokio 多线程，但能力尚未齐平，切过去时缺的能力会自动回退到 NestJS 稳定内核。正在把 nest 数据面也拆成独立进程，与管理后端解耦。
+后端是 `rust/` 下的五个二进制，由 `rp-bootstrap` 编排。**对外只有 `rp-engine`** 监听公网端口；控制台（`rp-panel`）与静态资源（`rp-static`）只绑 `127.0.0.1`，统一经引擎按 `CONSOLE_PATH`（默认 `/_console`）反向代理进来。
 
 ```mermaid
 flowchart TB
-  WEB[管理前端 Vue 3] -->|GraphQL/REST| BE[管理后端 NestJS<br/>控制面 + 默认数据面]
-  BE -->|可选：IPC 下发规则/拉统计| ENG[预览数据面 Rust engine<br/>能力未齐平，缺项回退]
-  CLIENT[客户端/设备] -->|HTTP| BE
-  CLIENT -.->|切换后| ENG
-  BE -->|透传 正常TLS校验| UP[上游服务]
-  BE --> DB[(SQLite)]
+  CLIENT[客户端 / 设备] -->|HTTP :8080 / HTTPS :8443| ENG[rp-engine<br/>数据面：站点路由 / 规则 / WAF / 缓存 / TLS 终止 / 封禁]
+  BROWSER[浏览器控制台] -->|/_console/...| ENG
+  ENG -->|/_console/api·auth·graphql·…| PANEL[rp-panel<br/>127.0.0.1 控制面 REST + GraphQL 兼容层]
+  ENG -->|/_console/assets·…| STATIC[rp-static<br/>127.0.0.1 前端产物]
+  ENG -->|Unix socket RPC| DB[(rp-sqlite<br/>唯一写库进程)]
+  PANEL -->|Unix socket RPC| DB
+  ENG -->|透传 正常TLS校验| UP[上游服务]
+  BOOT[rp-bootstrap<br/>编排 / 探测 / 重启 / 信号] -.-> ENG & PANEL & STATIC & DB
 ```
 
-- **管理前端**：`packages/web`（Vue 3），只做展示与操作，不碰数据面。
-- **管理后端**：`packages/server`（NestJS），控制面（认证、配置、规则 CRUD、流量查询、OTA）+ 默认数据面（代理转发、规则、WAF、改写、Workers）。
-- **预览数据面 engine**：`packages/engine`（Rust + tokio），可选启用，当前实现 HTTP 转发、规则动作（pass/mock/deny/drop/redirect）、站点路由、WAF、头/体改写与统计；Workers 与脚本步尚未实现，命中这些配置时会整体回退 NestJS。
-  - 启动：`pnpm build:engine && bash scripts/start-engine.sh --daemon`（数据面默认 `:18080`，控制面 `:19090`，均可用 `ENGINE_LISTEN`/`ENGINE_CONTROL` 改）。
-  - 验证：`curl http://127.0.0.1:19090/health`（含 `versionCode`）、`/modules`（模块与能力）、`/stats`（多维统计）。
-- **模块**：内置核心能力（DNS/证书、安全、多站点）编入主干；boeyu 通过统一 `Module trait` 接入，可作为独立模块增删。
-- **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-a1`）+ `versionCode`（整型，如 `100`）双字段；**OTA 只按 `versionCode` 判断新旧**，展示版本含预发布后缀不参与比较。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`，老包缺 code 时回退字符串比较。
-- **应用内检查更新（v2.0.0-a6 修复）**：关于页「检查更新」从**仓库根目录 `versions.json`**读取最新版本元数据，走 `raw.githubusercontent.com/<repo>/main/versions.json` 稳定 URL（带 gh-proxy/ghfast 镜像兜底），与带 tag 的下载源彻底解耦——此前错误地拼 `releases/download/<tag>/version.json`，而 release 资产里根本没有该文件，导致永远显示「版本未知」。`versions.json` 由 `release:ota` 自动维护（`latest` + 最近 20 条历史），含 `version`/`versionCode`/`tag`/`changelog`；候选 URL 全部过白名单，自建源可设 `OTA_VERSION_META_URL` 覆盖（仍需含官方 slug）。
+| 进程 | 监听 | 职责 |
+| --- | --- | --- |
+| `rp-bootstrap` | — | 读 `RP_CONFIG`、按序拉起四个子进程（sqlite 必须先就绪）、崩溃自动重启、转发信号、维护 pid |
+| `rp-sqlite` | `run/sqlite.sock` | 唯一写库进程：SQLite（WAL）+ 业务 CRUD / 统计 RPC、旧 Prisma 库一次性导入、备份与清理 |
+| `rp-engine` | `0.0.0.0:$HTTP_PORT`（8080）、`0.0.0.0:$HTTPS_PORT`（8443，可关）、`127.0.0.1:$ADMIN_PORT`（`/health` `/metrics` `/bans` `/status`） | 数据面：站点路由、规则动作、WAF、响应缓存、TLS 终止、封禁闸门（连接级 + nftables 内核态）、`/_console` 反向代理面板与静态 |
+| `rp-panel` | `127.0.0.1:$PANEL_PORT` | 控制面：`/api/*`、`/auth/*`、`/graphql` 兼容层、证书 / ACME、会话与口令校验 |
+| `rp-static` | `127.0.0.1:$STATIC_PORT` | 前端产物（`packages/web/dist`）静态服务，ETag / 304 |
 
-> **「使用预览版引擎」开关**（设置 → 网络与 HTTPS）：打开后管理后端自动拉起 engine 子进程、把规则与默认上游热下发到控制面，并把代理流量切到 engine 数据面；关闭或 engine 不可用时自动降级回 NestJS 内核（响应头 `x-data-plane: engine` 标记走引擎的流量）。状态（进程/健康/版本/规则数/统计）在同一处展示。`ENGINE_BIN` 可指定二进制路径，`ENGINE_LISTEN`/`ENGINE_CONTROL` 可改监听地址，`USE_PREVIEW_ENGINE=1` 可作首次建库初值。
+- **端口约定**：引擎占对外端口，面板 / 静态 / 管理面顺延 `+1 / +2 / +3`（`scripts/start.sh` 里由 `HTTP_PORT` 推导）。
+- **控制台入口**：`http://<host>:$HTTP_PORT/_console/`。`/_console` 本身 302 到带斜杠的入口；`/_console/api|auth|graphql|…` 转面板，其余路径转静态服务；`/health` 与 `/api/health` 由引擎直接应答（含产品版本与版本号）。
+- **唯一写库**：面板与引擎都不直接打开 SQLite，全部走 `rp-sqlite` 的 Unix socket RPC；数据变更通过事件广播（如 `ban.changed`、`config.changed`）热推给引擎，毫秒级生效、无需重启。
+- **旧库迁移**：`start.sh` 解析 `.env` 的 `DATABASE_URL` 得到旧 Prisma 库路径，写进 `sqlite.legacy_db_path`；`rp-sqlite` 首次启动一次性导入，结果记在 `meta.legacy_imported`。
+- **版本体系**：`version.json` 的 `version`（展示，如 `2.0.0-b3`）+ `versionCode`（整型，如 `117`）双字段；**OTA 只按 `versionCode` 判断新旧**。`/health`、`manifest.json`、`update.sh` 重启校验均带 `versionCode`。
+- **应用内检查更新**：关于页「检查更新」从仓库根目录 `versions.json` 读取最新版本元数据（`raw.githubusercontent.com/<repo>/main/versions.json`，带 gh-proxy / ghfast 镜像兜底），`versions.json` 由 `release:ota` 自动维护。
 
-#### 引擎档位能力完整度（以「已实现」为准）
+> 旧 NestJS 单进程实现（控制面 + 数据面 + 引擎档位切换）已归档到 [`archive/`](archive/README.md)，不参与构建与启动；历史设计文档 [docs/rust-rewrite.md](docs/rust-rewrite.md)、[docs/engine-capabilities.md](docs/engine-capabilities.md)、[docs/data-plane-migration.md](docs/data-plane-migration.md) 保留作记录。
 
-档位注册表 `engine-tiers.ts` 里每个档位都有 `capabilities`（该档**应该**提供什么）和 `implemented`（数据面**现在真的**能执行什么）。两者不一致时不会静默失效——`EngineService.computeDataPlaneBlockers()` 会让相关流量整体回退 NestJS 稳定内核，并在日志与设置页说明原因。**完整能力矩阵、Nest/Rust 动作命名映射（block→deny、passthrough/rewrite→pass+改写字段）见 [docs/engine-capabilities.md](docs/engine-capabilities.md)**，该文档是能力说明的真相源。
-
-| 能力 | rust-lite | rust-balanced | rust-full | nest |
-|---|---|---|---|---|
-| 规则动作 pass/deny/drop/mock/**redirect** | ✅ | ✅ | ✅ | ✅ |
-| 站点路由（Host+路径 → 上游） | — | ✅ | ✅ | ✅ |
-| WAF 访问控制（IP 封禁 / 白名单 / CIDR） | — | ✅ | ✅ | ✅ |
-| 请求头改写（FULL / JSON_PATH / REGEX / remove） | — | ✅ | ✅ | ✅ |
-| 改写步骤 rewriteSteps（确定性：setHeader / removeHeader / jsonPath / regex / setVar / delay） | 回退 | ✅ | ✅ | ✅ |
-| 响应体 jsonPath 改写（步骤 `op=jsonPath`，v2.0.0-a9 起缓冲 body + 模板解析 + 重算长度） | 回退 | ✅ | ✅ | ✅ |
-| 改写步骤中的脚本步（`op=script`） | 回退 | 回退 | 回退 | ✅ |
-| 响应头改写（FULL / JSON_PATH / REGEX / remove） | 回退 | ✅ | ✅ | ✅ |
-| 请求体整体替换（`rewriteReqBody`） | 回退 | ✅ | ✅ | ✅ |
-| Worker 脚本 / 条件 DSL / passthrough | 回退 | 回退 | 回退 | ✅ |
-| 流量落库 / 细粒度统计 | — | ✅ | ✅ | ✅ |
-
-> **回退** = 只要当前配置里存在该项数据，`shouldHandle()` 直接返回 false，这些请求由 NestJS 稳定内核处理，功能不缺失（只是不用 Rust 数据面）。这是刻意的保守设计：宁可慢一点，也不能「标称支持、实际不执行」。
->
-> **历史教训**：v2.0.0-a5 及之前，`rule-map.ts` 把 `redirect/rewrite/passthrough` 静默降级成 `pass`，且 `forwardToEngine` 在 NestJS 的 WAF/Worker/改写之前就短路 return——用户配的规则切到引擎后完全不生效（表现为 444 或原样透传）。v2.0.0-a6 补齐 redirect，v2.0.0-a7 补齐 WAF 与请求头改写，v2.0.0-a8 补齐确定性改写步骤（模板变量、setVar 链式生效、延时预算），v2.0.0-a9 补齐响应头改写与请求体整体替换，并加上上述守卫。`ENGINE_DISABLE_BOEYU=1` 可关闭 boeyu 模块验证解耦。
-
-#### 规则匹配引擎（数据面重写第一块）
-
-`packages/engine/src/rules.rs` 是按"数据面"而不是"逐行翻译"重写的第一个模块：
-
-- **不可变快照**：规则编译成 `CompiledRuleSet`，`ArcSwap` 整体替换，读路径无锁；
-- **预编译**：glob 加载时编译成 `Regex`；精确/前缀走字符串比较，不进正则；
-- **首段索引 + 字面前后缀预筛**：`/api/*`、`/api/*.js` 进 `api` 桶；`*.js` 先比后缀再跑正则；
-- **热路径零分配**：路径切片归一化、首段栈上小写、命中缓冲跨请求复用、id 用 `Arc<str>`。
-
-实测（纯匹配，同机）：1000 条规则 TS 约 **220 µs/req**，Rust 约 **2.6 µs/req**（约 85x）；
-5000 条规则约 **159x**。索引相对线性扫描在真实分布下 1.8–2.3x，WAF 通配分布下无收益——
-这正是"先测量再优化"的依据，详见 [docs/data-plane-migration.md](docs/data-plane-migration.md)。
-
-**语义保真**：`scripts/gen-rule-parity.mjs` 用 TS 实现跑 316 条规则 × 572 条请求生成夹具，
-`packages/engine/tests/rule_parity.rs` 逐条比对 Rust 结果；另有测试断言索引与全量扫描结果一致。
-命令：`pnpm bench:engine`、`pnpm bench:rules`、`pnpm gen:rule-parity`。
-
-### v1.x：单进程架构（当前生产数据面）
-
-```mermaid
-flowchart LR
-  CLIENT[客户端 / 设备] -->|HTTP| GW[NestJS 网关<br/>规则引擎 + 反向代理]
-  WEB[Vue 3 控制台] -->|GraphQL + HMAC| GW
-  GW -->|命中 mock/rewrite| CLIENT
-  GW -->|Pages/Workers/未匹配规则<br/>本地处理| CLIENT
-  GW -->|未命中或透传<br/>正常 TLS 校验| UP[上游服务]
-  GW --> DB[(SQLite<br/>规则 / 流量 / 会话<br/>Pages / Workers)]
-```
-
-请求处理顺序：
+### 数据面请求流程
 
 ```
-请求 → 保留前缀检查(/_console /health /raw)
-     → 站点解析（Host / 端口）
-     → Workers 挂载路径执行（flow 钩子：kill 断开 / response 短路 / request.headers 改写）
-     → 规则匹配（method + path → 条件 DSL）
-     → drop / redirect / block / mock 提前结束
-     → 站点上游若是 Page/文件夹 → 本地静态文件回源
-     → 未命中站点 → Pages → 默认上游文件夹 → 未匹配站点规则 → 404/兜底
-     → 改写请求 → SSRF 校验 → 上游请求（分阶段计时，keep-alive 复用）
-     → 需要读 body？── 是 → 缓冲 → 改写响应 → 回写
-                    └─ 否 → 流式 pipe（SSE / 大文件 / 二进制）
-     → 脱敏 → 写 TrafficLog（含命中轨迹）
+请求 → 连接级封禁闸门（accept 后、TLS/HTTP 解析前；status403 或直接丢弃）
+     → 控制台 / 健康检查？是 → 反代到面板或静态服务（不进规则、WAF、缓存与统计）
+     → 异常检测 / 限流（阈值触发即自动封禁并返回 429）
+     → 站点匹配（Host / serverNames，未命中时回退无 serverNames 的站点）
+     → 规则匹配（method + 路径前缀，按路径长度优先）：block / redirect / mock / proxy 改写
+     → WAF（IP、路径、关键字等，命中 block 时联动异常检测）
+     → CDN 响应缓存（仅匿名 GET、无凭证、未声明 no-store/no-cache；支持规则化键 / Vary / SWR）
+     → 回源（上游 TLS 校验，连接复用；失败返回 502 与真实原因）
+     → 写统计（分钟聚合）与流量明细（按采样率落库：IP / 方法 / Host / 路径 / 状态 / 字节 / 耗时 / 站点 / 是否被拦截 / UA）
 ```
+
+> **数据面现状**：Rust 引擎按 `matchMethod` + `matchPath` 前缀匹配（先匹配更长的路径），动作执行 `block` / `redirect` / `mock` / `proxy`（改写上游地址）。下文提到的通配、条件 DSL 与 `rewriteSteps` 是旧 Nest 实现的语义，界面与配置仍保留，但当前数据面不会执行。
 
 ## 规则引擎
 
@@ -452,6 +382,8 @@ flowchart LR
 }
 ```
 
+> **数据面现状**：Pages 的页面管理与配置保留，但 Rust 数据面尚未实现本地文件回源（请求仍走站点上游或 404），见[已知限制](#已知限制)。
+
 ## Pages（静态页面）
 
 Page 把一个托管文件夹声明为静态站点根，与规则一起并入路由。在「页面」管理中新建 Page：
@@ -466,6 +398,8 @@ Page 把一个托管文件夹声明为静态站点根，与规则一起并入路
 | `enabled` | 是否启用 |
 
 命中流程：站点解析后，若站点的上游类型设为 `page` 或 `folder`，则直接按 Page / 文件夹在磁盘上查找对应文件返回（不做上游请求）；未命中站点的请求会先按「Host + `routePrefix`」尝试各 Page（多命中取最长前缀），再尝试「默认上游文件夹」。文件读取做严格防逃逸校验，content-type 按扩展名嗅探；≥1MB 的文件走流式回源（`createReadStream().pipe`），不整体占用内存。
+
+> **数据面现状**：Workers 的脚本编辑、试运行与配置保留，但 Rust 数据面没有 JS 运行时，尚未执行 Workers（请求按无 Worker 处理），见[已知限制](#已知限制)。
 
 ## Workers（脚本运行时）
 
@@ -504,69 +438,46 @@ Worker 绑定的是「Host + 路径」：编辑页可分别填 `hosts`（逗号�
 
 ## 资源占用
 
-- 侧栏底部常驻 CPU / MEM 两条进度条，每 5s 刷新；Workers 页顶部有完整资源条（CPU、内存、负载、运行时间、平台、Node 版本）。
-- CPU 用两次 `os.cpus()` 累计时间差在短窗口内的增量计算；内存优先读 cgroup 限额（容器内显示容器配额，平台标注 `cgroup`），否则回落 `os.totalmem` / `os.freemem` 系统口径。数值供趋势参考，详见[已知限制](#已知限制)。
+- 控制面从 `/proc/stat`、`/proc/meminfo`、`/proc/loadavg`、`/proc/uptime` 读系统口径的 CPU、内存、负载与运行时间，供侧栏进度条与系统信息页展示（`resourceUsage` GraphQL 字段）。
+- 五个进程均为常驻小进程（Rust 二进制，无运行时 GC）；数值为系统整体口径，仅供趋势参考，详见[已知限制](#已知限制)。
 
 ## 开发
 
 ```bash
 pnpm -r lint       # eslint + vue-tsc
-pnpm -r test       # Node 侧测试（server + web）
-pnpm test:engine   # Rust engine 单测 + 集成测试 + TS/Rust 语义对照（cargo test）
-pnpm build         # web + server
-pnpm build:engine  # Rust engine release 构建（cargo build --release）
-pnpm bench:engine  # 规则匹配基准（索引 vs 线性，两种规则分布）
-pnpm bench:rules   # TS 规则匹配基准（迁移对照，需先 build server）
-pnpm gen:rule-parity # 重新生成 TS→Rust 语义对照夹具（改了 TS 匹配逻辑后必跑）
+pnpm -r test       # 前端等 Node 侧测试
+pnpm test:rust     # cargo test --workspace（Rust 五进程单测 + 集成测试）
+pnpm build         # 构建控制台前端 → packages/web/dist
+pnpm build:rust    # cargo build --release → rust/target/release/rp-*
+bash rust/scripts/e2e.sh debug   # 起整套五进程 + 模拟上游的端到端冒烟（16 步断言）
 ```
 
-> engine 需要 Rust 工具链（rustc/cargo ≥ 1.70，推荐 rustup）。`pnpm build` 不含 engine，避免无 Rust 环境时卡住 web/server 构建；发版前需另跑 `pnpm build:engine`。
-
-测试覆盖规则匹配、条件 DSL、SSRF、脱敏、二进制还原、响应缓存（含凭证隔离）、流式透传、连接复用、HMAC 鉴权、规则命中轨迹、Pages 路径防逃逸、Workers 沙箱与超时、资源占用等模块；engine 侧覆盖转发/mock/deny/drop、多维统计、模块装配（内置 vs boeyu 独立）。除少量本地 http server 外不依赖数据库与外网。
-
-改了 `prisma/schema.prisma` 之后要新建迁移：
-
-```bash
-pnpm --filter server exec prisma migrate dev --name <名字>
-```
-
-`prisma migrate deploy` 只应用已有迁移，不会生成新的——生产与 `start.sh` 走的是这条路径。
+- 后端需要 Rust 工具链（rustc / cargo ≥ 1.70，推荐 rustup）；前端需要 Node ≥ 20 与 pnpm。
+- 只跑后端：`cd rust && cargo run -p rp-bootstrap -- run`（读 `rust/rp.json` 或 `RP_CONFIG` 指定文件，字段示例见 `rust/rp.example.json`）。
+- 前后端联调：`pnpm dev:web`（5173，Vite 把 `/_console`、`/health` 代理到 `http://127.0.0.1:8080`）。
+- 端到端冒烟默认用 debug 产物：`cd rust && cargo build --workspace` 后 `bash scripts/e2e.sh debug`；发版前用 `release` 跑一遍。
+- 改数据库结构：直接改 `rust/crates/rp-sqlite/src/db.rs` 里的幂等建表语句（`CREATE TABLE IF NOT EXISTS` / `ALTER TABLE`），旧 Prisma schema 与迁移已随 `archive/server` 冻结。
+- 测试覆盖：封禁表 / 白名单 / 内核 nftables 同步、TLS 与证书热加载、响应缓存（命中 / 凭证绕过 / Vary / SWR）、流量落库与筛选、GraphQL 兼容层、控制台反代、启动编排与崩溃自愈、静态服务路径防逃逸等；除本机临时进程外不依赖数据库服务与外网。
 
 ## 目录结构
 
 ```
 RouterPlus/
-├─ packages/cli/             设备协议 CLI（登录 / 保活 / 踢线）
-├─ packages/engine/          v2 核心 engine（Rust + tokio，三层架构数据面）
-│  ├─ src/config.rs         启动配置（env + 控制面热下发）
-│  ├─ src/proxy.rs          HTTP 转发 + 规则动作（pass/mock/deny/drop）
-│  ├─ src/rules.rs          规则匹配引擎（不可变快照/预编译/首段索引/零分配）
-│  ├─ src/stats.rs          线程安全统计（全局计数 + 按 host/规则/IP/延迟）
-│  ├─ src/module.rs         Module trait（内置 core.* + 独立 boeyu）
-│  ├─ src/ipc.rs            控制面（规则下发 / 统计 / 模块快照）
-│  ├─ examples/             规则匹配基准（索引 vs 线性）
-│  └─ tests/                转发/规则动作集成测试 + TS↔Rust 语义对照
-├─ packages/server/
-│  ├─ config/protocol.yaml   协议单一事实源（路径、字段、信封）
-│  ├─ prisma/                schema + 迁移 + seed
-│  └─ src/
-│     ├─ proxy/              规则引擎 + 反向代理 + 上游客户端 + Pages/Workers 钩子
-│     ├─ rules/              规则匹配、命中轨迹、响应文件、WAF 预设、Page 服务
-│     ├─ traffic/            流量记录、脱敏、会话、封禁、Worker 运行时
-│     ├─ api-keys/           密钥 + 权限位 + /api/v1
-│     ├─ user-policy/        用户策略存储（控制台 / API / ygk 共用）
-│     ├─ plugins/boeyu/      客户端专属逻辑（字段表、状态码、身份解析）
-│     ├─ gateway/            站点、证书、ACME、监听端口、资源占用
-│     ├─ auth/               bcrypt + JWT + HMAC 验签
-│     └─ graphql/            code-first schema（含 Pages/Workers/resolver）
-├─ packages/web/             Vue 3 + Element Plus + Naive UI + UnoCSS + Monaco
-│  └─ src/
-│     ├─ views/              各功能页（含 WorkersView / WelcomeView）
-│     ├─ ui/                 Naive UI 兼容层（ElMessage 桥接）+ 主题桥接
-│     ├─ stores/             Pinia（主题 / 插件状态等）
-│     └─ composables/        仓库动态 / 浏览频率等
-├─ docs/                     客户端协议、API 密钥、策略字段、部署说明、UI 风格规范
-└─ scripts/start.sh          单进程启动（迁移 + 服务）
+├─ rust/                       后端（Rust 五进程，唯一在跑的架构）
+│  ├─ crates/rp-bootstrap/     进程编排（拉起 / 探测 / 重启 / 信号 / pid）
+│  ├─ crates/rp-sqlite/        唯一写库进程：SQLite + 业务 CRUD / 统计 RPC + 旧库导入 + 备份
+│  ├─ crates/rp-engine/        数据面：代理 / 规则 / WAF / 缓存 / TLS / 封禁 + /_console 反代
+│  ├─ crates/rp-panel/         控制面：REST + GraphQL 兼容层 + 证书 / ACME + 会话
+│  ├─ crates/rp-static/        前端产物静态服务（ETag / 304）
+│  ├─ crates/rp-core/          公共库：配置 / 封禁模型 / nftables / TLS / ACME / RPC / 加解密
+│  ├─ scripts/e2e.sh           五进程端到端冒烟
+│  └─ rp.example.json          运行配置示例
+├─ packages/web/               控制台前端（Vue 3 + Element Plus + Naive UI + UnoCSS + Monaco）
+│  └─ src/                     各功能页 / 兼容层 / Pinia / composables
+├─ archive/                    已退役实现（只读参考，不参与构建）：旧 NestJS 后端、旧预览引擎、旧启动脚本
+├─ docs/                       协议、API 密钥、部署、UI 规范、设计文档（含历史迁移文档）
+├─ scripts/                    启动（start.sh）、部署 / OTA、打包、迁移与修复脚本
+└─ fixtures/                   测试夹具
 ```
 
 ## 已知限制
@@ -576,23 +487,21 @@ RouterPlus/
 **架构约束（无法在应用层消除）**
 
 - **明文 HTTP 是设计前提**：客户端只在服务器地址不是 `https://` 时才跳过证书校验，所以中间层必须是明文。这也是它不适合长期暴露公网的原因。
-- **单进程单库**：多副本会各写各的 SQLite，不要水平扩展。Worker 的 KV 虽已持久化到 SQLite，但仍绑定单库、不跨实例共享。v2 三层架构中 engine 是独立进程，但**管理后端仍单实例、SQLite 仍单库**——多进程不解决库的水平扩展问题。
+- **单库单写者**：数据面 / 控制面 / 静态已拆成独立进程，但**写库只有 `rp-sqlite` 一个进程、SQLite 仍单库**——多副本会各写各的库，不要水平扩展。
 - **WebSocket / 端口代理是一期能力**：升级请求可按规则透传/拒绝/改写（字节级，不解析帧；详见 `docs/design/websocket-rules.md`）；socks5/transparent 端口只做带访问控制的 TCP 转发、不执行 HTTP 规则；transparent 需原生 `SO_ORIGINAL_DST` 支持。HTTP/2 仍只存配置不下发（界面已改为只读的能力说明）。
 
 **仍需注意的行为边界**
 
 - **上游 502 是预期行为**：上游超时或不可达时返回 `{"status":502,"msg":"upstream_error"}`，如实反馈而非伪造成功。
 - **命中轨迹只对新记录生效**：升级前写入的历史流量没有 `matchedRules` 字段，面板会标注为「旧记录」。
-- **响应体只有两条通路**：不需要读 body 的非 JSON 响应（SSE / 文件 / 图片 / 视频 / octet-stream）**边收边发**，不落完整 body，流量详情里只有前 64KB 预览与真实总字节数；JSON 以及被 rewrite/条件引用的响应走缓冲通路，受 `PROXY_MAX_RES_BYTES`（默认 64MB）限制。Pages 的静态文件不受此限（≥1MB 走流式）。
+- **流量明细只记基础字段**：新数据面的明细是 IP / 方法 / Host / 路径 / 查询串 / 状态 / 字节 / 耗时 / 站点 / 是否被拦截 / UA；旧版才有的「命中规则轨迹」「请求响应预览」字段在新数据面不再写入。
 - **缓存只服务匿名 GET**：站点开启响应缓存后，带 `Authorization` / `Cookie` 的请求、响应带 `Vary` 的、请求声明 `no-store`/`no-cache` 的一律不进缓存。
-- **控制台 API 需要 HMAC 签名**：用 `curl` 直接调 `/graphql` 会返回 401。脚本化调用请参考 `src/auth/hmac.middleware.ts` 的签名协议，或临时设 `HMAC_ENFORCE=0` 排障。
-- **Workers 沙箱只防手滑、不防恶意**：脚本在独立 worker 线程的 `node:vm` 中执行，不注入 `require` / `process` / `Buffer`，`codeGeneration` 关闭，总超时可配（默认 2s）。支持 async 与受控 `fetch`（禁私网、3s、512KB），但没有定时器/文件系统，也不是完整 Node 运行时——请只运行自己写的脚本。
-- **Workers 无跨实例共享**：KV 已持久化（单库内重启不丢，上限 200 键、字符串值），但多副本部署时不共享；`fetch` 与钩子均受超时约束。
+- **控制台 API 需要会话令牌**：`curl` 直接调 `/graphql` / `/api/*` 会返回 401。先 `POST /_console/api/auth/login`（或 `/_console/auth/login`）拿 token，带 `Authorization: Bearer <token>` 或 `rp_token` cookie。
+- **Workers / Pages 运行时尚未迁移到 Rust 数据面**：界面、配置与库表都在（可增删改），但当前数据面不会执行 Workers 脚本、也不会按 Pages 配置回源本地文件——这些请求会走站点上游或返回 404。旧实现保留在 `archive/server` 供参考。
 - **Pages 仅做静态文件**：不提供 SSR、目录浏览或模板渲染；入口文件由 `indexFile` 指定；asset 平铺在 `data/rule-assets`，按 `folderName` + 文件名两级查找。大文件（≥1MB）已改为流式回源，不整体读入内存。
-- **未匹配站点规则支持独立 action + 条件 DSL**：可使用 `action`（`mock` / `block` / `redirect` / `passthrough`）、`condition`（与规则引擎同款条件 DSL）、`status` / `body` / `headers`；**但不执行 rewrite 步骤链**（那类改写请用正式规则）。解析失败会记录警告并继续走默认兜底。
 - **首页仓库动态依赖外网（已加本地缓存兜底）**：通过 GitHub 公开 API 拉取 Release / Commit，离线或限流时回退到 localStorage 中上次成功的结果（24h 有效），连缓存也没有才显示空态；不涉及任何 token。
 - **IP 归属：本地库盲区走云端（已修复）**：优先 ip2region 本地库，盲区按 /24 网段复用或走 ipwho.is 云端查询，失败静默降级为 `null`（属地显示为空），不会阻塞流量落库；可用 `IP_GEO_REMOTE=0` 只保留本地库。
-- **资源占用为近似值（已加容器感知）**：CPU 为短窗口采样增量；内存优先读 cgroup 限额（容器内显示容器配额），否则用系统口径。数值仅供趋势参考，不作为精确计量。
+- **资源占用是系统口径近似值**：CPU / 内存 / 负载直接读 `/proc`，不区分容器配额；数值仅供趋势参考，不作为精确计量。
 
 ## 许可
 

@@ -99,9 +99,15 @@ async fn run(cfg: Config) -> Result<(), String> {
     }
     let salt = auth::random_hex(16);
     let hash = auth::hash_password(&salt, &password);
-    rpc.call_ok("admin.ensure", serde_json::json!({"username": "admin", "salt": salt, "hash": hash}))
-        .await
-        .map_err(|e| format!("初始化管理员账号失败：{e}"))?;
+    // 显式配置了 admin_password（env/配置文件）时，该口令即唯一有效口令，清掉旧库 bcrypt 哈希；
+    // 未显式配置时保留旧哈希作为兼容回退，避免迁移后旧口令失效。
+    let explicit_password = !cfg.panel.admin_password.is_empty();
+    rpc.call_ok(
+        "admin.ensure",
+        serde_json::json!({"username": "admin", "salt": salt, "hash": hash, "clear_legacy": explicit_password}),
+    )
+    .await
+    .map_err(|e| format!("初始化管理员账号失败：{e}"))?;
 
     let static_url = cfg.panel.static_upstream.trim_end_matches('/').to_string();
     let static_addr = static_url

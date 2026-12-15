@@ -1,5 +1,8 @@
 # 数据面 Rust 迁移：先测量，再重写
 
+> **历史资料**：本文记录 Nest 时代「预览引擎」阶段的迁移方法与测量数据，其中 `packages/engine` 的规则匹配实现已随 Nest 归档
+> （见 `archive/engine`）；当前架构见 [rust-rewrite.md](rust-rewrite.md)。
+>
 > 本文记录 RouterPlus 数据面从 NestJS 迁到 Rust 的**方法与已落地进展**。
 > 结论先给：**不要逐文件翻译 TS**。先量化瓶颈，再按模块重写，并用同一套数据做语义对照。
 > 当前状态：`packages/engine` 已能独立转发真实流量（含 HTTPS 上游），规则匹配模块已按

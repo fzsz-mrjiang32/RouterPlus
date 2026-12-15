@@ -107,7 +107,7 @@ if [ -z "$DIR" ]; then
   for c in "${ROUTERPLUS_DIR:-}" /opt/routerplus /opt/rpplus /opt/cloudctl-lab /opt/node-proxy-mitm \
            /root/cloudctl-lab /root/node-proxy-mitm /root/RouterPlus "$HOME/RouterPlus" /srv/rpplus; do
     [ -n "$c" ] || continue
-    if [ -f "$c/package.json" ] || [ -f "$c/.env" ] || [ -d "$c/packages/server/dist" ]; then
+    if [ -f "$c/package.json" ] || [ -f "$c/.env" ] || [ -x "$c/rust/target/release/rp-bootstrap" ]; then
       DIR="$c"; break
     fi
   done

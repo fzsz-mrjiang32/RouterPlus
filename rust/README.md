@@ -2,6 +2,7 @@
 
 - 架构说明与设计取舍：[`docs/rust-rewrite.md`](../docs/rust-rewrite.md)
 - 进程：`rp-bootstrap`（编排）/ `rp-sqlite`（唯一写库）/ `rp-engine`（数据面）/ `rp-panel`（控制面 REST）/ `rp-static`（前端产物）
+- 生产入口是仓库根的 `scripts/start.sh`（解析 `.env`、生成 `data/rp.runtime.json` 后 `exec rp-bootstrap run`），本目录的 `rp.json` 只用于手工/调试启动
 
 ## 快速开始
 
@@ -13,6 +14,8 @@ cp rp.example.json rp.json
 # 首次启动会自动生成管理员口令到 {data_dir}/admin-password，或用 RP_ADMIN_PASSWORD 指定
 ./target/release/rp-bootstrap run
 ```
+
+> 用 `rp.json` 手工启动时面板直接监听 `panel.listen`（默认 `127.0.0.1:8081`）；用 `scripts/start.sh` 启动时面板与静态只绑环回，控制台统一走引擎的 `/_console` 前缀反代。
 
 默认端口：
 

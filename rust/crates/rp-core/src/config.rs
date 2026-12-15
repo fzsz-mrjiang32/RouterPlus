@@ -72,6 +72,9 @@ pub struct PanelConfig {
     pub admin_password: String,
     /// 静态文件服务地址（管理面板把非 /api 请求反代到这里）
     pub static_upstream: String,
+    /// 控制台挂载前缀（默认 `/_console`）。数据面引擎按此前缀把请求分流到
+    /// 管理面板（API/GraphQL/登录）与静态服务（资源与 SPA 回退）。
+    pub console_path: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -179,6 +182,7 @@ impl Default for PanelConfig {
             listen: "127.0.0.1:8081".into(),
             admin_password: String::new(),
             static_upstream: "http://127.0.0.1:8083".into(),
+            console_path: "/_console".into(),
         }
     }
 }
@@ -228,7 +232,30 @@ impl Default for KernelConfig {
     }
 }
 
+/// 控制台前缀归一化：与旧 NestJS `normalizeConsolePath` 一致——
+/// 空串或 `/` 回落默认 `/_console`，补齐前导 `/`、去掉尾部 `/`。
+pub fn normalize_console_path(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() || t == "/" {
+        return "/_console".into();
+    }
+    let mut p = t.trim_end_matches('/').to_string();
+    if !p.starts_with('/') {
+        p.insert(0, '/');
+    }
+    if p == "/" || p.is_empty() {
+        "/_console".into()
+    } else {
+        p
+    }
+}
+
 impl Config {
+    /// 当前控制台挂载前缀（已归一化）。
+    pub fn console_path(&self) -> String {
+        normalize_console_path(&self.panel.console_path)
+    }
+
     /// 加载配置：`RP_CONFIG` 指定的文件 > `rust/rp.json` > `rp.json`，随后叠加环境变量。
     pub fn load() -> Self {
         let mut cfg = Config::default();
@@ -253,6 +280,7 @@ impl Config {
             }
         }
         cfg.apply_env();
+        cfg.panel.console_path = normalize_console_path(&cfg.panel.console_path);
         cfg
     }
 
@@ -301,6 +329,9 @@ impl Config {
         }
         if let Some(v) = env("RP_ADMIN_PASSWORD") {
             self.panel.admin_password = v;
+        }
+        if let Some(v) = env("RP_CONSOLE_PATH").or_else(|| env("CONSOLE_PATH")) {
+            self.panel.console_path = normalize_console_path(&v);
         }
         if let Some(v) = env("RP_BAN_KERNEL") {
             let on = !(v == "0" || v.eq_ignore_ascii_case("false"));

@@ -20,7 +20,7 @@
 #   版本选择把"最新正式版""最新测试版"置顶，其后是全部历史版本。
 #
 # 与旧版的差异：版本从 GitHub Releases 拉取；下载源镜像自动切换；
-#   重启与健康检查对齐 Rust 五进程（start-rust.sh + /api/health + 产品版本）。
+#   重启与健康检查对齐 Rust 五进程（start.sh → rp-bootstrap + /api/health + 产品版本）。
 # =============================================================================
 set -euo pipefail
 
@@ -414,9 +414,9 @@ if [ -f "$DIR/.env" ]; then
       if ! env_has "$k"; then printf '%s\n' "$line" >> "$DIR/.env"; ADDED=$((ADDED + 1)); fi
     done < <(grep -E '^[A-Z][A-Z0-9_]*=' "$DIR/.env.example" 2>/dev/null || true)
     [ "$ADDED" -gt 0 ] && log "已从 .env.example 补齐 $ADDED 个缺失配置项（不覆盖已有值）"
-    for k in ADMIN_PASSWORD JWT_SECRET; do
-      env_has "$k" || log "! .env 缺 $k，首次建库会失败，请手工补上"
-    done
+    if ! env_has ADMIN_PASSWORD; then
+      log "! .env 未设置 ADMIN_PASSWORD：首次启动会生成随机口令到 data/admin-password"
+    fi
   fi
 fi
 
@@ -508,9 +508,9 @@ else
   RP_MANAGE_USER="${RP_MANAGE_USER:-1}"
   if [ "$RP_MANAGE_USER" = "1" ] && [ "$(id -u 2>/dev/null || echo 1)" = "0" ] \
      && command -v runuser >/dev/null 2>&1 && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
-    ( cd "$DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start-rust.sh >> "$LOG_FILE" 2>&1 & )
+    ( cd "$DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh >> "$LOG_FILE" 2>&1 & )
   else
-    ( cd "$DIR" && nohup bash scripts/start-rust.sh >> "$LOG_FILE" 2>&1 & )
+    ( cd "$DIR" && nohup bash scripts/start.sh >> "$LOG_FILE" 2>&1 & )
   fi
   disown 2>/dev/null || true
   sleep 3
@@ -543,7 +543,7 @@ RUN_VER="$(health_ver)"
 if [ -n "$RUN_VER" ] && [ "$RUN_VER" != "$VERSION" ]; then
   log "运行版本 $RUN_VER ≠ 目标 $VERSION——旧进程未真正重启，强制清理后重新拉起"
   stop_all
-  ( cd "$DIR" && nohup bash scripts/start-rust.sh >> "$LOG_FILE" 2>&1 & )
+  ( cd "$DIR" && nohup bash scripts/start.sh >> "$LOG_FILE" 2>&1 & )
   OK=0
   for i in $(seq 1 30); do
     RUN_VER="$(health_ver)"

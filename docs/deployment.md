@@ -4,16 +4,16 @@
 
 | 通道 | 适用场景 | 命令 |
 | --- | --- | --- |
-| 预构建一键部署 | 低配设备、不想装 Node 工具链 | `curl … deploy.sh \| OTA_VERSION=v0.11.2-rc.1 bash` |
-| 源码部署 | 要改代码、开箱即用 | `pnpm install && pnpm build && pnpm start` |
+| 预构建一键部署 | 低配设备、不想装 Rust / Node 工具链 | `curl … deploy.sh \| OTA_VERSION=v2.0.0-b3 bash` |
+| 源码部署 | 要改代码、开箱即用 | `pnpm install && pnpm build && pnpm build:rust && pnpm start` |
 
-两种通道最终都是**单进程 Node 服务 + SQLite 单文件**，不需要 Docker / Redis / MySQL。
+两种通道最终都是**Rust 五进程（bootstrap / sqlite / engine / panel / static）+ SQLite 单文件**，不需要 Docker / Redis / MySQL。预构建包自带五个二进制与前端产物，运行机不需要 Rust 或 Node。
 
 ## 1. 环境
 
-- Linux（systemd 可选），Node.js **≥ 20**（含 `node` 与 `npm`/`pnpm`），`curl`
-- 若从源码构建：`corepack enable && pnpm install --frozen-lockfile`
-- 代理端口默认 8080（明文 HTTP），控制台默认挂在 `/_console`
+- Linux（systemd 可选），`curl`；预构建部署不需要其他运行时
+- 源码构建需要 Rust 工具链（`rustc` / `cargo` ≥ 1.70）与 Node.js **≥ 20**（仅用于构建前端）
+- 对外端口：代理 8080（明文 HTTP）与 8443（TLS，`TLS_ENABLED=0` 可关）；控制台默认挂在 `/_console`，经引擎反代到只监听 `127.0.0.1` 的面板与静态服务
 
 ## 2. 预构建部署（推荐）
 
@@ -27,7 +27,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
   | OTA_VERSION=v0.11.2-rc.1 OTA_DOWNLOAD_HOST=https://gh-proxy.com bash
 ```
 
-脚本会：选版本 → 从权威源拉 `manifest.json` → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `prisma/data` → 迁移 → 重启 systemd。任何一步失败会瞬时空洞回滚。
+脚本会：选版本 → 从权威源拉 `manifest.json` → 拉 `update-script` 校验 sha256 → 交给 `update.sh` 下载 `project.b64` 并按 manifest 里的 sha256 二次校验 → 备份原目录 → 解包 → 复用已有 `.env` / `data` → 重启 systemd → 健康检查。任何一步失败会回滚。
 
 可用环境变量：
 
@@ -46,13 +46,14 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/fzsz-mrjiang32
 git clone https://github.com/fzsz-mrjiang32/RouterPlus.git
 cd RouterPlus
 cp .env.example .env
-# 编辑 .env：ADMIN_PASSWORD、JWT_SECRET、UPSTREAM_BASE、HTTP_PORT 等
+# 编辑 .env：ADMIN_PASSWORD（留空则首次启动生成随机口令到 data/admin-password）、HTTP_PORT 等
 pnpm install --frozen-lockfile
-pnpm build
-pnpm start                    # = prisma migrate deploy + node dist/main.js
+pnpm build                    # 前端 → packages/web/dist
+pnpm build:rust               # Rust 五进程 → rust/target/release/rp-*
+pnpm start                    # = bash scripts/start.sh → rp-bootstrap 拉起五进程
 ```
 
-首次启动会建库、写管理员 bcrypt 哈希、生成自签证书。打开 `http://<host>:8080/_console`，用 `.env` 里的 `ADMIN_PASSWORD` 登录。
+首次启动会建库（`data/routerplus.db`）、写管理员口令哈希。打开 `http://<host>:8080/_console`，用 `ADMIN_PASSWORD` 登录。若存在旧 Prisma 库（`.env` 的 `DATABASE_URL` 指向），`rp-sqlite` 首次启动自动导入。
 
 systemd 单元：
 
@@ -77,11 +78,13 @@ WantedBy=multi-user.target
 
 > **非 root 运行（v2.0.0-a11）**：服务应以专用系统账号 `rpplus:rpplus` 运行，避免 root CVE 攻击面。OTA 升级脚本会以 root 执行一次（建用户、chown 部署目录、幂等注入 `User=`/`Group=`），但**运行期进程始终是非 root**。`ensure_run_user` 会自动创建 `rpplus`（系统账号、nologin）；部署目录及 `.env`（600）属主交给 rpplus，服务可读写数据、无需 root。
 >
-> - **Node 路径**：`ExecStart` 走 `bash scripts/start.sh`，其内的 `node` 必须能被 `rpplus` 访问。若 node 装在 `/root/.nvm`（root home 权限 700），请改用系统级 Node（如 `/usr/bin/node`）或把 Node 安装到公共目录，并在单元里用 `Environment=PATH=...` 指向它；否则 `rpplus` 找不到 node。
+> - **二进制路径**：`ExecStart` 走 `bash scripts/start.sh`，脚本默认用 `rust/target/release/rp-*`（可用 `RP_BIN_DIR` 覆盖），`python3` 用于生成运行配置。运行账号需能读到这五个二进制与 `data/`、`run/`；需要内核态封禁时给单元加 `AmbientCapabilities=CAP_NET_ADMIN`（缺 `nft` 或权限时自动降级为用户态丢弃，不影响启动）。
 > - 没有 systemd 时，升级脚本用 `runuser -u rpplus` 兜底拉起（不可用时回退当前身份，不影响升级）。
 > - 需完全跳过用户管理（自建环境 / 测试）时设 `RP_MANAGE_USER=0`；运行账号可用 `RP_RUN_USER` 覆盖。
 
-> `.env` 里的 `ADMIN_PASSWORD` **只在首次建库时生效**；之后改口令要在控制台里操作或重建 `AdminUser`。`JWT_SECRET` 建议 32 字节随机串。
+> `.env` 里的 `ADMIN_PASSWORD` 在显式设置时是**唯一有效口令**（重启后生效，会清掉旧库导入的 bcrypt 哈希）；留空则由首次启动生成随机口令写入 `data/admin-password`。
+
+> 下面两节（旧品牌迁移、Prisma 迁移排障）是 Nest 时代的运维记录：迁移脚本仍会保留旧 `.env` 与数据库文件，但「prisma migrate deploy」这一步已不存在——Rust 侧由 `rp-sqlite` 启动时自迁移并一次性导入旧库。
 
 ### 从旧品牌（cloudctl-lab / node-proxy-mitm）迁移
 
@@ -238,17 +241,17 @@ sudo ADMIN_PASSWORD='你的新密码' bash /tmp/repair-env.sh --dir /opt/cloudct
 
 | 项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `HTTP_PORT` / `PORT` | 8080 | 明文 HTTP 端口；平台注入的 `PORT` 优先 |
-| `TLS_ENABLED` / `HTTPS_PORT` | 1 / 443 | 双栈；首次启动自签证书落在 `prisma/data/tls/` |
-| `CONSOLE_PATH` / `CONSOLE_ENABLED` | `/_console` / 1 | 控制台前缀；改后需重启 |
-| `UPSTREAM_BASE` | `https://s.boeyu.com` | 真实上游；仅首次建库写入，之后以控制台设置页为准 |
-| `DATABASE_URL` | `file:./data/rpplus.db` | 相对 `packages/server/prisma` |
-| `HMAC_ENFORCE` | 1 | 控制台 API 验签，排障时才置 0 |
-| `MASK_SENSITIVE_BODY` | 0 | 请求体落库前打码 |
-| `MASK_SENSITIVE_HEADERS` | 0 | 请求头（`authorization`/`cookie`）打码；默认关才能原文落库并按令牌追踪用户 |
+| `HTTP_PORT` / `PORT` | 8080 | 引擎明文端口；平台注入的 `PORT` 优先；面板/静态/管理面取 `+1/+2/+3` 且只绑环回 |
+| `TLS_ENABLED` / `HTTPS_PORT` | 1 / 8443 | 引擎 TLS 端口（`.env.example` 写 443）；`TLS_ENABLED=0` 关闭 |
+| `CONSOLE_PATH` | `/_console` | 控制台前缀（经引擎反代到面板与静态）；改后需重启 |
+| `ADMIN_PASSWORD` | 空 | 控制台口令；留空 = 首次启动生成到 `data/admin-password` |
+| `DATABASE_URL` | `file:./data/rpplus.db` | 仅用于定位旧 Prisma 库（相对 `packages/server/prisma`）；新库固定 `data/routerplus.db` |
+| `RP_DATA_DIR` / `RP_RUN_DIR` | `./data` / `./run` | 数据目录与运行目录（pid / socket） |
+| `RP_BAN_KERNEL` | 1 | 内核态封禁（nftables）；无 `nft` / `CAP_NET_ADMIN` 时自动降级 |
+| `RP_TRAFFIC_LOG_SAMPLE_RATE` | 0.01 | 流量明细采样率（控制台可热改） |
 | `OTA_BASE_URL` / `OTA_SHARE_CODE` | 空 | 在线更新源；也可在「设置 → 网络与 HTTPS」改，存库即时生效 |
 
-更多变量见 [README](../README.md#环境变量) 与 `.env.example`。
+更多变量见 [README](../README.md#配置) 与 `.env.example`。
 
 **不要长期把明文 HTTP 端口暴露公网**：客户端要求 http 才能跳过证书校验，所以 8080 应仅对内网/VPN 开放；确需公网时至少保留控制台密码并限制来源 IP，管理端口建议放 TLS 之后。
 
@@ -302,12 +305,12 @@ https://github.com/fzsz-mrjiang32/RouterPlus/releases/download/v0.11.2-rc.1
 需要备份的只有三项：
 
 ```bash
-cp packages/server/prisma/data/rpplus.db  backup/rpplus.db   # 所有配置/会话/流量/策略/密钥哈希
-cp -a packages/server/prisma/data/tls       backup/tls           # 自签/ACME 证书
-cp .env                                     backup/.env          # 端口、首次初始化用口令
+cp data/routerplus.db   backup/routerplus.db   # 配置 / 规则 / 流量 / 会话 / 证书元数据
+cp -a data/tls          backup/tls             # 自签 / ACME 证书与私钥
+cp .env                 backup/.env            # 端口、口令等启动参数
 ```
 
-恢复时停服务 → 覆盖回去 → `pnpm start`（迁移幂等）。OTA 更新自身也会保留 `.env` 与数据目录，失败自动回滚。
+恢复时停服务 → 覆盖回去 → `pnpm start`。OTA 更新自身也会保留 `.env` 与 `data/`，失败自动回滚。
 
 ## 7. API 密钥（供 ygk-query 等外部系统调用）
 

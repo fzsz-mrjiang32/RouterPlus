@@ -5,6 +5,10 @@
 # 用法：rust/scripts/e2e.sh [debug|release]
 set -euo pipefail
 
+# 冒烟只访问本机/本机网卡地址：显式绕过环境里可能存在的 HTTP 代理
+# （否则 curl 会把请求交给代理，封禁断言看到的就不是引擎的真实行为）。
+export no_proxy='*' NO_PROXY='*'
+
 PROFILE="${1:-debug}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RUST_DIR="$ROOT/rust"
@@ -62,12 +66,18 @@ cd "$RUST_DIR"
 RP_CONFIG="$WORK/rp.json" "$BIN_DIR/rp-bootstrap" run > "$WORK/bootstrap.log" 2>&1 &
 BOOTSTRAP_PID=$!
 
-P="http://127.0.0.1:$PANEL_PORT"
+ENG="http://127.0.0.1:$ENGINE_PORT"
+P="http://127.0.0.1:$ENGINE_PORT/_console"
 for _ in $(seq 1 60); do
   curl -sf "$P/api/health" >/dev/null 2>&1 && break
   sleep 0.25
 done
 curl -sf "$P/api/health" >/dev/null || { echo "面板未就绪"; tail -30 "$WORK/bootstrap.log"; exit 1; }
+for _ in $(seq 1 40); do
+  curl -sf "$P/" >/dev/null 2>&1 && break
+  sleep 0.25
+done
+curl -sf "$P/" >/dev/null || { echo "静态服务未就绪"; tail -30 "$WORK/bootstrap.log"; exit 1; }
 echo "✓ 五进程已就绪"
 
 fail() { echo "✗ $1"; tail -30 "$WORK/bootstrap.log"; exit 1; }
@@ -78,6 +88,15 @@ expect_code() { # url expected_code [curl args...]
   [ "$got" = "$want" ] || fail "$url 期望 $want 实得 $got"
 }
 jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
+
+# 架构断言：控制台（面板 API/登录/GraphQL）与静态资源统一经引擎 /_console 前缀代理
+expect_code "$ENG/_console" 302
+expect_code "$ENG/health" 200
+expect_code "$ENG/api/health" 200
+expect_code "$P/" 200
+expect_code "$ENG/_console/assets/__missing.js" 404
+echo "✓ 引擎统一入口（/_console 反代面板与静态、健康检查）"
+
 
 # 鉴权
 expect_code "$P/api/bans" 401
@@ -130,13 +149,17 @@ sleep 0.4
 expect_code "http://$ETH_IP:$ENGINE_PORT/ok" 403 -H 'Host: test.local'
 # 环回永远放行
 expect_code "http://127.0.0.1:$ENGINE_PORT/ok" 200 -H 'Host: test.local'
-# drop 方式：连接被直接关闭（curl 非 0 退出）
+# drop 方式：连接被直接关闭（不回复任何字节）。
+# 断言以引擎侧 dropCount 增长为准，并额外确认客户端拿不到 200——
+# 沙箱/CI 里到本机网卡的连接可能被透明代理接管，此时 curl 会收到 502 而不是空响应。
+drops0="$(curl -s "http://127.0.0.1:$ADMIN_PORT/bans" | jget "d['dropCount']")"
 curl -s -X POST "$P/api/bans" -H "$AUTH" -H "$J" \
   -d "{\"target\":\"$ETH_IP\",\"reason\":\"e2e drop\",\"ttl_secs\":120}" >/dev/null
 sleep 0.4
-if curl -s -o /dev/null --max-time 4 -H 'Host: test.local' "http://$ETH_IP:$ENGINE_PORT/ok"; then
-  fail "drop 封禁未生效"
-fi
+drop_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 -H 'Host: test.local' "http://$ETH_IP:$ENGINE_PORT/ok" || true)"
+drops1="$(curl -s "http://127.0.0.1:$ADMIN_PORT/bans" | jget "d['dropCount']")"
+[ "$drops1" -gt "$drops0" ] || fail "drop 封禁未生效（引擎 dropCount 未增长：$drops0 → $drops1）"
+[ "$drop_code" != "200" ] || fail "drop 封禁未生效（仍返回 200）"
 echo "✓ 一键封禁（status403 / drop）"
 
 # 段封禁 + 查询 + 解封（先清掉单 IP 的 drop 封禁，避免盖住段封禁的 403 断言）
@@ -224,7 +247,7 @@ h4="$(xcache -H 'Host: cdn.local' "http://127.0.0.1:$ENGINE_PORT/ok")"
 [ -z "$h4" ] || fail "清除后应重新回源（x-cache=$h4）"
 echo "✓ CDN 响应缓存（命中 / 凭证绕过 / GraphQL 统计与清除）"
 
-# 静态资源（经面板反代 + ETag 304）
+# 静态资源（经引擎反代静态服务 + ETag 304）
 expect_code "$P/" 200
 ET="$(curl -s -D - -o /dev/null "$P/" | grep -i '^etag:' | tr -d '\r' | cut -d' ' -f2)"
 expect_code "$P/" 304 -H "If-None-Match: $ET"

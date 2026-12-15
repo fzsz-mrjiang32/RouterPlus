@@ -380,6 +380,13 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
                     params![username, salt, hash, now_secs()],
                 )
                 .map_err(|e| e.to_string())?;
+            if p_bool(params, "clear_legacy").unwrap_or(false) {
+                conn.execute(
+                    "UPDATE admin_user SET password_hash='' WHERE username=?1",
+                    params![username],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             Ok(json!({"changed": changed}))
         }
         "auth.user" => {
@@ -449,7 +456,10 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
             match other {
                 "appConfig.get" => crate::crud::app_config(conn),
                 "appConfig.update" => {
-                    let input = params.get("config").unwrap_or(params);
+                    let input = params
+                        .get("config")
+                        .or_else(|| params.get("input"))
+                        .unwrap_or(params);
                     let mut merged = crate::crud::app_config(conn)?;
                     if let (Some(a), Some(b)) = (merged.as_object_mut(), input.as_object()) {
                         for (k, v) in b { a.insert(k.clone(), v.clone()); }
@@ -670,7 +680,8 @@ pub fn app_config_update_raw(conn: &Connection, merged: &Value) -> Result<Value,
         if col == "id" || col == "updated_at" { continue; }
         let key = col.split('_').enumerate().map(|(i, p)| if i == 0 { p.to_string() } else { p[..1].to_uppercase().to_string() + &p[1..] }).collect::<String>();
         let key2 = if col == "ota_base_url" { "otaBaseUrl" } else if col == "ota_share_code" { "otaShareCode" } else { &key };
-        if let Some(v) = merged.get(key2) {
+        let picked = merged.get(key2).or_else(|| merged.get(&col));
+        if let Some(v) = picked {
             sets.push(format!("{col}=?"));
             vals.push(match v {
                 serde_json::Value::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
@@ -679,6 +690,10 @@ pub fn app_config_update_raw(conn: &Connection, merged: &Value) -> Result<Value,
                     rusqlite::types::Value::Text(n.as_f64().unwrap_or(0.0).to_string())
                 }
                 serde_json::Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
+                serde_json::Value::Null if col == "traffic_log_sample_rate" => {
+                    // 空串表示「未在面板设置过」，不能用 NULL 写 NOT NULL 列
+                    rusqlite::types::Value::Text(String::new())
+                }
                 serde_json::Value::Null => rusqlite::types::Value::Null,
                 other => rusqlite::types::Value::Text(other.as_str().unwrap_or("").to_string()),
             });

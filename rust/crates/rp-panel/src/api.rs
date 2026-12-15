@@ -117,20 +117,38 @@ mod tests {
     }
 }
 
+/// 校验管理员口令：优先当前加盐哈希（面板启动时由 `admin.ensure` 写入），
+/// 未显式配置 `admin_password` 时再回退旧库导入的 bcrypt 哈希。
+///
+/// 修复 401：旧实现「有 legacy bcrypt 就只认它」，导致迁移后按 `admin-password`
+/// 文件或 `ADMIN_PASSWORD` 输入的口令被一律拒绝。
+async fn verify_admin_password(st: &PanelState, username: &str, password: &str) -> bool {
+    if let Ok(u) = st.rpc.call_ok("auth.user", json!({"username": username})).await {
+        let salt = u.get("salt").and_then(|v| v.as_str()).unwrap_or("");
+        let hash = u.get("hash").and_then(|v| v.as_str()).unwrap_or("");
+        if !hash.is_empty() && hash_password(salt, password) == hash {
+            return true;
+        }
+    }
+    if username == "admin" && st.cfg.panel.admin_password.is_empty() {
+        if let Ok(v) = st.rpc.call_ok("admin.hash", json!({})).await {
+            if let Some(h) = v.get("passwordHash").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                if bcrypt::verify(password, h).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub async fn login(State(st): State<Arc<PanelState>>, Json(body): Json<Value>) -> ApiResult {
     let username = body.get("username").and_then(|v| v.as_str()).unwrap_or("admin").to_string();
     let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if password.is_empty() {
         return Err(ApiError::bad("缺少口令"));
     }
-    let user = st
-        .rpc
-        .call_ok("auth.user", json!({"username": username}))
-        .await
-        .map_err(|_| ApiError { status: StatusCode::UNAUTHORIZED, message: "用户名或口令错误".into() })?;
-    let salt = user.get("salt").and_then(|v| v.as_str()).unwrap_or("");
-    let hash = user.get("hash").and_then(|v| v.as_str()).unwrap_or("");
-    if hash_password(salt, &password) != hash {
+    if !verify_admin_password(&st, &username, &password).await {
         return Err(ApiError { status: StatusCode::UNAUTHORIZED, message: "用户名或口令错误".into() });
     }
     let session = st
@@ -539,23 +557,8 @@ pub async fn login_compat(State(st): State<Arc<PanelState>>, Json(body): Json<Va
     if password.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "缺少口令"}))).into_response();
     }
-    // 旧库导入的 bcrypt 哈希优先：迁移后管理员不用改密码
-    let legacy = st.rpc.call_ok("admin.hash", json!({})).await.ok()
-        .and_then(|v| v.get("passwordHash").and_then(|x| x.as_str()).map(str::to_string));
-    let ok = match legacy {
-        Some(hash) => bcrypt::verify(password, &hash).unwrap_or(false),
-        None => {
-            let user = st.rpc.call_ok("auth.user", json!({"username": "admin"})).await;
-            match user {
-                Ok(u) => hash_password(
-                    u.get("salt").and_then(|v| v.as_str()).unwrap_or(""),
-                    password,
-                ) == u.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
-                Err(_) => false,
-            }
-        }
-    };
-    if !ok {
+    // 当前加盐哈希优先；未显式配置口令时兼容旧库导入的 bcrypt 哈希（迁移后旧口令仍可用）
+    if !verify_admin_password(&st, "admin", password).await {
         return (StatusCode::UNAUTHORIZED, Json(json!({"ok": false, "error": "用户名或口令错误"}))).into_response();
     }
     let ttl = 7 * 86400i64;

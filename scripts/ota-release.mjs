@@ -72,13 +72,13 @@ const rawTar = path.join(outDir, 'project.tar');
 console.log(`[1/5] 打包源码 v${version}`);
 
 // 构建产物必须进包，否则更新完起不来（dist 一般在 .gitignore 里，git archive 带不上）
-for (const rel of ['packages/server/dist/main.js', 'packages/web/dist/index.html']) {
+for (const rel of ['packages/web/dist/index.html']) {
   if (!existsSync(path.join(root, rel))) {
     console.error(`缺少 ${rel} —— 先执行 pnpm build 再打包`);
     process.exit(1);
   }
 }
-// Rust 五进程二进制（release）必须进包，否则 pnpm start（start-rust.sh）起不来。
+// Rust 五进程二进制（release）必须进包，否则 pnpm start（start.sh）起不来。
 // 五进程默认入口从 rust/target/release 读取，OTA 包内保持相同相对路径。
 const rustBinSrc = 'rust/target/release';
 for (const bin of RUST_BINS) {
@@ -92,7 +92,7 @@ try {
   // 先出未压缩 tar，再把 dist + 五进程二进制追加进去，最后统一 gzip：
   // tar --append 不能直接作用于压缩包，且二次 tar -czf 会覆盖前一个包。
   execFileSync('git', ['archive', '--format=tar', '-o', rawTar, srcRef], { cwd: root, stdio: 'inherit' });
-  execFileSync('tar', ['-rf', rawTar, '-C', root, 'packages/server/dist', 'packages/web/dist'], { stdio: 'inherit' });
+  execFileSync('tar', ['-rf', rawTar, '-C', root, 'packages/web/dist'], { stdio: 'inherit' });
   execFileSync('tar', ['-rf', rawTar, '-C', root, ...RUST_BINS.map((b) => `${rustBinSrc}/${b}`)], { stdio: 'inherit' });
   execFileSync('bash', ['-c', `gzip -9 -c ${JSON.stringify(rawTar)} > ${JSON.stringify(tarPath)}`], { stdio: 'inherit' });
 } catch {

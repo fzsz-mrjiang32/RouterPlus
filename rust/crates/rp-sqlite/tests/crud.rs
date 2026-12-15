@@ -166,3 +166,42 @@ fn migration_from_old_schema_is_idempotent() {
     drop(conn);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn app_config_types_and_legacy_password_clear() {
+    let (conn, cfg, tx) = setup();
+    service::handle(
+        &conn,
+        &cfg,
+        &tx,
+        "appConfig.update",
+        &json!({"input": {"trafficLogSampleRate": 0.25, "consolePort": 9000, "cookieSecure": true,
+                          "otaBaseUrl": "https://ota.example", "otaShareCode": "ab"}}),
+    )
+    .unwrap();
+    let c = service::handle(&conn, &cfg, &tx, "appConfig.get", &json!({})).unwrap();
+    assert_eq!(c["trafficLogSampleRate"], 0.25, "采样率应按数值返回");
+    assert_eq!(c["consolePort"], 9000, "整型配置应按数值返回");
+    assert_eq!(c["cookieSecure"], true, "布尔配置应按 bool 返回");
+    assert_eq!(c["otaBaseUrl"], "https://ota.example");
+
+    // 旧库 bcrypt 哈希：显式口令接管后应被清掉
+    conn.execute(
+        "INSERT INTO admin_user(username,salt,hash,password_hash,created_at) VALUES('admin','','','$2b$12$legacy',1)",
+        [],
+    )
+    .unwrap();
+    service::handle(
+        &conn,
+        &cfg,
+        &tx,
+        "admin.ensure",
+        &json!({"username": "admin", "salt": "s2", "hash": "h2", "clear_legacy": true}),
+    )
+    .unwrap();
+    let h = service::handle(&conn, &cfg, &tx, "admin.hash", &json!({})).unwrap();
+    assert!(h["passwordHash"].is_null(), "clear_legacy 后不应再有旧哈希");
+    let u = service::handle(&conn, &cfg, &tx, "auth.user", &json!({"username": "admin"})).unwrap();
+    assert_eq!(u["salt"], "s2");
+    assert_eq!(u["hash"], "h2");
+}

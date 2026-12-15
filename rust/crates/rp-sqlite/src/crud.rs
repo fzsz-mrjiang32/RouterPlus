@@ -138,29 +138,112 @@ fn normalize_cache_rule(input: &Value) -> Value {
     Value::Object(out)
 }
 
+/// snake_case 列名 → camelCase 键名（GraphQL ConfigModel 用 camelCase）。
+fn camel_key(col: &str) -> String {
+    let mut out = String::with_capacity(col.len());
+    let mut upper = false;
+    for ch in col.chars() {
+        if ch == '_' {
+            upper = true;
+            continue;
+        }
+        if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_bool_col(col: &str) -> bool {
+    matches!(
+        col,
+        "console_enabled"
+            | "default_proxy"
+            | "cookie_secure"
+            | "mask_sensitive_body"
+            | "mask_sensitive_headers"
+            | "device_lookup_enabled"
+            | "use_preview_engine"
+    )
+}
+
+fn is_int_col(col: &str) -> bool {
+    matches!(
+        col,
+        "login_expired_status" | "console_port" | "min_error_samples" | "max_upload_bytes" | "drag_press_ms" | "updated_at"
+    )
+}
+
 /// 应用配置单例：不存在时按旧后端默认值创建。
+/// 返回 camelCase + 正确类型（bool/int/float），与旧 NestJS GraphQL ConfigModel 对齐。
 pub fn app_config(conn: &rusqlite::Connection) -> Result<Value, String> {
     let mut stmt = conn.prepare("SELECT * FROM app_config WHERE id='singleton'").map_err(|e| e.to_string())?;
     let mut rows = stmt.query([]).map_err(|e| e.to_string())?;
     if let Some(r) = rows.next().map_err(|e| e.to_string())? {
-        let mut out = json!({});
+        let mut out = serde_json::Map::new();
         for (i, col) in r.as_ref().column_names().iter().enumerate() {
-            let v: String = r.get(i).unwrap_or_default();
-            out[col.to_string()] = json!(v);
+            let col: &str = *col;
+            let raw: rusqlite::types::Value = r.get(i).unwrap_or(rusqlite::types::Value::Null);
+            let key = camel_key(col);
+            let v = match raw {
+                rusqlite::types::Value::Null => Value::Null,
+                rusqlite::types::Value::Integer(n) => {
+                    if is_bool_col(col) {
+                        json!(n != 0)
+                    } else if col == "traffic_log_sample_rate" {
+                        json!(n as f64)
+                    } else if is_int_col(col) {
+                        json!(n)
+                    } else {
+                        json!(n.to_string())
+                    }
+                }
+                rusqlite::types::Value::Real(f) => {
+                    if col == "traffic_log_sample_rate" {
+                        json!(f)
+                    } else {
+                        json!(f)
+                    }
+                }
+                rusqlite::types::Value::Text(t) => {
+                    if col == "traffic_log_sample_rate" {
+                        // 空串 = 未在面板设置过（引擎沿用启动配置）
+                        match t.trim().parse::<f64>() {
+                            Ok(f) => json!(f),
+                            Err(_) => Value::Null,
+                        }
+                    } else if is_bool_col(col) {
+                        json!(t == "1" || t.eq_ignore_ascii_case("true"))
+                    } else if is_int_col(col) {
+                        match t.trim().parse::<i64>() {
+                            Ok(n) => json!(n),
+                            Err(_) => Value::Null,
+                        }
+                    } else {
+                        json!(t)
+                    }
+                }
+                rusqlite::types::Value::Blob(_) => Value::Null,
+            };
+            out.insert(key, v);
         }
-        out["consoleEnabled"] = json!(out["console_enabled"].as_str() == Some("1"));
-        out["defaultProxy"] = json!(out["default_proxy"].as_str() == Some("1"));
-        return Ok(out);
+        return Ok(Value::Object(out));
     }
     let now = now_secs();
     conn.execute(
         "INSERT OR IGNORE INTO app_config(id,upstream_base,console_path,console_enabled,theme,default_proxy,engine_tier,updated_at)
-         VALUES('singleton','https://s.boeyu.com','/_console',1,'light',1,'nest',?1)",
+         VALUES('singleton','https://s.boeyu.com','/_console',1,'light',1,'rust',?1)",
         [now],
     )
     .map_err(|e| e.to_string())?;
-    Ok(json!({"id": "singleton", "upstreamBase": "https://s.boeyu.com", "consolePath": "/_console",
-        "consoleEnabled": true, "theme": "light", "defaultProxy": true, "engineTier": "nest"}))
+    Ok(json!({
+        "id": "singleton", "upstreamBase": "https://s.boeyu.com", "consolePath": "/_console",
+        "consoleEnabled": true, "theme": "light", "defaultProxy": true, "engineTier": "rust",
+        "otaFullUrl": ""
+    }))
 }
 
 /// 集群状态 KV

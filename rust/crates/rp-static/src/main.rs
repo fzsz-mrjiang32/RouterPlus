@@ -15,6 +15,8 @@ use tokio::net::TcpListener;
 
 struct StaticState {
     root: PathBuf,
+    /// 控制台前缀（index.html 里的 `__CONSOLE_BASE_TOKEN__` 替换值）
+    console_base: String,
 }
 
 fn main() {
@@ -61,7 +63,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         .ok_or_else(|| format!("未找到前端产物目录（配置为 {}，且 packages/web/dist 不存在）", cfg.static_service.root))?;
     tracing::info!("静态根目录：{}", root.display());
 
-    let state = Arc::new(StaticState { root });
+    let state = Arc::new(StaticState { root, console_base: cfg.console_path() });
     let app = Router::new().fallback(serve).with_state(state);
     let listener = TcpListener::bind(&cfg.static_service.listen)
         .await
@@ -213,12 +215,11 @@ async fn serve(
 
     match tokio::fs::read(&file).await {
         Ok(mut bytes) => {
-            // 旧后端在 SSR 时把控制台前缀占位符替换成真实路径；Rust 静态服务直接内嵌，
-            // 默认根路径下替换为空串，浏览器即可正确加载 assets。
+            // 与旧 NestJS 服务端渲染一致：把控制台前缀占位符替换成真实前缀（默认 /_console），
+            // 前端据此拼出 /_console/auth/login、/_console/graphql 等请求路径。
             if file.file_name().and_then(|n| n.to_str()) == Some("index.html") {
-                let base = std::env::var("RP_CONSOLE_BASE").unwrap_or_default();
                 bytes = String::from_utf8_lossy(&bytes)
-                    .replace("__CONSOLE_BASE_TOKEN__", base.trim_end_matches('/'))
+                    .replace("__CONSOLE_BASE_TOKEN__", st.console_base.trim_end_matches('/'))
                     .into_bytes();
             }
             Response::builder()

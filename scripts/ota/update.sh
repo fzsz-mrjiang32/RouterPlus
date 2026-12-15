@@ -97,7 +97,7 @@ proc_pattern() {
 # 启动脚本（含参数）
 start_cmd() {
   if [ "$(detect_run_mode)" = "rust" ]; then
-    printf '%s' 'scripts/start-rust.sh'
+    printf '%s' 'scripts/start.sh'
   else
     printf '%s' 'scripts/start.sh --skip-migrate'
   fi
@@ -683,6 +683,7 @@ KEEP_ITEMS=(
   packages/server/upload
   packages/server/data/upload
   upload
+  data
   .ota-backup
 )
 
@@ -777,7 +778,7 @@ rollback() {
     local snap
     snap="$(ls -1dt "$BACKUP_DIR"/snapshot-* 2>/dev/null | head -1 || true)"
     if [ -n "$snap" ]; then
-      for rel in .env packages/server/prisma/data packages/server/data; do
+      for rel in .env packages/server/prisma/data packages/server/data data; do
         if [ -e "$snap/$rel" ] && [ ! -e "$INSTALL_DIR/$rel" ]; then
           mkdir -p "$INSTALL_DIR/$(dirname "$rel")"
           cp -al "$snap/$rel" "$INSTALL_DIR/$rel" 2>/dev/null || cp -a "$snap/$rel" "$INSTALL_DIR/$rel" 2>/dev/null || true
@@ -806,7 +807,7 @@ ensure_run_user
 #     /opt/routerplus/routerplus/，外层无 package.json → pnpm install 失败。
 #     快照放 INSTALL_DIR/.ota-backup，随原目录一起 mv 到 OLD_DIR；数据 mv 回来时又随 .ota-backup 一起回来。
 SNAP="$BACKUP_DIR/snapshot-$(date +%s)"
-for rel in .env packages/server/prisma/data packages/server/data packages/server/upload packages/server/data/upload upload; do
+for rel in .env packages/server/prisma/data packages/server/data packages/server/upload packages/server/data/upload upload data; do
   if [ -e "$INSTALL_DIR/$rel" ]; then
     mkdir -p "$SNAP/$(dirname "$rel")"
     cp -al "$INSTALL_DIR/$rel" "$SNAP/$rel" 2>/dev/null || cp -a "$INSTALL_DIR/$rel" "$SNAP/$rel" 2>/dev/null || true
@@ -1036,7 +1037,7 @@ run_migrate() {
 if [ "$(detect_run_mode)" = "rust" ]; then
   # Rust 包：schema 由 rp-sqlite 进程首次启动时自建 + 对老库幂等补列（见 rp-sqlite migrate()），
   # 旧 Prisma 库通过 rp.json 的 sqlite.legacy_db_path 自动导入。这里不跑 prisma migrate，
-  # 避免两套 schema 互相打架；DB_URL 解析/写回 .env 仍已完成，供 start-rust.sh 推导库路径。
+  # 避免两套 schema 互相打架；DB_URL 解析/写回 .env 仍已完成，供 start.sh 推导旧库路径。
   log "Rust 模式：跳过 prisma migrate（由 rp-sqlite 启动时自迁移 + 旧库导入）"
 elif run_migrate; then
   log "迁移完成"

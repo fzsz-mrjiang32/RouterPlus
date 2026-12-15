@@ -5,13 +5,15 @@ dist/
 logs/
 coverage/
 .DS_Store
-packages/server/schema.gql.bak
 packages/web/dist/
-packages/server/prisma/data/
-packages/server/prisma/migrations/dev.db*
+# 运行期数据与 pid/socket（Rust 五进程默认落点）
+data/
+run/
+archive/server/prisma/data/
+archive/server/prisma/migrations/dev.db*
 project.b64
 .codebuddy/
 *.db-journal
-packages/server/data/
-# Rust engine 构建产物（Cargo.lock 提交以保证可复现构建）
-packages/engine/target/
+archive/server/data/
+# 归档旧引擎构建产物（Cargo.lock 提交以保证可复现构建）
+archive/engine/target/

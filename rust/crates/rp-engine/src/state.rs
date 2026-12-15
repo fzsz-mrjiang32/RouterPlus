@@ -451,12 +451,14 @@ impl AppState {
         // 流量明细采样率：面板配置优先，缺省沿用启动配置
         match self.rpc.call_ok("appConfig.get", Value::Null).await {
             Ok(v) => {
-                // 空串 = 用户未在面板设置过，沿用启动配置（rp.json / 环境变量优先）
-                let configured = v.get("trafficLogSampleRate")
-                    .and_then(|x| x.as_str())
-                    .or_else(|| v.get("traffic_log_sample_rate").and_then(|x| x.as_str()))
-                    .filter(|s| !s.is_empty())
-                    .and_then(|s| s.parse::<f64>().ok());
+                // null/空串 = 用户未在面板设置过，沿用启动配置（rp.json / 环境变量优先）
+                let configured = v
+                    .get("trafficLogSampleRate")
+                    .or_else(|| v.get("traffic_log_sample_rate"))
+                    .and_then(|x| {
+                        x.as_f64()
+                            .or_else(|| x.as_str().filter(|s| !s.is_empty()).and_then(|s| s.parse::<f64>().ok()))
+                    });
                 if let Some(rate) = configured {
                     let rate = rate.clamp(0.0, 1.0);
                     if (rate - self.traffic_log.sample_rate()).abs() > f64::EPSILON {

@@ -182,7 +182,7 @@ if [ -n "$OLD_UNIT" ] && [ -n "$OLD_UNIT_PATH" ]; then
   log "生成新单元 /etc/systemd/system/$NEW_UNIT …"
   {
     echo "# 由 scripts/migrate-legacy.sh 从 $OLD_UNIT 迁移生成（$(date '+%Y-%m-%d %H:%M:%S')）"
-    sed -E "s|$OLD|$NEW|g; s|^Description=.*|Description=RouterPlus++ (RP++)|" "$OLD_UNIT_PATH"
+    sed -E "s|$OLD|$NEW|g; s|^Description=.*|Description=RouterPlus++ (RP++)|; s|^ExecStart=.*|ExecStart=/bin/bash $NEW/scripts/start.sh|" "$OLD_UNIT_PATH"
   } > "/etc/systemd/system/$NEW_UNIT"
   chmod 644 "/etc/systemd/system/$NEW_UNIT"
 
@@ -216,7 +216,7 @@ else
   disown 2>/dev/null || true
   # 进程立刻退出（缺依赖 / 端口占用 / 迁移失败）时快速失败，不要干等健康检查
   sleep 3
-  if ! pgrep -f "dist/main.js" >/dev/null 2>&1; then
+  if ! pgrep -f "rp-bootstrap|dist/main.js" >/dev/null 2>&1; then
     log "进程未存活，最后 15 行日志："
     tail -15 "$LOG_FILE" 2>/dev/null || true
     rollback
