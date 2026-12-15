@@ -71,6 +71,38 @@ HARDENED_UNIT_BAK=""
 # 当前是否 root（id -u 而非 whoami，后者在某些精简镜像里缺失）
 rp_is_root() { [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; }
 
+# =============================================================================
+# 运行模式抽象（消灭迁移边界：Rust 五进程 vs 旧 NestJS 单进程）
+#
+# 解包后若包内 rust/target/release/rp-bootstrap 存在即为 Rust 包——停服判据、
+# 启动入口、健康检查、迁移策略全部据此切换；老包仍走 dist/main.js + start.sh，
+# 保证「就地升级旧装机」不被打断。RUN_MODE 首次判定后缓存（解包后才是新包）。
+# =============================================================================
+RUN_MODE=""
+detect_run_mode() {
+  [ -n "$RUN_MODE" ] && { printf '%s' "$RUN_MODE"; return; }
+  if [ -x "$INSTALL_DIR/rust/target/release/rp-bootstrap" ] \
+     || [ -f "$INSTALL_DIR/rust/target/release/rp-bootstrap" ]; then
+    RUN_MODE="rust"
+  else
+    RUN_MODE="legacy"
+  fi
+  printf '%s' "$RUN_MODE"
+}
+# 进程匹配表达式（pgrep/pkill -f）：停服时同时覆盖旧 NestJS 与 Rust 五进程，
+# 因为就地升级的旧装机可能跑的是任意一种，必须都能停掉。
+proc_pattern() {
+  printf '%s' 'dist/main.js|rp-bootstrap|rp-sqlite|rp-engine|rp-panel|rp-static'
+}
+# 启动脚本（含参数）
+start_cmd() {
+  if [ "$(detect_run_mode)" = "rust" ]; then
+    printf '%s' 'scripts/start-rust.sh'
+  else
+    printf '%s' 'scripts/start.sh --skip-migrate'
+  fi
+}
+
 # v2.0.0-a12：让非 root 进程也能绑定特权端口（80/443）。
 # 生产 .env 默认 HTTP_PORT=80 / HTTPS_PORT=443（均 <1024），普通用户直接 bind 会 EACCES，
 # 服务起不来 → 反代/边缘回源失败 → 521/502。这是 a11 加固后主站挂掉的根因。
@@ -120,6 +152,22 @@ grant_port_binding() {
   log "授予 node 绑定特权端口能力：$node_bin（cap_net_bind_service）…"
   setcap 'cap_net_bind_service=+ep' "$node_bin" 2>/dev/null \
     || log "警告：setcap $node_bin 失败（若用 80/443 端口，请改用高端口或检查 AmbientCapabilities）"
+}
+
+# Rust 五进程里 rp-panel / rp-engine 需要绑 80/443；给两者加 cap_net_bind_service。
+# 幂等：已有能力跳过；失败只告警不中断（systemd 单元 AmbientCapabilities 是第二道保险）。
+grant_rust_port_binding() {
+  [ "$RP_MANAGE_USER" != "1" ] || ! rp_is_root && return 0
+  command -v setcap >/dev/null 2>&1 || return 0
+  local d="$INSTALL_DIR/rust/target/release" b
+  for b in rp-panel rp-engine; do
+    [ -f "$d/$b" ] || continue
+    if command -v getcap >/dev/null 2>&1 && getcap "$d/$b" 2>/dev/null | grep -q cap_net_bind_service; then
+      continue
+    fi
+    setcap 'cap_net_bind_service=+ep' "$d/$b" 2>/dev/null \
+      || log "警告：setcap $b 失败（80/443 端口需 AmbientCapabilities 兜底）"
+  done
 }
 
 # 创建运行用户/组：仅 root 且用户不存在时创建系统账号（无登录 shell、无 home）。
@@ -224,13 +272,13 @@ start_as_run_user() {
   if [ "$RP_MANAGE_USER" = "1" ] && rp_is_root \
      && command -v runuser >/dev/null 2>&1 \
      && getent passwd "$RP_RUN_USER" >/dev/null 2>&1; then
-    # a12：node 在 root home 时，RP_NODE_DIR 指向公共 node 副本，前置到 PATH 让 start.sh 用到它
-    local run_env=""
+    # a12：node 在 root home 时，RP_NODE_DIR 指向公共 node 副本，前置到 PATH 让启动脚本用到它
+    local run_env="" sc; sc="$(start_cmd)"
     [ -n "$RP_NODE_DIR" ] && run_env="env PATH=$RP_NODE_DIR:/usr/local/bin:/usr/bin:/bin"
     if [ -n "$run_env" ]; then
-      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- $run_env nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- $run_env nohup bash $sc >> "$log_file" 2>&1 & )
     else
-      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- nohup bash scripts/start.sh --skip-migrate >> "$log_file" 2>&1 & )
+      ( cd "$INSTALL_DIR" && runuser -u "$RP_RUN_USER" -- nohup bash $sc >> "$log_file" 2>&1 & )
     fi
     return $?
   fi
@@ -663,8 +711,9 @@ detect_service_unit() {
 }
 
 stop_service_before_migrate() {
+  local pp; pp="$(proc_pattern)"
   local pids
-  pids="$(pgrep -f 'dist/main.js' 2>/dev/null || true)"
+  pids="$(pgrep -f "$pp" 2>/dev/null || true)"
   if [ -z "$pids" ]; then
     return 0   # 没有运行中的旧服务（全新安装/已停），无需停服
   fi
@@ -675,16 +724,16 @@ stop_service_before_migrate() {
     log "迁移前暂停 systemd 服务 $svc（释放 SQLite 连接，避免 database is locked）…"
     systemctl stop "$svc" 2>&1 | head -2 || log "警告：systemctl stop $svc 失败，改用信号停进程"
   fi
-  # 无论 systemd 是否停止成功，都把残留的 dist/main.js 进程停掉并等其释放连接
-  pkill -f 'dist/main.js' 2>/dev/null || true
+  # 无论 systemd 是否停止成功，都把残留的旧服务进程停掉并等其释放连接
+  pkill -f "$pp" 2>/dev/null || true
   local i
   for i in $(seq 1 20); do
-    pgrep -f 'dist/main.js' >/dev/null 2>&1 || break
+    pgrep -f "$pp" >/dev/null 2>&1 || break
     sleep 0.2
   done
-  if pgrep -f 'dist/main.js' >/dev/null 2>&1; then
+  if pgrep -f "$pp" >/dev/null 2>&1; then
     log "旧服务未优雅退出，强制 SIGKILL …"
-    pkill -9 -f 'dist/main.js' 2>/dev/null || true
+    pkill -9 -f "$pp" 2>/dev/null || true
     sleep 0.3
   fi
   log "已停止旧服务进程 PID=[${pids//$'\n'/,}]，SQLite 连接释放"
@@ -698,7 +747,7 @@ restore_service_if_stopped() {
   if [ -n "$SVC_FOR_MIGRATE" ]; then
     systemctl start "$SVC_FOR_MIGRATE" 2>&1 | head -2 || log "警告：systemctl start $SVC_FOR_MIGRATE 失败，请手工启动"
   else
-    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+    ( cd "$INSTALL_DIR" && nohup bash $(start_cmd) >> "$LOG_FILE" 2>&1 & )
   fi
 }
 
@@ -864,6 +913,8 @@ chown_install_dir
 # v2.0.0-a12：给 node 绑定特权端口的能力（必须在 chown 之后——chown 会清除文件能力）。
 # 解决 80/443 端口下切非 root 后服务绑不上 → 主站 521/502 的问题。
 grant_port_binding
+# Rust 五进程：给面板/引擎二进制绑定特权端口的能力（80/443）
+grant_rust_port_binding
 
 # ---- 4.5 上传目录完整性校验（F10.26）：不一致立即中止（trap 会回滚） ----
 if [ -f "$WORK/assets-before.txt" ]; then
@@ -892,43 +943,50 @@ if ! command -v node >/dev/null 2>&1; then
   log "警告：未找到 nvm node22，使用系统 node $(node --version 2>/dev/null || echo '不可用')"
 fi
 
-if [ -f packages/web/dist/index.html ] && [ -f packages/server/dist/main.js ] && [ -d node_modules ]; then
-  log "包内已含预构建产物且依赖已就绪 → 零编译模式（跳过 install/build）…"
-  # v0.8.0 起 schema 可能加了新字段，必须重新生成 Prisma Client（纯代码生成，几乎不占内存）
-  if ! pnpm --filter server exec prisma generate 2>/dev/null; then
-    (cd packages/server && node_modules/.bin/prisma generate) || log "警告：prisma generate 失败（若 schema 未变更可忽略）"
-  fi
-  log "构建产物检查 …"
-elif [ -f packages/web/dist/index.html ] && [ -f packages/server/dist/main.js ] && [ ! -d node_modules ]; then
-  log "包内已含预构建产物，但缺少 node_modules，先安装依赖（不编译）…"
-  if command -v pnpm >/dev/null 2>&1; then
-    pnpm install --frozen-lockfile || pnpm install
-    pnpm --filter server exec prisma generate || (cd packages/server && node_modules/.bin/prisma generate)
-  else
-    npm install --no-audit --no-fund
-    (cd packages/server && node_modules/.bin/prisma generate)
-  fi
+if [ "$(detect_run_mode)" = "rust" ]; then
+  # Rust 五进程包：二进制预编译、自包含迁移，无需 Node 构建 / prisma generate / main.js
+  RBIN="rust/target/release"
+  for _b in rp-bootstrap rp-sqlite rp-engine rp-panel rp-static; do
+    [ -x "$RBIN/$_b" ] || { log "错误：Rust 二进制缺失或不可执行：$RBIN/$_b"; exit 1; }
+  done
+  log "Rust 预构建包就绪（五进程二进制齐全，跳过 Node 构建与 prisma generate）"
 else
-  log "包内无预构建产物，走完整安装+构建（设备需足够内存）…"
-  if command -v pnpm >/dev/null 2>&1; then
-    log "pnpm install --frozen-lockfile …"
-    pnpm install --frozen-lockfile || pnpm install
-    log "构建 server + web …"
-    pnpm --filter server exec prisma generate
-    pnpm --filter server build
-    pnpm --filter web build
+  if [ -f packages/web/dist/index.html ] && [ -f packages/server/dist/main.js ] && [ -d node_modules ]; then
+    log "包内已含预构建产物且依赖已就绪 → 零编译模式（跳过 install/build）…"
+    if ! pnpm --filter server exec prisma generate 2>/dev/null; then
+      (cd packages/server && node_modules/.bin/prisma generate) || log "警告：prisma generate 失败（若 schema 未变更可忽略）"
+    fi
+    log "构建产物检查 …"
+  elif [ -f packages/web/dist/index.html ] && [ -f packages/server/dist/main.js ] && [ ! -d node_modules ]; then
+    log "包内已含预构建产物，但缺少 node_modules，先安装依赖（不编译）…"
+    if command -v pnpm >/dev/null 2>&1; then
+      pnpm install --frozen-lockfile || pnpm install
+      pnpm --filter server exec prisma generate || (cd packages/server && node_modules/.bin/prisma generate)
+    else
+      npm install --no-audit --no-fund
+      (cd packages/server && node_modules/.bin/prisma generate)
+    fi
   else
-    log "未安装 pnpm，使用 npm 兜底 …"
-    npm install --no-audit --no-fund
-    log "构建 server + web …"
-    (cd packages/server && node node_modules/@nestjs/cli/bin/nest.js build)
-    (cd packages/web && node node_modules/vite/bin/vite.js build && node scripts/fix-base.mjs)
+    log "包内无预构建产物，走完整安装+构建（设备需足够内存）…"
+    if command -v pnpm >/dev/null 2>&1; then
+      log "pnpm install --frozen-lockfile …"
+      pnpm install --frozen-lockfile || pnpm install
+      log "构建 server + web …"
+      pnpm --filter server exec prisma generate
+      pnpm --filter server build
+      pnpm --filter web build
+    else
+      log "未安装 pnpm，使用 npm 兜底 …"
+      npm install --no-audit --no-fund
+      log "构建 server + web …"
+      (cd packages/server && node node_modules/@nestjs/cli/bin/nest.js build)
+      (cd packages/web && node node_modules/vite/bin/vite.js build && node scripts/fix-base.mjs)
+    fi
   fi
-fi
-
-if [ ! -f packages/server/dist/main.js ]; then
-  log "错误：构建产物缺失 packages/server/dist/main.js"
-  exit 1
+  if [ ! -f packages/server/dist/main.js ]; then
+    log "错误：构建产物缺失 packages/server/dist/main.js"
+    exit 1
+  fi
 fi
 
 # ---- 6. 数据库迁移（幂等，含 P3005 基线化兜底） ----
@@ -975,7 +1033,12 @@ run_migrate() {
   "$PRISMA_BIN" migrate deploy --schema "$SCHEMA_ARG" 2>"$WORK/migrate.err"
 }
 
-if run_migrate; then
+if [ "$(detect_run_mode)" = "rust" ]; then
+  # Rust 包：schema 由 rp-sqlite 进程首次启动时自建 + 对老库幂等补列（见 rp-sqlite migrate()），
+  # 旧 Prisma 库通过 rp.json 的 sqlite.legacy_db_path 自动导入。这里不跑 prisma migrate，
+  # 避免两套 schema 互相打架；DB_URL 解析/写回 .env 仍已完成，供 start-rust.sh 推导库路径。
+  log "Rust 模式：跳过 prisma migrate（由 rp-sqlite 启动时自迁移 + 旧库导入）"
+elif run_migrate; then
   log "迁移完成"
 else
   RC=$?
@@ -1030,11 +1093,18 @@ PORT="${PORT:-8080}"
 TARGET_VER="${OTA_EXPECTED_VERSION:-}"
 TARGET_VER_CODE="${OTA_EXPECTED_VERSION_CODE:-0}"
 # 服务没在跑时 pgrep 返回 1，配合 set -o pipefail 会让整个赋值失败并触发 ERR 回滚
-pids_of() { (pgrep -f 'dist/main.js' 2>/dev/null || true) | sort | tr '\n' ' '; }
-health_body() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null || true; }
+pids_of() { (pgrep -f "$(proc_pattern)" 2>/dev/null || true) | sort | tr '\n' ' '; }
+# 健康端点：优先 /api/health（Rust 面板），失败回退 /health（旧包与兼容别名）
+health_body() {
+  curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/health" 2>/dev/null \
+    || curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" 2>/dev/null || true
+}
 health_ver() { health_body | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{console.log(JSON.parse(d).version||'')}catch{console.log('')}})" 2>/dev/null; }
 health_ver_code() { health_body | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const v=JSON.parse(d).versionCode;console.log(Number.isInteger(v)?v:0)}catch{console.log(0)}})" 2>/dev/null; }
-health_ok() { curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
+health_ok() {
+  curl -fsS --max-time 3 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 \
+    || curl -fsS --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1
+}
 verify_restart() {
   # 就绪 + PID 变化 + 版本匹配（旧版本无 /health.version 字段时视为不匹配，强制走兜底）
   health_ok || return 1
@@ -1051,12 +1121,12 @@ verify_restart() {
   return 0
 }
 force_start() {
-  log "兜底：pkill -9 旧进程并以 start.sh 拉起 …"
-  pkill -9 -f 'dist/main.js' 2>/dev/null || true
+  log "兜底：pkill -9 旧进程并以 $(start_cmd) 拉起 …"
+  pkill -9 -f "$(proc_pattern)" 2>/dev/null || true
   sleep 2
   # v2.0.0-a11：优先以非 root 运行账号拉起；不可用则回退当前身份，保证升级不中断
   if ! start_as_run_user "$LOG_FILE"; then
-    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+    ( cd "$INSTALL_DIR" && nohup bash $(start_cmd) >> "$LOG_FILE" 2>&1 & )
   fi
 }
 PIDS_BEFORE="$(pids_of)"
@@ -1078,12 +1148,12 @@ if [ -n "$SVC" ]; then
     log "警告：systemctl restart $SVC 失败，稍后按 PID/版本验证决定是否兜底"
   fi
 else
-  log "未检测到 systemd 服务单元（rpplus / cloudctl / node-proxy），直接 pkill + start.sh 拉起 …"
-  pkill -f 'dist/main.js' 2>/dev/null || true
-  for i in $(seq 1 10); do [ -z "$(pids_of)" ] && break; [ "$i" = 10 ] && pkill -9 -f 'dist/main.js' || true; sleep 1; done
+  log "未检测到 systemd 服务单元（rpplus / cloudctl / node-proxy），直接 pkill + $(start_cmd) 拉起 …"
+  pkill -f "$(proc_pattern)" 2>/dev/null || true
+  for i in $(seq 1 10); do [ -z "$(pids_of)" ] && break; [ "$i" = 10 ] && pkill -9 -f "$(proc_pattern)" || true; sleep 1; done
   # v2.0.0-a11：优先以非 root 运行账号拉起；不可用则回退当前身份
   if ! start_as_run_user "$LOG_FILE"; then
-    ( cd "$INSTALL_DIR" && nohup bash scripts/start.sh --skip-migrate >> "$LOG_FILE" 2>&1 & )
+    ( cd "$INSTALL_DIR" && nohup bash $(start_cmd) >> "$LOG_FILE" 2>&1 & )
   fi
 fi
 RESTART_OK=0

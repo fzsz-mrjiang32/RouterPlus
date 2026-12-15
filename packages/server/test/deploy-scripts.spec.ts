@@ -191,3 +191,74 @@ describe('脚本自身契约', () => {
     expect(src).toContain('update.sh');
   });
 });
+
+/**
+ * b3：消灭迁移边界——deploy/update 对齐 Rust 五进程 + dpkg 风格 TUI。
+ * 这些断言锁住"行为不一致"不再回归：进程判据、启动入口、健康端点、版本置顶。
+ */
+describe('迁移边界一致性（Rust 五进程 / TUI / 版本置顶）', () => {
+  const deploySrc = () => readFileSync(DEPLOY, 'utf8');
+  const updateSrc = () => readFileSync(UPDATE, 'utf8');
+
+  it('deploy.sh 用 whiptail/dialog 做 dpkg 风格菜单，并有降级', () => {
+    const src = deploySrc();
+    expect(src).toMatch(/whiptail/);
+    expect(src).toMatch(/dialog/);
+    expect(src).toContain('ui_menu()');
+    // 无 TTY 时自动选默认，不卡 curl|bash
+    expect(src).toContain('can_ask || { printf');
+  });
+
+  it('deploy.sh 下载带进度条（curl -#），且捕获 http_code', () => {
+    const src = deploySrc();
+    expect(src).toContain('curl -#');
+    expect(src).toContain('%{http_code}');
+    expect(src).toContain('CURL_PROGRESS_MODE');
+  });
+
+  it('deploy.sh 版本选择把最新正式版与测试版置顶', () => {
+    const src = deploySrc();
+    // 分类：stable / beta / alpha
+    expect(src).toMatch(/return "stable"/);
+    expect(src).toMatch(/return "beta"/);
+    // 置顶标记与默认值优先级
+    expect(src).toContain('★ 最新正式版');
+    expect(src).toContain('★ 最新测试版');
+    expect(src).toMatch(/default="\$\{stable_tag:-/);
+  });
+
+  it('deploy.sh 重启与健康检查对齐 Rust', () => {
+    const src = deploySrc();
+    expect(src).toContain('scripts/start-rust.sh');
+    expect(src).toContain('/api/health');
+    // 停服判据同时覆盖旧 NestJS 与 Rust
+    expect(src).toMatch(/dist\/main\.js/);
+    expect(src).toMatch(/rp-bootstrap/);
+  });
+
+  it('update.sh 按运行模式切换：Rust 五进程 vs 旧 NestJS', () => {
+    const src = updateSrc();
+    expect(src).toContain('detect_run_mode()');
+    expect(src).toContain('rp-bootstrap');
+    expect(src).toContain('scripts/start-rust.sh');
+    // 停服判据是复合表达式（旧装机可能是任意一种）
+    expect(src).toMatch(/dist\/main\.js\|rp-bootstrap/);
+  });
+
+  it('update.sh 健康端点优先 /api/health，Rust 模式跳过 prisma migrate', () => {
+    const src = updateSrc();
+    expect(src).toContain('http://127.0.0.1:$PORT/api/health');
+    expect(src).toMatch(/跳过 prisma migrate/);
+  });
+
+  it('面板 /api/health 返回产品版本而非 workspace 版本', () => {
+    const api = readFileSync(path.join(ROOT, 'rust/crates/rp-panel/src/api.rs'), 'utf8');
+    expect(api).toContain('fn product_version()');
+    expect(api).toContain('include_str!("../../../../version.json")');
+    // 健康体里同时有 version 与 versionCode
+    expect(api).toMatch(/"versionCode": version_code/);
+    expect(api).toMatch(/"version": version/);
+    const main = readFileSync(path.join(ROOT, 'rust/crates/rp-panel/src/main.rs'), 'utf8');
+    expect(main).toContain('.route("/health", get(api::health))');
+  });
+});

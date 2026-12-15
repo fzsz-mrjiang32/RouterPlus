@@ -67,6 +67,17 @@ async fn http_json(st: &PanelState, method: Method, url: &str, body: Option<Valu
 
 // ─────────────────────────── 健康检查与登录 ───────────────────────────
 
+/// 产品版本（编译期从 version.json 注入）。deploy/update 的版本校验读这里，
+/// 必须与发布的 tag / versionCode 一致——不能用 CARGO_PKG_VERSION（那是 Rust workspace 版本）。
+fn product_version() -> (String, i64) {
+    #[derive(serde::Deserialize)]
+    struct V { version: String, #[serde(default, rename = "versionCode")] version_code: i64 }
+    match serde_json::from_str::<V>(include_str!("../../../../version.json")) {
+        Ok(v) => (v.version, v.version_code),
+        Err(_) => (env!("CARGO_PKG_VERSION").to_string(), 0),
+    }
+}
+
 pub async fn health(State(st): State<Arc<PanelState>>) -> Json<Value> {
     let sqlite = match st.rpc.call_ok("health", Value::Null).await {
         Ok(v) => json!({"ok": true, "detail": v}),
@@ -77,14 +88,33 @@ pub async fn health(State(st): State<Arc<PanelState>>) -> Json<Value> {
         Err(e) => json!({"ok": false, "error": e}),
     };
     let static_ok = tokio::net::TcpStream::connect(st.static_addr.clone()).await.is_ok();
+    let (version, version_code) = product_version();
     Json(json!({
         "ok": sqlite["ok"] == true && engine["ok"] == true,
         "service": "panel",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": version,
+        "versionCode": version_code,
+        "engineVersion": env!("CARGO_PKG_VERSION"),
         "sqlite": sqlite,
         "engine": engine,
         "static": {"ok": static_ok, "addr": st.static_addr},
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_product_version_matches_version_json() {
+        let (v, code) = product_version();
+        // 与 version.json 顶层字段对齐；发版脚本同步更新该文件
+        let doc: Value = serde_json::from_str(include_str!("../../../../version.json")).unwrap();
+        assert_eq!(v, doc["version"].as_str().unwrap());
+        assert_eq!(code, doc["versionCode"].as_i64().unwrap());
+        assert!(code > 0, "versionCode 必须为正整型");
+        assert!(!v.is_empty());
+    }
 }
 
 pub async fn login(State(st): State<Arc<PanelState>>, Json(body): Json<Value>) -> ApiResult {

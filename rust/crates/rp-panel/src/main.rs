@@ -138,6 +138,8 @@ async fn run(cfg: Config) -> Result<(), String> {
 
     let public: Router<Arc<PanelState>> = Router::new()
         .route("/api/health", get(api::health))
+        // 兼容入口：deploy/update 与旧脚本打 /health，返回同一份产品版本健康体
+        .route("/health", get(api::health))
         .route("/api/auth/login", post(api::login))
         // 控制台兼容入口：前端到底座同域，无需改构建产物
         .route("/auth/login", post(api::login_compat));
