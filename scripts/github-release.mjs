@@ -94,9 +94,14 @@ const body = readFileSync(path.resolve(root, meta.bodyFile), 'utf8');
 console.log(`[1/4] 创建 Release ${meta.tag} (prerelease=${meta.prerelease})`);
 let release;
 try {
-  // 幂等：同 tag 已存在则复用，避免重复发布时 422
+  // 幂等：同 tag 已存在则复用，并把标题 / 正文 / 预发布标记同步为本次契约（格式变更时自动纠正）
   release = await api(`${API}/releases/tags/${meta.tag}`);
   console.log(`  tag 已存在，复用 Release id=${release.id}`);
+  release = await api(`${API}/releases/${release.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name: meta.name, body, prerelease: meta.prerelease }),
+  });
+  console.log(`  已同步标题/正文：${meta.name}`);
 } catch {
   release = await api(`${API}/releases`, {
     method: 'POST',

@@ -2,7 +2,7 @@
   "latest": {
     "version": "2.0.0-b1-1",
     "versionCode": 115,
-    "tag": "v2.0.0-b1-1",
+    "tag": "2.0.0-b1-1",
     "releasedAt": "2026-12-15T10:25:49.551+08:00",
     "changelog": "Rust 五进程后端重写：进程隔离 + 分层封禁与段封禁，面向 DDoS 止血"
   },
@@ -10,7 +10,7 @@
     {
       "version": "2.0.0-b1-1",
       "versionCode": 115,
-      "tag": "v2.0.0-b1-1",
+      "tag": "2.0.0-b1-1",
       "releasedAt": "2026-12-15T10:25:49.551+08:00",
       "changelog": "Rust 五进程后端重写：进程隔离 + 分层封禁与段封禁，面向 DDoS 止血"
     },

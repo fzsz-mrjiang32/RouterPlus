@@ -9,34 +9,26 @@
 - **OTA 只按 `versionCode` 判断新旧**；展示版本含预发布后缀不参与比较。
 - 每次发版 `versionCode` 必须 +1，`version` 后缀递增（`a9` → `a10`）。
 
-## 2. 发布文案格式（固定）
+## 2. 发布格式（固定）
 
-Release body = `scripts/ota/release-body.template.md` 渲染结果，**结构固定、不手写**：
+**tag / 标题只写版本号，正文只写更改内容**，不再套固定模板、不写元数据块：
 
-```
-# rpplus <version>
+| 项 | 格式 | 示例 |
+| --- | --- | --- |
+| tag | `<version>`（不带 `v` 前缀） | `2.0.0-b1-1` |
+| 标题 | `<version> (<versionCode>)` | `2.0.0-b1-1 (115)` |
+| 正文 | `docs/releases/<version>.md` 原文，只写本次更改 | 见 `docs/releases/b1-1.md` |
+| 平台分发包 | `dist-<versionCode>_linux_<arch>.zip` | `dist-115_linux_x86-64.zip`、`dist-115_linux_arm64.zip` |
 
-- 展示版本 / 整型版本号 / 产物 / 更新源 / sha256 / 自检        （元数据块，模板生成）
-## 部署端配置                                                  （固定段，模板生成）
-## 更新源目录结构                                              （固定段，模板生成）
-## 本次更新（<version>）                                        ← 唯一人工撰写内容（--notes 文件）
-### 升级方式                                                   （固定段，模板生成）
-```
-
-「本次更新」片段的写法约定：
-
-1. 按**主题**分 `###` 小节（引擎 / 前端 / 修复 / 性能…），不要流水账。
-2. 每小节先一句话点明「相对上一版改了什么」，再用 `-` 列关键改动。
-3. 涉及**仍未迁移/回退**的能力，单独一段加粗标注，避免用户误判为已支持。
-4. 术语用反引号（`rewriteSteps`、`versionCode`），档位/字段名与代码一致。
-5. 面向升级用户：写清「升级方式」的适用范围，不重复固定尾里已有的内容。
-
-片段是一个独立 markdown 文件，建议放 `docs/releases/<tag>.md`（如 `docs/releases/a10.md`），
-便于审阅与追溯。模板占位符：`{{VERSION}}` `{{VERSION_CODE}}` `{{SHA_UPDATE}}`
-`{{SHA_PROJECT}}` `{{SELF_CHECK}}` `{{NOTES}}`，由脚本注入，不要在片段里手写。
-
-Release 标题格式固定为：`<tag> (versionCode=<code>) — <一行摘要>`，由契约自动生成。
-预发布后缀（`-aN` / `-bN` / `-rcN`）自动标 `prerelease`。
+- 分发包内即部署根目录结构（仓库跟踪文件 + `packages/server/dist` + `packages/web/dist`
+  + 对应架构的 `packages/engine/target/release/rpplus-engine`），x86-64 与 arm64 各一份。
+- 应用内 OTA 仍依赖 `manifest.json` / `update.sh` / `project.b64` 三件套，这三件继续作为资产上传。
+- 「本次更新」片段（`docs/releases/<version>.md`）写法约定：
+  1. 按**主题**分 `###` 小节（引擎 / 前端 / 修复 / 性能…），不要流水账。
+  2. 每小节先一句话点明「相对上一版改了什么」，再用 `-` 列关键改动。
+  3. 涉及**仍未迁移/回退**的能力，单独一段加粗标注，避免用户误判为已支持。
+  4. 术语用反引号（`rewriteSteps`、`versionCode`），档位/字段名与代码一致。
+- 预发布后缀（`-aN` / `-bN` / `-rcN`）自动标 `prerelease`。
 
 ## 3. 交付步骤（标准 8 步）
 
@@ -80,16 +72,20 @@ cd packages/server && npx vitest run
 pnpm release:ota --notes docs/releases/<tag>.md --summary '<一行摘要>'
 ```
 产物在 `dist/ota/<version>/`：`project.b64` `update.sh` `manifest.json`
-`RELEASE.md`（= Release body 原文）`release-meta.json`（发布契约）。
+`RELEASE.md`（= Release body 原文，即 notes 片段）`release-meta.json`（发布契约）；
+平台分发包在 `dist/dist-<versionCode>_linux_<arch>.zip`。
 脚本会复算 sha256 自检，失败即中止。此步还会更新根目录 `versions.json`。
+arm64 二进制需先交叉编译：
+`apt-get install -y gcc-aarch64-linux-gnu && rustup target add aarch64-unknown-linux-gnu &&`
+`cd packages/engine && CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu`。
 
 ### 步骤 6：提交并打标签
 ```bash
 git add -A
-git commit -m "chore(release): v2.0.0-a<N> / versionCode=<CODE>"
-git tag v2.0.0-a<N>
+git commit -m "chore(release): 2.0.0-a<N> / versionCode=<CODE>"
+git tag 2.0.0-a<N>
 git push origin main
-git push origin v2.0.0-a<N>
+git push origin 2.0.0-a<N>
 ```
 > `versions.json` 的 `releasedAt` 需与提交时间一致；如脚本生成的是 UTC，
 > 用 Python 统一改为 `+08:00` 后再提交，保持历史条目口径一致。
@@ -99,11 +95,11 @@ git push origin v2.0.0-a<N>
 node scripts/github-release.mjs           # 自动读 dist/ota/<version>/release-meta.json
 # 或指定目录：node scripts/github-release.mjs dist/ota/2.0.0-a<N>
 ```
-脚本依次完成：创建 Release → 上传三件套（同名先删后传，幂等）→ 校验资产齐全 →
-校验 raw `versions.json` 的 `latest.versionCode`。任一步失败即抛错。
+脚本依次完成：创建 Release（已存在则同步标题/正文/预发布标记）→ 上传资产（同名先删后传，幂等）→
+校验资产齐全 → 校验 raw `versions.json` 的 `latest.versionCode`。任一步失败即抛错。
 
 ### 步骤 8：交付后确认
-- [ ] Release 页资产齐全（3 个文件）、`prerelease` 标记正确
+- [ ] Release 页资产齐全（两个 `dist-<CODE>_linux_*.zip` + OTA 三件套）、标题为 `<version> (<CODE>)`、`prerelease` 标记正确
 - [ ] `releases/download/<tag>/manifest.json` 可下载且 `versionCode=<CODE>`
 - [ ] `raw.githubusercontent.com/.../main/versions.json` 的 `latest` 已是本版
 - [ ] `git status` 干净，`git tag --points-at HEAD` 指向本版
@@ -115,11 +111,11 @@ node scripts/github-release.mjs           # 自动读 dist/ota/<version>/release
 
 | 字段 | 含义 |
 | --- | --- |
-| `version` / `versionCode` / `tag` | 版本三元组 |
-| `name` | 固定格式标题 |
+| `version` / `versionCode` / `tag` | 版本三元组（`tag` = `version`，不带 `v`） |
+| `name` | 标题，固定为 `<version> (<versionCode>)` |
 | `bodyFile` | Release body 文件（RELEASE.md）路径 |
 | `prerelease` | 是否预发布（由版本后缀自动判定） |
-| `assets` | 三件套的 name + 本地 path |
+| `assets` | 平台分发包 + OTA 三件套的 name + 本地 path |
 | `generatedAt` | 生成时间 |
 
 新增资产种类时只改这里与 `ota-release.mjs` 的 `assets` 数组，发布脚本无需改。

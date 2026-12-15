@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { ENGINE_BIN, packDist } from './dist-pack.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -140,9 +141,7 @@ const ok =
   sha256(readFileSync(scriptDst)) === manifest.files['update.sh'] &&
   sha256(readFileSync(b64Path)) === manifest.files['project.b64'];
 
-// Release 文案格式固定到模板 scripts/ota/release-body.template.md：
-// 固定头/尾由模板维护，人只写「本次更新」片段（--notes 文件）。
-// 渲染出的 RELEASE.md 即 GitHub Release 的 body 原文，不再在对话里手工拼接。
+// Release body 只写「本次更新」内容（--notes 文件原文），不再套固定模板、不写元数据块。
 let notesText = '';
 if (notesFile) {
   const notesPath = path.resolve(root, notesFile);
@@ -154,23 +153,15 @@ if (notesFile) {
 } else {
   notesText = changelogArg.trim() || '（本次更新说明未提供）';
 }
-const templatePath = path.join(root, 'scripts/ota/release-body.template.md');
-const template = readFileSync(templatePath, 'utf8');
-const release = template
-  .replaceAll('{{VERSION}}', version)
-  .replaceAll('{{VERSION_CODE}}', String(versionCode))
-  .replaceAll('{{SHA_UPDATE}}', updateSha)
-  .replaceAll('{{SHA_PROJECT}}', projectSha)
-  .replaceAll('{{SELF_CHECK}}', ok ? '通过' : '**失败**')
-  .replaceAll('{{NOTES}}', notesText);
-writeFileSync(path.join(outDir, 'RELEASE.md'), release);
+writeFileSync(path.join(outDir, 'RELEASE.md'), `${notesText}\n`);
 
 // ---------- 5) 维护仓库根目录 versions.json（应用内检查更新的稳定元数据） ----------
 // 关键：应用内 OTA 从 raw.githubusercontent.com/<repo>/main/versions.json 读取最新版本，
 // 而不是带 tag 的 release 资产目录（那里没有 version.json）。每次发版必须同步更新此文件。
 console.log('[5/5] 更新仓库根目录 versions.json');
 const versionsPath = path.join(root, 'versions.json');
-const releaseTag = `v${version}`;
+// tag 只写版本号，不带 v 前缀（如 2.0.0-b1-1）
+const releaseTag = version;
 let entry = { version, versionCode, tag: releaseTag, releasedAt: generatedAt, changelog: changelogArg || '' };
 let versionsDoc = { latest: entry, versions: [] };
 try {
@@ -203,21 +194,35 @@ if (!ok) {
   process.exit(1);
 }
 
+// ---------- 6) 平台分发包（dist zip） ----------
+// 命名固定：dist-<versionCode>_linux_<arch>.zip（x86-64 / arm64），包内即部署根目录结构。
+console.log('[6/6] 打包平台分发包 dist-<versionCode>_linux_<arch>.zip');
+const distOutDir = path.resolve(root, arg('dist-out', 'dist'));
+const distAssets = Object.keys(ENGINE_BIN).map((arch) => {
+  const r = packDist({ versionCode, arch, ref: arg('ref', 'HEAD'), outDir: distOutDir });
+  console.log(`  ${r.name}  ${(r.size / 1024 / 1024).toFixed(1)} MB`);
+  return { name: r.name, path: r.path };
+});
+
 // release-meta.json：把「这次要发什么」固化成机器可读契约，
 // scripts/github-release.mjs 只读它，不依赖对话里手敲的 tag / name / 资产列表。
 const releaseMeta = {
   version,
   versionCode,
   tag: releaseTag,
-  // Release 标题固定格式，文案规范见 docs/release-process.md
-  name: `${releaseTag} (versionCode=${versionCode}) — ${changelogArg || version}`,
+  // 标题只写版本号：<version> (<versionCode>)
+  name: `${version} (${versionCode})`,
   bodyFile: path.join(outDir, 'RELEASE.md'),
   // 含 semver 预发布后缀（如 -a10 / -b2 / -rc1）即标 prerelease；正式版为 false
   prerelease: /-[0-9A-Za-z.-]+$/.test(version),
-  assets: ['manifest.json', 'update.sh', 'project.b64'].map((name) => ({
-    name,
-    path: path.join(outDir, name),
-  })),
+  assets: [
+    ...distAssets,
+    // OTA 三件套：应用内「检查更新」仍按 manifest.json / update.sh / project.b64 拉取
+    ...['manifest.json', 'update.sh', 'project.b64'].map((name) => ({
+      name,
+      path: path.join(outDir, name),
+    })),
+  ],
   generatedAt,
 };
 writeFileSync(path.join(outDir, 'release-meta.json'), `${JSON.stringify(releaseMeta, null, 2)}\n`);
