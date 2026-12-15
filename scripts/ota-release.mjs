@@ -62,6 +62,8 @@ if (!Number.isInteger(versionCode) || versionCode <= 0) {
 }
 
 const outDir = path.resolve(root, arg('out', `dist/ota/${version}`));
+// 打包源码的提交（默认 HEAD）；发版后补包时可指定 release commit，保证包内源码与 tag 一致
+const srcRef = arg('ref', 'HEAD');
 mkdirSync(outDir, { recursive: true });
 
 // ---------- 1) 打包（git archive：只带入库文件，天然排除 node_modules / data / .env） ----------
@@ -86,7 +88,7 @@ if (!existsSync(path.join(root, engineBin))) {
 try {
   // 先出未压缩 tar，再把 dist + engine 二进制追加进去，最后统一 gzip：
   // tar --append 不能直接作用于压缩包，且二次 tar -czf 会覆盖前一个包。
-  execFileSync('git', ['archive', '--format=tar', '-o', rawTar, 'HEAD'], { cwd: root, stdio: 'inherit' });
+  execFileSync('git', ['archive', '--format=tar', '-o', rawTar, srcRef], { cwd: root, stdio: 'inherit' });
   execFileSync('tar', ['-rf', rawTar, '-C', root, 'packages/server/dist', 'packages/web/dist'], { stdio: 'inherit' });
   execFileSync('tar', ['-rf', rawTar, '-C', root, engineBin], { stdio: 'inherit' });
   execFileSync('bash', ['-c', `gzip -9 -c ${JSON.stringify(rawTar)} > ${JSON.stringify(tarPath)}`], { stdio: 'inherit' });

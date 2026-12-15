@@ -116,7 +116,7 @@ try {
   console.log(`  新建 Release id=${release.id} ${release.html_url}`);
 }
 
-console.log('[2/4] 上传三件套资产（同名先删后传，保证幂等）');
+console.log('[2/4] 上传资产（同名先删后传，保证幂等）');
 // 先取当前资产列表：复用已存在 Release 时，同名资产直接 POST 会 422。
 const currentAssets = (await api(`${API}/releases/${release.id}/assets`)) || [];
 for (const asset of meta.assets) {
