@@ -15,6 +15,8 @@
     "tls_handshake_timeout_ms": 10000,
     "traffic_log_sample_rate": 0.01,
     "traffic_log_max_per_flush": 500,
+    "cache_max_entries": 200,
+    "cache_max_body_bytes": 524288,
     "admin_listen": "127.0.0.1:9090",
     "upstream_connect_timeout_ms": 3000,
     "upstream_header_timeout_ms": 10000,

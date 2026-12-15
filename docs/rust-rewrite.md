@@ -77,7 +77,7 @@ Unix socket 上的换行分隔 JSON（`rp-core/src/rpc.rs`），刻意不做框�
 
 关键环境变量：`RP_DATA_DIR`、`RP_RUN_DIR`、`RP_ENGINE_ADDR`、`RP_HTTPS_LISTEN`（TLS 监听，留空不启用）、
 `RP_PANEL_ADDR`、`RP_STATIC_ADDR`、`RP_STATIC_ROOT`、`RP_ADMIN_PASSWORD`、`RP_BAN_KERNEL`（0 关闭内核态）、
-`RP_BAN_WHITELIST`（逗号分隔 CIDR）。
+`RP_BAN_WHITELIST`（逗号分隔 CIDR）、`RP_CACHE_MAX_ENTRIES`、`RP_CACHE_MAX_BODY_BYTES`。
 
 - 数据库：`{data_dir}/routerplus.db`（WAL、`synchronous=NORMAL`、`busy_timeout=5s`）
 - 管理员口令：未配置时首次启动生成 9 字节随机口令写入 `{data_dir}/admin-password`（0600）
@@ -232,12 +232,32 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
 插件市场、配置导入导出/备份、回放等外部集成暂时返回安全占位值（`ok/payload=""`），
 真实逻辑待接，调用不会因 404/未知字段中断控制台。
 
+## 4.9 CDN 响应缓存（数据面）
+
+旧 NestJS 的 CDN 一期/二期（规则化键、Vary、SWR、统计、手动清除）已迁入 `rp-engine`，
+语义与 `packages/server/src/proxy/response-cache.ts` / `cache-key.ts` 对齐，模块在 `rp-engine/src/cache.rs`：
+
+- **资格判定（安全底线）**：只有站点 `cacheEnabled=true` 才进入；仅匿名 `GET`，带 `Authorization` / `Cookie` /
+  `Proxy-Authorization` 或 `Cache-Control: no-store|no-cache`、`Pragma: no-cache` 一律绕过；响应仅 `200`，
+  带 `Set-Cookie`、流式 `content-type`、不可放宽的 `Vary` 不缓存；规则只覆盖键/TTL/Vary 策略，不放宽资格。
+- **键与规则**：默认 `siteId|METHOD|path[?query]`；命中 `cache_rule`（`priority` 最大，同优先级 `createdAt` 早者优先）
+  时按 `queryMode`（`all` / `ignore` / `allowlist` 排序保留）生成键；`varyMode=accept-language` 仅在 `Vary`
+  恰好只含 `accept-language` 时缓存并把主语言标签纳入键。规则落库前做默认值与范围归一（TTL 1..86400、stale 0..3600）。
+- **写入与 SWR**：回源响应边流式回传边收集副本（不缓冲后再发），收满 `content-length` 或流结束时写回，
+  超限/出错/超时丢弃；`staleSeconds` 过期后宽限期内命中回 `x-cache: STALE` 并删除条目，下一次必然回源。
+- **容量与统计**：`engine.cache_max_entries`（默认 200）+ `engine.cache_max_body_bytes`（默认 512KB）有界，
+  超限 LRU 淘汰并计 `evictions`；统计仅内存（`hits/misses/evictions/currentEntries/currentBytes/staleHits`）。
+- **热更新**：`cacheRule.upsert/delete` 由 sqlite 广播 `config.changed`（`kind=cacheRule`），引擎重载规则表，无需重启。
+- **接口**：引擎管理面 `GET /cache/stats`、`GET /cache/entries`、`POST /cache/purge`（url 子串 / siteId 前缀 / 全量）；
+  面板 GraphQL `cdnStats` / `cacheEntries` / `purgeCache` 直连引擎，`saveCacheRule` / `deleteCacheRule` 真实落库并返回规则列表。
+
 ## 5. 指标与可观测
 
 - `GET 127.0.0.1:9090/health`：存活、封禁段数、内核态是否生效、活跃连接数、已加载证书数、HTTPS 监听地址
 - `GET 127.0.0.1:9090/metrics`：请求数、WAF/规则拦截数、限速数、自动封禁数、上游错误/超时、
   `connAccepted` / `connDroppedBanned` / `connRejectedLimit`、`tlsHandshakes` / `tlsHandshakeFailed`、
-  2xx/3xx/4xx/5xx、延迟 `avg/p50/p95/p99`
+  `cacheHits` / `cacheStaleHits` / `cacheMisses`、2xx/3xx/4xx/5xx、延迟 `avg/p50/p95/p99`
+- `GET 127.0.0.1:9090/cache/stats`、`/cache/entries?limit=`、`POST /cache/purge`：缓存统计、条目预览与手动清除
 - `GET 127.0.0.1:9090/bans`：封禁表代数、段数、白名单数、内核失败次数、丢连接计数
 - `GET 127.0.0.1:9090/status`：上述指标 + 封禁/异常检测配置 + 站点/规则/WAF 计数 + TLS 证书摘要（不含私钥）
 - 延迟用 24 个 2 的幂桶的原子直方图（无锁、固定内存），p95 返回所在桶上界——足够判断尾延迟量级，
@@ -246,22 +266,23 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
 
 ## 6. 验证
 
-- `cargo test --workspace`：**72 项全通过**
-  - `rp-core` 23：CIDR/区间解析、区间拆 CIDR、v4-mapped 折叠、合并与二分、白名单优先、受保护地址、RPC 往返+订阅、内核降级；
+- `cargo test --workspace`：**101 项全通过**
+  - `rp-core` 31：CIDR/区间解析、区间拆 CIDR、v4-mapped 折叠、合并与二分、白名单优先、受保护地址、RPC 往返+订阅、内核降级；
     TLS 8 项：自签生成与解析往返、非法域名/有效期拒绝、密钥不匹配拒绝、坏 PEM 拒绝、
     SNI 精确/单层通配/兜底、单证书默认兜底、过期与损坏记录跳过、重名保留先加载者
-  - `rp-sqlite` 21：封禁增删查、去重续期、永久封禁、TTL 夹取、白名单重叠拒绝、自动封禁校验、批量部分失败、
+  - `rp-sqlite` 31：封禁增删查、去重续期、永久封禁、TTL 夹取、白名单重叠拒绝、自动封禁校验、批量部分失败、
     过期清扫、事件广播、流量累加、站点/规则/WAF CRUD、审计与会话、旧库导入；
     证书 4 项：增删查与事件、同域名原地覆盖、非法/不匹配 PEM 不写库、`*` 默认证书兜底；
-    明细 3 项：写入与多维筛选/分页、封禁命中回写、按保留天数清理
-  - `rp-engine` 26：404/WAF/速率三类触发、冷却、窗口滚动、内存定容、WAF 四类匹配与非法规则、站点/规则匹配、
+    明细 3 项：写入与多维筛选/分页、封禁命中回写、按保留天数清理；
+    缓存规则归一化与 `config.changed` 广播 1 项
+  - `rp-engine` 36：404/WAF/速率三类触发、冷却、窗口滚动、内存定容、WAF 四类匹配与非法规则、站点/规则匹配、
     并发限制、流量聚合与采样定容、延迟分位、上游地址解析；
-    TLS 端到端 4 项（真实 TCP + 握手 + HTTP 代理）：握手并反代成功、多证书未知 SNI 拒绝、封禁源握手前被丢弃、证书热加载
+    TLS 端到端 4 项（真实 TCP + 握手 + HTTP 代理）：握手并反代成功、多证书未知 SNI 拒绝、封禁源握手前被丢弃、证书热加载；
+    缓存 8 项单测（规则优先级/作用域、三种查询策略键、Vary 语言键、凭证与 no-store、响应资格、LRU/过期/stale/容量、三种清除）
+    + 2 项端到端（命中/绕过/POST/Set-Cookie/站点开关/管理端点；Vary 分语言键、strict 不缓存、allowlist、SWR 只回一次）
   - `rp-static` 2：路径穿越防护、MIME
-- `rust/scripts/e2e.sh`：起模拟上游 + 整套五进程，12 步断言全通过
-  （就绪 → 鉴权 401/登录 → 代理与站点匹配 → TLS 自签证书热加载与 HTTPS 反代 → 规则/WAF 403 →
-  一键封禁 403 与 drop → 段封禁/查询/解封 → 流量统计 → 明细落库与按 IP 筛选 →
-  GraphQL 兼容层（sites/rules/bannedIps）→ 静态资源 200/304 → 杀 engine 自动重启）
+- `rust/scripts/e2e.sh`：15 步断言全通过（含新增 CDN 缓存步骤：首次回源 → `x-cache: HIT` → 凭证绕过 →
+  GraphQL `cdnStats` / `saveCacheRule` / `purgeCache`）
 - Release 构建：5 个二进制合计约 31 MB（engine 9.2M、sqlite 7.0M、panel 6.7M、static 4.1M、bootstrap 3.7M；TLS 引入 rustls-pemfile / rcgen / x509-parser 后略有增长）
 
 ## 7. 未迁移清单（与旧后端的差异）
@@ -275,7 +296,7 @@ Rust 侧未实现或只做了最小形态，**两套后端当前是并行的，�
 | 封禁体系（含段封禁、内核态、行为异常、WAF 联动） | ✅ 新实现，能力超过旧版 | 见第 4 节 |
 | 流量统计 | ✅ 分钟聚合 + 逐请求明细采样落库 | 明细按采样率写入（默认 1%），可按 IP/站点/状态/关键字筛选；控制台明细页 + 采样率可视化配置已完成 |
 | 控制台前端对接 | ✅ 已切换 | `/graphql` + `/auth/login` cookie + signKey 兼容，前端构建产物无需改动；`pnpm start` 默认 Rust 五进程 |
-| 缓存 / CDN 规则 / SWR / Vary | ❌ 未迁移 | 旧版一期+二期逻辑留在 TS |
+| 缓存 / CDN 规则 / SWR / Vary | ✅ 已迁移（数据面） | 站点级 + 规则化键 / 查询策略 / accept-language Vary / SWR / 统计 / 手动清除；见 4.9 |
 | 集群 master/slave、增量同步、节点聚合 | ❌ 未迁移 | |
 | WebSocket 代理、帧级观测、WS 规则 | ❌ 未迁移 | |
 | 证书 / ACME / TLS 终止 | ✅ 已迁移 | TLS 终止 + 自签/上传证书 + SNI 热加载（见 4.5）+ ACME v2 自动签发/续期（HTTP-01/DNS-01 材料，协议核心可离线 mock 验证） |
@@ -324,4 +345,4 @@ WantedBy=multi-user.target
 
 1. ~~面板 GraphQL 兼容层~~、~~控制台默认入口切到 Rust 面板~~、~~外部集成占位真实化~~、~~ACME 自动签发与续期~~、~~流量明细页与采样率配置~~ 均已完成（见 4.8 / b2 更新说明）。
 2. ~~运行端 OTA 对齐 Rust~~ 已完成（b3）：`detect_run_mode` 统一进程判据/启动入口/健康端点/迁移策略；deploy.sh 改 dpkg 风格 TUI（whiptail/dialog）+ 下载进度条，版本选择置顶最新正式版与测试版。剩余：公网 CA 真机签发复核、DNS 服务商 API 接入。
-3. 迁移缓存/CDN、WebSocket、集群三块（旧版二期成果），并复用本次的封禁闸门与并发模型。
+3. ~~迁移缓存/CDN~~ 已完成（4.9）；继续迁移 WebSocket、集群两块（旧版二期成果），并复用本次的封禁闸门与并发模型。

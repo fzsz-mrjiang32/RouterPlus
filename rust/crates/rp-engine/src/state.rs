@@ -1,5 +1,6 @@
 use crate::anomaly::AnomalyDetector;
 use crate::bans::BanState;
+use crate::cache::{CacheRuleTable, ResponseCache};
 use crate::metrics::Metrics;
 use crate::waf::WafEngine;
 use arc_swap::ArcSwap;
@@ -33,6 +34,7 @@ pub struct SiteCfg {
     pub target_path: String,
     pub preserve_host: bool,
     pub cache_enabled: bool,
+    pub cache_ttl: i64,
 }
 
 #[derive(Clone, Default)]
@@ -69,6 +71,7 @@ impl SiteTable {
                 target_path: r.get("targetPath").and_then(|v| v.as_str()).unwrap_or("").to_string(),
                 preserve_host: r.get("preserveHost").and_then(|v| v.as_bool()).unwrap_or(false),
                 cache_enabled: r.get("cacheEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+                cache_ttl: r.get("cacheTtl").and_then(|v| v.as_i64()).unwrap_or(60).max(1),
             });
         }
         SiteTable { sites }
@@ -378,6 +381,8 @@ pub struct AppState {
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleTable>,
     pub waf: ArcSwap<WafEngine>,
+    pub cache_rules: ArcSwap<CacheRuleTable>,
+    pub cache: Arc<ResponseCache>,
     pub certs: ArcSwap<CertStore>,
     pub metrics: Arc<Metrics>,
     pub traffic: TrafficCollector,
@@ -414,6 +419,15 @@ impl AppState {
                 self.waf.store(Arc::new(engine));
             }
             Err(e) => tracing::warn!("加载 WAF 规则失败：{e}"),
+        }
+        match self.rpc.call_ok("cacheRule.list", Value::Null).await {
+            Ok(v) => {
+                let rows = v.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                let table = CacheRuleTable::build(&rows);
+                tracing::info!("缓存规则已加载：{} 条", table.len());
+                self.cache_rules.store(Arc::new(table));
+            }
+            Err(e) => tracing::warn!("加载缓存规则失败：{e}"),
         }
         match self.rpc.call_ok("cert.list", Value::Null).await {
             Ok(v) => {

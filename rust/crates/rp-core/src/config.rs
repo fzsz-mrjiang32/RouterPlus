@@ -58,6 +58,10 @@ pub struct EngineConfig {
     pub traffic_log_sample_rate: f64,
     /// 单次 flush 最多上报的明细条数（防止突发流量打爆 sqlite 单 actor）
     pub traffic_log_max_per_flush: usize,
+    /// CDN 响应缓存条目上限（超出按 LRU 淘汰）
+    pub cache_max_entries: usize,
+    /// 单条可缓存响应体上限（字节；超出不缓存，仍正常透传）
+    pub cache_max_body_bytes: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +167,8 @@ impl Default for EngineConfig {
             default_upstream: String::new(),
             traffic_log_sample_rate: 0.01,
             traffic_log_max_per_flush: 500,
+            cache_max_entries: 200,
+            cache_max_body_bytes: 512 * 1024,
         }
     }
 }
@@ -274,6 +280,12 @@ impl Config {
         }
         if let Some(v) = env("RP_TRAFFIC_LOG_SAMPLE_RATE").and_then(|v| v.parse::<f64>().ok()) {
             self.engine.traffic_log_sample_rate = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = env("RP_CACHE_MAX_ENTRIES").and_then(|v| v.parse::<usize>().ok()) {
+            self.engine.cache_max_entries = v.max(1);
+        }
+        if let Some(v) = env("RP_CACHE_MAX_BODY_BYTES").and_then(|v| v.parse::<usize>().ok()) {
+            self.engine.cache_max_body_bytes = v.max(1);
         }
         if let Some(v) = env("RP_TRAFFIC_LOG_RETENTION_DAYS").and_then(|v| v.parse::<i64>().ok()) {
             self.sqlite.traffic_log_retention_days = v.max(0);

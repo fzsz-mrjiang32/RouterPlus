@@ -12,12 +12,13 @@
 
 use crate::anomaly::{AutoBan, EventKind};
 use crate::bans::Verdict;
+use crate::cache::{self, now_ms, CacheEntry, ResponseCache, VaryMode};
 use crate::state::{AppState, HttpClient};
 use crate::waf::WafEngine;
 use axum::body::Body;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -30,6 +31,7 @@ use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use rp_core::time::now_secs;
 use serde_json::json;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -52,7 +54,39 @@ pub fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/bans", get(bans))
         .route("/status", get(status))
         .route("/acme/challenge/{token}", get(acme_challenge))
+        .route("/cache/stats", get(cache_stats))
+        .route("/cache/entries", get(cache_entries))
+        .route("/cache/purge", post(cache_purge))
         .with_state(state)
+}
+
+/// 缓存聚合统计（内存，不落库）：面板 `cdnStats` 读取这里。
+async fn cache_stats(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value> {
+    axum::Json(st.cache.stats().to_json())
+}
+
+/// 当前缓存条目预览（不含 body），供管理页查看。
+async fn cache_entries(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> axum::Json<serde_json::Value> {
+    let limit = q
+        .get("limit")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 1000);
+    axum::Json(json!({"items": st.cache.list(limit)}))
+}
+
+/// 手动清除：`url` 子串 / `siteId` 前缀 / 都不传 = 全量，返回清除条数。
+async fn cache_purge(
+    State(st): State<Arc<AppState>>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> axum::Json<serde_json::Value> {
+    let site = body.get("siteId").and_then(|v| v.as_str());
+    let url = body.get("url").and_then(|v| v.as_str());
+    let removed = st.cache.purge(site, url);
+    axum::Json(json!({"removed": removed}))
 }
 
 /// ACME HTTP-01 挑战应答：CA 访问 /.well-known/acme-challenge/<token> 时，
@@ -94,6 +128,7 @@ async fn health(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value
         "activeConns": st.limiter.active_total(),
         "certs": st.certs.load().len(),
         "httpsListen": st.cfg.engine.https_listen,
+        "cacheEntries": st.cache.len(),
     }))
 }
 
@@ -125,6 +160,12 @@ async fn status(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value
         "tls": {
             "listen": st.cfg.engine.https_listen,
             "certs": st.certs.load().summary(),
+        },
+        "cache": {
+            "stats": st.cache.stats().to_json(),
+            "rules": st.cache_rules.load().len(),
+            "maxEntries": st.cfg.engine.cache_max_entries,
+            "maxBodyBytes": st.cfg.engine.cache_max_body_bytes,
         },
     }))
 }
@@ -195,6 +236,72 @@ fn trunc(s: &str, n: usize) -> &str {
         s
     } else {
         s.char_indices().nth(n).map(|(i, _)| &s[..i]).unwrap_or(s)
+    }
+}
+
+/// 本次请求的缓存策略（键 + TTL + SWR 宽限期 + Vary 模式）。
+struct CachePlan {
+    key: String,
+    ttl_seconds: i64,
+    stale_seconds: i64,
+    vary_mode: VaryMode,
+}
+
+/// 回源响应体在流式回传给客户端的同时收集一份副本；收满即写回缓存。
+/// 超限立即清空缓冲（不再占用内存），出错/超时直接丢弃，不改变流式语义。
+struct CacheWriter {
+    cache: Arc<ResponseCache>,
+    key: String,
+    site_id: String,
+    status: u16,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    ttl_seconds: i64,
+    stale_seconds: i64,
+    max_bytes: usize,
+    /// 上游声明的 body 长度：hyper 读满后会直接丢弃 body 流（不再 poll 到 None），
+    /// 因此收满时必须当场写回，不能等流结束回调。
+    expected_len: Option<usize>,
+    buf: Vec<u8>,
+    overflow: bool,
+    stored: bool,
+}
+
+impl CacheWriter {
+    fn push(&mut self, chunk: &Bytes, now: i64) {
+        if self.overflow || self.stored {
+            return;
+        }
+        if self.buf.len() + chunk.len() > self.max_bytes {
+            self.overflow = true;
+            self.buf = Vec::new();
+            return;
+        }
+        self.buf.extend_from_slice(chunk);
+        if let Some(n) = self.expected_len {
+            if self.buf.len() >= n {
+                self.store(now);
+            }
+        }
+    }
+
+    fn finish(mut self, now: i64) {
+        self.store(now);
+    }
+
+    fn store(&mut self, now: i64) {
+        if self.stored || self.overflow || self.buf.is_empty() {
+            return;
+        }
+        self.stored = true;
+        let body = Bytes::from(std::mem::take(&mut self.buf));
+        let entry = CacheEntry::new(
+            std::mem::take(&mut self.key),
+            std::mem::take(&mut self.site_id),
+            self.status,
+            std::mem::take(&mut self.headers),
+            body,
+        );
+        self.cache.set(entry, self.ttl_seconds, self.stale_seconds, now);
     }
 }
 
@@ -304,7 +411,78 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         }
     }
 
-    // 5) 上游目标
+    // 5) CDN 响应缓存：只有站点开启缓存且请求满足安全前置（匿名 GET、无凭证、未声明
+    //    no-store/no-cache）才进入。命中直接返回；未命中回源并在回传过程中写回缓存。
+    let mut cache_plan: Option<CachePlan> = None;
+    if site.as_ref().map(|s| s.cache_enabled).unwrap_or(false)
+        && cache::request_cache_allowed(method.as_str(), &parts.headers)
+    {
+        let accept_language = parts
+            .headers
+            .get("accept-language")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let base_ttl = site.as_ref().map(|s| s.cache_ttl).unwrap_or(60).max(1);
+        let (key, ttl_seconds, stale_seconds, vary_mode) = match st.cache_rules.load().find(&site_id, &path) {
+            Some(rule) => (
+                cache::policy_cache_key(
+                    &site_id,
+                    method.as_str(),
+                    &path,
+                    &query,
+                    rule.query_mode,
+                    &rule.query_allow,
+                    rule.vary_mode,
+                    accept_language,
+                ),
+                rule.ttl_seconds.max(1),
+                rule.stale_seconds.max(0),
+                rule.vary_mode,
+            ),
+            None => (
+                cache::default_cache_key(&site_id, method.as_str(), &path, &query),
+                base_ttl,
+                0,
+                VaryMode::Strict,
+            ),
+        };
+        match st.cache.get(&key, now_ms()) {
+            Some(hit) => {
+                if hit.stale {
+                    st.metrics.cache_stale_hits.inc();
+                } else {
+                    st.metrics.cache_hits.inc();
+                }
+                let body = hit.entry.body;
+                let mut headers = HeaderMap::new();
+                for (name, value) in &hit.entry.headers {
+                    headers.append(name.clone(), value.clone());
+                }
+                headers.remove("content-length");
+                headers.insert(
+                    "x-cache",
+                    HeaderValue::from_static(if hit.stale { "STALE" } else { "HIT" }),
+                );
+                if let Ok(v) = HeaderValue::from_str(&body.len().to_string()) {
+                    headers.insert("content-length", v);
+                }
+                let status = StatusCode::from_u16(hit.entry.status).unwrap_or(StatusCode::OK);
+                let mut response = Response::builder()
+                    .status(status)
+                    .body(Body::from(body.clone()))
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+                *response.headers_mut() = headers;
+                record_finish(&st, &log, &site_id, status.as_u16(), req_bytes, body.len() as u64, false, started);
+                return response;
+            }
+            None => {
+                st.metrics.cache_misses.inc();
+                cache_plan = Some(CachePlan { key, ttl_seconds, stale_seconds, vary_mode });
+            }
+        }
+    }
+
+    // 6) 上游目标
     let (scheme, host, port, base_path) = if let Some(u) = &upstream_override {
         match parse_upstream(u) {
             Some(v) => v,
@@ -346,7 +524,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         return resp;
     };
 
-    // 6) 组装上游请求头
+    // 7) 组装上游请求头
     let mut headers = HeaderMap::new();
     for (name, value) in parts.headers.iter() {
         if hop_by_hop(name.as_str()) {
@@ -388,7 +566,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
     };
     *up_req.headers_mut() = headers;
 
-    // 7) 回源：连接 + 首字节总预算
+    // 8) 回源：连接 + 首字节总预算
     let header_timeout = Duration::from_millis(st.cfg.engine.upstream_header_timeout_ms.max(100));
     let resp = match tokio::time::timeout(header_timeout, st.client.request(up_req)).await {
         Err(_) => {
@@ -423,27 +601,73 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
 
-    // 8) 响应体流式回传 + 空闲超时
+    // 9) 响应体流式回传 + 空闲超时
+    //    处于缓存流程且响应满足资格时，边回传边收集响应体（不超过单条上限），
+    //    完整结束后写入缓存；超限/出错/超时丢弃副本，不改变流式语义。
+    let max_body = st.cache.max_body_bytes();
+    let resp_content_length = out_headers
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    let content_length_ok = resp_content_length.map(|n| n <= max_body).unwrap_or(true);
+    let cache_writer = cache_plan
+        .filter(|p| cache::response_cacheable(status.as_u16(), &out_headers, p.vary_mode) && content_length_ok)
+        .map(|plan| CacheWriter {
+            cache: st.cache.clone(),
+            key: plan.key,
+            site_id: site_id.clone(),
+            status: status.as_u16(),
+            headers: out_headers
+                .iter()
+                .filter(|(n, _)| !matches!(n.as_str(), "content-length" | "x-cache"))
+                .map(|(n, v)| (n.clone(), v.clone()))
+                .collect(),
+            ttl_seconds: plan.ttl_seconds,
+            stale_seconds: plan.stale_seconds,
+            max_bytes: max_body,
+            expected_len: resp_content_length,
+            buf: Vec::new(),
+            overflow: false,
+            stored: false,
+        });
+
     let idle = Duration::from_millis(st.cfg.engine.upstream_idle_timeout_ms.max(100));
     let body_stream = rbody.into_data_stream();
     let metrics_out = st.metrics.clone();
-    let stream = futures_util::stream::unfold((body_stream, idle), move |(mut s, idle)| {
-        let metrics_out = metrics_out.clone();
-        async move {
-            match tokio::time::timeout(idle, s.next()).await {
-                Ok(Some(Ok(chunk))) => {
-                    metrics_out.bytes_out.add(chunk.len() as u64);
-                    Some((Ok::<Bytes, std::io::Error>(chunk), (s, idle)))
+    let stream = futures_util::stream::unfold(
+        (body_stream, idle, cache_writer),
+        move |(mut s, idle, mut cw)| {
+            let metrics_out = metrics_out.clone();
+            async move {
+                match tokio::time::timeout(idle, s.next()).await {
+                    Ok(Some(Ok(chunk))) => {
+                        metrics_out.bytes_out.add(chunk.len() as u64);
+                        if let Some(w) = cw.as_mut() {
+                            w.push(&chunk, now_ms());
+                        }
+                        Some((Ok::<Bytes, std::io::Error>(chunk), (s, idle, cw)))
+                    }
+                    Ok(Some(Err(e))) => Some((
+                        Err(std::io::Error::other(e.to_string())),
+                        (s, idle, None),
+                    )),
+                    Ok(None) => {
+                        if let Some(w) = cw.take() {
+                            w.finish(now_ms());
+                        }
+                        None
+                    }
+                    Err(_) => Some((
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "upstream idle timeout",
+                        )),
+                        (s, idle, None),
+                    )),
                 }
-                Ok(Some(Err(e))) => Some((Err(std::io::Error::other(e.to_string())), (s, idle))),
-                Ok(None) => None,
-                Err(_) => Some((
-                    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "upstream idle timeout")),
-                    (s, idle),
-                )),
             }
-        }
-    });
+        },
+    );
     let out_body = Body::from_stream(stream);
 
     let mut response = Response::builder()
@@ -452,7 +676,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         .unwrap_or_else(|_| Response::new(Body::empty()));
     *response.headers_mut() = out_headers;
 
-    // 9) 404 爆发检测（响应状态已知即可判定，不必等响应体传完）
+    // 10) 404 爆发检测（响应状态已知即可判定，不必等响应体传完）
     if status == StatusCode::NOT_FOUND {
         if let Some(ban) = st.anomaly.record(peer_ip, EventKind::NotFound) {
             trigger_auto_ban(&st, ban);

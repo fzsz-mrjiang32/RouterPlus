@@ -197,6 +197,33 @@ env_head="$(printf '%s' "$envelope" | head -c 4)"
 [ "$env_head" = "eyJm" ] || [ "$env_head" = "eyJ2" ] || fail "导出信封格式异常：$env_head"
 echo "✓ 配置导出信封（${#envelope} 字节，可解密）"
 
+# CDN 响应缓存：站点开启 cacheEnabled → 首次回源、第二次命中；GraphQL 统计/规则/清除走真实引擎
+curl -s -X POST "$P/api/sites" -H "$AUTH" -H "$J" \
+  -d "{\"name\":\"cdn\",\"serverNames\":\"cdn.local\",\"targetScheme\":\"http\",\"targetHost\":\"127.0.0.1\",\"targetPort\":$UPSTREAM_PORT,\"cacheEnabled\":true,\"cacheTtl\":60}" >/dev/null
+sleep 0.4
+xcache() {
+  curl -s -D - -o /dev/null --max-time 5 "$@" | tr -d '\r' | awk 'tolower($1)=="x-cache:"{print $2}'
+}
+h1="$(xcache -H 'Host: cdn.local' "http://127.0.0.1:$ENGINE_PORT/ok")"
+[ -z "$h1" ] || fail "首次请求不应命中缓存（x-cache=$h1）"
+h2="$(xcache -H 'Host: cdn.local' "http://127.0.0.1:$ENGINE_PORT/ok")"
+[ "$h2" = "HIT" ] || fail "第二次请求应命中缓存（x-cache=$h2）"
+h3="$(xcache -H 'Host: cdn.local' -H 'Authorization: Bearer e2e' "http://127.0.0.1:$ENGINE_PORT/ok")"
+[ -z "$h3" ] || fail "带凭证请求不应命中缓存（x-cache=$h3）"
+cdn="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"query Cdn { cdnStats { hits misses currentEntries currentBytes } cacheRules { id } }"}')"
+cdn_hits="$(echo "$cdn" | jget "d['data']['cdnStats']['hits']")"
+[ "$cdn_hits" -ge 1 ] || fail "cdnStats 未反映引擎命中：$cdn"
+rule="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"mutation($input: CacheRuleInput!) { saveCacheRule(input: $input) { id pathPrefix ttlSeconds enabled } }","variables":{"input":{"siteId":"","pathPrefix":"/api","ttlSeconds":30,"queryMode":"ignore","enabled":true,"priority":1}}}')"
+rule_id="$(echo "$rule" | jget "d['data']['saveCacheRule'][0]['id']")"
+[ -n "$rule_id" ] || fail "保存缓存规则失败：$rule"
+rule_ttl="$(echo "$rule" | jget "d['data']['saveCacheRule'][0]['ttlSeconds']")"
+[ "$rule_ttl" = "30" ] || fail "缓存规则字段未正确保存：$rule"
+purged="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"mutation { purgeCache(url: \"/ok\") }"}' | jget "d['data']['purgeCache']")"
+[ "$purged" -ge 1 ] || fail "清除缓存失败（removed=$purged）"
+h4="$(xcache -H 'Host: cdn.local' "http://127.0.0.1:$ENGINE_PORT/ok")"
+[ -z "$h4" ] || fail "清除后应重新回源（x-cache=$h4）"
+echo "✓ CDN 响应缓存（命中 / 凭证绕过 / GraphQL 统计与清除）"
+
 # 静态资源（经面板反代 + ETag 304）
 expect_code "$P/" 200
 ET="$(curl -s -D - -o /dev/null "$P/" | grep -i '^etag:' | tr -d '\r' | cut -d' ' -f2)"

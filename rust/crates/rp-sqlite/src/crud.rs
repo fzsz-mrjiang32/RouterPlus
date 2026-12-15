@@ -82,6 +82,9 @@ pub fn route(conn: &rusqlite::Connection, method: &str, params: &Value) -> Resul
                     }
                 }
             }
+            if domain == "cacheRule" {
+                input = normalize_cache_rule(&input);
+            }
             spec.upsert(conn, &input)
         }
         "delete" => {
@@ -101,6 +104,38 @@ pub fn route(conn: &rusqlite::Connection, method: &str, params: &Value) -> Resul
         _ => return Ok(None),
     };
     Ok(Some(out?))
+}
+
+/// 缓存规则写入归一化：与旧后端 `CdnService.saveRule` 对齐的默认值与范围钳制，
+/// 避免面板只传部分字段时落成 disabled / ttl=0 / 空路径前缀。
+fn normalize_cache_rule(input: &Value) -> Value {
+    let mut out = input.as_object().cloned().unwrap_or_default();
+    let site = out.get("siteId").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    out.insert("siteId".into(), json!(site));
+    let prefix = out.get("pathPrefix").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    out.insert("pathPrefix".into(), json!(if prefix.is_empty() { "/" } else { &prefix }));
+    let enabled = out.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+    out.insert("enabled".into(), json!(enabled));
+    let ttl = out.get("ttlSeconds").and_then(|v| v.as_i64()).unwrap_or(60).clamp(1, 86_400);
+    out.insert("ttlSeconds".into(), json!(ttl));
+    let qm = match out.get("queryMode").and_then(|v| v.as_str()).unwrap_or("all").trim().to_ascii_lowercase().as_str() {
+        "ignore" => "ignore",
+        "allowlist" => "allowlist",
+        _ => "all",
+    };
+    out.insert("queryMode".into(), json!(qm));
+    let allow = out.get("queryAllow").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    out.insert("queryAllow".into(), json!(allow));
+    let vm = match out.get("varyMode").and_then(|v| v.as_str()).unwrap_or("strict").trim().to_ascii_lowercase().as_str() {
+        "accept-language" => "accept-language",
+        _ => "strict",
+    };
+    out.insert("varyMode".into(), json!(vm));
+    let stale = out.get("staleSeconds").and_then(|v| v.as_i64()).unwrap_or(0).clamp(0, 3600);
+    out.insert("staleSeconds".into(), json!(stale));
+    let prio = out.get("priority").and_then(|v| v.as_i64()).unwrap_or(0);
+    out.insert("priority".into(), json!(prio));
+    Value::Object(out)
 }
 
 /// 应用配置单例：不存在时按旧后端默认值创建。

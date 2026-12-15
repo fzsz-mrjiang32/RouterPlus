@@ -10,6 +10,7 @@ use rp_core::rpc::{subscribe, RpcClient, RpcEvent};
 use rp_core::time::now_secs;
 use rp_engine::anomaly::AnomalyDetector;
 use rp_engine::bans::BanState;
+use rp_engine::cache::{CacheRuleTable, ResponseCache};
 use rp_engine::metrics::Metrics;
 use rp_core::tls::CertStore;
 use rp_engine::proxy::{build_admin_router, serve_proxy, serve_tls_proxy};
@@ -92,6 +93,11 @@ async fn run(cfg: Config) -> Result<(), String> {
         sites: ArcSwap::from_pointee(SiteTable::default()),
         rules: ArcSwap::from_pointee(RuleTable::default()),
         waf: ArcSwap::from_pointee(WafEngine::default()),
+        cache_rules: ArcSwap::from_pointee(CacheRuleTable::default()),
+        cache: Arc::new(ResponseCache::new(
+            cfg.engine.cache_max_entries,
+            cfg.engine.cache_max_body_bytes,
+        )),
         certs: ArcSwap::from_pointee(CertStore::default()),
         metrics: Arc::new(Metrics::default()),
         traffic: TrafficCollector::default(),
@@ -106,10 +112,11 @@ async fn run(cfg: Config) -> Result<(), String> {
     });
     state.reload_config().await;
     tracing::info!(
-        "配置已加载：站点 {} 个，规则 {} 条，WAF {} 条",
+        "配置已加载：站点 {} 个，规则 {} 条，WAF {} 条，缓存规则 {} 条",
         state.sites.load().len(),
         state.rules.load().len(),
-        state.waf.load().len()
+        state.waf.load().len(),
+        state.cache_rules.load().len()
     );
 
     // 事件订阅：封禁/配置变更 → 热重载（断线自动重连并补一次全量）
@@ -278,10 +285,11 @@ async fn handle_event(st: &Arc<AppState>, ev: RpcEvent) {
         "config.changed" => {
             st.reload_config().await;
             tracing::info!(
-                "配置已热更新：站点 {} 规则 {} WAF {}",
+                "配置已热更新：站点 {} 规则 {} WAF {} 缓存规则 {}",
                 st.sites.load().len(),
                 st.rules.load().len(),
-                st.waf.load().len()
+                st.waf.load().len(),
+                st.cache_rules.load().len()
             );
         }
         other => tracing::debug!("忽略事件：{other}"),

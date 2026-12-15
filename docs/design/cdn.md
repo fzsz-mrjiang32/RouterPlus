@@ -1,6 +1,6 @@
 # 设计稿：CDN 缓存
 
-> 状态：**一期已实现（v2.0.0-a14）**；**二期部分落地（v2.0.0-b2）**：Vary 策略（accept-language）与 stale-while-revalidate 宽限期已实现；增量统计持久化、Rust 数据面 `cache` 回退位仍未做。以下为设计原文，实现差异见文末「实现说明」。
+> 状态：**一期已实现（v2.0.0-a14）**；**二期部分落地（v2.0.0-b2）**：Vary 策略（accept-language）与 stale-while-revalidate 宽限期已实现；**Rust 五进程数据面已实现同一套缓存语义**（见文末「实现说明（Rust 数据面）」）。增量统计持久化、条件缓存仍未做。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 现状
 
@@ -135,3 +135,44 @@ model CacheRule {
 - **条件缓存（按响应头细粒度）**：目前只支持 Vary 维度，没有 `Cache-Control` / `ETag` 语义。
 - **Rust 预览数据面 `cache` 回退位**：命中缓存站点仍走 NestJS 数据面，`computeDataPlaneBlockers()` 未新增 `cache` 能力位。
 - **分布式缓存**：设计稿已明确不做（不引入 Redis）。
+
+---
+
+## 实现说明（Rust 数据面）
+
+`rust/crates/rp-engine/src/cache.rs` + `proxy.rs` 把同一套 CDN 缓存语义落到五进程架构的 `rp-engine` 进程内，面板 GraphQL 与旧 NestJS 保持同一契约（`cacheRules` / `saveCacheRule` / `deleteCacheRule` / `cdnStats` / `cacheEntries` / `purgeCache`）。
+
+### 1. 缓存资格与安全底线（与 TS 版逐条对齐）
+
+- 只有**站点 `cacheEnabled=true`** 才进入缓存流程；命中 `cache_rule` 只覆盖键策略、TTL、Vary 模式与宽限期，**不放宽任何资格判断**。
+- 请求侧：仅 `GET`；带 `Authorization` / `Cookie` / `Proxy-Authorization` 或 `Cache-Control: no-store/no-cache`、`Pragma: no-cache` 一律绕过（既不读也不写）。
+- 响应侧：仅 `200`；带 `Set-Cookie`、`content-type` 含 `event-stream`/`octet-stream`/`stream`、带不可放宽的 `Vary` 一律不缓存；body 为空或超过 `cacheMaxBodyBytes` 不缓存。
+
+### 2. 缓存键与规则
+
+- 无规则：`siteId|METHOD|path[?query]`；命中规则：`siteId|METHOD|policyPath[|lang=xx]`。
+- 规则匹配：`enabled`、`siteId` 为空（全局）或等于当前站点、`pathPrefix` 前缀匹配，取 `priority` 最大者（同优先级按 `createdAt` 早者优先）。
+- `queryMode`：`all` / `ignore` / `allowlist`（只保留指定参数，按原始 `name=value` 排序；参数名支持 URL 解码）。
+- `varyMode`：`strict`（默认，任何 `Vary` 不缓存）/ `accept-language`（仅当 `Vary` 恰好只有 `accept-language` 时缓存，并把主语言标签纳入键，其余维度仍不缓存）。
+- 规则变更经 sqlite 广播 `config.changed`（`kind=cacheRule`），引擎热加载 `cache_rule` 表，不重启进程；已存在的旧键条目按各自 TTL 自然过期或手动清除。
+
+### 3. 写入、SWR 与容量
+
+- 回源响应在**流式回传给客户端的同时**收集副本（不额外缓冲整条响应再发送）：带 `content-length` 的响应收满即写回；未知长度在流结束时写回；超限/出错/超时直接丢弃，不改变流式语义。
+- `staleSeconds > 0` 时，过期但在宽限期内的请求返回 `x-cache: STALE` 与旧内容，并**删除该条目**——下一次请求必然回源，不引入绕过规则/WAF 的后台抓取。
+- 容量有界：`engine.cache_max_entries`（默认 200）+ `engine.cache_max_body_bytes`（默认 512KB，可用 `RP_CACHE_MAX_ENTRIES` / `RP_CACHE_MAX_BODY_BYTES` 覆盖）；超条目上限按 LRU 淘汰并累加 `evictions`。
+- 统计只进内存：`hits` / `misses` / `evictions` / `currentEntries` / `currentBytes` / `staleHits`，条目含 `hitCount` / `lastHitAt` / `storedAt` / `expiresAt`。
+
+### 4. 接口与可观测
+
+- 引擎管理面（仅本机）：`GET /cache/stats`、`GET /cache/entries?limit=`、`POST /cache/purge`（`url` 子串 / `siteId` 前缀 / 都不传 = 全量，返回 `removed`）；`/status` 的 `cache` 段与 `/metrics` 的 `cacheHits` / `cacheStaleHits` / `cacheMisses` 同步暴露。
+- 面板 GraphQL：`cdnStats` / `cacheEntries` 直读引擎管理面；`purgeCache` 调引擎清除并返回条数；`saveCacheRule` 解包 `input` 后落库并返回最新规则列表；`deleteCacheRule` 返回删除后的规则列表。
+- 规则落库前归一化：缺省 `enabled=true`、`pathPrefix=/`、`ttlSeconds` 钳制 `1..86400`、`staleSeconds` 钳制 `0..3600`、`queryMode` / `varyMode` 非法值回退默认。
+
+### 5. 验证与边界
+
+- `cargo test -p rp-engine --lib cache`：8 项单测（规则优先级与作用域、三种查询策略、Vary 语言键、凭证/no-store、响应资格、LRU/过期/stale/容量、三种清除）。
+- `cargo test -p rp-engine --test cache_proxy`：2 项端到端（命中/绕过/POST/Set-Cookie/站点开关/管理端点；Vary 分语言键、strict 不缓存、allowlist 键、SWR 只回一次）。
+- `rust/scripts/e2e.sh` 新增 CDN 步骤：站点开启缓存后首次回源、第二次 `x-cache: HIT`、带凭证绕过、GraphQL `cdnStats` / `saveCacheRule` / `purgeCache` 全链路。
+- 仍未做（与二期边界一致）：增量统计持久化、条件缓存（`Cache-Control` / `ETag` 细粒度语义）、分布式缓存（明确不做）。
+- 旧 NestJS「Rust 预览数据面」（`packages/engine`）不在本次范围；五进程默认入口已由 `rp-engine` 承载缓存，不再需要 `cache` 回退位。

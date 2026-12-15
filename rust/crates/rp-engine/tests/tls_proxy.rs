@@ -13,6 +13,7 @@ use rp_core::rpc::RpcClient;
 use rp_core::tls::{generate_self_signed, CertRecord, CertStore};
 use rp_engine::anomaly::AnomalyDetector;
 use rp_engine::bans::BanState;
+use rp_engine::cache::{CacheRuleTable, ResponseCache};
 use rp_engine::metrics::Metrics;
 use rp_engine::proxy::serve_tls_proxy;
 use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector, TrafficLogCollector};
@@ -115,6 +116,8 @@ fn build_state(cfg: &Config, rpc: RpcClient) -> Arc<AppState> {
         sites: ArcSwap::from_pointee(SiteTable::default()),
         rules: ArcSwap::from_pointee(RuleTable::default()),
         waf: ArcSwap::from_pointee(WafEngine::default()),
+        cache_rules: ArcSwap::from_pointee(CacheRuleTable::default()),
+        cache: Arc::new(ResponseCache::new(cfg.engine.cache_max_entries, cfg.engine.cache_max_body_bytes)),
         certs: ArcSwap::from_pointee(CertStore::default()),
         metrics: Arc::new(Metrics::default()),
         traffic: TrafficCollector::default(),
@@ -323,7 +326,12 @@ async fn banned_ip_is_dropped_before_tls_handshake() {
     let addr = SocketAddr::new(ip, port);
 
     let err = https_get(addr, "a.test", "a.test").await.unwrap_err();
-    assert!(err.starts_with("tls:"), "封禁源不应完成握手：{err}");
+    // 服务端在 accept 后立刻 drop，客户端可能停在握手（tls:）或首次读/写（read:/write:）
+    // 阶段报对端关闭；无论哪种，只要没拿到 HTTP 响应且握手/失败计数为 0 就说明闸门生效。
+    assert!(
+        err.starts_with("tls:") || err.starts_with("read:") || err.starts_with("write:") || err.starts_with("connect:"),
+        "封禁源不应完成握手：{err}"
+    );
     assert_eq!(state.metrics.conn_dropped_banned.get(), 1);
     assert_eq!(state.metrics.tls_handshakes.get(), 0, "封禁源在握手前就被丢弃");
     assert_eq!(state.metrics.tls_handshake_failed.get(), 0, "不算握手失败");

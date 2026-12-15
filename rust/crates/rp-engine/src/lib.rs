@@ -3,6 +3,7 @@
 
 pub mod anomaly;
 pub mod bans;
+pub mod cache;
 pub mod metrics;
 pub mod proxy;
 pub mod state;

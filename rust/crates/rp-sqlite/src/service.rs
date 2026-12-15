@@ -440,6 +440,10 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
         other => {
             // 通用 CRUD：dnsAccount.list / apiKey.upsert / cacheRule.delete ...
             if let Some(result) = crate::crud::route(conn, other, params)? {
+                // 缓存规则变更需要广播给引擎热更新（其余通用 CRUD 不触达数据面）
+                if other.starts_with("cacheRule.") && (other.ends_with(".upsert") || other.ends_with(".delete")) {
+                    emit(tx, "config.changed", json!({"kind": "cacheRule"}));
+                }
                 return Ok(result);
             }
             match other {

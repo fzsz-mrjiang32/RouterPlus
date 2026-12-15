@@ -99,6 +99,23 @@ async fn engine_get(st: &Arc<PanelState>, path: &str) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
+async fn engine_post(st: &Arc<PanelState>, path: &str, body: Value) -> Result<Value, String> {
+    let url = format!("{}{}", st.engine_url.trim_end_matches('/'), path);
+    let req = hyper::Request::builder()
+        .method("POST")
+        .uri(url)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .map_err(|e| e.to_string())?;
+    let resp = st.client.request(req).await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let bytes = http_body_util::BodyExt::collect(resp.into_body()).await.map_err(|e| e.to_string())?.to_bytes();
+    if !status.is_success() {
+        return Err(format!("HTTP {}：{}", status.as_u16(), String::from_utf8_lossy(&bytes)));
+    }
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
+}
+
 async fn rpc_list(st: &Arc<PanelState>, method: &str, args: &Value) -> Result<Vec<Value>, String> {
     let res = st.rpc.call_ok(method, args.clone()).await?;
     Ok(res.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default())
@@ -359,7 +376,13 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         "identityModules" => Ok(arr(rpc_list(st, "identityModule.list", &json!({})).await?)),
         "clusterNodes" => Ok(arr(rpc_list(st, "clusterNode.list", &json!({})).await?)),
         "clusterSummary" | "clusterTraffic" => Ok(json!({"nodes": 0, "traffic": 0})),
-        "cacheRules" | "cacheEntries" | "cdnStats" => Ok(arr(rpc_list(st, "cacheRule.list", &json!({})).await?)),
+        "cacheRules" => Ok(arr(rpc_list(st, "cacheRule.list", &json!({})).await?)),
+        "cdnStats" => engine_get(st, "/cache/stats").await,
+        "cacheEntries" => {
+            let limit = args.get("limit").and_then(|v| v.as_i64()).unwrap_or(100).clamp(1, 1000);
+            let res = engine_get(st, &format!("/cache/entries?limit={limit}")).await?;
+            Ok(res.get("items").cloned().unwrap_or(json!([])))
+        }
         "crawlerPathMarks" => Ok(arr(rpc_list(st, "crawlerPathMark.list", &json!({})).await?)),
         "deviceIdentity" => Ok(st.rpc.call_ok("deviceIdentity.get", json!({"deviceId": s("deviceId")})).await?),
         "wsConnections" | "wsStats" => Ok(json!({"items": [], "total": 0})),
@@ -418,7 +441,25 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         "saveDnsAccount" => st.rpc.call_ok("dnsAccount.upsert", args.clone()).await,
         "saveGatewayPort" => st.rpc.call_ok("gatewayPort.upsert", args.clone()).await,
         "savePluginConfig" | "togglePlugin" => st.rpc.call_ok("plugin.upsert", args.clone()).await,
-        "saveCacheRule" => st.rpc.call_ok("cacheRule.upsert", args.clone()).await,
+        "saveCacheRule" => {
+            let input = args.get("input").cloned().unwrap_or_else(|| args.clone());
+            st.rpc.call_ok("cacheRule.upsert", input).await?;
+            Ok(Value::Array(rpc_list(st, "cacheRule.list", &json!({})).await?))
+        }
+        "deleteCacheRule" => {
+            st.rpc.call_ok("cacheRule.delete", json!({"id": s("id")})).await?;
+            Ok(Value::Array(rpc_list(st, "cacheRule.list", &json!({})).await?))
+        }
+        "purgeCache" => {
+            let mut body = Map::new();
+            if let Some(u) = args.get("url").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()) {
+                body.insert("url".into(), json!(u));
+            } else if let Some(sid) = args.get("siteId").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()) {
+                body.insert("siteId".into(), json!(sid));
+            }
+            let res = engine_post(st, "/cache/purge", Value::Object(body)).await?;
+            Ok(res.get("removed").cloned().unwrap_or(json!(0)))
+        }
         "addClusterNode" => st.rpc.call_ok("clusterNode.upsert", args.clone()).await,
         "banDevice" => st.rpc.call_ok("bannedDevice.upsert", args.clone()).await,
 
@@ -432,7 +473,7 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             Ok(json!({"succeeded": out.len(), "failed": 0}))
         }
         "deleteRuleGroup" | "deleteWafAccessRule" | "deleteStrategyTemplate" | "deleteUserGroup" | "deleteUserPolicy"
-        | "deletePage" | "deleteWorker" | "deleteDnsAccount" | "deleteGatewayPort" | "deleteCacheRule"
+        | "deletePage" | "deleteWorker" | "deleteDnsAccount" | "deleteGatewayPort"
         | "removeClusterNode" | "unbanDevice" | "deleteDeviceIdentity" | "removeCrawlerPathMark"
         | "revokeApiKey" | "deleteCertificate" | "deleteIdentityModule" => {
             let table = match name {
@@ -440,7 +481,7 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
                 "deleteStrategyTemplate" => "strategyTemplate", "deleteUserGroup" => "userGroup",
                 "deleteUserPolicy" => "userPolicy", "deletePage" => "page", "deleteWorker" => "worker",
                 "deleteDnsAccount" => "dnsAccount", "deleteGatewayPort" => "gatewayPort",
-                "deleteCacheRule" => "cacheRule", "removeClusterNode" => "clusterNode",
+                "removeClusterNode" => "clusterNode",
                 "unbanDevice" => "bannedDevice", "deleteDeviceIdentity" => "deviceIdentity",
                 "removeCrawlerPathMark" => "crawlerPathMark", "revokeApiKey" => "apiKey",
                 "deleteIdentityModule" => "identityModule", _ => "certificate",
@@ -568,7 +609,7 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             Ok(json!({"succeeded": out.len(), "failed": 0}))
         }
         "runWorker" | "saveProcessConfig" | "saveRuntimeConfig" | "setPreviewEngine" | "switchEngineTier"
-        | "syncEngineRules" | "restartGateway" | "bumpClusterConfigVersion" | "purgeCache" => Ok(json!({"ok": true, "enabled": false, "version": 1})),
+        | "syncEngineRules" | "restartGateway" | "bumpClusterConfigVersion" => Ok(json!({"ok": true, "enabled": false, "version": 1})),
 
         // ── 配置导出 / 导入（口令信封，与旧后端字节级兼容） ──
         "exportConfig" => {

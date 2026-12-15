@@ -104,6 +104,39 @@ fn app_config_and_cluster_state() {
 }
 
 #[test]
+fn cache_rule_defaults_and_config_event() {
+    let (conn, cfg, tx) = setup();
+    let mut rx = tx.subscribe();
+    let row = service::handle(
+        &conn,
+        &cfg,
+        &tx,
+        "cacheRule.upsert",
+        &json!({"pathPrefix": "  /api  ", "siteId": null, "ttlSeconds": 0, "queryMode": "bogus",
+                "varyMode": "nope", "staleSeconds": 99999}),
+    )
+    .unwrap();
+    assert!(!row["id"].as_str().unwrap().is_empty());
+    assert_eq!(row["enabled"], json!(true), "缺省 enabled 应为 true");
+    assert_eq!(row["pathPrefix"], "/api");
+    assert_eq!(row["siteId"], "");
+    assert_eq!(row["ttlSeconds"], 1, "ttl 钳到下限 1");
+    assert_eq!(row["queryMode"], "all");
+    assert_eq!(row["varyMode"], "strict");
+    assert_eq!(row["staleSeconds"], 3600, "stale 钳到上限 3600");
+
+    let ev = rx.try_recv().expect("cacheRule.upsert 应广播 config.changed");
+    assert_eq!(ev.event, "config.changed");
+    assert_eq!(ev.payload["kind"], "cacheRule");
+
+    let id = row["id"].as_str().unwrap();
+    let del = service::handle(&conn, &cfg, &tx, "cacheRule.delete", &json!({"id": id})).unwrap();
+    assert_eq!(del["removed"], 1);
+    let ev2 = rx.try_recv().expect("cacheRule.delete 应广播 config.changed");
+    assert_eq!(ev2.payload["kind"], "cacheRule");
+}
+
+#[test]
 fn migration_from_old_schema_is_idempotent() {
     let dir = std::env::temp_dir().join(format!("rp-migrate-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
