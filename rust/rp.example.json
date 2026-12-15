@@ -3,6 +3,7 @@
   "run_dir": "./run",
   "log_level": "info",
   "sqlite": {
+    "traffic_log_retention_days": 7,
     "db_path": "",
     "busy_timeout_ms": 5000,
     "sweep_interval_secs": 10,
@@ -12,6 +13,8 @@
     "listen": "0.0.0.0:8080",
     "https_listen": "0.0.0.0:8443",
     "tls_handshake_timeout_ms": 10000,
+    "traffic_log_sample_rate": 0.01,
+    "traffic_log_max_per_flush": 500,
     "admin_listen": "127.0.0.1:9090",
     "upstream_connect_timeout_ms": 3000,
     "upstream_header_timeout_ms": 10000,

@@ -136,6 +136,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         .route("/api/certs", get(api::list_certs).post(api::create_self_signed_cert).delete(api::delete_cert))
         .route("/api/certs/upload", post(api::upload_cert))
         .route("/api/stats/overview", get(api::overview))
+        .route("/api/stats/logs", get(api::traffic_logs))
         .route("/api/engine/status", get(api::engine_status))
         .route("/api/audit", get(api::list_audit))
         .layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));

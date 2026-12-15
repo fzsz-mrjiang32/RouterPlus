@@ -142,6 +142,11 @@ impl BanTable {
         self.lookup(ip).is_some()
     }
 
+    /// 所有生效条目（已按区间合并），用于命中计数回写与面板快照。
+    pub fn entries(&self) -> Vec<Arc<BanEntry>> {
+        self.v4.iter().chain(self.v6.iter()).map(|r| r.entry.clone()).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.v4.len() + self.v6.len()
     }

@@ -107,6 +107,20 @@ impl BanState {
         }
     }
 
+    /// 取出并清零各条封禁的内存命中数，交由调用方批量回写 sqlite。
+    /// 每 5 秒一次即可，避免每条连接在热路径里写库。
+    pub fn drain_hits(&self) -> Vec<(String, u64)> {
+        let table = self.table.load();
+        table
+            .entries()
+            .iter()
+            .filter_map(|e| {
+                let n = e.hits.swap(0, Ordering::Relaxed);
+                if n > 0 { Some((e.id.clone(), n)) } else { None }
+            })
+            .collect()
+    }
+
     pub fn lookup(&self, ip: IpAddr) -> Option<Arc<BanEntry>> {
         self.table.load().lookup(ip)
     }

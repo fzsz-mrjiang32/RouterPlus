@@ -85,6 +85,26 @@ CREATE TABLE IF NOT EXISTS traffic_minute(
 );
 CREATE INDEX IF NOT EXISTS idx_traffic_bucket ON traffic_minute(bucket);
 
+CREATE TABLE IF NOT EXISTS traffic_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  ip TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  query TEXT NOT NULL DEFAULT '',
+  status INTEGER NOT NULL DEFAULT 0,
+  bytes_in INTEGER NOT NULL DEFAULT 0,
+  bytes_out INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  site_id TEXT NOT NULL DEFAULT '',
+  blocked INTEGER NOT NULL DEFAULT 0,
+  ua TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_log_ts ON traffic_log(ts);
+CREATE INDEX IF NOT EXISTS idx_traffic_log_ip ON traffic_log(ip, ts);
+CREATE INDEX IF NOT EXISTS idx_traffic_log_status ON traffic_log(status, ts);
+
 CREATE TABLE IF NOT EXISTS audit_log(
   id TEXT PRIMARY KEY,
   action TEXT NOT NULL,

@@ -13,7 +13,7 @@ use rp_engine::bans::BanState;
 use rp_engine::metrics::Metrics;
 use rp_core::tls::CertStore;
 use rp_engine::proxy::{build_admin_router, serve_proxy, serve_tls_proxy};
-use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector};
+use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector, TrafficLogCollector};
 use rp_engine::waf::WafEngine;
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,6 +95,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         certs: ArcSwap::from_pointee(CertStore::default()),
         metrics: Arc::new(Metrics::default()),
         traffic: TrafficCollector::default(),
+        traffic_log: TrafficLogCollector::new(cfg.engine.traffic_log_sample_rate, cfg.engine.traffic_log_max_per_flush.max(64) * 4),
         limiter: Arc::new(ConnLimiter::new(
             cfg.engine.max_connections_per_ip,
             cfg.engine.max_connections,
@@ -150,6 +151,24 @@ async fn run(cfg: Config) -> Result<(), String> {
                 }
                 if let Err(e) = st.rpc.call_ok("traffic.flush", serde_json::json!({"items": items})).await {
                     tracing::warn!("流量统计落库失败：{e}");
+                }
+                // 采样明细单独上报，单批量上限保护 sqlite 单 actor
+                let logs = st.traffic_log.drain(st.cfg.engine.traffic_log_max_per_flush.max(1));
+                if !logs.is_empty() {
+                    if let Err(e) = st.rpc.call_ok("traffic.log", serde_json::json!({"items": logs})).await {
+                        tracing::warn!("流量明细落库失败：{e}");
+                    }
+                }
+                // 封禁命中数回写：面板可按条看「这条封禁拦了多少」
+                let hits = st.bans.drain_hits();
+                if !hits.is_empty() {
+                    let pairs: Vec<serde_json::Value> = hits
+                        .into_iter()
+                        .map(|(id, n)| serde_json::json!({"id": id, "hits": n}))
+                        .collect();
+                    if let Err(e) = st.rpc.call_ok("ban.hits", serde_json::json!({"items": pairs})).await {
+                        tracing::warn!("封禁命中数回写失败：{e}");
+                    }
                 }
             }
         });

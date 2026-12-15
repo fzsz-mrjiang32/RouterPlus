@@ -15,7 +15,7 @@ use rp_engine::anomaly::AnomalyDetector;
 use rp_engine::bans::BanState;
 use rp_engine::metrics::Metrics;
 use rp_engine::proxy::serve_tls_proxy;
-use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector};
+use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector, TrafficLogCollector};
 use rp_engine::waf::WafEngine;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -118,6 +118,7 @@ fn build_state(cfg: &Config, rpc: RpcClient) -> Arc<AppState> {
         certs: ArcSwap::from_pointee(CertStore::default()),
         metrics: Arc::new(Metrics::default()),
         traffic: TrafficCollector::default(),
+        traffic_log: TrafficLogCollector::new(cfg.engine.traffic_log_sample_rate, cfg.engine.traffic_log_max_per_flush.max(64) * 4),
         limiter: Arc::new(ConnLimiter::new(cfg.engine.max_connections_per_ip, cfg.engine.max_connections, cfg.anomaly.max_tracked_ips)),
         client,
         started_at: 0,

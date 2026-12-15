@@ -30,6 +30,8 @@ pub struct SqliteConfig {
     pub sweep_interval_secs: u64,
     /// 兼容导入的旧 Prisma 库路径（存在且新库为空时自动导入）
     pub legacy_db_path: String,
+    /// 流量明细保留天数（0 = 不清理）
+    pub traffic_log_retention_days: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,6 +54,10 @@ pub struct EngineConfig {
     pub max_connections_per_ip: usize,
     /// 未匹配站点时的兜底上游（空 = 直接 404）
     pub default_upstream: String,
+    /// 流量明细采样率 0.0~1.0（0 = 不记录明细；默认 1% 以控制低配设备负载）
+    pub traffic_log_sample_rate: f64,
+    /// 单次 flush 最多上报的明细条数（防止突发流量打爆 sqlite 单 actor）
+    pub traffic_log_max_per_flush: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -137,6 +143,7 @@ impl Default for SqliteConfig {
             busy_timeout_ms: 5000,
             sweep_interval_secs: 10,
             legacy_db_path: String::new(),
+            traffic_log_retention_days: 7,
         }
     }
 }
@@ -154,6 +161,8 @@ impl Default for EngineConfig {
             max_connections: 8192,
             max_connections_per_ip: 128,
             default_upstream: String::new(),
+            traffic_log_sample_rate: 0.01,
+            traffic_log_max_per_flush: 500,
         }
     }
 }
@@ -262,6 +271,12 @@ impl Config {
         }
         if let Some(v) = env("RP_ENGINE_ADMIN_ADDR") {
             self.engine.admin_listen = v;
+        }
+        if let Some(v) = env("RP_TRAFFIC_LOG_SAMPLE_RATE").and_then(|v| v.parse::<f64>().ok()) {
+            self.engine.traffic_log_sample_rate = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = env("RP_TRAFFIC_LOG_RETENTION_DAYS").and_then(|v| v.parse::<i64>().ok()) {
+            self.sqlite.traffic_log_retention_days = v.max(0);
         }
         if let Some(v) = env("RP_PANEL_ADDR") {
             self.panel.listen = v;

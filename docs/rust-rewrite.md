@@ -1,8 +1,8 @@
 # Rust 后端重写：五进程架构 + 封禁体系重构
 
-> 状态：**核心数据面、封禁体系与 TLS 终止已落地并通过端到端验证**；控制面按「先数据面、后长尾业务」分批迁移，
+> 状态：**核心数据面、封禁体系、TLS 终止与流量明细已落地并通过端到端验证**；控制面按「先数据面、后长尾业务」分批迁移，
 > 与旧 NestJS 后端并行存在（`rust/` 目录，不覆盖 `packages/server`），未迁移清单见文末。
-> 版本：`2.2.0`（`rust/Cargo.toml`），构建产物在 `rust/target/release/rp-*`。
+> 版本：`2.3.0`（`rust/Cargo.toml`），构建产物在 `rust/target/release/rp-*`。
 
 ## 1. 为什么重写、为什么拆五个进程
 
@@ -45,7 +45,7 @@
 |---|---|---|
 | `rp-bootstrap` | 拉起子进程、健康探测、崩溃指数退避重启、SIGTERM 转发、`status`/`stop` 子命令 | 不承载业务逻辑 |
 | `rp-sqlite` | 唯一持有数据库写入权；单 actor 串行执行 SQL；过期封禁/会话清扫；变更事件广播 | 不处理 HTTP |
-| `rp-engine` | 代理数据面：连接层封禁闸门、并发限制、规则、WAF、TLS 终止、回源、异常检测、内核态集合同步、指标 | 不写数据库（只发 RPC） |
+| `rp-engine` | 代理数据面：连接层封禁闸门、并发限制、规则、WAF、TLS 终止、回源、异常检测、内核态集合同步、流量采样与指标 | 不写数据库（只发 RPC） |
 | `rp-panel` | 控制面 REST API：登录鉴权、一键封禁/段封禁、白名单、站点/规则/WAF CRUD、统计、审计 | 不碰 SQLite 文件，全部走 RPC |
 | `rp-static` | 托管 `packages/web/dist`：MIME、ETag/304、SPA 回退、路径穿越防护 | 不做鉴权 |
 
@@ -64,8 +64,8 @@ Unix socket 上的换行分隔 JSON（`rp-core/src/rpc.rs`），刻意不做框�
 - 事件 `{"event":"ban.changed","payload":{...}}`（`subscribe` 后服务端单向推送）
 - socket 权限 `0600`，位于 `run_dir`（默认 `./run`）
 
-方法分组：`health`；`ban.*`（add/add_many/remove/list/check/sweep）；`whitelist.*`；
-`site.*` / `rule.*` / `waf.*` / `cert.*`（list/upsert/delete）；`traffic.flush` / `traffic.stats`；
+方法分组：`health`；`ban.*`（add/add_many/remove/list/check/sweep/hits）；`whitelist.*`；
+`site.*` / `rule.*` / `waf.*` / `cert.*`（list/upsert/delete）；`traffic.flush` / `traffic.log` / `traffic.logs` / `traffic.stats`；
 `audit.add` / `audit.list`；`admin.ensure` / `auth.user` / `session.*`。
 
 订阅断开时 engine 自动重连并补一次全量，另有 60 秒定时对账兜底（防漏事件、防内核集合漂移）。
@@ -204,6 +204,22 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
 - **未做**：ACME 自动签发/续期、OCSP stapling、按路径/端口的证书区分、客户端证书校验。
   到期不会自动续期，只能手动重新签发或上传。
 
+## 4.7 流量明细与封禁命中回写
+
+分钟聚合（`traffic_minute`）继续服务看板；新增逐请求明细走独立通道，避免把聚合写放大：
+
+- **采样**：`engine.traffic_log_sample_rate`（0~1，默认 0.01 即 1%，`RP_TRAFFIC_LOG_SAMPLE_RATE` 可覆盖），
+  0 = 完全不采。引擎内有界队列（单次 flush 上限 ×4，超出丢最旧），采集在锁外判定，不拖慢热路径。
+- **字段**：`ts` / `ip` / `method` / `host` / `path` / `query` / `status` / `bytesIn` / `bytesOut` /
+  `durationMs` / `siteId` / `blocked` / `ua`；超长字段截断（path/query 1024、ua 512、host 255）。
+- **落库**：每 5 秒与聚合一起 flush，`traffic.log` 单批硬上限 1000 条；sqlite `traffic_log` 表按
+  `ts` / `(ip,ts)` / `(status,ts)` 建索引，`ban.sweep` 顺带按 `sqlite.traffic_log_retention_days`
+  （默认 7 天，`RP_TRAFFIC_LOG_RETENTION_DAYS` 可覆盖，0 = 不清理）清理。
+- **查询**：`traffic.logs` 支持 minutes / ip（模糊）/ siteId / status / blocked / keyword（path|query|host）
+  + limit/offset（上限 500），返回 `{items, total, limit, offset}`；面板 `GET /api/stats/logs`。
+- **封禁命中**：`BanEntry.hits` 本来在内存计数，现在每 5 秒由 `ban.hits` 批量回写到 `ban.hits` 列，
+  面板封禁列表能直接看到「这条封禁拦了多少」。区间合并后多条重叠封禁的命中归到保留的那条，是近似值。
+
 ## 5. 指标与可观测
 
 - `GET 127.0.0.1:9090/health`：存活、封禁段数、内核态是否生效、活跃连接数、已加载证书数、HTTPS 监听地址
@@ -218,20 +234,22 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
 
 ## 6. 验证
 
-- `cargo test --workspace`：**68 项全通过**
+- `cargo test --workspace`：**72 项全通过**
   - `rp-core` 23：CIDR/区间解析、区间拆 CIDR、v4-mapped 折叠、合并与二分、白名单优先、受保护地址、RPC 往返+订阅、内核降级；
     TLS 8 项：自签生成与解析往返、非法域名/有效期拒绝、密钥不匹配拒绝、坏 PEM 拒绝、
     SNI 精确/单层通配/兜底、单证书默认兜底、过期与损坏记录跳过、重名保留先加载者
-  - `rp-sqlite` 18：封禁增删查、去重续期、永久封禁、TTL 夹取、白名单重叠拒绝、自动封禁校验、批量部分失败、
+  - `rp-sqlite` 21：封禁增删查、去重续期、永久封禁、TTL 夹取、白名单重叠拒绝、自动封禁校验、批量部分失败、
     过期清扫、事件广播、流量累加、站点/规则/WAF CRUD、审计与会话、旧库导入；
-    证书 4 项：增删查与事件、同域名原地覆盖、非法/不匹配 PEM 不写库、`*` 默认证书兜底
-  - `rp-engine` 25：404/WAF/速率三类触发、冷却、窗口滚动、内存定容、WAF 四类匹配与非法规则、站点/规则匹配、
-    并发限制、流量聚合、延迟分位、上游地址解析；
+    证书 4 项：增删查与事件、同域名原地覆盖、非法/不匹配 PEM 不写库、`*` 默认证书兜底；
+    明细 3 项：写入与多维筛选/分页、封禁命中回写、按保留天数清理
+  - `rp-engine` 26：404/WAF/速率三类触发、冷却、窗口滚动、内存定容、WAF 四类匹配与非法规则、站点/规则匹配、
+    并发限制、流量聚合与采样定容、延迟分位、上游地址解析；
     TLS 端到端 4 项（真实 TCP + 握手 + HTTP 代理）：握手并反代成功、多证书未知 SNI 拒绝、封禁源握手前被丢弃、证书热加载
   - `rp-static` 2：路径穿越防护、MIME
-- `rust/scripts/e2e.sh`：起模拟上游 + 整套五进程，10 步断言全通过
+- `rust/scripts/e2e.sh`：起模拟上游 + 整套五进程，11 步断言全通过
   （就绪 → 鉴权 401/登录 → 代理与站点匹配 → TLS 自签证书热加载与 HTTPS 反代 → 规则/WAF 403 →
-  一键封禁 403 与 drop → 段封禁/查询/解封 → 流量统计 → 静态资源 200/304 → 杀 engine 自动重启）
+  一键封禁 403 与 drop → 段封禁/查询/解封 → 流量统计 → 明细落库与按 IP 筛选 →
+  静态资源 200/304 → 杀 engine 自动重启）
 - Release 构建：5 个二进制合计约 31 MB（engine 9.2M、sqlite 7.0M、panel 6.7M、static 4.1M、bootstrap 3.7M；TLS 引入 rustls-pemfile / rcgen / x509-parser 后略有增长）
 
 ## 7. 未迁移清单（与旧后端的差异）
@@ -243,7 +261,7 @@ Rust 侧未实现或只做了最小形态，**两套后端当前是并行的，�
 |---|---|---|
 | 反向代理 / 站点 / 重写规则 / WAF / 白名单 / 审计 / 会话 | ✅ 已迁移（简化版） | 规则只支持前缀+方法匹配与 block/redirect/mock/proxy 改写 |
 | 封禁体系（含段封禁、内核态、行为异常、WAF 联动） | ✅ 新实现，能力超过旧版 | 见第 4 节 |
-| 流量统计 | ⚠️ 分钟级聚合 + 内存直方图 | 未做逐条 `TrafficLog` 落库与多维筛选 |
+| 流量统计 | ✅ 分钟聚合 + 逐请求明细采样落库 | 明细按采样率写入（默认 1%），可按 IP/站点/状态/关键字筛选；未做浏览器端明细页 |
 | 控制台前端对接 | ⚠️ REST `/api/*` | 前端目前调 GraphQL `/graphql`，需要一层适配或前端切换 |
 | 缓存 / CDN 规则 / SWR / Vary | ❌ 未迁移 | 旧版一期+二期逻辑留在 TS |
 | 集群 master/slave、增量同步、节点聚合 | ❌ 未迁移 | |
@@ -295,4 +313,4 @@ WantedBy=multi-user.target
 1. 面板前端从 GraphQL 切到 `/api/*`（或给 Rust 面板加 `/graphql` 兼容层），让控制台真正跑在新后端上。
 2. 在已有 TLS 终止之上补 ACME 自动签发与续期（含 HTTP-01 / DNS-01），之后才能把公网 443 流量切到 Rust 数据面。
 3. 迁移缓存/CDN、WebSocket、集群三块（旧版二期成果），并复用本次的封禁闸门与并发模型。
-4. 流量明细落库（按采样率）与封禁命中计数回写，便于面板看「这条封禁拦了多少」。
+4. ~~流量明细落库（按采样率）与封禁命中计数回写~~ 已完成（见 4.7），下一步是控制台明细页与采样率可视化配置。

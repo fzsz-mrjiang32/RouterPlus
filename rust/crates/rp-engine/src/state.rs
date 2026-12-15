@@ -214,6 +214,48 @@ impl TrafficCollector {
     }
 }
 
+// ─────────────────────────── 流量明细（采样落库） ───────────────────────────
+
+/// 采样后的逐请求明细。与分钟聚合分开：聚合用于看板，明细用于排障/反查。
+/// 容量有上限且写满即丢最旧的一条，避免异常流量把引擎内存打爆。
+pub struct TrafficLogCollector {
+    rows: Mutex<std::collections::VecDeque<Value>>,
+    cap: usize,
+    sample_rate: f64,
+}
+
+impl TrafficLogCollector {
+    pub fn new(sample_rate: f64, cap: usize) -> Self {
+        TrafficLogCollector {
+            rows: Mutex::new(std::collections::VecDeque::with_capacity(cap.min(8192))),
+            cap: cap.max(1),
+            sample_rate: sample_rate.clamp(0.0, 1.0),
+        }
+    }
+
+    /// 按采样率决定要不要留这一条。采样判定在锁外完成，热路径几乎零成本。
+    pub fn record(&self, row: Value) {
+        if self.sample_rate <= 0.0 || rand::random::<f64>() >= self.sample_rate {
+            return;
+        }
+        let mut rows = self.rows.lock().unwrap();
+        if rows.len() == self.cap {
+            rows.pop_front();
+        }
+        rows.push_back(row);
+    }
+
+    pub fn drain(&self, max: usize) -> Vec<Value> {
+        let mut rows = self.rows.lock().unwrap();
+        let n = rows.len().min(max);
+        rows.drain(..n).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.lock().unwrap().len()
+    }
+}
+
 // ─────────────────────────── 并发连接限制 ───────────────────────────
 
 const LIMITER_SHARDS: usize = 64;
@@ -328,6 +370,7 @@ pub struct AppState {
     pub certs: ArcSwap<CertStore>,
     pub metrics: Arc<Metrics>,
     pub traffic: TrafficCollector,
+    pub traffic_log: TrafficLogCollector,
     pub limiter: Arc<ConnLimiter>,
     pub client: HttpClient,
     pub started_at: i64,
@@ -453,6 +496,26 @@ mod tests {
         assert_eq!(lim.active_total(), 2);
         assert!(lim.try_acquire(ip1).is_some(), "释放后应可再获取");
         drop((g2, g3));
+    }
+
+    #[test]
+    fn traffic_log_sampling_cap_and_drain() {
+        let off = TrafficLogCollector::new(0.0, 16);
+        for _ in 0..100 {
+            off.record(json!({"ip": "1.1.1.1"}));
+        }
+        assert_eq!(off.len(), 0, "采样率为 0 时不应留明细");
+
+        let all = TrafficLogCollector::new(1.0, 8);
+        for i in 0..20 {
+            all.record(json!({"n": i}));
+        }
+        assert_eq!(all.len(), 8, "超出容量应丢最旧的");
+        let first = all.drain(3);
+        assert_eq!(first.len(), 3);
+        assert_eq!(first[0]["n"], 12);
+        assert_eq!(all.len(), 5);
+        assert_eq!(all.drain(100).len(), 5);
     }
 
     #[test]

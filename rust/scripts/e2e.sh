@@ -34,7 +34,7 @@ cat > "$WORK/rp.json" <<JSON
   "data_dir": "$WORK/data",
   "run_dir": "$WORK/run",
   "log_level": "info",
-  "engine": { "listen": "0.0.0.0:$ENGINE_PORT", "https_listen": "0.0.0.0:$TLS_PORT", "admin_listen": "127.0.0.1:$ADMIN_PORT", "max_connections": 1024, "max_connections_per_ip": 64 },
+  "engine": { "listen": "0.0.0.0:$ENGINE_PORT", "https_listen": "0.0.0.0:$TLS_PORT", "admin_listen": "127.0.0.1:$ADMIN_PORT", "traffic_log_sample_rate": 1, "max_connections": 1024, "max_connections_per_ip": 64 },
   "panel": { "listen": "127.0.0.1:$PANEL_PORT", "admin_password": "e2e-pass", "static_upstream": "http://127.0.0.1:$STATIC_PORT" },
   "static_service": { "listen": "127.0.0.1:$STATIC_PORT", "root": "$ROOT/packages/web/dist" },
   "ban": { "kernel_enabled": false }
@@ -156,6 +156,16 @@ p95="$(echo "$stats" | jget "d['engine']['metrics']['latency']['p95Ms']")"
 [ "$reqs" -ge 5 ] || fail "流量统计未落库（requests=$reqs）"
 [ "$p95" -ge 0 ] || fail "延迟指标缺失"
 echo "✓ 流量统计（requests=$reqs, p95=${p95}ms）"
+
+# 逐请求明细：引擎全量采样 → 定期写 sqlite → 面板按 IP/关键字筛选
+logs="$(curl -s "$P/api/stats/logs?minutes=10&limit=10" -H "$AUTH")"
+log_total="$(echo "$logs" | jget "d['total']")"
+[ "$log_total" -ge 1 ] || fail "流量明细未落库（total=$log_total）"
+log_ip="$(echo "$logs" | jget "d['items'][0]['ip']")"
+[ -n "$log_ip" ] || fail "明细缺少客户端 IP"
+by_ip="$(curl -s "$P/api/stats/logs?minutes=10&ip=$log_ip" -H "$AUTH" | jget "d['total']")"
+[ "$by_ip" -ge 1 ] || fail "按 IP 筛选明细失败（total=$by_ip）"
+echo "✓ 流量明细落库与筛选（total=$log_total）"
 
 # 静态资源（经面板反代 + ETag 304）
 expect_code "$P/" 200

@@ -424,6 +424,34 @@ pub async fn overview(State(st): State<Arc<PanelState>>, Query(q): Query<HashMap
     Ok(Json(json!({"ok": true, "traffic": traffic, "engine": engine})))
 }
 
+/// 流量明细查询：支持 minutes/ip/siteId/status/blocked/keyword/limit/offset。
+pub async fn traffic_logs(State(st): State<Arc<PanelState>>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let mut p = json!({"minutes": q.get("minutes").and_then(|v| v.parse::<i64>().ok()).unwrap_or(60)});
+    let obj = p.as_object_mut().unwrap();
+    for (src, dst) in [
+        ("ip", "ip"), ("siteId", "siteId"), ("keyword", "keyword"),
+    ] {
+        if let Some(v) = q.get(src).filter(|v| !v.is_empty()) {
+            obj.insert(dst.into(), json!(v));
+        }
+    }
+    if let Some(v) = q.get("status").and_then(|v| v.parse::<i64>().ok()) {
+        obj.insert("status".into(), json!(v));
+    }
+    if let Some(v) = q.get("blocked").and_then(|v| v.parse::<bool>().ok()) {
+        obj.insert("blocked".into(), json!(v));
+    }
+    if let Some(v) = q.get("limit").and_then(|v| v.parse::<i64>().ok()) {
+        obj.insert("limit".into(), json!(v));
+    }
+    if let Some(v) = q.get("offset").and_then(|v| v.parse::<i64>().ok()) {
+        obj.insert("offset".into(), json!(v));
+    }
+    let res = st.rpc.call_ok("traffic.logs", p).await.map_err(ApiError::internal)?;
+    Ok(Json(json!({"ok": true, "items": res.get("items").cloned().unwrap_or(json!([])),
+        "total": res.get("total").cloned().unwrap_or(json!(0))})))
+}
+
 pub async fn engine_status(State(st): State<Arc<PanelState>>) -> ApiResult {
     let engine = engine_get(&st, "/status").await.map_err(ApiError::internal)?;
     Ok(Json(json!({"ok": true, "engine": engine})))

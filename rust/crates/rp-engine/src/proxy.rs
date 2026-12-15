@@ -151,6 +151,25 @@ fn trigger_auto_ban(st: &Arc<AppState>, ban: AutoBan) {
     });
 }
 
+/// 请求级上下文：明细日志需要，但分钟聚合不需要，所以单独传一份轻量结构。
+#[derive(Clone)]
+struct LogCtx {
+    ip: IpAddr,
+    method: String,
+    host: String,
+    path: String,
+    query: String,
+    ua: String,
+}
+
+fn trunc(s: &str, n: usize) -> &str {
+    if s.chars().count() <= n {
+        s
+    } else {
+        s.char_indices().nth(n).map(|(i, _)| &s[..i]).unwrap_or(s)
+    }
+}
+
 async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> Response {
     let started = Instant::now();
     let (parts, body) = req.into_parts();
@@ -174,6 +193,14 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let log = LogCtx {
+        ip: peer_ip,
+        method: method.to_string(),
+        host: host_hdr.clone(),
+        path: path.clone(),
+        query: query.clone(),
+        ua: ua.clone(),
+    };
     let req_bytes: u64 = parts
         .headers
         .get("content-length")
@@ -189,7 +216,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         st.metrics.rate_limited.inc();
         trigger_auto_ban(&st, ban);
         let resp = text_response(StatusCode::TOO_MANY_REQUESTS, "请求过于频繁，已临时封禁");
-        record_finish(&st, "", 429, req_bytes, 0, true, started);
+        record_finish(&st, &log, "", 429, req_bytes, 0, true, started);
         return resp;
     }
 
@@ -205,7 +232,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
             "block" => {
                 st.metrics.blocked_rule.inc();
                 let resp = text_response(StatusCode::FORBIDDEN, "请求被规则拦截");
-                record_finish(&st, &site_id, 403, req_bytes, 0, true, started);
+                record_finish(&st, &log, &site_id, 403, req_bytes, 0, true, started);
                 return resp;
             }
             "redirect" => {
@@ -216,7 +243,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
                     .header("location", location)
                     .body(Body::empty())
                     .unwrap_or_else(|_| Response::new(Body::empty()));
-                record_finish(&st, &site_id, status, req_bytes, 0, false, started);
+                record_finish(&st, &log, &site_id, status, req_bytes, 0, false, started);
                 return resp;
             }
             "mock" => {
@@ -226,7 +253,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
                     .header("content-type", "application/json; charset=utf-8")
                     .body(Body::from(r.target.clone()))
                     .unwrap_or_else(|_| Response::new(Body::empty()));
-                record_finish(&st, &site_id, status, req_bytes, r.target.len() as u64, false, started);
+                record_finish(&st, &log, &site_id, status, req_bytes, r.target.len() as u64, false, started);
                 return resp;
             }
             "proxy" if r.target.starts_with("http") => {
@@ -244,7 +271,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
                 trigger_auto_ban(&st, ban);
             }
             let resp = text_response(StatusCode::FORBIDDEN, "请求被 WAF 拦截");
-            record_finish(&st, &site_id, 403, req_bytes, 0, true, started);
+            record_finish(&st, &log, &site_id, 403, req_bytes, 0, true, started);
             return resp;
         }
     }
@@ -255,7 +282,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
             Some(v) => v,
             None => {
                 let resp = text_response(StatusCode::BAD_GATEWAY, "规则里的上游地址非法");
-                record_finish(&st, &site_id, 502, req_bytes, 0, false, started);
+                record_finish(&st, &log, &site_id, 502, req_bytes, 0, false, started);
                 return resp;
             }
         }
@@ -271,13 +298,13 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
             Some(v) => v,
             None => {
                 let resp = text_response(StatusCode::NOT_FOUND, "未匹配站点");
-                record_finish(&st, "", 404, req_bytes, 0, false, started);
+                record_finish(&st, &log, "", 404, req_bytes, 0, false, started);
                 return resp;
             }
         }
     } else {
         let resp = text_response(StatusCode::NOT_FOUND, "未匹配站点");
-        record_finish(&st, "", 404, req_bytes, 0, false, started);
+        record_finish(&st, &log, "", 404, req_bytes, 0, false, started);
         return resp;
     };
 
@@ -287,7 +314,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
     let url = format!("{scheme}://{host}:{port}{full_path}{query_part}");
     let Ok(uri) = url.parse::<hyper::Uri>() else {
         let resp = text_response(StatusCode::BAD_GATEWAY, "上游地址非法");
-        record_finish(&st, &site_id, 502, req_bytes, 0, false, started);
+        record_finish(&st, &log, &site_id, 502, req_bytes, 0, false, started);
         return resp;
     };
 
@@ -327,7 +354,7 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         Ok(r) => r,
         Err(_) => {
             let resp = text_response(StatusCode::BAD_GATEWAY, "构造上游请求失败");
-            record_finish(&st, &site_id, 502, req_bytes, 0, false, started);
+            record_finish(&st, &log, &site_id, 502, req_bytes, 0, false, started);
             return resp;
         }
     };
@@ -339,14 +366,14 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         Err(_) => {
             st.metrics.upstream_timeouts.inc();
             let resp = text_response(StatusCode::GATEWAY_TIMEOUT, "上游响应超时");
-            record_finish(&st, &site_id, 504, req_bytes, 0, false, started);
+            record_finish(&st, &log, &site_id, 504, req_bytes, 0, false, started);
             return resp;
         }
         Ok(Err(e)) => {
             st.metrics.upstream_errors.inc();
             tracing::debug!("上游请求失败 {}：{e}", url);
             let resp = text_response(StatusCode::BAD_GATEWAY, "上游不可达");
-            record_finish(&st, &site_id, 502, req_bytes, 0, false, started);
+            record_finish(&st, &log, &site_id, 502, req_bytes, 0, false, started);
             return resp;
         }
         Ok(Ok(r)) => r,
@@ -404,13 +431,14 @@ async fn proxy_handler(State(st): State<Arc<AppState>>, req: Request<Body>) -> R
         }
     }
 
-    record_finish(&st, &site_id, status.as_u16(), req_bytes, resp_bytes, false, started);
+    record_finish(&st, &log, &site_id, status.as_u16(), req_bytes, resp_bytes, false, started);
     response
 }
 
 /// 把响应状态/耗时记进指标与流量聚合
 fn record_finish(
     st: &Arc<AppState>,
+    ctx: &LogCtx,
     site_id: &str,
     status: u16,
     req_bytes: u64,
@@ -429,6 +457,21 @@ fn record_finish(
         _ => {}
     }
     st.traffic.record(site_id, status, req_bytes, resp_bytes, blocked);
+    st.traffic_log.record(json!({
+        "ts": now_secs(),
+        "ip": ctx.ip.to_string(),
+        "method": ctx.method,
+        "host": trunc(&ctx.host, 255),
+        "path": trunc(&ctx.path, 1024),
+        "query": trunc(&ctx.query, 1024),
+        "status": status,
+        "bytesIn": req_bytes,
+        "bytesOut": resp_bytes,
+        "durationMs": ms,
+        "siteId": site_id,
+        "blocked": if blocked { 1 } else { 0 },
+        "ua": trunc(&ctx.ua, 512),
+    }));
 }
 
 fn parse_upstream(url: &str) -> Option<(String, String, u16, String)> {

@@ -28,8 +28,8 @@ cp rp.example.json rp.json
 ## 测试
 
 ```bash
-cargo test --workspace        # 68 项单测/集成测试
-bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（10 步断言，含 TLS 终止）
+cargo test --workspace        # 72 项单测/集成测试
+bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（11 步断言，含 TLS 终止与流量明细）
 ```
 
 ## 常用接口（panel）
@@ -51,6 +51,7 @@ curl -s -X POST http://127.0.0.1:8081/api/bans -H "Authorization: Bearer $TOKEN"
 curl -s -X DELETE "http://127.0.0.1:8081/api/bans?target=1.2.3.4" -H "Authorization: Bearer $TOKEN"
 curl -s "http://127.0.0.1:8081/api/bans/check?ip=1.2.3.4" -H "Authorization: Bearer $TOKEN"
 curl -s "http://127.0.0.1:8081/api/stats/overview?minutes=60" -H "Authorization: Bearer $TOKEN"
+curl -s "http://127.0.0.1:8081/api/stats/logs?minutes=60&limit=50" -H "Authorization: Bearer $TOKEN"
 
 # 证书（TLS 终止）：生成自签 / 上传 PEM / 列表 / 删除
 curl -s -X POST http://127.0.0.1:8081/api/certs -H "Authorization: Bearer $TOKEN" \

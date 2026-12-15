@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "rp-bootstrap"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "libc",
  "rp-core",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "rp-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "hex",
  "rand",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "rp-engine"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "arc-swap",
  "axum",
@@ -905,6 +905,7 @@ dependencies = [
  "hyper",
  "hyper-rustls",
  "hyper-util",
+ "rand",
  "regex",
  "rp-core",
  "rustls",
@@ -919,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "rp-panel"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -939,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "rp-sqlite"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "hex",
  "rand",
@@ -955,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "rp-static"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "axum",
  "rp-core",

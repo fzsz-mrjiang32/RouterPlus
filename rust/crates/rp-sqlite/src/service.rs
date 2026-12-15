@@ -7,7 +7,8 @@ use rp_core::config::Config;
 use rp_core::ipnet::{is_protected_ip, parse_target, IpKey};
 use rp_core::rpc::RpcEvent;
 use rp_core::time::now_secs;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
@@ -108,11 +109,22 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
         }
         "ban.sweep" => {
             let expired = sweep_expired(conn)?;
+            let retention = cfg.sqlite.traffic_log_retention_days.max(0);
+            let deleted = if retention > 0 {
+                conn.execute(
+                    "DELETE FROM traffic_log WHERE ts < ?1",
+                    params![now_secs() - retention.saturating_mul(86_400)],
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                0
+            };
             if !expired.is_empty() {
                 emit(tx, "ban.changed", json!({"reason": "sweep", "removed": expired.len()}));
             }
             Ok(json!({
                 "removed": expired.len(),
+                "logsRemoved": deleted,
                 "targets": expired.iter().map(|r| r.target.clone()).collect::<Vec<_>>(),
             }))
         }
@@ -229,6 +241,55 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
             }
             tx_db.commit().map_err(|e| e.to_string())?;
             Ok(json!({"flushed": count}))
+        }
+        "traffic.log" => {
+            let items = params.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let tx_db = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let mut stmt = tx_db
+                .prepare(
+                    "INSERT INTO traffic_log(ts,ip,method,host,path,query,status,bytes_in,bytes_out,duration_ms,site_id,blocked,ua)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                )
+                .map_err(|e| e.to_string())?;
+            let mut count = 0usize;
+            for it in items.iter().take(1000) {
+                stmt.execute(params![
+                    it.get("ts").and_then(|v| v.as_i64()).unwrap_or_else(now_secs),
+                    p_str(it, "ip").unwrap_or_default(),
+                    p_str(it, "method").unwrap_or_default(),
+                    p_str(it, "host").unwrap_or_default(),
+                    p_str(it, "path").unwrap_or_default(),
+                    p_str(it, "query").unwrap_or_default(),
+                    it.get("status").and_then(|v| v.as_i64()).unwrap_or(0),
+                    it.get("bytesIn").and_then(|v| v.as_i64()).unwrap_or(0),
+                    it.get("bytesOut").and_then(|v| v.as_i64()).unwrap_or(0),
+                    it.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0),
+                    p_str(it, "siteId").unwrap_or_default(),
+                    it.get("blocked").and_then(|v| v.as_i64()).unwrap_or(0),
+                    p_str(it, "ua").unwrap_or_default(),
+                ])
+                .map_err(|e| e.to_string())?;
+                count += 1;
+            }
+            drop(stmt);
+            tx_db.commit().map_err(|e| e.to_string())?;
+            Ok(json!({"logged": count}))
+        }
+        "traffic.logs" => traffic_logs(conn, params),
+        "ban.hits" => {
+            let items = params.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let tx_db = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            let mut stmt = tx_db.prepare("UPDATE ban SET hits = hits + ?2 WHERE id = ?1").map_err(|e| e.to_string())?;
+            let mut count = 0usize;
+            for it in items {
+                let id = match p_str(&it, "id") { Some(v) => v, None => continue };
+                let n = it.get("hits").and_then(|v| v.as_i64()).unwrap_or(0);
+                if n <= 0 { continue; }
+                if stmt.execute(params![id, n]).map_err(|e| e.to_string())? > 0 { count += 1; }
+            }
+            drop(stmt);
+            tx_db.commit().map_err(|e| e.to_string())?;
+            Ok(json!({"updated": count}))
         }
         "traffic.stats" => traffic_stats(conn, p_i64(params, "minutes").unwrap_or(60)),
         "audit.add" => {
@@ -643,6 +704,78 @@ fn waf_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
     )
     .map_err(|e| e.to_string())?;
     Ok(waf_list(conn)?.into_iter().find(|r| r["id"] == id).unwrap_or(Value::Null))
+}
+
+/// 逐请求明细查询：时间范围 + IP / 站点 / 状态 / 拦截 / 关键字筛选，分页返回。
+fn traffic_logs(conn: &Connection, params: &Value) -> Result<Value, String> {
+    let minutes = p_i64(params, "minutes").unwrap_or(60).clamp(1, 60 * 24 * 30);
+    let since = now_secs().saturating_sub(minutes.saturating_mul(60));
+    let mut where_sql = vec!["ts >= ?1".to_string()];
+    let mut args: Vec<SqlValue> = vec![SqlValue::Integer(since)];
+    if let Some(ip) = p_str(params, "ip").filter(|s| !s.is_empty()) {
+        where_sql.push("ip LIKE ?".into());
+        args.push(SqlValue::Text(format!("%{}%", ip.trim())));
+    }
+    if let Some(site) = p_str(params, "siteId").filter(|s| !s.is_empty()) {
+        where_sql.push("site_id = ?".into());
+        args.push(SqlValue::Text(site));
+    }
+    if let Some(status) = p_i64(params, "status") {
+        where_sql.push("status = ?".into());
+        args.push(SqlValue::Integer(status));
+    }
+    if let Some(blocked) = p_bool(params, "blocked") {
+        where_sql.push("blocked = ?".into());
+        args.push(SqlValue::Integer(if blocked { 1 } else { 0 }));
+    }
+    if let Some(kw) = p_str(params, "keyword").filter(|s| !s.is_empty()) {
+        where_sql.push("(path LIKE ? OR query LIKE ? OR host LIKE ?)".into());
+        let like = format!("%{}%", kw.trim());
+        args.push(SqlValue::Text(like.clone()));
+        args.push(SqlValue::Text(like.clone()));
+        args.push(SqlValue::Text(like));
+    }
+    let pred = where_sql.join(" AND ");
+    let limit = p_i64(params, "limit").unwrap_or(50).clamp(1, 500);
+    let offset = p_i64(params, "offset").unwrap_or(0).max(0);
+    let total: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM traffic_log WHERE {pred}"),
+            params_from_iter(args.iter()),
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut sql = format!(
+        "SELECT ts,ip,method,host,path,query,status,bytes_in,bytes_out,duration_ms,site_id,blocked,ua
+         FROM traffic_log WHERE {pred} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?"
+    );
+    args.push(SqlValue::Integer(limit));
+    args.push(SqlValue::Integer(offset));
+    sql.push(' ');
+    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+    let items = stmt
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({
+                "ts": r.get::<_, i64>(0)?,
+                "ip": r.get::<_, String>(1)?,
+                "method": r.get::<_, String>(2)?,
+                "host": r.get::<_, String>(3)?,
+                "path": r.get::<_, String>(4)?,
+                "query": r.get::<_, String>(5)?,
+                "status": r.get::<_, i64>(6)?,
+                "bytesIn": r.get::<_, i64>(7)?,
+                "bytesOut": r.get::<_, i64>(8)?,
+                "durationMs": r.get::<_, i64>(9)?,
+                "siteId": r.get::<_, String>(10)?,
+                "blocked": r.get::<_, i64>(11)?,
+                "ua": r.get::<_, String>(12)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(json!({"items": items, "total": total, "limit": limit, "offset": offset}))
 }
 
 fn traffic_stats(conn: &Connection, minutes: i64) -> Result<Value, String> {
