@@ -450,39 +450,108 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
                     if let (Some(a), Some(b)) = (merged.as_object_mut(), input.as_object()) {
                         for (k, v) in b { a.insert(k.clone(), v.clone()); }
                     }
-                    // 只更新已有列（忽略 camelCase 键），保留未知字段不落库
-                    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('app_config')").map_err(|e| e.to_string())?;
-                    let cols: Vec<String> = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?
-                        .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
-                    drop(stmt);
-                    let mut sets = Vec::new();
-                    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
-                    let now = now_secs();
-                    for col in cols {
-                        if col == "id" || col == "updated_at" { continue; }
-                        let key = col.split('_').enumerate().map(|(i, p)| if i == 0 { p.to_string() } else { p[..1].to_uppercase().to_string() + &p[1..] }).collect::<String>();
-                        let key2 = if col == "ota_base_url" { "otaBaseUrl" } else if col == "ota_share_code" { "otaShareCode" } else { &key };
-                        if let Some(v) = merged.get(key2) {
-                            sets.push(format!("{col}=?"));
-                            vals.push(match v {
-                                serde_json::Value::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
-                                serde_json::Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
-                                serde_json::Value::Null => rusqlite::types::Value::Null,
-                                other => rusqlite::types::Value::Text(other.as_str().unwrap_or("").to_string()),
-                            });
-                        }
-                    }
-                    sets.push("updated_at=?".into());
-                    vals.push(rusqlite::types::Value::Integer(now));
-                    vals.push(rusqlite::types::Value::Text("singleton".into()));
-                    conn.execute(&format!("UPDATE app_config SET {} WHERE id=?", sets.join(",")), rusqlite::params_from_iter(vals.iter()))
-                        .map_err(|e| e.to_string())?;
-                    crate::crud::app_config(conn)
+                    let res = app_config_update_raw(conn, &merged)?;
+                    emit(tx, "config.changed", json!({"kind": "appConfig"}));
+                    Ok(res)
                 }
                 "clusterState.get" => crate::crud::cluster_state(conn, params.get("key").and_then(|v| v.as_str()), None),
                 "clusterState.set" => crate::crud::cluster_state(conn, params.get("key").and_then(|v| v.as_str()), params.get("value").and_then(|v| v.as_str())),
                 "clusterState.list" => crate::crud::cluster_state(conn, None, None),
                 "workerKv.get" | "workerKv.set" => crate::crud::worker_kv(conn, params),
+
+                // ── 配置导出 / 完整备份 / 恢复（信封加解密与旧后端字节级兼容） ──
+                "config.export" => {
+                    let pass = p_str(params, "passphrase").ok_or("缺少 passphrase")?;
+                    let plain = crate::backup::export_app_config(conn)?;
+                    let text = rp_core::crypto::encrypt(&json!({"config": plain}), &pass)?;
+                    Ok(json!(text))
+                }
+                "config.decrypt" => {
+                    let pass = p_str(params, "passphrase").ok_or("缺少 passphrase")?;
+                    let payload = p_str(params, "payload").ok_or("缺少 payload")?;
+                    let plain = rp_core::crypto::decrypt(&payload, &pass)?;
+                    Ok(plain)
+                }
+                "backup.export" => {
+                    let pass = p_str(params, "passphrase").ok_or("缺少 passphrase")?;
+                    let plain = crate::backup::export_snapshot(conn)?;
+                    let text = rp_core::crypto::encrypt(&plain, &pass)?;
+                    Ok(json!(text))
+                }
+                "backup.preview" => {
+                    let pass = p_str(params, "passphrase").ok_or("缺少 passphrase")?;
+                    let payload = p_str(params, "payload").ok_or("缺少 payload")?;
+                    let plain = rp_core::crypto::decrypt(&payload, &pass)?;
+                    crate::backup::preview_snapshot(&plain)
+                }
+                "backup.restore" => {
+                    let pass = p_str(params, "passphrase").ok_or("缺少 passphrase")?;
+                    let payload = p_str(params, "payload").ok_or("缺少 payload")?;
+                    let apply = p_bool(params, "apply").unwrap_or(false);
+                    let plain = rp_core::crypto::decrypt(&payload, &pass)?;
+                    let res = crate::backup::restore_snapshot(conn, &plain, apply)?;
+                    if apply { emit(tx, "config.changed", json!({"kind": "restore"})); }
+                    Ok(res)
+                }
+                // ── 证书详情 / 统计清理 ──
+                "cert.get" => {
+                    let id = p_str(params, "id").ok_or("缺少 id")?;
+                    let rows = cert_list(conn)?;
+                    Ok(rows.into_iter().find(|c| c["id"] == id).unwrap_or(Value::Null))
+                }
+                "stats.clear" => {
+                    let mut removed = json!({});
+                    let n1 = conn.execute("DELETE FROM traffic_minute", []).map_err(|e| e.to_string())?;
+                    let n2 = conn.execute("DELETE FROM traffic_log", []).map_err(|e| e.to_string())?;
+                    removed["trafficMinute"] = json!(n1);
+                    removed["trafficLog"] = json!(n2);
+                    if p_bool(params, "bannedIps").unwrap_or(false) {
+                        removed["bannedIps"] = json!(conn.execute("DELETE FROM ban", []).map_err(|e| e.to_string())?);
+                    }
+                    if p_bool(params, "bannedDevices").unwrap_or(false) {
+                        removed["bannedDevices"] = json!(conn.execute("DELETE FROM banned_device", []).map_err(|e| e.to_string())?);
+                    }
+                    if p_bool(params, "auditLogs").unwrap_or(false) {
+                        removed["auditLogs"] = json!(conn.execute("DELETE FROM audit_log", []).map_err(|e| e.to_string())?);
+                    }
+                    if p_bool(params, "crawlerMarks").unwrap_or(false) {
+                        removed["crawlerMarks"] = json!(conn.execute("DELETE FROM crawler_path_mark", []).map_err(|e| e.to_string())?);
+                    }
+                    emit(tx, "config.changed", json!({"kind": "stats"}));
+                    Ok(removed)
+                }
+                "stats.count" => {
+                    let input = params.get("input").unwrap_or(params);
+                    let mut total = 0i64;
+                    total += conn.query_row("SELECT COUNT(*) FROM traffic_log", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+                    if p_bool(input, "bannedIps").unwrap_or(false) {
+                        total += conn.query_row("SELECT COUNT(*) FROM ban", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+                    }
+                    Ok(json!(total))
+                }
+                "database.sizes" => database_sizes(conn, cfg),
+                // ACME HTTP-01：引擎 admin 面通过此 RPC 取 token 对应的 keyAuthorization
+                "acme.challenge.get" => {
+                    let token = p_str(params, "token").ok_or("缺少 token")?;
+                    let key: String = format!("acme.challenge.{token}");
+                    let val: Option<String> = conn.query_row("SELECT value FROM cluster_state WHERE key=?1", [&key], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+                    Ok(json!({"token": token, "keyAuthorization": val.unwrap_or_default()}))
+                }
+                "version.info" => {
+                    // 产品版本来自 version.json（编译期注入，发版只需改该文件）
+                    #[derive(serde::Deserialize)]
+                    struct V { version: String, #[serde(default, rename = "versionCode")] version_code: i64 }
+                    let v: V = serde_json::from_str(include_str!("../../../../version.json"))
+                        .map_err(|e| format!("读取版本失败：{e}"))?;
+                    let stored: Option<String> = conn.query_row("SELECT value FROM meta WHERE key='app_version'", [], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
+                    Ok(json!({
+                        "version": stored.filter(|s| !s.is_empty()).unwrap_or(v.version),
+                        "versionCode": v.version_code,
+                        "latest": Value::Null, "latestCode": Value::Null,
+                        "updateAvailable": false, "changelog": "", "checkedAt": Value::Null,
+                        "source": Value::Null,
+                    }))
+                }
                 _ => Err(format!("未知方法：{other}")),
             }
         }
@@ -581,6 +650,52 @@ fn site_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
         input.as_object_mut().unwrap().insert("serverNames".into(), json!(joined));
     }
     crate::specs::site().upsert(conn, &input)
+}
+
+/// 把合并后的 app_config JSON 落库（供 appConfig.update 与备份导入复用）。
+/// 只更新已有列（忽略未知键），保留 camelCase → snake_case 映射。
+pub fn app_config_update_raw(conn: &Connection, merged: &Value) -> Result<Value, String> {
+    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('app_config')").map_err(|e| e.to_string())?;
+    let cols: Vec<String> = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    drop(stmt);
+    let mut sets = Vec::new();
+    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
+    let now = now_secs();
+    for col in cols {
+        if col == "id" || col == "updated_at" { continue; }
+        let key = col.split('_').enumerate().map(|(i, p)| if i == 0 { p.to_string() } else { p[..1].to_uppercase().to_string() + &p[1..] }).collect::<String>();
+        let key2 = if col == "ota_base_url" { "otaBaseUrl" } else if col == "ota_share_code" { "otaShareCode" } else { &key };
+        if let Some(v) = merged.get(key2) {
+            sets.push(format!("{col}=?"));
+            vals.push(match v {
+                serde_json::Value::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
+                // 采样率是 0~1 的浮点：用字符串存，避免 as_i64 把 0.01 截成 0
+                serde_json::Value::Number(n) if col == "traffic_log_sample_rate" => {
+                    rusqlite::types::Value::Text(n.as_f64().unwrap_or(0.0).to_string())
+                }
+                serde_json::Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
+                serde_json::Value::Null => rusqlite::types::Value::Null,
+                other => rusqlite::types::Value::Text(other.as_str().unwrap_or("").to_string()),
+            });
+        }
+    }
+    sets.push("updated_at=?".into());
+    vals.push(rusqlite::types::Value::Integer(now));
+    vals.push(rusqlite::types::Value::Text("singleton".into()));
+    conn.execute(&format!("UPDATE app_config SET {} WHERE id=?", sets.join(",")), rusqlite::params_from_iter(vals.iter()))
+        .map_err(|e| e.to_string())?;
+    crate::crud::app_config(conn)
+}
+
+/// 证书列表（含私钥，供备份模块使用）。
+pub fn cert_list_public(conn: &Connection) -> Result<Vec<Value>, String> {
+    cert_list(conn)
+}
+
+/// 证书写入（供备份恢复使用）。
+pub fn cert_upsert_public(conn: &Connection, params: &Value) -> Result<Value, String> {
+    cert_upsert(conn, params)
 }
 
 fn cert_list(conn: &Connection) -> Result<Vec<Value>, String> {
@@ -903,4 +1018,67 @@ pub fn get_ban_by_id(conn: &Connection, id: &str) -> Option<BanRow> {
         .optional()
         .ok()
         .flatten()
+}
+
+/// 数据库占用：文件总字节 + 各业务表行数/字节（dbstat 可用时取真实页字节，否则按行数估算）。
+fn database_sizes(conn: &Connection, cfg: &Config) -> Result<Value, String> {
+    let db_path = cfg.db_path();
+    let file_bytes = std::fs::metadata(&db_path).map(|m| m.len() as i64).unwrap_or(0);
+
+    let mut names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .and_then(|mut s| {
+            s.query_map([], |r| r.get::<_, String>(0))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+        })
+        .unwrap_or_default();
+
+    // 展示用的中文标签
+    let labels: std::collections::HashMap<&str, &str> = [
+        ("sites", "站点"), ("rules", "规则"), ("rule_group", "规则组"),
+        ("ban", "封禁"), ("certificate", "证书"), ("traffic_log", "流量明细"),
+        ("traffic_minute", "流量统计"), ("proxy_session", "会话"), ("audit_log", "审计"),
+        ("ip_meta", "IP 身份"), ("dns_account", "DNS 账号"), ("waf_rules", "WAF 规则"),
+    ]
+    .into_iter().collect();
+
+    // 尝试用 dbstat 取真实每表字节；失败则退化成行数估算
+    let use_dbstat = conn
+        .prepare("SELECT 1 FROM dbstat LIMIT 1")
+        .map(|mut s| s.query([]).map(|mut r| r.next().map(|x| x.is_some()).unwrap_or(false)).unwrap_or(false))
+        .unwrap_or(false);
+
+    let mut rows_out = Vec::new();
+    let mut accounted: i64 = 0;
+    for name in names.drain(..) {
+        let count: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM \"{name}\""), [], |r| r.get(0))
+            .unwrap_or(0);
+        let bytes: i64 = if use_dbstat {
+            conn.query_row(
+                "SELECT COALESCE(SUM(pgsize),0) FROM dbstat WHERE name=?1",
+                [&name],
+                |r| r.get(0),
+            )
+            .unwrap_or_else(|_| count * 256)
+        } else {
+            count * 256
+        };
+        accounted += bytes;
+        let label = labels.get(name.as_str()).copied().unwrap_or(name.as_str());
+        rows_out.push(json!({
+            "name": name,
+            "label": label,
+            "bytes": bytes,
+            "rows": count,
+        }));
+    }
+    rows_out.sort_by(|a, b| b["bytes"].as_i64().unwrap_or(0).cmp(&a["bytes"].as_i64().unwrap_or(0)));
+    tracing::debug!(target: "rp_sqlite", "db sizes: {} tables, accounted={} file={}", rows_out.len(), accounted, file_bytes);
+    Ok(json!({
+        "totalBytes": file_bytes,
+        "rows": rows_out,
+        "otherBytes": (file_bytes - accounted).max(0),
+        "file": db_path.display().to_string(),
+    }))
 }

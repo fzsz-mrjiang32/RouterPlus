@@ -219,6 +219,8 @@ const form = reactive({
   defaultProxy: true,
   /** 错误率可信所需的最小样本数 */
   minErrorSamples: 20,
+  /** 流量明细采样率 0~1（0=不采集，1=全量） */
+  trafficLogSampleRate: 0.01,
   /** IP 封禁默认方式：drop=丢弃连接 / status403=返回 403 */
   bannedDefaultMethod: 'drop',
   /** 封禁范围：user=只封用户/设备（默认）/ userAndIp=连带封禁关联 IP */
@@ -543,6 +545,7 @@ async function load(): Promise<void> {
         maskSensitiveHeaders: boolean;
         maxUploadBytes: number;
         dragPressMs: number;
+        trafficLogSampleRate: number;
         defaultUpstreamFolder: string;
         unmatchedSiteRule: string;
         uiDensity: string;
@@ -550,13 +553,14 @@ async function load(): Promise<void> {
         engineTier?: string;
       };
     }>(
-      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity usePreviewEngine engineTier } }`,
+      `query { config { consolePath consolePort consoleEnabled defaultProxy minErrorSamples trafficLogSampleRate bannedDefaultMethod banScope otaBaseUrl otaShareCode otaFullUrl cookieSecure corsOrigins trustedProxies wafTrustedIps maskSensitiveBody maskSensitiveHeaders maxUploadBytes dragPressMs defaultUpstreamFolder unmatchedSiteRule uiDensity usePreviewEngine engineTier } }`,
     );
     form.consolePath = data.config.consolePath;
     form.consolePort = data.config.consolePort;
     form.consoleEnabled = data.config.consoleEnabled;
     form.defaultProxy = data.config.defaultProxy;
     form.minErrorSamples = data.config.minErrorSamples ?? 20;
+    form.trafficLogSampleRate = Math.min(1, Math.max(0, Number(data.config.trafficLogSampleRate ?? 0.01)));
     form.bannedDefaultMethod = data.config.bannedDefaultMethod === 'status403' ? 'status403' : 'drop';
     form.banScope = data.config.banScope === 'userAndIp' ? 'userAndIp' : 'user';
     // 单输入框回填：历史两字段由后端计算字段拼好，前端无需自己拼接
@@ -636,6 +640,25 @@ async function saveSampleThreshold(): Promise<void> {
     await gql(
       `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { minErrorSamples } }`,
       { input: { minErrorSamples: n } },
+    );
+    ElMessage.success(t('common.saved'));
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : t('common.failed'));
+  }
+}
+
+/** 流量明细采样率：0=不采集明细，1=全量；引擎收到 config.changed 后热更新 */
+async function saveSampleRate(): Promise<void> {
+  const rate = Math.min(1, Math.max(0, Number(form.trafficLogSampleRate)));
+  if (!Number.isFinite(rate)) {
+    form.trafficLogSampleRate = 0.01;
+    return;
+  }
+  form.trafficLogSampleRate = rate;
+  try {
+    await gql(
+      `mutation($input: UpdateConfigInput!) { updateConfig(input: $input) { trafficLogSampleRate } }`,
+      { input: { trafficLogSampleRate: rate } },
     );
     ElMessage.success(t('common.saved'));
   } catch (e) {
@@ -1605,6 +1628,25 @@ onMounted(() => {
                   @update:value="saveSampleThreshold"
                 />
               </div>
+            </div>
+            <div class="row-item row-item--stack">
+              <div class="row-main">
+                <div class="row-label">{{ t('settingsExtra.trafficSampleRate') }}</div>
+                <div class="row-hint">{{ t('settingsExtra.trafficSampleRateHint') }}</div>
+              </div>
+              <div class="slider-row">
+                <NSlider
+                  v-model:value="form.trafficLogSampleRate"
+                  :min="0"
+                  :max="1"
+                  :step="0.01"
+                  :marks="{ 0: '0%', 0.01: '1%', 0.1: '10%', 1: '100%' }"
+                  class="slider-row__bar"
+                  @update:value="saveSampleRate"
+                />
+                <span class="slider-row__val mono">{{ Math.round(form.trafficLogSampleRate * 100) }}%</span>
+              </div>
+              <p class="foot-hint">{{ t('settingsExtra.trafficSampleRateFeel') }}</p>
             </div>
             <h3 class="subhead">{{ t('settingsExtra.netSubUpdate') }}</h3>
             <!-- v2.0.0-a5：OTA 权威源（GitHub + 国内加速站）+ 实时延迟 -->

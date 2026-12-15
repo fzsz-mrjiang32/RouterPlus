@@ -327,7 +327,8 @@ CREATE TABLE IF NOT EXISTS app_config(
   max_upload_bytes INTEGER NOT NULL DEFAULT 2097152, drag_press_ms INTEGER NOT NULL DEFAULT 120,
   default_upstream_folder TEXT NOT NULL DEFAULT '', unmatched_site_rule TEXT NOT NULL DEFAULT '',
   ui_density TEXT NOT NULL DEFAULT 'cozy', use_preview_engine INTEGER NOT NULL DEFAULT 0,
-  engine_tier TEXT NOT NULL DEFAULT 'nest', updated_at INTEGER NOT NULL
+  engine_tier TEXT NOT NULL DEFAULT 'nest', traffic_log_sample_rate TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS page(
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, folder_name TEXT NOT NULL DEFAULT '',
@@ -450,6 +451,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("admin_user", "password_hash TEXT NOT NULL DEFAULT ''"),
         ("certificate", "key_type TEXT NOT NULL DEFAULT 'ec-256'"),
         ("certificate", "auto_renew INTEGER NOT NULL DEFAULT 1"),
+        ("app_config", "traffic_log_sample_rate TEXT NOT NULL DEFAULT ''"),
     ];
     // traffic_log 的扩展列从 schema 里抽出来太脆，显式列一份
     const TRAFFIC_COLS: &[&str] = &[

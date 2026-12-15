@@ -221,7 +221,8 @@ impl TrafficCollector {
 pub struct TrafficLogCollector {
     rows: Mutex<std::collections::VecDeque<Value>>,
     cap: usize,
-    sample_rate: f64,
+    /// 采样率用 f64 的位模式存原子值，支持运行时热更新（面板配置即时生效）。
+    sample_rate_bits: std::sync::atomic::AtomicU64,
 }
 
 impl TrafficLogCollector {
@@ -229,13 +230,23 @@ impl TrafficLogCollector {
         TrafficLogCollector {
             rows: Mutex::new(std::collections::VecDeque::with_capacity(cap.min(8192))),
             cap: cap.max(1),
-            sample_rate: sample_rate.clamp(0.0, 1.0),
+            sample_rate_bits: std::sync::atomic::AtomicU64::new(sample_rate.clamp(0.0, 1.0).to_bits()),
         }
+    }
+
+    /// 运行时更新采样率（0~1），钳制后写原子值。
+    pub fn set_sample_rate(&self, rate: f64) {
+        self.sample_rate_bits.store(rate.clamp(0.0, 1.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn sample_rate(&self) -> f64 {
+        f64::from_bits(self.sample_rate_bits.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// 按采样率决定要不要留这一条。采样判定在锁外完成，热路径几乎零成本。
     pub fn record(&self, row: Value) {
-        if self.sample_rate <= 0.0 || rand::random::<f64>() >= self.sample_rate {
+        let rate = self.sample_rate();
+        if rate <= 0.0 || rand::random::<f64>() >= rate {
             return;
         }
         let mut rows = self.rows.lock().unwrap();
@@ -422,6 +433,25 @@ impl AppState {
                 self.certs.store(Arc::new(store));
             }
             Err(e) => tracing::warn!("加载证书失败：{e}"),
+        }
+        // 流量明细采样率：面板配置优先，缺省沿用启动配置
+        match self.rpc.call_ok("appConfig.get", Value::Null).await {
+            Ok(v) => {
+                // 空串 = 用户未在面板设置过，沿用启动配置（rp.json / 环境变量优先）
+                let configured = v.get("trafficLogSampleRate")
+                    .and_then(|x| x.as_str())
+                    .or_else(|| v.get("traffic_log_sample_rate").and_then(|x| x.as_str()))
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| s.parse::<f64>().ok());
+                if let Some(rate) = configured {
+                    let rate = rate.clamp(0.0, 1.0);
+                    if (rate - self.traffic_log.sample_rate()).abs() > f64::EPSILON {
+                        self.traffic_log.set_sample_rate(rate);
+                        tracing::info!("流量采样率已更新（面板配置）：{rate}");
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("加载流量采样率失败：{e}"),
         }
     }
 }

@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ENGINE_BIN, packDist } from './dist-pack.mjs';
+import { ENGINE_BIN, RUST_BINS, packDist } from './dist-pack.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -78,19 +78,22 @@ for (const rel of ['packages/server/dist/main.js', 'packages/web/dist/index.html
     process.exit(1);
   }
 }
-// 三层架构：Rust engine 二进制（release）必须进包，否则数据面起不来。
-const engineBin = 'packages/engine/target/release/rpplus-engine';
-if (!existsSync(path.join(root, engineBin))) {
-  console.error(`缺少 ${engineBin} —— 先执行 pnpm build:engine 再打包`);
-  process.exit(1);
+// Rust 五进程二进制（release）必须进包，否则 pnpm start（start-rust.sh）起不来。
+// 五进程默认入口从 rust/target/release 读取，OTA 包内保持相同相对路径。
+const rustBinSrc = 'rust/target/release';
+for (const bin of RUST_BINS) {
+  if (!existsSync(path.join(root, rustBinSrc, bin))) {
+    console.error(`缺少 ${rustBinSrc}/${bin} —— 先执行 cd rust && cargo build --release 再打包`);
+    process.exit(1);
+  }
 }
 
 try {
-  // 先出未压缩 tar，再把 dist + engine 二进制追加进去，最后统一 gzip：
+  // 先出未压缩 tar，再把 dist + 五进程二进制追加进去，最后统一 gzip：
   // tar --append 不能直接作用于压缩包，且二次 tar -czf 会覆盖前一个包。
   execFileSync('git', ['archive', '--format=tar', '-o', rawTar, srcRef], { cwd: root, stdio: 'inherit' });
   execFileSync('tar', ['-rf', rawTar, '-C', root, 'packages/server/dist', 'packages/web/dist'], { stdio: 'inherit' });
-  execFileSync('tar', ['-rf', rawTar, '-C', root, engineBin], { stdio: 'inherit' });
+  execFileSync('tar', ['-rf', rawTar, '-C', root, ...RUST_BINS.map((b) => `${rustBinSrc}/${b}`)], { stdio: 'inherit' });
   execFileSync('bash', ['-c', `gzip -9 -c ${JSON.stringify(rawTar)} > ${JSON.stringify(tarPath)}`], { stdio: 'inherit' });
 } catch {
   console.error('打包失败：请在 git 仓库内执行，且至少有一次提交');

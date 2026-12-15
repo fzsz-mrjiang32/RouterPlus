@@ -12,7 +12,7 @@
 /** 官方仓库 slug（与 config.resolver / scripts 同口径） */
 const REPO_SLUG = 'fzsz-mrjiang32/RouterPlus';
 /** 预设的 tag：指向最新正式预发布；实际以各源 version.json 为准 */
-const RELEASE_TAG = '2.0.0-b1-1';
+const RELEASE_TAG = '2.0.0-b2';
 
 export interface OtaSourcePreset {
   /** 稳定标识（前端 key） */

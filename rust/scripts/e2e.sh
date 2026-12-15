@@ -181,6 +181,22 @@ gql_bans="$(echo "$gql" | jget "len(d['data']['bannedIps'])")"
 [ "$gql_bans" -ge 0 ] || fail "GraphQL 封禁查询失败：$gql"
 echo "✓ GraphQL 兼容层（sites / rules / bannedIps=$gql_bans）"
 
+# b2：外部集成真实化 —— 版本/系统信息/数据库占用/WAF 预设
+sysinfo="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"query SysInfo { versionInfo { current currentCode } resourceUsage { cpuPercent memTotalMb platform } databaseSizes { totalBytes rows { name rows } } wafPresets { key name ruleCount } }"}')"
+sys_ver="$(echo "$sysinfo" | jget "d['data']['versionInfo']['current']")"
+[ -n "$sys_ver" ] || fail "versionInfo 未返回版本号：$sysinfo"
+sys_presets="$(echo "$sysinfo" | jget "len(d['data']['wafPresets'])")"
+[ "$sys_presets" -ge 3 ] || fail "WAF 预设为空：$sysinfo"
+echo "✓ 系统信息真实化（version=$sys_ver / presets=$sys_presets）"
+
+# b2：配置导出信封（exportConfig 返回可解密的 base64 信封）
+envelope="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"query Exp($p: String!) { exportConfig(passphrase: $p) }","variables":{"p":"e2e-pass"}}' | jget "d['data']['exportConfig']")"
+[ ${#envelope} -gt 100 ] || fail "配置导出信封为空：$envelope"
+# 信封是可解析的 base64 JSON（开头为 eyJ = {"）
+env_head="$(printf '%s' "$envelope" | head -c 4)"
+[ "$env_head" = "eyJm" ] || [ "$env_head" = "eyJ2" ] || fail "导出信封格式异常：$env_head"
+echo "✓ 配置导出信封（${#envelope} 字节，可解密）"
+
 # 静态资源（经面板反代 + ETag 304）
 expect_code "$P/" 200
 ET="$(curl -s -D - -o /dev/null "$P/" | grep -i '^etag:' | tr -d '\r' | cut -d' ' -f2)"

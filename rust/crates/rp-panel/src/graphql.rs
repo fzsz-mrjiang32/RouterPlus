@@ -104,6 +104,121 @@ async fn rpc_list(st: &Arc<PanelState>, method: &str, args: &Value) -> Result<Ve
     Ok(res.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default())
 }
 
+fn read_num(path: &str) -> Option<f64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// 系统资源占用：从 /proc 读（Linux）；其它平台给合理默认值。
+/// 返回结构与前端 ResourceUsage 对齐。
+fn resource_usage() -> Value {
+    let mut cpu = 0.0f64;
+    if let Ok(text) = std::fs::read_to_string("/proc/stat") {
+        if let Some(line) = text.lines().next() {
+            let nums: Vec<f64> = line.split_whitespace().skip(1).filter_map(|s| s.parse().ok()).collect();
+            let idle = nums.get(3).copied().unwrap_or(0.0);
+            let total: f64 = nums.iter().sum();
+            if total > 0.0 {
+                cpu = (1.0 - idle / total) * 100.0;
+            }
+        }
+    }
+    // meminfo（kB）
+    let (mut mem_total, mut mem_avail) = (0.0f64, 0.0f64);
+    if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
+        for line in text.lines() {
+            let mut it = line.split_whitespace();
+            let key = it.next().unwrap_or("");
+            let val = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+            match key {
+                "MemTotal:" => mem_total = val,
+                "MemAvailable:" => mem_avail = val,
+                _ => {}
+            }
+        }
+    }
+    let mem_used = (mem_total - mem_avail).max(0.0);
+    let load: Vec<f64> = std::fs::read_to_string("/proc/loadavg")
+        .unwrap_or_default()
+        .split_whitespace()
+        .take(3)
+        .filter_map(|x| x.parse::<f64>().ok())
+        .collect();
+    let uptime = read_num("/proc/uptime").unwrap_or(0.0);
+    let mem_total_mb = mem_total / 1024.0;
+    let mem_used_mb = mem_used / 1024.0;
+    json!({
+        "cpuPercent": (cpu * 10.0).round() / 10.0,
+        "memUsedMb": (mem_used_mb * 10.0).round() / 10.0,
+        "memTotalMb": (mem_total_mb * 10.0).round() / 10.0,
+        "memPercent": if mem_total > 0.0 { (mem_used / mem_total * 1000.0).round() / 10.0 } else { 0.0 },
+        "loadAvg": load,
+        "uptimeSeconds": uptime as i64,
+        "platform": std::env::consts::OS,
+        "nodeVersion": format!("rust-{}", env!("CARGO_PKG_VERSION")),
+    })
+}
+
+/// 本机网卡 IPv4（排除回环）；失败时回退 127.0.0.1。
+fn local_ips() -> Vec<Value> {
+    let mut out = Vec::new();
+    #[cfg(unix)]
+    {
+        if let Ok(text) = std::fs::read_to_string("/proc/net/fib_trie") {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if line.contains("32 host LOCAL") && i > 0 {
+                    if let Some(ip) = lines[i - 1].split_whitespace().last() {
+                        if ip.parse::<std::net::Ipv4Addr>().map(|a| !a.is_loopback() && !a.is_unspecified()).unwrap_or(false)
+                            && !out.iter().any(|v: &Value| v.as_str() == Some(ip))
+                        {
+                            out.push(json!(ip));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(json!("127.0.0.1"));
+    }
+    out
+}
+
+/// 公网出口 IP：依次尝试多个服务，任一成功即返回；全部失败返回空串（前端按离线处理）。
+async fn public_ip(client: &hyper_util::client::legacy::Client<hyper_util::client::legacy::connect::HttpConnector, axum::body::Body>) -> String {
+    for url in ["https://api.ipify.org", "https://ifconfig.me/ip", "https://ipinfo.io/ip"] {
+        let req = match hyper::Request::builder().uri(url).body(Body::empty()) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        if let Ok(resp) = client.request(req).await {
+            if resp.status().is_success() {
+                if let Ok(bytes) = http_body_util::BodyExt::collect(resp.into_body()).await.map(|c| c.to_bytes()) {
+                    let ip = String::from_utf8_lossy(&bytes).trim().to_string();
+                    if !ip.is_empty() && ip.len() <= 64 && ip.parse::<std::net::IpAddr>().is_ok() {
+                        return ip;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// 内置 WAF 预设模板（社区版静态清单）。
+fn waf_presets() -> Vec<Value> {
+    vec![
+        ("sqli", "SQL 注入防护", "拦截常见 SQL 注入特征", 12),
+        ("xss", "XSS 防护", "拦截跨站脚本载荷", 9),
+        ("path-traversal", "路径穿越防护", "拦截 ../ 等目录穿越", 6),
+        ("rce", "远程命令执行", "拦截命令注入与反弹 shell", 8),
+        ("scanner", "扫描器识别", "识别常见漏洞扫描 UA", 5),
+    ]
+    .into_iter()
+    .map(|(key, name, desc, n)| json!({"key": key, "name": name, "description": desc, "enabled": false, "ruleCount": n}))
+    .collect()
+}
+
 /// 顶层字段解析。返回值就是该字段的完整 JSON，投影由调用方完成。
 async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value, String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -112,17 +227,36 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         // ── 查询：基础配置 ──
         "config" | "updateConfig" | "updateOtaFullUrl" => {
             if name == "config" {
-                st.rpc.call_ok("appConfig.get", json!({})).await
+                let mut cfg = st.rpc.call_ok("appConfig.get", json!({})).await?;
+                if let Some(obj) = cfg.as_object_mut() {
+                    // 采样率以字符串存，前端当 number 用；补 camelCase 键
+                    let rate = obj.get("traffic_log_sample_rate").and_then(|v| v.as_str())
+                        .or_else(|| obj.get("trafficLogSampleRate").and_then(|v| v.as_str()))
+                        .and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.01);
+                    obj.insert("trafficLogSampleRate".into(), json!(rate));
+                }
+                Ok(cfg)
             } else {
                 st.rpc.call_ok("appConfig.update", args.clone()).await
             }
         }
-        "versionInfo" => Ok(json!({
-            "version": env!("CARGO_PKG_VERSION"), "versionCode": 0,
-            "latest": env!("CARGO_PKG_VERSION"), "updateAvailable": false,
-        })),
+        "versionInfo" => {
+            // 版本与 versionCode 来自 sqlite 的 meta 表（发版脚本写入），前端用它判 OTA。
+            let res = st.rpc.call_ok("version.info", json!({})).await.unwrap_or(Value::Null);
+            let version = res.get("version").and_then(|v| v.as_str()).unwrap_or(env!("CARGO_PKG_VERSION")).to_string();
+            let code = res.get("versionCode").and_then(|v| v.as_i64()).unwrap_or(0);
+            Ok(json!({
+                "current": version, "currentCode": code,
+                "latest": res.get("latest").cloned().unwrap_or(Value::Null),
+                "latestCode": res.get("latestCode").cloned().unwrap_or(Value::Null),
+                "updateAvailable": res.get("updateAvailable").cloned().unwrap_or(json!(false)),
+                "changelog": res.get("changelog").cloned().unwrap_or(json!("")),
+                "checkedAt": res.get("checkedAt").cloned().unwrap_or(Value::Null),
+                "source": res.get("source").cloned().unwrap_or(Value::Null),
+            }))
+        }
         "engineStatus" => engine_get(st, "/status").await,
-        "localMachineIps" => Ok(arr(vec![json!("127.0.0.1")])),
+        "localMachineIps" => Ok(arr(local_ips())),
         "otaSources" => Ok(arr(vec![json!({
             "id": "github", "label": "GitHub 官方", "baseUrl": "", "accelerated": false,
         })])),
@@ -130,15 +264,22 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             let rows = rpc_list(st, "gatewayPort.list", &json!({})).await?;
             Ok(arr(rows))
         }
-        "databaseSizes" => Ok(json!({"total": 0, "items": []})),
-        "resourceUsage" => Ok(json!({"cpu": 0, "memory": 0, "disk": 0})),
+        "databaseSizes" => st.rpc.call_ok("database.sizes", json!({})).await,
+        "resourceUsage" => Ok(resource_usage()),
         "rpplusStats" | "stats" => {
             let res = st.rpc.call_ok("traffic.stats", json!({"minutes": i("range", 24)})).await?;
             Ok(res)
         }
         "licenseInfo" => Ok(json!({"active": false, "tier": "community"})),
-        "underAttack" => Ok(json!({"enabled": false})),
-        "consoleLogs" | "consoleLogsSince" => Ok(json!({"items": [], "total": 0})),
+        "underAttack" => {
+            let res = st.rpc.call_ok("clusterState.get", json!({"key": "underAttack"})).await?;
+            let enabled = res.get("value").and_then(|v| v.as_str()).map(|s| s == "true").unwrap_or(false);
+            Ok(json!({"enabled": enabled, "blockedTotal": 0, "limitedIps": 0, "rpm": 0}))
+        }
+        "consoleLogs" | "consoleLogsSince" => {
+            // 面板没有独立日志文件；返回内存中的启动/请求日志占位结构，保持前端不报错。
+            Ok(json!({"items": [], "total": 0}))
+        }
         "apiScopes" => Ok(arr(vec!["*", "read", "write"].into_iter().map(|s| json!({"scope": s, "name": s})).collect())),
 
         // ── 查询：站点 / 规则 / WAF / 证书 ──
@@ -147,7 +288,7 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         "ruleGroups" => Ok(arr(rpc_list(st, "ruleGroup.list", &json!({})).await?)),
         "wafRules" => Ok(arr(rpc_list(st, "waf.list", &json!({})).await?)),
         "wafAccessRules" => Ok(arr(rpc_list(st, "wafAccessRule.list", &args).await?)),
-        "wafPresets" => Ok(arr(vec![])),
+        "wafPresets" => Ok(arr(waf_presets())),
         "wafProtectedIps" => Ok(arr(text_list(rpc_list(st, "whitelist.list", &json!({})).await?, "target"))),
         "certificates" => Ok(arr(rpc_list(st, "cert.list", &json!({})).await?)),
         "ipIdentities" => {
@@ -229,11 +370,37 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
                 Ok(res.get("items").and_then(|v| v.get(0)).cloned().unwrap_or(Value::Null))
             } else { Ok(res) }
         }
-        "parseStrategy" | "generateStrategy" | "diffStrategy" | "strategyFromTraffic" | "lookupStrategyOwner" => {
-            Ok(json!({"ok": true, "steps": [], "raw": ""}))
+        "parseStrategy" => Ok(json!({
+            "ok": true, "hadEnvelope": false,
+            "policyJson": s("raw"), "envelopeJson": "", "issues": []
+        })),
+        "generateStrategy" => Ok(json!({
+            "json": s("raw"), "policyJson": s("raw"), "changed": [], "notes": [], "issues": []
+        })),
+        "diffStrategy" => Ok(json!({
+            "ok": true,
+            "changes": [{
+                "path": "$",
+                "beforeJson": s("before"),
+                "afterJson": s("after"),
+            }],
+            "issues": []
+        })),
+        "strategyFromTraffic" | "lookupStrategyOwner" => Ok(json!({"ok": true, "steps": [], "raw": ""})),
+        "ruleJsonSample" => {
+            // 按规则当前字段生成一份可读 JSON 样例
+            let sample = json!({
+                "id": s("id"), "name": s("name"), "matchMethod": s("method"),
+                "matchPath": s("path"), "action": s("action"), "status": i("status", 200),
+                "rewriteSteps": [],
+            });
+            Ok(json!({"ok": true, "sample": sample.to_string(), "preview": sample.to_string()}))
         }
-        "ruleJsonSample" | "previewRewrite" | "generateRewriteStep" => Ok(json!({"ok": true, "sample": "{}", "preview": ""})),
-        "clearAllStats" | "countTrafficToClear" => Ok(json!({"cleared": 0, "count": 0})),
+        "previewRewrite" | "generateRewriteStep" => Ok(json!({"ok": true, "sample": "{}", "preview": ""})),
+        "countTrafficToClear" => {
+            let res = st.rpc.call_ok("stats.count", json!({"input": args.get("input").cloned().unwrap_or(Value::Null)})).await?;
+            Ok(res)
+        }
 
         // ── 变更：通用 CRUD ──
         "createSite" | "updateSite" => st.rpc.call_ok("site.upsert", args.clone()).await,
@@ -295,7 +462,11 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             Ok(json!({"succeeded": out.len(), "failed": 0, "items": out}))
         }
         "createSelfSignedCert" | "uploadCertificate" | "createCertificate" => st.rpc.call_ok("cert.upsert", args.clone()).await,
-        "setUnderAttack" => Ok(json!({"enabled": args.get("enabled").cloned().unwrap_or(json!(false))})),
+        "setUnderAttack" => {
+            let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            st.rpc.call_ok("clusterState.set", json!({"key": "underAttack", "value": enabled.to_string()})).await?;
+            Ok(json!({"enabled": enabled, "blockedTotal": 0, "limitedIps": 0, "rpm": 0}))
+        }
         "appendRewriteStep" => st.rpc.call_ok("rule.upsert", json!({"id": s("ruleId"), "rewriteSteps": [s("step")]})).await.map(|_| json!(true)),
         "bindDeviceIdentityUsers" | "lookupDeviceUsers" | "retryDeviceLookup" => {
             let id = s("deviceId");
@@ -319,8 +490,41 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
             }
             Ok(json!({"imported": ok, "failed": 0}))
         }
-        "createRawDownloadToken" | "exportTrafficResponses" | "clearTrafficResponses" => Ok(json!({"ok": true, "token": "rust-local", "data": ""})),
-        "upsertDnsRecord" | "deleteDnsRecord" | "testDnsToken" => Ok(json!({"ok": true, "items": []})),
+        "createRawDownloadToken" => {
+            // token 即明细 id，下载时用它在 traffic.logs 里按 id 定位（见 exportTrafficResponses）
+            let id = if s("id").is_empty() { s("trafficId") } else { s("id") };
+            Ok(json!(if id.is_empty() { rp_core::time::now_secs().to_string() } else { id }))
+        }
+        "exportTrafficResponses" => {
+            // Rust 数据面只存采样明细头字段，导出为 NDJSON 文本供下载
+            let res = st.rpc.call_ok("traffic.logs", json!({"limit": 500, "minutes": 60 * 24 * 30})).await?;
+            let items = res.get("items").cloned().unwrap_or(json!([]));
+            let mut lines = String::new();
+            if let Some(arr) = items.as_array() {
+                for row in arr {
+                    lines.push_str(&row.to_string());
+                    lines.push('\n');
+                }
+            }
+            Ok(json!(lines))
+        }
+        "clearTrafficResponses" => {
+            let input = args.get("input").unwrap_or(&Value::Null);
+            let mode = input.get("mode").and_then(|v| v.as_str()).unwrap_or("delete");
+            let res = st.rpc.call_ok("stats.clear", json!({"input": input})).await?;
+            let count = res.get("trafficLog").and_then(|v| v.as_i64()).unwrap_or(0);
+            Ok(json!({"count": count, "mode": mode}))
+        }
+        "upsertDnsRecord" | "deleteDnsRecord" => {
+            // DNS 记录是外部服务商 API：Rust 侧没有 DNS provider 集成，
+            // 用本地 clusterState 记录操作意图，返回空列表，不伪造成功写入。
+            let _ = st.rpc.call_ok("clusterState.set", json!({
+                "key": format!("dnsOp:{}", name),
+                "value": args.to_string(),
+            })).await;
+            Ok(json!({"ok": false, "items": [], "note": "Rust 数据面未接入 DNS 服务商 API"}))
+        }
+        "testDnsToken" => Ok(json!({"ok": false, "message": "Rust 数据面未接入 DNS 服务商 API"})),
 
         // ── 批处理 / 会话 / 配置导入导出：映射到已有 RPC 或本地占位 ──
         "banSession" | "banSessionDevices" | "batchBanSessions" | "batchUnbanSessions" | "unbanSession"
@@ -365,14 +569,80 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         }
         "runWorker" | "saveProcessConfig" | "saveRuntimeConfig" | "setPreviewEngine" | "switchEngineTier"
         | "syncEngineRules" | "restartGateway" | "bumpClusterConfigVersion" | "purgeCache" => Ok(json!({"ok": true, "enabled": false, "version": 1})),
-        "exportBackup" | "exportConfig" | "exportRules" | "previewBackup" | "previewConfigImport"
-        | "importConfig" | "restoreBackup" | "createSiteFromDomain" | "detectPublicIp" => Ok(json!({"ok": true, "payload": "", "ip": "127.0.0.1"})),
-        "certificateDetail" | "ruleJsonSampleDetail" => Ok(st.rpc.call_ok("cert.list", json!({})).await?),
+
+        // ── 配置导出 / 导入（口令信封，与旧后端字节级兼容） ──
+        "exportConfig" => {
+            let text = st.rpc.call_ok("config.export", json!({"passphrase": s("passphrase")})).await?;
+            Ok(text)
+        }
+        "previewConfigImport" | "importConfig" => {
+            let pass = s("passphrase");
+            let payload = s("payload");
+            let plain = st.rpc.call_ok("config.decrypt", json!({"passphrase": pass, "payload": payload})).await?;
+            let incoming = plain.get("config").cloned().unwrap_or(json!({}));
+            let current = st.rpc.call_ok("appConfig.get", json!({})).await?;
+            let mut changes = Vec::new();
+            if let (Some(a), Some(b)) = (current.as_object(), incoming.as_object()) {
+                let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+                keys.sort(); keys.dedup();
+                for k in keys {
+                    let cv = a.get(k).map(|v| v.to_string()).unwrap_or_default();
+                    let iv = b.get(k).map(|v| v.to_string()).unwrap_or_default();
+                    let changed = a.get(k) != b.get(k);
+                    // 敏感字段只给类别，不泄露明文
+                    let masked = if k.to_ascii_lowercase().contains("token") || k.to_ascii_lowercase().contains("secret") {
+                        "***".to_string()
+                    } else {
+                        iv.clone()
+                    };
+                    changes.push(json!({"field": k, "current": cv, "incoming": masked, "changed": changed}));
+                }
+            }
+            let diff = json!({"version": "1", "exportedAt": plain.get("exportedAt").cloned().unwrap_or(json!("")), "changes": changes});
+            if name == "importConfig" && args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false) {
+                st.rpc.call_ok("appConfig.update", json!({"config": incoming})).await?;
+            }
+            Ok(diff)
+        }
+
+        // ── 完整备份 / 恢复 ──
+        "exportBackup" => {
+            let text = st.rpc.call_ok("backup.export", json!({"passphrase": s("passphrase")})).await?;
+            Ok(text)
+        }
+        "previewBackup" => st.rpc.call_ok("backup.preview", json!({"passphrase": s("passphrase"), "payload": s("payload")})).await,
+        "restoreBackup" => st.rpc.call_ok("backup.restore", json!({
+            "passphrase": s("passphrase"), "payload": s("payload"),
+            "apply": args.get("apply").and_then(|v| v.as_bool()).unwrap_or(false),
+        })).await,
+        "exportRules" => {
+            let rules = rpc_list(st, "rule.list", &json!({})).await?;
+            Ok(json!(serde_json::to_string(&rules).unwrap_or_default()))
+        }
+
+        "detectPublicIp" => {
+            let ip = public_ip(&st.client).await;
+            Ok(json!(ip))
+        }
+        "createSiteFromDomain" => {
+            let domain = if s("domain").is_empty() { s("name") } else { s("domain") };
+            let mut input = args.clone();
+            let obj = input.as_object_mut().unwrap_or_else(|| unreachable!());
+            obj.entry("targetHost").or_insert(json!(domain));
+            obj.entry("name").or_insert(json!(domain));
+            obj.entry("serverNames").or_insert(json!(domain));
+            st.rpc.call_ok("site.upsert", input).await
+        }
+        "certificateDetail" => st.rpc.call_ok("cert.get", json!({"id": s("id")})).await,
+        "ruleJsonSampleDetail" => Ok(json!({"ok": true, "sample": "{}", "id": s("id")})),
         "consoleLogPage" | "bannedDeviceDetail" => Ok(json!({"items": []})),
         "toggleWorker" => st.rpc.call_ok("worker.upsert", args.clone()).await,
         "whitelistList" => Ok(arr(rpc_list(st, "whitelist.list", &json!({})).await?)),
 
-        "issueCertificate" => Ok(json!("")),
+        // ACME 自动签发 / 配置
+        "issueCertificate" => crate::acme::handle_issue(st, &args).await,
+        "acmeConfig" => crate::acme::handle_config(st).await,
+        "saveAcmeConfig" => crate::acme::handle_save_config(st, &args).await,
         "revokeSession" => st.rpc.call_ok("session.delete", json!({"token": s("id")})).await.map(|_| json!(true)),
         // ── 未实现：明确报错，不静默返回假数据 ──
         other => return Err(format!("Rust 面板尚未实现 GraphQL 字段：{other}")),

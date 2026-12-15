@@ -16,7 +16,7 @@ use crate::state::{AppState, HttpClient};
 use crate::waf::WafEngine;
 use axum::body::Body;
 use axum::extract::State;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use bytes::Bytes;
@@ -51,7 +51,35 @@ pub fn build_admin_router(state: Arc<AppState>) -> Router {
         .route("/metrics", get(metrics))
         .route("/bans", get(bans))
         .route("/status", get(status))
+        .route("/acme/challenge/{token}", get(acme_challenge))
         .with_state(state)
+}
+
+/// ACME HTTP-01 挑战应答：CA 访问 /.well-known/acme-challenge/<token> 时，
+/// 由部署者把该路径反代到这里。返回精确 keyAuthorization 文本。
+async fn acme_challenge(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Path(token): axum::extract::Path<String>,
+) -> Response {
+    // token 只允许安全字符，避免被当成 RPC key 注入
+    if token.is_empty() || token.len() > 128 || !token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return (StatusCode::NOT_FOUND, "").into_response();
+    }
+    match st.rpc.call_ok("acme.challenge.get", json!({"token": token})).await {
+        Ok(res) => {
+            let ka = res.get("keyAuthorization").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if ka.is_empty() {
+                (StatusCode::NOT_FOUND, "").into_response()
+            } else {
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("text/plain; charset=utf-8"))],
+                    ka,
+                ).into_response()
+            }
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "").into_response(),
+    }
 }
 
 async fn health(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value> {

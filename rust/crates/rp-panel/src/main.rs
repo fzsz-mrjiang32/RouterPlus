@@ -3,6 +3,7 @@
 //! 面板不直接碰数据库：所有读写都走 sqlite 服务的 RPC，
 //! 这样「控制台重启」不会影响数据面，也不会出现两个进程同时写 SQLite。
 
+mod acme;
 mod api;
 mod auth;
 mod graphql;
@@ -117,6 +118,23 @@ async fn run(cfg: Config) -> Result<(), String> {
         static_addr,
         client: Client::builder(TokioExecutor::new()).build_http(),
     });
+
+    // ACME 续期后台任务：每 6 小时扫描即将到期的 acme 证书并续签
+    {
+        let st = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(6 * 3600));
+            ticker.tick().await; // 首次立即触发
+            loop {
+                ticker.tick().await;
+                match acme::renew_due(&st).await {
+                    Ok(n) if n > 0 => tracing::info!("ACME 续期检查完成：续签 {n} 张"),
+                    Ok(_) => {}
+                    Err(e) => tracing::debug!("ACME 续期检查跳过：{e}"),
+                }
+            }
+        });
+    }
 
     let public: Router<Arc<PanelState>> = Router::new()
         .route("/api/health", get(api::health))
