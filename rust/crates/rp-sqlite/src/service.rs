@@ -291,6 +291,35 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
             tx_db.commit().map_err(|e| e.to_string())?;
             Ok(json!({"updated": count}))
         }
+        "traffic.update" => {
+            let id = p_i64(params, "id").ok_or("缺少 id")?;
+            let patch = params.get("patch").unwrap_or(params);
+            let allowed: &[(&str, &str)] = &[
+                ("note", "note"), ("crawlerLabel", "crawler_label"), ("crawlerScore", "crawler_score"),
+                ("crawlerManualFlag", "crawler_manual_flag"), ("kind", "kind"), ("tag", "tag"),
+                ("wafHit", "waf_hit"), ("matchedRuleId", "matched_rule_id"),
+            ];
+            let mut sets = Vec::new();
+            let mut vals: Vec<SqlValue> = Vec::new();
+            for (json_key, col) in allowed {
+                if let Some(v) = patch.get(*json_key) {
+                    sets.push(format!("{col}=?"));
+                    vals.push(match v {
+                        Value::Bool(b) => SqlValue::Integer(*b as i64),
+                        Value::Number(n) => SqlValue::Integer(n.as_i64().unwrap_or(0)),
+                        Value::Null => SqlValue::Null,
+                        other => SqlValue::Text(other.as_str().unwrap_or("").to_string()),
+                    });
+                }
+            }
+            if sets.is_empty() {
+                return Ok(json!({"updated": 0}));
+            }
+            vals.push(SqlValue::Integer(id));
+            let sql = format!("UPDATE traffic_log SET {} WHERE id=?", sets.join(","));
+            conn.execute(&sql, params_from_iter(vals.iter())).map_err(|e| e.to_string())?;
+            Ok(json!({"updated": 1}))
+        }
         "traffic.stats" => traffic_stats(conn, p_i64(params, "minutes").unwrap_or(60)),
         "audit.add" => {
             let action = p_str(params, "action").ok_or("缺少 action")?;
@@ -400,7 +429,55 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
             let n = conn.execute("DELETE FROM admin_session WHERE token = ?1", params![token]).map_err(|e| e.to_string())?;
             Ok(json!({"removed": n}))
         }
-        other => Err(format!("未知方法：{other}")),
+        other => {
+            // 通用 CRUD：dnsAccount.list / apiKey.upsert / cacheRule.delete ...
+            if let Some(result) = crate::crud::route(conn, other, params)? {
+                return Ok(result);
+            }
+            match other {
+                "appConfig.get" => crate::crud::app_config(conn),
+                "appConfig.update" => {
+                    let input = params.get("config").unwrap_or(params);
+                    let mut merged = crate::crud::app_config(conn)?;
+                    if let (Some(a), Some(b)) = (merged.as_object_mut(), input.as_object()) {
+                        for (k, v) in b { a.insert(k.clone(), v.clone()); }
+                    }
+                    // 只更新已有列（忽略 camelCase 键），保留未知字段不落库
+                    let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('app_config')").map_err(|e| e.to_string())?;
+                    let cols: Vec<String> = stmt.query_map([], |r| r.get(0)).map_err(|e| e.to_string())?
+                        .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+                    drop(stmt);
+                    let mut sets = Vec::new();
+                    let mut vals: Vec<rusqlite::types::Value> = Vec::new();
+                    let now = now_secs();
+                    for col in cols {
+                        if col == "id" || col == "updated_at" { continue; }
+                        let key = col.split('_').enumerate().map(|(i, p)| if i == 0 { p.to_string() } else { p[..1].to_uppercase().to_string() + &p[1..] }).collect::<String>();
+                        let key2 = if col == "ota_base_url" { "otaBaseUrl" } else if col == "ota_share_code" { "otaShareCode" } else { &key };
+                        if let Some(v) = merged.get(key2) {
+                            sets.push(format!("{col}=?"));
+                            vals.push(match v {
+                                serde_json::Value::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
+                                serde_json::Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap_or(0)),
+                                serde_json::Value::Null => rusqlite::types::Value::Null,
+                                other => rusqlite::types::Value::Text(other.as_str().unwrap_or("").to_string()),
+                            });
+                        }
+                    }
+                    sets.push("updated_at=?".into());
+                    vals.push(rusqlite::types::Value::Integer(now));
+                    vals.push(rusqlite::types::Value::Text("singleton".into()));
+                    conn.execute(&format!("UPDATE app_config SET {} WHERE id=?", sets.join(",")), rusqlite::params_from_iter(vals.iter()))
+                        .map_err(|e| e.to_string())?;
+                    crate::crud::app_config(conn)
+                }
+                "clusterState.get" => crate::crud::cluster_state(conn, params.get("key").and_then(|v| v.as_str()), None),
+                "clusterState.set" => crate::crud::cluster_state(conn, params.get("key").and_then(|v| v.as_str()), params.get("value").and_then(|v| v.as_str())),
+                "clusterState.list" => crate::crud::cluster_state(conn, None, None),
+                "workerKv.get" | "workerKv.set" => crate::crud::worker_kv(conn, params),
+                _ => Err(format!("未知方法：{other}")),
+            }
+        }
     }
 }
 
@@ -472,67 +549,30 @@ fn do_ban_add(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
 }
 
 fn site_list(conn: &Connection) -> Result<Vec<Value>, String> {
-    let mut stmt = conn
-        .prepare("SELECT id,name,enabled,listen_port,server_names,target_scheme,target_host,target_port,target_path,preserve_host,cache_enabled,cache_ttl,created_at,updated_at FROM sites ORDER BY created_at")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "name": r.get::<_, String>(1)?,
-                "enabled": r.get::<_, i64>(2)? != 0,
-                "listenPort": r.get::<_, i64>(3)?,
-                "serverNames": r.get::<_, String>(4)?,
-                "targetScheme": r.get::<_, String>(5)?,
-                "targetHost": r.get::<_, String>(6)?,
-                "targetPort": r.get::<_, i64>(7)?,
-                "targetPath": r.get::<_, String>(8)?,
-                "preserveHost": r.get::<_, i64>(9)? != 0,
-                "cacheEnabled": r.get::<_, i64>(10)? != 0,
-                "cacheTtl": r.get::<_, i64>(11)?,
-                "createdAt": r.get::<_, i64>(12)?,
-                "updatedAt": r.get::<_, i64>(13)?,
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(rows)
+    crate::specs::site().list(conn, None, vec![], 1000, 0)
 }
 
 fn site_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
-    let id = p_str(params, "id").filter(|s| !s.is_empty()).unwrap_or_else(gen_id);
-    let now = now_secs();
-    let name = p_str(params, "name").unwrap_or_else(|| "未命名站点".into());
-    let target_host = p_str(params, "targetHost").ok_or("缺少 targetHost")?;
-    conn.execute(
-        "INSERT INTO sites(id,name,enabled,listen_port,server_names,target_scheme,target_host,target_port,target_path,preserve_host,cache_enabled,cache_ttl,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?13)
-         ON CONFLICT(id) DO UPDATE SET
-           name=excluded.name, enabled=excluded.enabled, listen_port=excluded.listen_port,
-           server_names=excluded.server_names, target_scheme=excluded.target_scheme,
-           target_host=excluded.target_host, target_port=excluded.target_port,
-           target_path=excluded.target_path, preserve_host=excluded.preserve_host,
-           cache_enabled=excluded.cache_enabled, cache_ttl=excluded.cache_ttl, updated_at=excluded.updated_at",
-        params![
-            id,
-            name,
-            if p_bool(params, "enabled").unwrap_or(true) { 1 } else { 0 },
-            p_i64(params, "listenPort").unwrap_or(8080),
-            p_str(params, "serverNames").unwrap_or_default(),
-            p_str(params, "targetScheme").unwrap_or_else(|| "https".into()),
-            target_host,
-            p_i64(params, "targetPort").unwrap_or(443),
-            p_str(params, "targetPath").unwrap_or_default(),
-            if p_bool(params, "preserveHost").unwrap_or(false) { 1 } else { 0 },
-            if p_bool(params, "cacheEnabled").unwrap_or(false) { 1 } else { 0 },
-            p_i64(params, "cacheTtl").unwrap_or(60),
-            now,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    let items = site_list(conn)?;
-    Ok(items.into_iter().find(|s| s["id"] == id).unwrap_or(Value::Null))
+    if p_str(params, "targetHost").map(|s| s.trim().is_empty()).unwrap_or(true) {
+        return Err("缺少 targetHost".into());
+    }
+    let mut input = params.clone();
+    let defaults = json!({
+        "targetScheme": "https", "targetPort": 443, "listenPort": 8080, "enabled": true,
+        "protocols": "legacy", "upstreamKind": "url", "targetPath": "", "serverNames": "",
+        "extraHeaders": {}, "portBindings": [], "cacheTtl": 60,
+    });
+    if let Some(obj) = defaults.as_object() {
+        let map = input.as_object_mut().unwrap();
+        for (k, v) in obj {
+            map.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+    if let Some(names) = params.get("serverNames").and_then(|v| v.as_array()) {
+        let joined = names.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(",");
+        input.as_object_mut().unwrap().insert("serverNames".into(), json!(joined));
+    }
+    crate::specs::site().upsert(conn, &input)
 }
 
 fn cert_list(conn: &Connection) -> Result<Vec<Value>, String> {
@@ -602,58 +642,36 @@ fn cert_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
 }
 
 fn rule_list(conn: &Connection) -> Result<Vec<Value>, String> {
-    let mut stmt = conn
-        .prepare("SELECT id,site_id,name,enabled,priority,match_path,match_method,action,target,status,created_at,updated_at FROM rules ORDER BY priority DESC, created_at")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(json!({
-                "id": r.get::<_, String>(0)?,
-                "siteId": r.get::<_, String>(1)?,
-                "name": r.get::<_, String>(2)?,
-                "enabled": r.get::<_, i64>(3)? != 0,
-                "priority": r.get::<_, i64>(4)?,
-                "matchPath": r.get::<_, String>(5)?,
-                "matchMethod": r.get::<_, String>(6)?,
-                "action": r.get::<_, String>(7)?,
-                "target": r.get::<_, String>(8)?,
-                "status": r.get::<_, i64>(9)?,
-                "createdAt": r.get::<_, i64>(10)?,
-                "updatedAt": r.get::<_, i64>(11)?,
-            }))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(rows)
+    crate::specs::rule().list(conn, None, vec![], 2000, 0)
 }
 
 fn rule_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
-    let id = p_str(params, "id").filter(|s| !s.is_empty()).unwrap_or_else(gen_id);
-    let now = now_secs();
-    conn.execute(
-        "INSERT INTO rules(id,site_id,name,enabled,priority,match_path,match_method,action,target,status,created_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)
-         ON CONFLICT(id) DO UPDATE SET
-           site_id=excluded.site_id, name=excluded.name, enabled=excluded.enabled, priority=excluded.priority,
-           match_path=excluded.match_path, match_method=excluded.match_method, action=excluded.action,
-           target=excluded.target, status=excluded.status, updated_at=excluded.updated_at",
-        params![
-            id,
-            p_str(params, "siteId").unwrap_or_default(),
-            p_str(params, "name").unwrap_or_default(),
-            if p_bool(params, "enabled").unwrap_or(true) { 1 } else { 0 },
-            p_i64(params, "priority").unwrap_or(0),
-            p_str(params, "matchPath").unwrap_or_default(),
-            p_str(params, "matchMethod").unwrap_or_default(),
-            p_str(params, "action").unwrap_or_else(|| "proxy".into()),
-            p_str(params, "target").unwrap_or_default(),
-            p_i64(params, "status").unwrap_or(0),
-            now,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(rule_list(conn)?.into_iter().find(|r| r["id"] == id).unwrap_or(Value::Null))
+    let mut input = params.clone();
+    let defaults = json!({
+        "enabled": true, "priority": 0, "matchMethod": "", "action": "proxy", "status": 200,
+        "rewriteMode": "LEGACY", "rewriteResHeaders": {}, "rewriteReqHeaders": {},
+        "rewriteSteps": [], "rewriteVariables": {}, "dropMode": "silent", "redirectStatus": 302,
+        "condition": "", "smartContentType": true, "passthroughMode": "inherit",
+        "passthroughPathMode": "prefix", "scopeSiteIds": [],
+    });
+    if let Some(obj) = defaults.as_object() {
+        let map = input.as_object_mut().unwrap();
+        for (k, v) in obj {
+            map.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+    }
+    if !input.get("status").map_or(false, |v| v.is_number()) {
+        let alias = if input.get("action").and_then(|v| v.as_str()) == Some("redirect") {
+            input.get("redirectStatus").or_else(|| input.get("mockStatus"))
+        } else {
+            input.get("mockStatus").or_else(|| input.get("redirectStatus"))
+        };
+        let alias_value = alias.cloned();
+        if let Some(v) = alias_value {
+            input.as_object_mut().unwrap().insert("status".into(), v);
+        }
+    }
+    crate::specs::rule().upsert(conn, &input)
 }
 
 fn waf_list(conn: &Connection) -> Result<Vec<Value>, String> {

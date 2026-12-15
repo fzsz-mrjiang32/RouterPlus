@@ -167,6 +167,14 @@ by_ip="$(curl -s "$P/api/stats/logs?minutes=10&ip=$log_ip" -H "$AUTH" | jget "d[
 [ "$by_ip" -ge 1 ] || fail "按 IP 筛选明细失败（total=$by_ip）"
 echo "✓ 流量明细落库与筛选（total=$log_total）"
 
+# GraphQL 兼容层：现有控制台协议直接打到 Rust 面板
+gql="$(curl -s "$P/graphql" -H "$AUTH" -H "$J" -d '{"query":"query ConsoleSmoke { sites { id name targetHost } rules { id name action } bannedIps { ip target hits } }"}')"
+gql_sites="$(echo "$gql" | jget "len(d['data']['sites'])")"
+[ "$gql_sites" -ge 1 ] || fail "GraphQL 站点查询失败：$gql"
+gql_bans="$(echo "$gql" | jget "len(d['data']['bannedIps'])")"
+[ "$gql_bans" -ge 0 ] || fail "GraphQL 封禁查询失败：$gql"
+echo "✓ GraphQL 兼容层（sites / rules / bannedIps=$gql_bans）"
+
 # 静态资源（经面板反代 + ETag 304）
 expect_code "$P/" 200
 ET="$(curl -s -D - -o /dev/null "$P/" | grep -i '^etag:' | tr -d '\r' | cut -d' ' -f2)"

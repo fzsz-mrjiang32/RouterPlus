@@ -5,6 +5,7 @@
 
 mod api;
 mod auth;
+mod graphql;
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -139,6 +140,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         .route("/api/stats/logs", get(api::traffic_logs))
         .route("/api/engine/status", get(api::engine_status))
         .route("/api/audit", get(api::list_audit))
+        .route("/graphql", post(graphql::handler))
         .layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
 
     let app = Router::new()

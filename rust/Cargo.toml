@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 license = "MIT"
 
@@ -41,3 +41,4 @@ rustls-pemfile = "2"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 x509-parser = "0.18"
 time = "0.3"
+graphql-parser = "0.4"

@@ -29,7 +29,7 @@ cp rp.example.json rp.json
 
 ```bash
 cargo test --workspace        # 72 项单测/集成测试
-bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（11 步断言，含 TLS 终止与流量明细）
+bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（12 步断言，含 GraphQL 兼容层）
 ```
 
 ## 常用接口（panel）
@@ -61,6 +61,8 @@ curl -s -X POST http://127.0.0.1:8081/api/certs/upload -H "Authorization: Bearer
 curl -s http://127.0.0.1:8081/api/certs -H "Authorization: Bearer $TOKEN"        # 列表不含私钥
 curl -s -X DELETE "http://127.0.0.1:8081/api/certs?id=<id>" -H "Authorization: Bearer $TOKEN"
 ```
+
+`POST /graphql` 是控制台兼容入口：前端现有 GraphQL 请求可直接打到 Rust 面板。
 
 更多端点：`/api/whitelist`、`/api/sites`、`/api/rules`、`/api/waf`、`/api/audit`、`/api/engine/status`、`/api/health`。
 证书写入后引擎通过 `config.changed` 事件热加载，下一次 TLS 握手即生效；HTTPS 入口需在配置里设置

@@ -2,7 +2,7 @@
 
 > 状态：**核心数据面、封禁体系、TLS 终止与流量明细已落地并通过端到端验证**；控制面按「先数据面、后长尾业务」分批迁移，
 > 与旧 NestJS 后端并行存在（`rust/` 目录，不覆盖 `packages/server`），未迁移清单见文末。
-> 版本：`2.3.0`（`rust/Cargo.toml`），构建产物在 `rust/target/release/rp-*`。
+> 版本：`2.4.0`（`rust/Cargo.toml`），构建产物在 `rust/target/release/rp-*`。
 
 ## 1. 为什么重写、为什么拆五个进程
 
@@ -220,6 +220,17 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
 - **封禁命中**：`BanEntry.hits` 本来在内存计数，现在每 5 秒由 `ban.hits` 批量回写到 `ban.hits` 列，
   面板封禁列表能直接看到「这条封禁拦了多少」。区间合并后多条重叠封禁的命中归到保留的那条，是近似值。
 
+## 4.8 全量业务迁移（进行中）
+
+旧 NestJS 的 33 个 Prisma 模型已在 `rp-sqlite` 全部建表（`SCHEMA` + `migrate()` 老库补列），
+并通过 `json_crud` 的声明式表规格提供 `<域>.list/get/upsert/delete/count` 通用 RPC。
+站点 / 规则已改用完整字段规格，字段与旧 Prisma 对齐。
+
+`rp-panel` 新增 `POST /graphql` 兼容层：解析前端 GraphQL 文档 + 变量，按顶层字段映射到 Rust RPC，
+再按 selection set 投影返回；覆盖控制台当前使用的查询/变更（站点、规则、封禁、WAF、证书、流量、
+审计、会话、API Key、用户策略、缓存、集群、Worker、DNS 等）。未实现字段返回标准 GraphQL errors，
+不会静默返回假数据。
+
 ## 5. 指标与可观测
 
 - `GET 127.0.0.1:9090/health`：存活、封禁段数、内核态是否生效、活跃连接数、已加载证书数、HTTPS 监听地址
@@ -246,10 +257,10 @@ accept → L1 封禁闸门 → L2 并发闸门 → HTTP 解析 → L3 限速/异
     并发限制、流量聚合与采样定容、延迟分位、上游地址解析；
     TLS 端到端 4 项（真实 TCP + 握手 + HTTP 代理）：握手并反代成功、多证书未知 SNI 拒绝、封禁源握手前被丢弃、证书热加载
   - `rp-static` 2：路径穿越防护、MIME
-- `rust/scripts/e2e.sh`：起模拟上游 + 整套五进程，11 步断言全通过
+- `rust/scripts/e2e.sh`：起模拟上游 + 整套五进程，12 步断言全通过
   （就绪 → 鉴权 401/登录 → 代理与站点匹配 → TLS 自签证书热加载与 HTTPS 反代 → 规则/WAF 403 →
   一键封禁 403 与 drop → 段封禁/查询/解封 → 流量统计 → 明细落库与按 IP 筛选 →
-  静态资源 200/304 → 杀 engine 自动重启）
+  GraphQL 兼容层（sites/rules/bannedIps）→ 静态资源 200/304 → 杀 engine 自动重启）
 - Release 构建：5 个二进制合计约 31 MB（engine 9.2M、sqlite 7.0M、panel 6.7M、static 4.1M、bootstrap 3.7M；TLS 引入 rustls-pemfile / rcgen / x509-parser 后略有增长）
 
 ## 7. 未迁移清单（与旧后端的差异）
@@ -262,7 +273,7 @@ Rust 侧未实现或只做了最小形态，**两套后端当前是并行的，�
 | 反向代理 / 站点 / 重写规则 / WAF / 白名单 / 审计 / 会话 | ✅ 已迁移（简化版） | 规则只支持前缀+方法匹配与 block/redirect/mock/proxy 改写 |
 | 封禁体系（含段封禁、内核态、行为异常、WAF 联动） | ✅ 新实现，能力超过旧版 | 见第 4 节 |
 | 流量统计 | ✅ 分钟聚合 + 逐请求明细采样落库 | 明细按采样率写入（默认 1%），可按 IP/站点/状态/关键字筛选；未做浏览器端明细页 |
-| 控制台前端对接 | ⚠️ REST `/api/*` | 前端目前调 GraphQL `/graphql`，需要一层适配或前端切换 |
+| 控制台前端对接 | ⚠️ `/graphql` 兼容层已上线 | 前端协议可直连 Rust 面板；入口切换与旧后端下线待完成 |
 | 缓存 / CDN 规则 / SWR / Vary | ❌ 未迁移 | 旧版一期+二期逻辑留在 TS |
 | 集群 master/slave、增量同步、节点聚合 | ❌ 未迁移 | |
 | WebSocket 代理、帧级观测、WS 规则 | ❌ 未迁移 | |
@@ -310,7 +321,7 @@ WantedBy=multi-user.target
 
 ## 9. 后续计划
 
-1. 面板前端从 GraphQL 切到 `/api/*`（或给 Rust 面板加 `/graphql` 兼容层），让控制台真正跑在新后端上。
+1. ~~面板 GraphQL 兼容层~~ 已上线（见 4.8），下一步把控制台默认入口切到 Rust 面板并下线 NestJS。
 2. 在已有 TLS 终止之上补 ACME 自动签发与续期（含 HTTP-01 / DNS-01），之后才能把公网 443 流量切到 Rust 数据面。
 3. 迁移缓存/CDN、WebSocket、集群三块（旧版二期成果），并复用本次的封禁闸门与并发模型。
 4. ~~流量明细落库（按采样率）与封禁命中计数回写~~ 已完成（见 4.7），下一步是控制台明细页与采样率可视化配置。

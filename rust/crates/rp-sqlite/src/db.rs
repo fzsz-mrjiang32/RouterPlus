@@ -39,6 +39,22 @@ CREATE TABLE IF NOT EXISTS sites(
   target_host TEXT NOT NULL,
   target_port INTEGER NOT NULL DEFAULT 443,
   target_path TEXT NOT NULL DEFAULT '',
+  tls_port INTEGER NOT NULL DEFAULT 443,
+  protocols TEXT NOT NULL DEFAULT 'legacy',
+  port_bindings TEXT NOT NULL DEFAULT '',
+  source_path TEXT NOT NULL DEFAULT '',
+  tls INTEGER NOT NULL DEFAULT 0,
+  certificate_id TEXT NOT NULL DEFAULT '',
+  upstream_kind TEXT NOT NULL DEFAULT 'url',
+  upstream_ref TEXT NOT NULL DEFAULT '',
+  identity_module_id TEXT NOT NULL DEFAULT '',
+  extra_headers TEXT NOT NULL DEFAULT '{}',
+  is_console INTEGER NOT NULL DEFAULT 0,
+  block_exploits INTEGER NOT NULL DEFAULT 0,
+  block_websocket INTEGER NOT NULL DEFAULT 0,
+  http2 INTEGER NOT NULL DEFAULT 1,
+  order_no INTEGER NOT NULL DEFAULT 100,
+  note TEXT NOT NULL DEFAULT '',
   preserve_host INTEGER NOT NULL DEFAULT 0,
   cache_enabled INTEGER NOT NULL DEFAULT 0,
   cache_ttl INTEGER NOT NULL DEFAULT 60,
@@ -57,6 +73,36 @@ CREATE TABLE IF NOT EXISTS rules(
   action TEXT NOT NULL DEFAULT 'proxy',
   target TEXT NOT NULL DEFAULT '',
   status INTEGER NOT NULL DEFAULT 0,
+  mock_status INTEGER,
+  mock_body TEXT,
+  rewrite_patch TEXT,
+  rewrite_json_patch TEXT,
+  rewrite_req_body TEXT,
+  scope_site_ids TEXT DEFAULT '',
+  delay_ms INTEGER,
+  note TEXT DEFAULT '',
+  rewrite_mode TEXT NOT NULL DEFAULT 'LEGACY',
+  rewrite_res_headers TEXT NOT NULL DEFAULT '{}',
+  rewrite_req_headers TEXT NOT NULL DEFAULT '{}',
+  rewrite_steps TEXT NOT NULL DEFAULT '[]',
+  rewrite_variables TEXT NOT NULL DEFAULT '{}',
+  rule_group_id TEXT NOT NULL DEFAULT '',
+  user_group_scope TEXT NOT NULL DEFAULT '',
+  drop_mode TEXT NOT NULL DEFAULT 'silent',
+  redirect_to TEXT DEFAULT '',
+  redirect_status INTEGER NOT NULL DEFAULT 302,
+  override_status INTEGER,
+  condition TEXT NOT NULL DEFAULT '',
+  response_file TEXT,
+  response_file_type TEXT,
+  smart_content_type INTEGER NOT NULL DEFAULT 1,
+  passthrough_mode TEXT NOT NULL DEFAULT 'inherit',
+  passthrough_url TEXT NOT NULL DEFAULT '',
+  passthrough_path_mode TEXT NOT NULL DEFAULT 'prefix',
+  passthrough_path_prefix TEXT NOT NULL DEFAULT '',
+  match_count INTEGER NOT NULL DEFAULT 0,
+  exec_count INTEGER NOT NULL DEFAULT 0,
+  last_match_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -99,7 +145,61 @@ CREATE TABLE IF NOT EXISTS traffic_log(
   duration_ms INTEGER NOT NULL DEFAULT 0,
   site_id TEXT NOT NULL DEFAULT '',
   blocked INTEGER NOT NULL DEFAULT 0,
-  ua TEXT NOT NULL DEFAULT ''
+  ua TEXT NOT NULL DEFAULT '',
+  scheme TEXT NOT NULL DEFAULT '',
+  req_headers TEXT NOT NULL DEFAULT '{}',
+  req_body TEXT NOT NULL DEFAULT '',
+  resp_headers TEXT NOT NULL DEFAULT '{}',
+  resp_body TEXT NOT NULL DEFAULT '',
+  orig_req_headers TEXT NOT NULL DEFAULT '',
+  orig_req_body TEXT NOT NULL DEFAULT '',
+  orig_resp_headers TEXT NOT NULL DEFAULT '',
+  orig_resp_body TEXT NOT NULL DEFAULT '',
+  matched_rule_id TEXT NOT NULL DEFAULT '',
+  matched_rules TEXT NOT NULL DEFAULT '',
+  upstream_url TEXT NOT NULL DEFAULT '',
+  content_type TEXT NOT NULL DEFAULT '',
+  body_is_binary INTEGER NOT NULL DEFAULT 0,
+  timing_rule_ms INTEGER NOT NULL DEFAULT 0,
+  timing_upstream_ms INTEGER NOT NULL DEFAULT 0,
+  timing_body_ms INTEGER NOT NULL DEFAULT 0,
+  req_size INTEGER NOT NULL DEFAULT 0,
+  resp_size INTEGER NOT NULL DEFAULT 0,
+  error_type TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  client_ip TEXT NOT NULL DEFAULT '',
+  upstream_ip TEXT NOT NULL DEFAULT '',
+  upstream_port INTEGER NOT NULL DEFAULT 0,
+  http_version TEXT NOT NULL DEFAULT '',
+  tls_version TEXT NOT NULL DEFAULT '',
+  timing_dns_ms INTEGER NOT NULL DEFAULT 0,
+  timing_tcp_ms INTEGER NOT NULL DEFAULT 0,
+  timing_tls_ms INTEGER NOT NULL DEFAULT 0,
+  timing_ttfb_ms INTEGER NOT NULL DEFAULT 0,
+  timing_download_ms INTEGER NOT NULL DEFAULT 0,
+  req_content_type TEXT NOT NULL DEFAULT '',
+  user_name TEXT NOT NULL DEFAULT '',
+  account_key TEXT NOT NULL DEFAULT '',
+  device_key TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
+  site_name TEXT NOT NULL DEFAULT '',
+  client_ip_geo TEXT NOT NULL DEFAULT '',
+  listen_ip TEXT NOT NULL DEFAULT '',
+  listen_port INTEGER NOT NULL DEFAULT 0,
+  egress_ip TEXT NOT NULL DEFAULT '',
+  egress_ip_geo TEXT NOT NULL DEFAULT '',
+  upstream_ip_geo TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  crawler_score INTEGER NOT NULL DEFAULT 0,
+  crawler_label TEXT NOT NULL DEFAULT '',
+  crawler_manual_flag INTEGER NOT NULL DEFAULT 0,
+  crawler_hits TEXT NOT NULL DEFAULT '',
+  device_ids TEXT NOT NULL DEFAULT '',
+  timing_inbound_tls_ms INTEGER NOT NULL DEFAULT 0,
+  connection_reused INTEGER NOT NULL DEFAULT 0,
+  hit_rule_ids TEXT NOT NULL DEFAULT '',
+  waf_hit TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_traffic_log_ts ON traffic_log(ts);
 CREATE INDEX IF NOT EXISTS idx_traffic_log_ip ON traffic_log(ip, ts);
@@ -137,16 +237,257 @@ CREATE TABLE IF NOT EXISTS certificate(
   cert_pem TEXT NOT NULL,
   key_pem TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'self_signed',
+  provider TEXT NOT NULL DEFAULT 'letsencrypt',
+  challenge TEXT NOT NULL DEFAULT 'dns-01',
+  status TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT NOT NULL DEFAULT '',
+  dns_account_id TEXT NOT NULL DEFAULT '',
+  key_type TEXT NOT NULL DEFAULT 'ec-256',
+  auto_renew INTEGER NOT NULL DEFAULT 1,
   expires_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+-- 全量迁移：旧 NestJS 业务表（bool=INTEGER，DateTime=Unix 秒，JSON=TEXT）
+CREATE TABLE IF NOT EXISTS dns_account(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'cloudflare',
+  api_token TEXT NOT NULL DEFAULT '', zone_id TEXT NOT NULL DEFAULT '', auto_dns INTEGER NOT NULL DEFAULT 1,
+  public_ip TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS identity_module(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'none',
+  config TEXT NOT NULL DEFAULT '{}', enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rule_group(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '',
+  default_params TEXT NOT NULL DEFAULT '{}', priority INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crawler_path_mark(
+  id TEXT PRIMARY KEY, path TEXT NOT NULL, match_type TEXT NOT NULL DEFAULT 'prefix',
+  note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crawler_path ON crawler_path_mark(path);
+CREATE TABLE IF NOT EXISTS managed_folder(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS managed_file(
+  id TEXT PRIMARY KEY, asset_name TEXT NOT NULL UNIQUE, original_name TEXT NOT NULL, content_type TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0, uploaded_at INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '',
+  folder_id TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT 'files'
+);
+CREATE TABLE IF NOT EXISTS user_group(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ip_meta(
+  ip TEXT PRIMARY KEY, tag TEXT NOT NULL DEFAULT '', whitelisted INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS api_key(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL UNIQUE, key_hash TEXT NOT NULL UNIQUE,
+  scopes TEXT NOT NULL DEFAULT '[]', enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
+  last_used_at INTEGER, expires_at INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_policy(
+  id TEXT PRIMARY KEY, user_name TEXT NOT NULL UNIQUE, policy_json TEXT NOT NULL DEFAULT '{}',
+  note TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT 'console',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS strategy_template(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'paste',
+  original_json TEXT NOT NULL, draft_json TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS banned_device(
+  id TEXT PRIMARY KEY, device_key TEXT NOT NULL UNIQUE, reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS proxy_session(
+  id TEXT PRIMARY KEY, account_key TEXT NOT NULL DEFAULT '', user_group_id TEXT NOT NULL DEFAULT '',
+  user_name TEXT NOT NULL DEFAULT '', device_key TEXT NOT NULL DEFAULT '', device_id TEXT NOT NULL DEFAULT '',
+  token TEXT NOT NULL DEFAULT '', auth_token TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL DEFAULT '',
+  token_seen_at INTEGER, source TEXT NOT NULL DEFAULT '', last_seen_at INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1, banned INTEGER NOT NULL DEFAULT 0, ban_reason TEXT NOT NULL DEFAULT '',
+  deleted_at INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_config(
+  id TEXT PRIMARY KEY, upstream_base TEXT NOT NULL DEFAULT '', login_expired_status INTEGER,
+  login_expired_message TEXT NOT NULL DEFAULT '', console_path TEXT NOT NULL DEFAULT '/_console',
+  console_enabled INTEGER NOT NULL DEFAULT 1, console_port INTEGER NOT NULL DEFAULT 0,
+  default_proxy INTEGER NOT NULL DEFAULT 1, theme TEXT NOT NULL DEFAULT 'light',
+  min_error_samples INTEGER NOT NULL DEFAULT 20, banned_default_method TEXT NOT NULL DEFAULT 'drop',
+  ban_scope TEXT NOT NULL DEFAULT 'user', ota_base_url TEXT NOT NULL DEFAULT '', ota_share_code TEXT NOT NULL DEFAULT '',
+  cookie_secure INTEGER NOT NULL DEFAULT 0, cors_origins TEXT NOT NULL DEFAULT '', trusted_proxies TEXT NOT NULL DEFAULT '',
+  mask_sensitive_body INTEGER NOT NULL DEFAULT 0, mask_sensitive_headers INTEGER NOT NULL DEFAULT 0,
+  waf_trusted_ips TEXT NOT NULL DEFAULT '', waf_whitelist_mode TEXT NOT NULL DEFAULT 'only',
+  crawler_config TEXT NOT NULL DEFAULT '', device_lookup_enabled INTEGER NOT NULL DEFAULT 0,
+  device_lookup_url TEXT NOT NULL DEFAULT '', device_lookup_param_template TEXT NOT NULL DEFAULT 'deviceId={deviceId}',
+  device_lookup_protocol TEXT NOT NULL DEFAULT 'ygk', device_lookup_user_fields TEXT NOT NULL DEFAULT '',
+  max_upload_bytes INTEGER NOT NULL DEFAULT 2097152, drag_press_ms INTEGER NOT NULL DEFAULT 120,
+  default_upstream_folder TEXT NOT NULL DEFAULT '', unmatched_site_rule TEXT NOT NULL DEFAULT '',
+  ui_density TEXT NOT NULL DEFAULT 'cozy', use_preview_engine INTEGER NOT NULL DEFAULT 0,
+  engine_tier TEXT NOT NULL DEFAULT 'nest', updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS page(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, folder_name TEXT NOT NULL DEFAULT '',
+  route_prefix TEXT NOT NULL DEFAULT '', hosts TEXT NOT NULL DEFAULT '', index_file TEXT NOT NULL DEFAULT 'index.html',
+  enabled INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS worker(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, script TEXT NOT NULL DEFAULT '', route TEXT NOT NULL DEFAULT '',
+  hosts TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, exec_count INTEGER NOT NULL DEFAULT 0,
+  last_run_at INTEGER, timeout_ms INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS worker_kv(
+  id TEXT PRIMARY KEY, worker_name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL, UNIQUE(worker_name, key)
+);
+CREATE TABLE IF NOT EXISTS waf_access_rule(
+  id TEXT PRIMARY KEY, list TEXT NOT NULL DEFAULT 'blacklist', kind TEXT NOT NULL DEFAULT 'cidr',
+  pattern TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', region TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT 'drop', note TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_identity(
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL UNIQUE, first_seen_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL,
+  hit_count INTEGER NOT NULL DEFAULT 0, ips TEXT NOT NULL DEFAULT '[]', users TEXT NOT NULL DEFAULT '[]',
+  last_geo TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_port(
+  id TEXT PRIMARY KEY, port INTEGER NOT NULL UNIQUE, tls INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+  protocol TEXT NOT NULL DEFAULT 'http', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plugin(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '1.0.0', enabled INTEGER NOT NULL DEFAULT 0,
+  config TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_attempt(
+  id TEXT PRIMARY KEY, ip TEXT NOT NULL, success INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempt_ip_ts ON auth_attempt(ip, ts);
+CREATE TABLE IF NOT EXISTS cluster_node(
+  id TEXT PRIMARY KEY, node_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'slave',
+  token_hash TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'offline', config_version INTEGER NOT NULL DEFAULT 0,
+  last_seen_at INTEGER, last_error TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', version_code INTEGER NOT NULL DEFAULT 0,
+  listen_addr TEXT NOT NULL DEFAULT '', stats TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cluster_state(
+  key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cache_rule(
+  id TEXT PRIMARY KEY, site_id TEXT NOT NULL DEFAULT '', path_prefix TEXT NOT NULL DEFAULT '/', enabled INTEGER NOT NULL DEFAULT 1,
+  ttl_seconds INTEGER NOT NULL DEFAULT 60, query_mode TEXT NOT NULL DEFAULT 'all', query_allow TEXT NOT NULL DEFAULT '',
+  vary_mode TEXT NOT NULL DEFAULT 'strict', stale_seconds INTEGER NOT NULL DEFAULT 0, priority INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cache_rule_site ON cache_rule(site_id, enabled);
 "#;
 
 pub fn gen_id() -> String {
     use rand::Rng;
     let mut rng = rand::thread_rng();
     (0..16).map(|_| format!("{:x}", rng.gen_range(0..16u8))).collect()
+}
+
+/// 老库升级：SCHEMA 里的 CREATE TABLE IF NOT EXISTS 只能建新表，
+/// 已存在的 sites/rules/certificate/traffic_log 需要逐列补字段（SQLite 支持 ADD COLUMN）。
+/// 重复列报错直接忽略，保证多次启动幂等。
+pub fn migrate(conn: &Connection) -> Result<(), String> {
+    const ADDS: &[(&str, &str)] = &[
+        ("sites", "tls_port INTEGER NOT NULL DEFAULT 443"),
+        ("sites", "protocols TEXT NOT NULL DEFAULT 'legacy'"),
+        ("sites", "port_bindings TEXT NOT NULL DEFAULT ''"),
+        ("sites", "source_path TEXT NOT NULL DEFAULT ''"),
+        ("sites", "tls INTEGER NOT NULL DEFAULT 0"),
+        ("sites", "certificate_id TEXT NOT NULL DEFAULT ''"),
+        ("sites", "upstream_kind TEXT NOT NULL DEFAULT 'url'"),
+        ("sites", "upstream_ref TEXT NOT NULL DEFAULT ''"),
+        ("sites", "identity_module_id TEXT NOT NULL DEFAULT ''"),
+        ("sites", "extra_headers TEXT NOT NULL DEFAULT '{}'"),
+        ("sites", "is_console INTEGER NOT NULL DEFAULT 0"),
+        ("sites", "block_exploits INTEGER NOT NULL DEFAULT 0"),
+        ("sites", "block_websocket INTEGER NOT NULL DEFAULT 0"),
+        ("sites", "http2 INTEGER NOT NULL DEFAULT 1"),
+        ("sites", "order_no INTEGER NOT NULL DEFAULT 100"),
+        ("sites", "note TEXT NOT NULL DEFAULT ''"),
+        ("rules", "mock_status INTEGER"),
+        ("rules", "mock_body TEXT"),
+        ("rules", "rewrite_patch TEXT"),
+        ("rules", "rewrite_json_patch TEXT"),
+        ("rules", "rewrite_req_body TEXT"),
+        ("rules", "scope_site_ids TEXT NOT NULL DEFAULT ''"),
+        ("rules", "delay_ms INTEGER"),
+        ("rules", "note TEXT NOT NULL DEFAULT ''"),
+        ("rules", "rewrite_mode TEXT NOT NULL DEFAULT 'LEGACY'"),
+        ("rules", "rewrite_res_headers TEXT NOT NULL DEFAULT '{}'"),
+        ("rules", "rewrite_req_headers TEXT NOT NULL DEFAULT '{}'"),
+        ("rules", "rewrite_steps TEXT NOT NULL DEFAULT '[]'"),
+        ("rules", "rewrite_variables TEXT NOT NULL DEFAULT '{}'"),
+        ("rules", "rule_group_id TEXT NOT NULL DEFAULT ''"),
+        ("rules", "user_group_scope TEXT NOT NULL DEFAULT ''"),
+        ("rules", "drop_mode TEXT NOT NULL DEFAULT 'silent'"),
+        ("rules", "redirect_to TEXT NOT NULL DEFAULT ''"),
+        ("rules", "redirect_status INTEGER NOT NULL DEFAULT 302"),
+        ("rules", "override_status INTEGER"),
+        ("rules", "condition TEXT NOT NULL DEFAULT ''"),
+        ("rules", "response_file TEXT"),
+        ("rules", "response_file_type TEXT"),
+        ("rules", "smart_content_type INTEGER NOT NULL DEFAULT 1"),
+        ("rules", "passthrough_mode TEXT NOT NULL DEFAULT 'inherit'"),
+        ("rules", "passthrough_url TEXT NOT NULL DEFAULT ''"),
+        ("rules", "passthrough_path_mode TEXT NOT NULL DEFAULT 'prefix'"),
+        ("rules", "passthrough_path_prefix TEXT NOT NULL DEFAULT ''"),
+        ("rules", "match_count INTEGER NOT NULL DEFAULT 0"),
+        ("rules", "exec_count INTEGER NOT NULL DEFAULT 0"),
+        ("rules", "last_match_at INTEGER"),
+        ("certificate", "provider TEXT NOT NULL DEFAULT 'letsencrypt'"),
+        ("certificate", "challenge TEXT NOT NULL DEFAULT 'dns-01'"),
+        ("certificate", "status TEXT NOT NULL DEFAULT 'pending'"),
+        ("certificate", "last_error TEXT NOT NULL DEFAULT ''"),
+        ("certificate", "dns_account_id TEXT NOT NULL DEFAULT ''"),
+        ("certificate", "key_type TEXT NOT NULL DEFAULT 'ec-256'"),
+        ("certificate", "auto_renew INTEGER NOT NULL DEFAULT 1"),
+    ];
+    // traffic_log 的扩展列从 schema 里抽出来太脆，显式列一份
+    const TRAFFIC_COLS: &[&str] = &[
+        "scheme TEXT NOT NULL DEFAULT ''", "req_headers TEXT NOT NULL DEFAULT '{}'", "req_body TEXT NOT NULL DEFAULT ''",
+        "resp_headers TEXT NOT NULL DEFAULT '{}'", "resp_body TEXT NOT NULL DEFAULT ''",
+        "orig_req_headers TEXT NOT NULL DEFAULT ''", "orig_req_body TEXT NOT NULL DEFAULT ''",
+        "orig_resp_headers TEXT NOT NULL DEFAULT ''", "orig_resp_body TEXT NOT NULL DEFAULT ''",
+        "matched_rule_id TEXT NOT NULL DEFAULT ''", "matched_rules TEXT NOT NULL DEFAULT ''",
+        "upstream_url TEXT NOT NULL DEFAULT ''", "content_type TEXT NOT NULL DEFAULT ''",
+        "body_is_binary INTEGER NOT NULL DEFAULT 0", "timing_rule_ms INTEGER NOT NULL DEFAULT 0",
+        "timing_upstream_ms INTEGER NOT NULL DEFAULT 0", "timing_body_ms INTEGER NOT NULL DEFAULT 0",
+        "req_size INTEGER NOT NULL DEFAULT 0", "resp_size INTEGER NOT NULL DEFAULT 0",
+        "error_type TEXT NOT NULL DEFAULT ''", "error_message TEXT NOT NULL DEFAULT ''",
+        "client_ip TEXT NOT NULL DEFAULT ''", "upstream_ip TEXT NOT NULL DEFAULT ''", "upstream_port INTEGER NOT NULL DEFAULT 0",
+        "http_version TEXT NOT NULL DEFAULT ''", "tls_version TEXT NOT NULL DEFAULT ''",
+        "timing_dns_ms INTEGER NOT NULL DEFAULT 0", "timing_tcp_ms INTEGER NOT NULL DEFAULT 0",
+        "timing_tls_ms INTEGER NOT NULL DEFAULT 0", "timing_ttfb_ms INTEGER NOT NULL DEFAULT 0",
+        "timing_download_ms INTEGER NOT NULL DEFAULT 0", "req_content_type TEXT NOT NULL DEFAULT ''",
+        "user_name TEXT NOT NULL DEFAULT ''", "account_key TEXT NOT NULL DEFAULT ''",
+        "device_key TEXT NOT NULL DEFAULT ''", "token_hash TEXT NOT NULL DEFAULT ''",
+        "kind TEXT NOT NULL DEFAULT ''", "site_name TEXT NOT NULL DEFAULT ''",
+        "client_ip_geo TEXT NOT NULL DEFAULT ''", "listen_ip TEXT NOT NULL DEFAULT ''", "listen_port INTEGER NOT NULL DEFAULT 0",
+        "egress_ip TEXT NOT NULL DEFAULT ''", "egress_ip_geo TEXT NOT NULL DEFAULT ''", "upstream_ip_geo TEXT NOT NULL DEFAULT ''",
+        "note TEXT NOT NULL DEFAULT ''", "crawler_score INTEGER NOT NULL DEFAULT 0", "crawler_label TEXT NOT NULL DEFAULT ''",
+        "crawler_manual_flag INTEGER NOT NULL DEFAULT 0", "crawler_hits TEXT NOT NULL DEFAULT ''",
+        "device_ids TEXT NOT NULL DEFAULT ''", "timing_inbound_tls_ms INTEGER NOT NULL DEFAULT 0",
+        "connection_reused INTEGER NOT NULL DEFAULT 0", "hit_rule_ids TEXT NOT NULL DEFAULT ''", "waf_hit TEXT NOT NULL DEFAULT ''",
+    ];
+    let mut adds: Vec<(&str, String)> = ADDS.iter().map(|(t, c)| (*t, c.to_string())).collect();
+    adds.extend(TRAFFIC_COLS.iter().map(|c| ("traffic_log", c.to_string())));
+    for (table, col) in adds {
+        let sql = format!("ALTER TABLE {table} ADD COLUMN {col}");
+        if let Err(e) = conn.execute(&sql, []) {
+            let msg = e.to_string();
+            if !msg.contains("duplicate column name") {
+                return Err(format!("升级表 {table} 失败：{msg}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn open(path: &std::path::Path) -> Result<Connection, String> {
@@ -158,6 +499,7 @@ pub fn open(path: &std::path::Path) -> Result<Connection, String> {
     conn.pragma_update(None, "synchronous", "NORMAL").map_err(|e| e.to_string())?;
     conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| e.to_string())?;
     conn.execute_batch(SCHEMA).map_err(|e| format!("初始化表结构失败：{e}"))?;
+    migrate(&conn)?;
     Ok(conn)
 }
 
