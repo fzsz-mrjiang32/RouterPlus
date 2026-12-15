@@ -1,0 +1,27 @@
+[package]
+name = "rp-engine"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rp-engine"
+path = "src/main.rs"
+
+[dependencies]
+rp-core = { path = "../rp-core" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+hyper-rustls.workspace = true
+rustls.workspace = true
+http-body-util.workspace = true
+tower.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+arc-swap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+regex.workspace = true

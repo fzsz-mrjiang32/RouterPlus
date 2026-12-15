@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# 五进程端到端冒烟：模拟上游 + bootstrap 拉起全部进程，验证
+# 登录鉴权 / 反向代理 / 规则拦截 / WAF / 一键封禁 / 段封禁 / 解封 / 统计 / 静态资源
+#
+# 用法：rust/scripts/e2e.sh [debug|release]
+set -euo pipefail
+
+PROFILE="${1:-debug}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+RUST_DIR="$ROOT/rust"
+BIN_DIR="$RUST_DIR/target/$PROFILE"
+[ -x "$BIN_DIR/rp-bootstrap" ] || { echo "找不到 $BIN_DIR/rp-bootstrap，先 cargo build"; exit 1; }
+
+WORK="$(mktemp -d /tmp/rp-e2e.XXXXXX)"
+ENGINE_PORT=28080
+ADMIN_PORT=29090
+PANEL_PORT=28081
+STATIC_PORT=28083
+UPSTREAM_PORT=28090
+ETH_IP="$(ip -4 addr show scope global | awk '/inet /{split($2,a,"/"); print a[1]; exit}')"
+
+cleanup() {
+  if [ -f "$WORK/run/bootstrap.pid" ]; then
+    kill -TERM "$(cat "$WORK/run/bootstrap.pid")" 2>/dev/null || true
+  fi
+  [ -n "${UPSTREAM_PID:-}" ] && kill "$UPSTREAM_PID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+cat > "$WORK/rp.json" <<JSON
+{
+  "data_dir": "$WORK/data",
+  "run_dir": "$WORK/run",
+  "log_level": "info",
+  "engine": { "listen": "0.0.0.0:$ENGINE_PORT", "admin_listen": "127.0.0.1:$ADMIN_PORT", "max_connections": 1024, "max_connections_per_ip": 64 },
+  "panel": { "listen": "127.0.0.1:$PANEL_PORT", "admin_password": "e2e-pass", "static_upstream": "http://127.0.0.1:$STATIC_PORT" },
+  "static_service": { "listen": "127.0.0.1:$STATIC_PORT", "root": "$ROOT/packages/web/dist" },
+  "ban": { "kernel_enabled": false }
+}
+JSON
+
+cat > "$WORK/upstream.py" <<'PY'
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith('/ok'):
+            b = b'hello-upstream'
+            self.send_response(200); self.send_header('content-type','text/plain')
+            self.send_header('content-length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        else:
+            self.send_response(404); self.end_headers(); self.wfile.write(b'not found')
+    def log_message(self, *a): pass
+ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PY
+python3 "$WORK/upstream.py" "$UPSTREAM_PORT" >/dev/null 2>&1 &
+UPSTREAM_PID=$!
+
+cd "$RUST_DIR"
+RP_CONFIG="$WORK/rp.json" "$BIN_DIR/rp-bootstrap" run > "$WORK/bootstrap.log" 2>&1 &
+BOOTSTRAP_PID=$!
+
+P="http://127.0.0.1:$PANEL_PORT"
+for _ in $(seq 1 60); do
+  curl -sf "$P/api/health" >/dev/null 2>&1 && break
+  sleep 0.25
+done
+curl -sf "$P/api/health" >/dev/null || { echo "面板未就绪"; tail -30 "$WORK/bootstrap.log"; exit 1; }
+echo "✓ 五进程已就绪"
+
+fail() { echo "✗ $1"; tail -30 "$WORK/bootstrap.log"; exit 1; }
+expect_code() { # url expected_code [curl args...]
+  local url="$1" want="$2"; shift 2
+  local got
+  got="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@" "$url" || true)"
+  [ "$got" = "$want" ] || fail "$url 期望 $want 实得 $got"
+}
+jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1], {'d': d}))" "$1"; }
+
+# 鉴权
+expect_code "$P/api/bans" 401
+TOKEN="$(curl -s -X POST "$P/api/auth/login" -H 'content-type: application/json' \
+  -d '{"username":"admin","password":"e2e-pass"}' | jget "d['token']")"
+[ -n "$TOKEN" ] || fail "登录失败"
+AUTH="Authorization: Bearer $TOKEN"
+J='content-type: application/json'
+echo "✓ 登录与鉴权"
+
+# 站点 + 代理
+curl -s -X POST "$P/api/sites" -H "$AUTH" -H "$J" \
+  -d "{\"name\":\"demo\",\"targetScheme\":\"http\",\"targetHost\":\"127.0.0.1\",\"targetPort\":$UPSTREAM_PORT,\"serverNames\":\"test.local\"}" >/dev/null
+sleep 0.4
+body="$(curl -s --max-time 5 -H 'Host: test.local' "http://127.0.0.1:$ENGINE_PORT/ok")"
+[ "$body" = "hello-upstream" ] || fail "代理返回异常：$body"
+expect_code "http://127.0.0.1:$ENGINE_PORT/nope" 404 -H 'Host: test.local'
+expect_code "http://127.0.0.1:$ENGINE_PORT/ok" 404 -H 'Host: unknown.local'
+echo "✓ 反向代理与站点匹配"
+
+# 规则拦截 + WAF
+curl -s -X POST "$P/api/rules" -H "$AUTH" -H "$J" -d '{"name":"block-admin","matchPath":"/admin","action":"block"}' >/dev/null
+curl -s -X POST "$P/api/waf" -H "$AUTH" -H "$J" -d '{"name":"dotenv","kind":"path","pattern":".env","action":"block"}' >/dev/null
+sleep 0.4
+expect_code "http://127.0.0.1:$ENGINE_PORT/admin/x" 403 -H 'Host: test.local'
+expect_code "http://127.0.0.1:$ENGINE_PORT/.env" 403 -H 'Host: test.local'
+echo "✓ 规则拦截与 WAF"
+
+# 一键封禁（status403 便于断言）→ 命中后连接层直接 403
+curl -s -X POST "$P/api/bans" -H "$AUTH" -H "$J" \
+  -d "{\"target\":\"$ETH_IP\",\"reason\":\"e2e\",\"ttl_secs\":120,\"method\":\"status403\"}" >/dev/null
+sleep 0.4
+expect_code "http://$ETH_IP:$ENGINE_PORT/ok" 403 -H 'Host: test.local'
+# 环回永远放行
+expect_code "http://127.0.0.1:$ENGINE_PORT/ok" 200 -H 'Host: test.local'
+# drop 方式：连接被直接关闭（curl 非 0 退出）
+curl -s -X POST "$P/api/bans" -H "$AUTH" -H "$J" \
+  -d "{\"target\":\"$ETH_IP\",\"reason\":\"e2e drop\",\"ttl_secs\":120}" >/dev/null
+sleep 0.4
+if curl -s -o /dev/null --max-time 4 -H 'Host: test.local' "http://$ETH_IP:$ENGINE_PORT/ok"; then
+  fail "drop 封禁未生效"
+fi
+echo "✓ 一键封禁（status403 / drop）"
+
+# 段封禁 + 查询 + 解封（先清掉单 IP 的 drop 封禁，避免盖住段封禁的 403 断言）
+curl -s -X DELETE "$P/api/bans?target=$ETH_IP" -H "$AUTH" >/dev/null
+curl -s -X POST "$P/api/bans" -H "$AUTH" -H "$J" \
+  -d "{\"target\":\"$ETH_IP\",\"prefix\":24,\"reason\":\"e2e 段封禁\",\"method\":\"status403\"}" >/dev/null
+sleep 0.4
+seg="$(echo "$ETH_IP" | awk -F. '{print $1"."$2"."$3".99"}')"
+banned="$(curl -s "$P/api/bans/check?ip=$seg" -H "$AUTH" | jget "d['result']['banned']")"
+[ "$banned" = "True" ] || fail "段封禁未覆盖 $seg"
+expect_code "http://$ETH_IP:$ENGINE_PORT/ok" 403 -H 'Host: test.local'
+curl -s -X DELETE "$P/api/bans?target=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$(echo "$ETH_IP" | awk -F. '{print $1"."$2"."$3".0"}')/24")" -H "$AUTH" >/dev/null || true
+curl -s -X DELETE "$P/api/bans?target=$ETH_IP" -H "$AUTH" >/dev/null
+sleep 0.4
+expect_code "http://$ETH_IP:$ENGINE_PORT/ok" 200 -H 'Host: test.local'
+echo "✓ 段封禁 / 查询 / 解封"
+
+# 统计与指标（engine 每 5 秒把分钟聚合 flush 给 sqlite）
+sleep 5.5
+stats="$(curl -s "$P/api/stats/overview?minutes=10" -H "$AUTH")"
+reqs="$(echo "$stats" | jget "d['traffic']['totals']['requests']")"
+p95="$(echo "$stats" | jget "d['engine']['metrics']['latency']['p95Ms']")"
+[ "$reqs" -ge 5 ] || fail "流量统计未落库（requests=$reqs）"
+[ "$p95" -ge 0 ] || fail "延迟指标缺失"
+echo "✓ 流量统计（requests=$reqs, p95=${p95}ms）"
+
+# 静态资源（经面板反代 + ETag 304）
+expect_code "$P/" 200
+ET="$(curl -s -D - -o /dev/null "$P/" | grep -i '^etag:' | tr -d '\r' | cut -d' ' -f2)"
+expect_code "$P/" 304 -H "If-None-Match: $ET"
+echo "✓ 静态资源服务与 ETag 304"
+
+# 进程守护：杀掉 engine 应被 bootstrap 拉起
+kill -9 "$(cat "$WORK/run/engine.pid")"
+sleep 2
+curl -sf "http://127.0.0.1:$ADMIN_PORT/health" >/dev/null || fail "engine 未被自动拉起"
+echo "✓ 子进程崩溃自动重启"
+
+echo "全部通过"
