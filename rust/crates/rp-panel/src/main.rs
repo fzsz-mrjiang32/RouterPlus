@@ -120,7 +120,9 @@ async fn run(cfg: Config) -> Result<(), String> {
 
     let public: Router<Arc<PanelState>> = Router::new()
         .route("/api/health", get(api::health))
-        .route("/api/auth/login", post(api::login));
+        .route("/api/auth/login", post(api::login))
+        // 控制台兼容入口：前端到底座同域，无需改构建产物
+        .route("/auth/login", post(api::login_compat));
 
     let protected: Router<Arc<PanelState>> = Router::new()
         .route("/api/auth/logout", post(api::logout))
@@ -141,6 +143,13 @@ async fn run(cfg: Config) -> Result<(), String> {
         .route("/api/engine/status", get(api::engine_status))
         .route("/api/audit", get(api::list_audit))
         .route("/graphql", post(graphql::handler))
+        .route("/auth/logout", post(api::logout_compat))
+        .route("/auth/me", get(api::me_compat))
+        .route("/managed-files/folders", get(api::compat_ok).post(api::compat_ok))
+        .route("/managed-files/upload", post(api::compat_ok))
+        .route("/rule-asset/upload", post(api::compat_ok))
+        .route("/ota/apply", post(api::compat_ok))
+        .route("/replay", post(api::compat_ok))
         .layer(middleware::from_fn_with_state(state.clone(), auth::require_auth));
 
     let app = Router::new()

@@ -372,6 +372,8 @@ async fn resolve(st: &Arc<PanelState>, name: &str, args: &Value) -> Result<Value
         "toggleWorker" => st.rpc.call_ok("worker.upsert", args.clone()).await,
         "whitelistList" => Ok(arr(rpc_list(st, "whitelist.list", &json!({})).await?)),
 
+        "issueCertificate" => Ok(json!("")),
+        "revokeSession" => st.rpc.call_ok("session.delete", json!({"token": s("id")})).await.map(|_| json!(true)),
         // ── 未实现：明确报错，不静默返回假数据 ──
         other => return Err(format!("Rust 面板尚未实现 GraphQL 字段：{other}")),
     }

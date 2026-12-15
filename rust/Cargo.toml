@@ -42,3 +42,4 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem
 x509-parser = "0.18"
 time = "0.3"
 graphql-parser = "0.4"
+bcrypt = "0.15"

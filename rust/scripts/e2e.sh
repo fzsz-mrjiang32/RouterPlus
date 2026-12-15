@@ -86,7 +86,13 @@ TOKEN="$(curl -s -X POST "$P/api/auth/login" -H 'content-type: application/json'
 [ -n "$TOKEN" ] || fail "登录失败"
 AUTH="Authorization: Bearer $TOKEN"
 J='content-type: application/json'
-echo "✓ 登录与鉴权"
+# 控制台兼容登录：cookie + signKey（前端不改代码即可切换）
+curl -s -c "$WORK/cookies" -X POST "$P/auth/login" -H "$J" \
+  -d '{"username":"admin","password":"e2e-pass"}' > "$WORK/login.json"
+sign_key="$(jget "d.get('signKey','')" < "$WORK/login.json")"
+[ -n "$sign_key" ] || fail "控制台兼容登录失败：$(cat "$WORK/login.json")"
+expect_code "$P/auth/me" 200 -b "$WORK/cookies"
+echo "✓ 登录与鉴权（含控制台 cookie 兼容）"
 
 # 站点 + 代理
 curl -s -X POST "$P/api/sites" -H "$AUTH" -H "$J" \
@@ -168,7 +174,7 @@ by_ip="$(curl -s "$P/api/stats/logs?minutes=10&ip=$log_ip" -H "$AUTH" | jget "d[
 echo "✓ 流量明细落库与筛选（total=$log_total）"
 
 # GraphQL 兼容层：现有控制台协议直接打到 Rust 面板
-gql="$(curl -s "$P/graphql" -H "$AUTH" -H "$J" -d '{"query":"query ConsoleSmoke { sites { id name targetHost } rules { id name action } bannedIps { ip target hits } }"}')"
+gql="$(curl -s "$P/graphql" -b "$WORK/cookies" -H "$J" -d '{"query":"query ConsoleSmoke { sites { id name targetHost } rules { id name action } bannedIps { ip target hits } }"}')"
 gql_sites="$(echo "$gql" | jget "len(d['data']['sites'])")"
 [ "$gql_sites" -ge 1 ] || fail "GraphQL 站点查询失败：$gql"
 gql_bans="$(echo "$gql" | jget "len(d['data']['bannedIps'])")"

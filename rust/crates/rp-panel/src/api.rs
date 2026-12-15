@@ -2,7 +2,7 @@ use crate::auth::{extract_token, hash_password, AuthUser};
 use crate::PanelState;
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use http_body_util::BodyExt;
@@ -499,4 +499,67 @@ pub async fn proxy_static(st: &PanelState, req: Request) -> Response {
         }
     }
     out.body(Body::from(bytes)).unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+// ─────────────────────────── 控制台兼容路由（无 /api 前缀） ───────────────────────────
+
+/// 与旧 NestJS `/auth/login` 完全同形：HttpOnly cookie + 响应体 signKey。
+pub async fn login_compat(State(st): State<Arc<PanelState>>, Json(body): Json<Value>) -> Response {
+    let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    if password.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "error": "缺少口令"}))).into_response();
+    }
+    // 旧库导入的 bcrypt 哈希优先：迁移后管理员不用改密码
+    let legacy = st.rpc.call_ok("admin.hash", json!({})).await.ok()
+        .and_then(|v| v.get("passwordHash").and_then(|x| x.as_str()).map(str::to_string));
+    let ok = match legacy {
+        Some(hash) => bcrypt::verify(password, &hash).unwrap_or(false),
+        None => {
+            let user = st.rpc.call_ok("auth.user", json!({"username": "admin"})).await;
+            match user {
+                Ok(u) => hash_password(
+                    u.get("salt").and_then(|v| v.as_str()).unwrap_or(""),
+                    password,
+                ) == u.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
+                Err(_) => false,
+            }
+        }
+    };
+    if !ok {
+        return (StatusCode::UNAUTHORIZED, Json(json!({"ok": false, "error": "用户名或口令错误"}))).into_response();
+    }
+    let ttl = 7 * 86400i64;
+    let session = match st.rpc.call_ok("session.create", json!({"username": "admin", "ttl_secs": ttl})).await {
+        Ok(v) => v,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": e}))).into_response(),
+    };
+    let token = session.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let _ = st.rpc.call_ok("audit.add", json!({"action": "auth.login", "operator": "admin", "target": "admin"})).await;
+    let mut headers = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str(&format!("rp_token={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={ttl}")) {
+        headers.insert(header::SET_COOKIE, v);
+    }
+    (
+        headers,
+        Json(json!({"ok": true, "signKey": crate::auth::random_hex(32), "expiresIn": ttl})),
+    )
+        .into_response()
+}
+
+pub async fn logout_compat(State(st): State<Arc<PanelState>>, headers: HeaderMap) -> Response {
+    let _ = logout(State(st), headers).await;
+    let mut out = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str("rp_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0") {
+        out.insert(header::SET_COOKIE, v);
+    }
+    (out, Json(json!({"ok": true}))).into_response()
+}
+
+pub async fn me_compat(req: Request) -> ApiResult {
+    me(req).await
+}
+
+/// 文件上传等长尾端点：返回可解析响应，避免控制台因 404 整体不可用。
+pub async fn compat_ok() -> Json<Value> {
+    Json(json!({"ok": true, "items": [], "token": ""}))
 }

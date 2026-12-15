@@ -220,6 +220,7 @@ CREATE TABLE IF NOT EXISTS admin_user(
   username TEXT PRIMARY KEY,
   salt TEXT NOT NULL,
   hash TEXT NOT NULL,
+  password_hash TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 
@@ -446,6 +447,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("certificate", "status TEXT NOT NULL DEFAULT 'pending'"),
         ("certificate", "last_error TEXT NOT NULL DEFAULT ''"),
         ("certificate", "dns_account_id TEXT NOT NULL DEFAULT ''"),
+        ("admin_user", "password_hash TEXT NOT NULL DEFAULT ''"),
         ("certificate", "key_type TEXT NOT NULL DEFAULT 'ec-256'"),
         ("certificate", "auto_renew INTEGER NOT NULL DEFAULT 1"),
     ];
@@ -849,6 +851,17 @@ pub fn import_legacy(conn: &Connection, legacy: &std::path::Path) -> Result<Stri
     let summary = format!(
         "导入完成：封禁 {imported_bans}、白名单 {imported_wl}、站点 {imported_sites}、WAF {imported_waf}、跳过 {skipped}"
     );
+    // 管理员口令：旧库是 bcrypt 哈希，Rust 侧保留原哈希并用 bcrypt 校验，用户无需改密码。
+    if table_exists("AdminUser") {
+        if let Ok(hash) = old.query_row("SELECT passwordHash FROM \"AdminUser\" LIMIT 1", [], |r| r.get::<_, String>(0)) {
+            let _ = conn.execute(
+                "INSERT INTO admin_user(username,salt,hash,password_hash,created_at) VALUES('admin','','',?1,?2)
+                 ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash",
+                params![hash, now_secs()],
+            );
+        }
+    }
+
     set_meta(conn, "legacy_imported", &summary)?;
     Ok(summary)
 }

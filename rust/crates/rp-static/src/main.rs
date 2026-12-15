@@ -212,14 +212,24 @@ async fn serve(
     }
 
     match tokio::fs::read(&file).await {
-        Ok(bytes) => Response::builder()
+        Ok(mut bytes) => {
+            // 旧后端在 SSR 时把控制台前缀占位符替换成真实路径；Rust 静态服务直接内嵌，
+            // 默认根路径下替换为空串，浏览器即可正确加载 assets。
+            if file.file_name().and_then(|n| n.to_str()) == Some("index.html") {
+                let base = std::env::var("RP_CONSOLE_BASE").unwrap_or_default();
+                bytes = String::from_utf8_lossy(&bytes)
+                    .replace("__CONSOLE_BASE_TOKEN__", base.trim_end_matches('/'))
+                    .into_bytes();
+            }
+            Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, ctype)
             .header(header::CACHE_CONTROL, cache)
             .header(header::ETAG, etag)
-            .header(header::CONTENT_LENGTH, size.to_string())
+            .header(header::CONTENT_LENGTH, bytes.len().to_string())
             .body(Body::from(bytes))
-            .unwrap_or_else(|_| Response::new(Body::empty())),
+            .unwrap_or_else(|_| Response::new(Body::empty()))
+        }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("读取失败：{e}")).into_response(),
     }
 }

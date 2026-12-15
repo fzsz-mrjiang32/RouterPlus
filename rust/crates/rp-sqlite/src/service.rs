@@ -31,6 +31,14 @@ fn emit(tx: &broadcast::Sender<RpcEvent>, event: &str, payload: Value) {
 /// 所有 RPC 方法的同步实现。单连接串行执行（SQLite 单写者），因此不需要额外加锁。
 pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>, method: &str, params: &Value) -> Result<Value, String> {
     match method {
+        "admin.hash" => {
+            let h: Option<String> = conn
+                .query_row("SELECT password_hash FROM admin_user WHERE username='admin'", [], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(|e| e.to_string())?
+                .filter(|s| !s.is_empty());
+            Ok(json!({"passwordHash": h}))
+        }
         "health" => {
             let bans: i64 = conn.query_row("SELECT COUNT(*) FROM ban", [], |r| r.get(0)).unwrap_or(0);
             let sites: i64 = conn.query_row("SELECT COUNT(*) FROM sites", [], |r| r.get(0)).unwrap_or(0);
