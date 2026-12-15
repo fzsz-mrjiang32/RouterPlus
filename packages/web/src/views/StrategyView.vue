@@ -878,60 +878,60 @@ onMounted(load);
 .strategy-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
   min-height: 0;
 }
 .mode-switch {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   margin-bottom: 12px;
-  padding: 8px 12px;
+  padding: var(--sp-2) var(--sp-3);
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .mode-hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .strategy-layout {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--sp-4);
   min-height: 0;
   align-items: start;
 }
 .tpl-pane {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--card);
-  padding: 10px;
+  padding: var(--sp-3);
   max-height: calc(100vh - 220px);
   overflow: auto;
 }
 .tpl-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-bottom: 8px;
 }
 .tpl-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-1);
 }
 .tpl-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   background: var(--hover-bg);
   border-radius: 999px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
 }
 .tpl-empty {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 10px 4px;
+  padding: var(--sp-3) var(--sp-1);
   line-height: 1.6;
 }
 .tpl-list {
@@ -940,13 +940,13 @@ onMounted(load);
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .tpl-item {
   position: relative;
   border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 7px 26px 7px 9px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-6) var(--sp-2) var(--sp-2);
   cursor: pointer;
   transition: background 0.16s ease, border-color 0.16s ease;
 }
@@ -959,7 +959,7 @@ onMounted(load);
   border-color: var(--hover-line-strong);
 }
 .tpl-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -967,8 +967,8 @@ onMounted(load);
 }
 .tpl-meta {
   display: flex;
-  gap: 6px;
-  font-size: 11px;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
   color: var(--text-3);
   margin-top: 2px;
 }
@@ -996,36 +996,36 @@ onMounted(load);
 }
 .editor-pane {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--card);
-  padding: 10px 14px 12px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
   min-width: 0;
 }
 .editor-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .name-input {
   max-width: 260px;
 }
 .editor-strategy {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   background: var(--hover-bg);
   border-radius: 999px;
-  padding: 2px 10px;
+  padding: 2px var(--sp-3);
 }
 .editor-badges {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-left: auto;
 }
 .badge {
-  font-size: 11px;
+  font-size: var(--text-xs);
   border-radius: 999px;
-  padding: 2px 9px;
+  padding: 2px var(--sp-2);
   border: 1px solid var(--line);
 }
 .badge--err {
@@ -1061,17 +1061,17 @@ onMounted(load);
 .diff-scroll {
   max-height: calc(100vh - 380px);
   overflow: auto;
-  padding-right: 4px;
+  padding-right: var(--sp-1);
 }
 /* v0.10.0 B4：导入进度条 */
 .import-progress {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   margin-bottom: 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
 }
 .import-progress-track {
@@ -1093,26 +1093,26 @@ onMounted(load);
   50% { opacity: 1; }
 }
 .import-progress-text {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   white-space: nowrap;
 }
 .form-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin: 0 0 10px;
   line-height: 1.6;
 }
 .form-group {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 8px 12px 10px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   margin-bottom: 10px;
 }
 .form-group-head {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 4px;
 }
 /* v0.10.0 B3：分组折叠头 */
@@ -1130,17 +1130,17 @@ onMounted(load);
 .group-caret {
   display: inline-block;
   width: 12px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   flex: none;
 }
 .group-count {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   background: var(--hover-bg);
   border-radius: 999px;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   flex: none;
 }
 /* v0.10.0 G2 动态模块面板 */
@@ -1148,19 +1148,19 @@ onMounted(load);
   border-style: dashed;
 }
 .dynamic-empty {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 6px 0;
+  padding: var(--sp-2) 0;
 }
 .dynamic-row {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr) auto;
-  gap: 8px;
+  gap: var(--sp-2);
   align-items: center;
-  padding: 5px 0;
+  padding: var(--sp-1) 0;
 }
 .dynamic-key {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-1);
   white-space: nowrap;
   overflow: hidden;
@@ -1168,66 +1168,66 @@ onMounted(load);
 }
 .dynamic-add {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 8px;
 }
 .dynamic-add .n-input {
   flex: 1;
 }
 .form-group-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-1);
 }
 .form-group-hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .form-loading {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 20px;
+  padding: var(--sp-5);
 }
 .comp-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
   margin: 4px 0 10px;
   line-height: 1.6;
 }
 .comp-app {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 8px 12px 12px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   margin-bottom: 10px;
 }
 .comp-app-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-bottom: 8px;
 }
 .comp-app-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .comp-app-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .comp-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .comp-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 8px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-2);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-sm);
   transition: background 0.16s ease, border-color 0.16s ease;
 }
 .comp-cell:hover {
@@ -1245,7 +1245,7 @@ onMounted(load);
   white-space: nowrap;
 }
 .comp-id {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1253,38 +1253,38 @@ onMounted(load);
   margin-top: 12px;
 }
 .comp-extra-head {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin-bottom: 4px;
 }
 .comp-extra-body {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   background: var(--field);
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-3);
   max-height: 180px;
   overflow: auto;
 }
 .diff-notes {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   margin-bottom: 10px;
 }
 .diff-note {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: #0f7b53;
   background: #f1faf6;
   border: 1px solid #c6e7d8;
-  border-radius: 8px;
-  padding: 6px 10px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-3);
 }
 .diff-empty {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 12px 2px;
+  padding: var(--sp-3) 2px;
 }
 .diff-list {
   list-style: none;
@@ -1292,19 +1292,19 @@ onMounted(load);
   padding: 0;
 }
 .diff-row {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   color: var(--text-2);
-  padding: 4px 8px;
+  padding: var(--sp-1) var(--sp-2);
   border-bottom: 1px dashed var(--line-soft);
 }
 .issue-panel {
   border-top: 1px solid var(--line-soft);
   margin-top: 8px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
 }
 .issue-head {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin-bottom: 4px;
 }
@@ -1318,8 +1318,8 @@ onMounted(load);
 .issue-row {
   display: grid;
   grid-template-columns: 44px minmax(120px, 220px) minmax(0, 1fr);
-  gap: 8px;
-  font-size: 11.5px;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
   padding: 3px 0;
   align-items: baseline;
 }
@@ -1343,7 +1343,7 @@ onMounted(load);
   color: var(--text-2);
 }
 .lookup-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   line-height: 1.6;
   margin: 0 0 8px;
@@ -1352,32 +1352,32 @@ onMounted(load);
   margin-top: 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .lookup-row {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3);
 }
 .lookup-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .lookup-meta {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   margin-top: 3px;
 }
 .editor-foot {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   border-top: 1px solid var(--line-soft);
   margin-top: 10px;
-  padding-top: 10px;
+  padding-top: var(--sp-3);
 }
 @media (max-width: 900px) {
   .strategy-layout {

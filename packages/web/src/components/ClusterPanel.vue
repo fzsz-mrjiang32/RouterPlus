@@ -173,16 +173,16 @@ defineExpose({ load });
 </template>
 
 <style scoped>
-.cluster-panel { padding: 4px 0; }
-.cluster-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
-.cluster-summary { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; margin-bottom: 12px; }
-.cluster-add { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.cluster-panel { padding: var(--sp-1) 0; }
+.cluster-hint { color: var(--muted); font-size: var(--text-md); margin: 0 0 12px; line-height: 1.6; }
+.cluster-summary { display: flex; flex-wrap: wrap; gap: var(--sp-4); align-items: center; font-size: var(--text-md); margin-bottom: 12px; }
+.cluster-add { display: flex; gap: var(--sp-2); margin-bottom: 12px; flex-wrap: wrap; }
 .cluster-add-input { max-width: 260px; }
 .cluster-token { margin-bottom: 12px; }
 .token-title { font-weight: 600; }
-.token-value { font-family: monospace; word-break: break-all; font-size: 12px; user-select: all; margin: 6px 0; }
-.token-note { font-size: 12px; color: var(--muted); }
+.token-value { font-family: monospace; word-break: break-all; font-size: var(--text-sm); user-select: all; margin: 6px 0; }
+.token-note { font-size: var(--text-sm); color: var(--muted); }
 .ok { color: var(--ok); }
 .off { color: var(--bad); }
-.cluster-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px 0; }
+.cluster-empty { color: var(--muted); font-size: var(--text-md); text-align: center; padding: var(--sp-5) 0; }
 </style>

@@ -256,15 +256,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--sp-1);
   min-height: var(--ctl-h);
-  padding: 4px 26px 4px 7px;
+  padding: var(--sp-1) var(--sp-6) var(--sp-1) var(--sp-2);
   box-sizing: border-box;
   border: 1px solid var(--line);
   border-radius: var(--ctl-radius);
   background: var(--field, var(--surface));
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
   position: relative;
   transition: border-color 0.15s;
@@ -287,26 +287,26 @@ onBeforeUnmount(() => {
 .cp-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   height: 22px;
-  padding: 0 4px 0 7px;
+  padding: 0 var(--sp-1) 0 var(--sp-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .cp-chip--more {
-  padding: 0 7px;
+  padding: 0 var(--sp-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 650;
 }
 .cp-more {
-  padding: 8px;
+  padding: var(--sp-2);
   text-align: center;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .cp-chip-x {
   display: grid;
@@ -334,15 +334,15 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   box-shadow: 0 14px 34px -14px rgba(16, 24, 40, 0.38);
 }
 .cp-search {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line-soft);
   color: var(--muted);
 }
@@ -351,13 +351,13 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--field, var(--surface));
   color: var(--ink);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   outline: none;
 }
 .cp-search input:focus,
@@ -367,10 +367,10 @@ onBeforeUnmount(() => {
 .cp-tools {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line-soft);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .cp-tools > button {
   padding: 0;
@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--accent);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
 }
@@ -393,26 +393,26 @@ onBeforeUnmount(() => {
 .cp-count {
   margin-left: auto;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
 }
 .cp-list {
   max-height: 226px;
   overflow-y: auto;
-  padding: 4px;
+  padding: var(--sp-1);
 }
 .cp-option {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--field, var(--surface));
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--text-2xs);
   line-height: 1;
 }
 .cp-name {
@@ -458,20 +458,20 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .cp-empty {
-  padding: 14px 8px;
+  padding: var(--sp-4) var(--sp-2);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .cp-custom {
   display: flex;
-  gap: 6px;
-  padding: 8px 10px 4px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3) var(--sp-1);
   border-top: 1px solid var(--line-soft);
 }
 .cp-custom-hint {
-  padding: 0 10px 8px;
+  padding: 0 var(--sp-3) var(--sp-2);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   line-height: 1.4;
 }
 </style>

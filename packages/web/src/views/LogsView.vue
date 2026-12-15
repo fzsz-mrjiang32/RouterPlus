@@ -136,8 +136,8 @@ watch(level, () => void load());
 .log-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
@@ -147,13 +147,13 @@ watch(level, () => void load());
 .sw {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: var(--sp-2);
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .tag {
-  font-size: 10.5px;
-  padding: 2px 8px;
+  font-size: var(--text-2xs);
+  padding: 2px var(--sp-2);
   border-radius: 999px;
   background: var(--field);
   border: 1px solid var(--line);
@@ -162,7 +162,7 @@ watch(level, () => void load());
 .log-box {
   height: min(62vh, 620px);
   overflow: auto;
-  padding: 8px 0;
+  padding: var(--sp-2) 0;
   background: #0b1220;
   border-color: #1c2740;
   color: #cbd5e1;
@@ -172,9 +172,9 @@ watch(level, () => void load());
   /* v2.0.0-a11：时间列容纳紧凑格式 MM-DD HH:mm:ss（14 字符等宽约 101px），
      配合 gap 彻底消除原先 19 字符完整时间 nowrap 溢出压到等级列的重合问题。 */
   grid-template-columns: 104px 56px minmax(0, 1fr);
-  gap: 12px;
-  padding: 2px 14px;
-  font-size: 12px;
+  gap: var(--sp-3);
+  padding: 2px var(--sp-4);
+  font-size: var(--text-sm);
   line-height: 1.55;
   border-left: 2px solid transparent;
 }
@@ -187,7 +187,7 @@ watch(level, () => void load());
 }
 .log-lv {
   color: #94a3b8;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   padding-top: 1px;
 }
 .log-text {
@@ -212,14 +212,14 @@ watch(level, () => void load());
 }
 .hint {
   margin-top: 10px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 @media (max-width: 640px) {
   .log-line {
     grid-template-columns: 1fr;
     gap: 2px;
-    padding: 6px 12px;
+    padding: var(--sp-2) var(--sp-3);
     border-bottom: 1px solid rgba(148, 163, 184, 0.12);
   }
   .log-lv {

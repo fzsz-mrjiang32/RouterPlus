@@ -146,7 +146,7 @@ const hasData = computed(() => props.series.some((p) => p.total > 0));
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
   pointer-events: none;
 }

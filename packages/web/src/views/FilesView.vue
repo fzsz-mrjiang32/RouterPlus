@@ -642,7 +642,7 @@ onMounted(() => {
 .filter-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 8px;
   flex-wrap: wrap;
 }
@@ -651,7 +651,7 @@ onMounted(() => {
   display: flex;
   flex: none;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
   background: var(--surface);
 }
@@ -660,7 +660,7 @@ onMounted(() => {
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--muted);
   padding: 0 var(--ctl-pad-x-sm);
@@ -684,7 +684,7 @@ onMounted(() => {
 }
 .hint {
   margin: 0 0 12px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.65;
   color: var(--muted);
 }
@@ -695,8 +695,8 @@ onMounted(() => {
 /* 拖拽上传落区：dragover 高亮（F11.4-②） */
 .drop-zone {
   border: 1px dashed transparent;
-  border-radius: 14px;
-  padding: 4px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-1);
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .drop-zone--on {
@@ -706,16 +706,16 @@ onMounted(() => {
 .folder-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: 2px 2px 10px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .crumb {
   appearance: none;
   border: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
   padding: 0 var(--ctl-pad-x-sm);
   border-radius: var(--ctl-radius-sm);
@@ -738,16 +738,16 @@ onMounted(() => {
 .folder-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 12px;
 }
 .folder-card {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-height: 44px;
-  padding: 8px 14px;
-  border-radius: 12px;
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--ctl-radius);
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
@@ -761,49 +761,49 @@ onMounted(() => {
   color: var(--accent);
 }
 .folder-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .folder-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   flex: none;
 }
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .file-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .file-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .file-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink);
   min-width: 0;
 }
 .file-meta {
   display: flex;
-  gap: 16px;
+  gap: var(--sp-4);
   flex-wrap: wrap;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .file-ref {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   word-break: break-all;
 }
 .ref-label {
@@ -816,9 +816,9 @@ onMounted(() => {
 .file-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 10px;
-  padding-top: 9px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
   flex-wrap: wrap;
 }
@@ -826,9 +826,9 @@ onMounted(() => {
   display: none;
 }
 .empty {
-  padding: 24px;
+  padding: var(--sp-6);
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 /* 上传纵览列表（F11.4-④） */
@@ -838,7 +838,7 @@ onMounted(() => {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   max-height: 46vh;
   overflow: auto;
 }
@@ -846,37 +846,37 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .pending-main {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--sp-3);
   min-width: 0;
   flex: 1;
 }
 .pending-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
   min-width: 0;
 }
 .pending-size {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   flex: none;
 }
 .pending-status {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   max-width: 50%;
 }
 .st--ok {
@@ -889,7 +889,7 @@ onMounted(() => {
   color: var(--ink-2);
 }
 .pending-error {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -904,30 +904,30 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 14px;
-  padding: 10px 0;
+  gap: var(--sp-4);
+  padding: var(--sp-3) 0;
   border-bottom: 1px solid var(--line-soft);
 }
 .detail-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
   flex: none;
 }
 .detail-value {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink);
   text-align: right;
   word-break: break-all;
   min-width: 0;
 }
 .foot-hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .preview-box {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   min-height: 220px;
   display: grid;
   place-items: center;
@@ -947,13 +947,13 @@ onMounted(() => {
   max-height: 55vh;
   overflow: auto;
   margin: 0;
-  padding: 12px;
-  border-radius: 10px;
+  padding: var(--sp-3);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   border: 1px solid var(--line);
   color: var(--ink-2);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   white-space: pre-wrap;
   word-break: break-all;
 }

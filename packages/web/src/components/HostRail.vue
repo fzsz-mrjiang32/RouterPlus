@@ -70,7 +70,7 @@ function pick(key: RailItem['key']): void {
 .host-rail {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   flex: none;
   padding-top: 2px;
 }
@@ -81,7 +81,7 @@ function pick(key: RailItem['key']): void {
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;

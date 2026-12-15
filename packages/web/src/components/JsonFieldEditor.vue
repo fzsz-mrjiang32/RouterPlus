@@ -407,16 +407,16 @@ function formatJson(): void {
 .jfe {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .jfe-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .jfe-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--ink);
 }
@@ -424,7 +424,7 @@ function formatJson(): void {
   flex: 1;
 }
 .jfe-error {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--bad);
   max-width: 60%;
   overflow: hidden;
@@ -433,32 +433,32 @@ function formatJson(): void {
 }
 .jfe-hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--muted);
 }
 .jfe-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  gap: 12px;
+  gap: var(--sp-3);
   align-items: start;
 }
 .jfe-pane {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
-  padding: 10px;
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .jfe-pane-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 700;
   color: var(--ink-2);
 }
@@ -469,12 +469,12 @@ function formatJson(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 400;
 }
 .jfe-empty {
-  padding: 14px 10px;
-  font-size: 12px;
+  padding: var(--sp-4) var(--sp-3);
+  font-size: var(--text-sm);
   color: var(--muted);
   text-align: center;
 }
@@ -485,26 +485,26 @@ function formatJson(): void {
   color: var(--warn);
 }
 .jfe-empty--soft {
-  padding: 20px 12px;
+  padding: var(--sp-5) var(--sp-3);
   border: 1px dashed var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
 }
 .jfe-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .jfe-row--col {
   flex-direction: column;
   align-items: stretch;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .jfe-row--actions {
   margin-top: 2px;
 }
 .jfe-label {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   flex: none;
 }
@@ -513,8 +513,8 @@ function formatJson(): void {
   flex: none;
 }
 .jfe-badge {
-  font-size: 10px;
-  padding: 2px 6px;
+  font-size: var(--text-2xs);
+  padding: 2px var(--sp-2);
   border-radius: 6px;
   border: 1px solid var(--line);
   color: var(--muted);
@@ -523,7 +523,7 @@ function formatJson(): void {
 .jfe-badge--number { color: #2f5cf6; border-color: color-mix(in srgb, #2f5cf6 35%, transparent); }
 .jfe-badge--boolean { color: #b45309; border-color: color-mix(in srgb, #b45309 35%, transparent); }
 .jfe-textarea :deep(textarea) {
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 .jfe-add-key {
@@ -537,19 +537,19 @@ function formatJson(): void {
 .jfe-sub {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
   border-top: 1px dashed var(--line);
 }
 .jfe-sub-title {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   color: var(--muted);
 }
 .jfe-source {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .jfe--compact .jfe-grid {
   grid-template-columns: 1fr;

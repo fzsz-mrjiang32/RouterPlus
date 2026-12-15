@@ -197,31 +197,31 @@ function onCaretClick(row: TreeRow): void {
 <style scoped>
 .json-tree {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
-  padding: 6px 0;
+  padding: var(--sp-2) 0;
   max-height: 420px;
   overflow: auto;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .tree-hint {
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   color: var(--warn);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   border-bottom: 1px dashed var(--line);
   margin-bottom: 4px;
 }
 .tree-empty {
-  padding: 14px 12px;
+  padding: var(--sp-4) var(--sp-3);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .tree-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 10px 2px 0;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-3) 2px 0;
   cursor: pointer;
   white-space: nowrap;
   border-left: 2px solid transparent;
@@ -237,7 +237,7 @@ function onCaretClick(row: TreeRow): void {
   width: 12px;
   flex: none;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .caret.hidden {
   visibility: hidden;
@@ -245,7 +245,7 @@ function onCaretClick(row: TreeRow): void {
 .caret.caret--btn:not(.hidden) {
   cursor: pointer;
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-sm);
   user-select: none;
 }
 .caret.caret--btn:not(.hidden):hover {
@@ -266,12 +266,12 @@ function onCaretClick(row: TreeRow): void {
 }
 .count {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .badge {
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   line-height: 1;
-  padding: 2px 5px;
+  padding: 2px var(--sp-1);
   border-radius: 5px;
   border: 1px solid var(--line);
   color: var(--muted);

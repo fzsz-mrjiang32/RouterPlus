@@ -137,9 +137,9 @@ onMounted(load);
 <style scoped>
 .ban-form {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  padding: 10px 0 4px;
+  padding: var(--sp-3) 0 var(--sp-1);
 }
 .w-ip {
   width: 190px;

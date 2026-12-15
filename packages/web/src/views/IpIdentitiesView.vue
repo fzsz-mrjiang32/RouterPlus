@@ -731,17 +731,17 @@ onMounted(load);
 .batch-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 12px;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
 .batch-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
 }
@@ -767,29 +767,29 @@ onMounted(load);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
   background: var(--field);
   border: 1px solid var(--line);
   color: var(--ink-2);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
 }
 .table-tag {
   margin: 0 0 0 6px;
 }
 .label-space {
   margin: 10px 0 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .ban-dialog-ip {
   margin: 0 0 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .ban-method {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 12px;
 }
 .sort-select {
@@ -800,17 +800,17 @@ onMounted(load);
 }
 /* F10.27 反查卡片 */
 .lookup-card {
-  padding: 12px 14px;
+  padding: var(--sp-3) var(--sp-4);
   margin-bottom: 12px;
 }
 .lookup-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .lookup-title {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
   white-space: nowrap;
@@ -822,21 +822,21 @@ onMounted(load);
 .lookup-result {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 10px;
-  padding-top: 10px;
+  padding-top: var(--sp-3);
   border-top: 1px dashed var(--line);
 }
 .chip-chip {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 3px 9px;
+  gap: var(--sp-2);
+  padding: 3px var(--sp-2);
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 /* F12.2：UID 为主（mono），userName 为副行 */
@@ -850,7 +850,7 @@ onMounted(load);
 }
 .chip-name {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -860,7 +860,7 @@ onMounted(load);
 .identity-cell {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -871,7 +871,7 @@ onMounted(load);
   white-space: nowrap;
 }
 .sub-name {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   max-width: 160px;
   overflow: hidden;
@@ -891,7 +891,7 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
@@ -900,7 +900,7 @@ onMounted(load);
   padding: 3px;
   gap: 2px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
 }
 .chip {
@@ -909,10 +909,10 @@ onMounted(load);
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
-  padding: 5px 11px;
-  border-radius: 8px;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--ctl-radius-sm);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -926,7 +926,7 @@ onMounted(load);
 .filter-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .search {
@@ -935,19 +935,19 @@ onMounted(load);
 .bound-switch {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
+  gap: var(--sp-2);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   white-space: nowrap;
 }
 .hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin: 0 0 12px;
   line-height: 1.5;
 }
 .table-card {
-  padding: 8px 14px 10px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
@@ -958,17 +958,17 @@ onMounted(load);
   font-family: var(--mono);
 }
 .ip {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .count-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .count {
   min-width: 38px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .bar {
@@ -986,28 +986,28 @@ onMounted(load);
 }
 .unknown-tag {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
   background: var(--field);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
 }
 .ban-tag {
   margin-right: 6px;
 }
 .empty {
-  padding: 24px;
+  padding: var(--sp-6);
   text-align: center;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .muted {
   color: var(--muted);
 }
 .small {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .spin {
   animation: ip-spin 0.9s linear infinite;
@@ -1040,20 +1040,20 @@ onMounted(load);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 /* 移动端卡片 */
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .card-row {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 13px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-3);
   box-shadow: var(--shadow-soft);
 }
 .card-row.ip-bound {
@@ -1068,20 +1068,20 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .cr-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .cr-identity {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 8px;
 }
@@ -1089,9 +1089,9 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 10px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 

@@ -141,23 +141,23 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
 .wf-panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 12px 14px;
+  border-radius: var(--radius-tile);
+  padding: var(--sp-3) var(--sp-4);
 }
 .wf-badge {
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--field);
   color: var(--ink-2);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   white-space: nowrap;
 }
 .wf-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
@@ -167,16 +167,16 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
 .wf {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--sp-2);
 }
 .wf-row {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr) 56px;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .wf-label {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   text-align: right;
   white-space: nowrap;
@@ -198,18 +198,18 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
   transition: left 0.2s ease, width 0.2s ease;
 }
 .wf-ms {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   text-align: right;
 }
 .wf-empty {
-  padding: 18px;
+  padding: var(--sp-5);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .wf-note {
   margin: 10px 0 0;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -225,8 +225,8 @@ function barStyle(item: { width: number; left: number; color: string }): Record<
   background: var(--surface);
   color: var(--muted);
   font-family: inherit;
-  font-size: 10.5px;
-  padding: 3px 9px;
+  font-size: var(--text-2xs);
+  padding: 3px var(--sp-2);
   cursor: pointer;
 }
 .seg button.on {

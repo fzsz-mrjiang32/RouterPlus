@@ -240,7 +240,7 @@ onMounted(() => {
 .about-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .card {
   padding: var(--sp-4) var(--sp-5);
@@ -250,13 +250,13 @@ onMounted(() => {
 }
 h2 {
   margin: 0 0 12px;
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 .kv {
   display: flex;
-  gap: 12px;
-  padding: 5px 0;
-  font-size: 12.5px;
+  gap: var(--sp-3);
+  padding: var(--sp-1) 0;
+  font-size: var(--text-sm);
 }
 .kv .label {
   min-width: 90px;
@@ -265,7 +265,7 @@ h2 {
 .actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-top: 10px;
   flex-wrap: wrap;
 }
@@ -277,18 +277,18 @@ h2 {
 }
 .changelog pre {
   white-space: pre-wrap;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   margin: 6px 0;
 }
 .stack {
   margin: 0;
-  padding-left: 18px;
-  font-size: 12.5px;
+  padding-left: var(--sp-5);
+  font-size: var(--text-sm);
   line-height: 1.8;
 }
 .hint {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.6;
 }
@@ -301,7 +301,7 @@ h2 {
   text-decoration: underline;
 }
 .hint-inline {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 /* 未配置更新源：用警示色而不是灰色，避免用户以为「已是最新」 */
@@ -325,7 +325,7 @@ h2 {
   max-height: 60vh;
   overflow: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;

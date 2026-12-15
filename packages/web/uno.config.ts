@@ -59,6 +59,10 @@ export default defineConfig({
       card: 'var(--radius-card)',
       tile: 'var(--radius-tile)',
       panel: 'var(--radius-panel)',
+      // 控件档：与 style.css 的 --ctl-radius(--ctl-radius-sm) 对齐，
+      // 这样按钮/输入框/标签这类小圆角也能用原子类表达，不必回头写 var()。
+      ctl: 'var(--ctl-radius)',
+      'ctl-sm': 'var(--ctl-radius-sm)',
     },
     boxShadow: {
       card: 'var(--shadow-card)',
@@ -88,6 +92,9 @@ export default defineConfig({
     // 状态徽标
     'ui-badge-ok': 'inline-flex items-center text-xs text-ok bg-ok/10 rounded-panel px-sp-2 py-sp-1',
     'ui-badge-bad': 'inline-flex items-center text-xs text-bad bg-bad/10 rounded-panel px-sp-2 py-sp-1',
+    'ui-badge-warn': 'inline-flex items-center text-xs text-warn bg-warn/10 rounded-panel px-sp-2 py-sp-1',
+    // 小标签（不带状态语义，仅做容器）
+    'ui-chip': 'inline-flex items-center gap-sp-1 px-sp-2 py-2px rounded-ctl-sm text-sm text-ink-2 bg-field',
   },
   // 只扫描 src 下的 vue/ts，避免把 node_modules 或构建产物纳入
   content: {

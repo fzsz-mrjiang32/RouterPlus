@@ -40,6 +40,25 @@ const FONT_ALLOW = new Set(['14', '0']);
 const HEIGHT_RE = /(?:^|[;{]\s*)(min-height|height):\s*([0-9.]+)px\b/g;
 const HEIGHT_SELECTOR_HINT = /btn|button|input|select|field|control|el-/i;
 
+/**
+ * v2.0.0-b2 扩展：间距与圆角也必须走令牌。
+ * 存量债务已由 scripts/unify-design-tokens.mjs 清零（1744 处），
+ * 这里把「间距/圆角裸 px」纳入守卫，避免刚统一完又被新代码写回去。
+ *
+ * 豁免（有意的边界）：
+ * - < 4px 的间距 / < 8px 的圆角：发丝级微调，映射到 4px/8px 会明显改变观感；
+ * - border-radius: 999px（药丸/圆形）与 50%（正圆）。
+ */
+const SPACE_DECL_RE = /(?:^|[;{])\s*(gap|row-gap|column-gap|padding|padding-(?:top|right|bottom|left))\s*:\s*([^;{}]+)/g;
+const RADIUS_DECL_RE = /(?:^|[;{])\s*border-radius\s*:\s*([^;{}]+)/g;
+const PX_VALUE_RE = /([0-9]+(?:\.[0-9]+)?)px/g;
+/** 4px 标尺允许的档位（与 style.css --sp-1..7 一致） */
+const SPACE_SCALE = new Set(['4', '8', '12', '16', '20', '24', '32']);
+/** 圆角阶梯允许的档位（与 --ctl-radius-sm/--ctl-radius/--radius-panel|tile|card|hero 一致） */
+const RADIUS_SCALE = new Set(['8', '10', '14', '16', '20', '24']);
+/** 药丸 / 正圆 */
+const RADIUS_FULL = new Set(['999', '50']);
+
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -75,6 +94,27 @@ function scanFile(file) {
           if (!['1', '2', '3', '4', '5', '6', '8'].includes(m[2])) {
             violations.push(`${relative(ROOT, file)}|${currentSelector} | ${m[1]}:${m[2]}px`);
           }
+        }
+      }
+      // 间距：必须落在 4px 标尺上，或属于 <4px 的发丝级微调
+      for (const decl of line.matchAll(SPACE_DECL_RE)) {
+        const prop = decl[1];
+        for (const m of decl[2].matchAll(PX_VALUE_RE)) {
+          const v = m[1];
+          if (Number.parseFloat(v) < 4) continue;
+          // > 32px 属于页面级布局偏移（固定底栏留白等），不在 4px 标尺管辖范围
+          if (Number.parseFloat(v) > 32) continue;
+          if (SPACE_SCALE.has(v)) continue;
+          violations.push(`${relative(ROOT, file)}|${currentSelector || '?'} | ${prop}:${v}px`);
+        }
+      }
+      // 圆角：必须落在圆角阶梯上，或 <8px 小圆角 / 999px 药丸
+      for (const decl of line.matchAll(RADIUS_DECL_RE)) {
+        for (const m of decl[1].matchAll(PX_VALUE_RE)) {
+          const v = m[1];
+          if (Number.parseFloat(v) < 8) continue;
+          if (RADIUS_SCALE.has(v) || RADIUS_FULL.has(v)) continue;
+          violations.push(`${relative(ROOT, file)}|${currentSelector || '?'} | border-radius:${v}px`);
         }
       }
     }

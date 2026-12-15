@@ -80,16 +80,16 @@ function actionLabel(action: string): string {
 .trace {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .trace-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .trace-sum {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -99,17 +99,17 @@ function actionLabel(action: string): string {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .trace-item {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: var(--text-sm);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -145,15 +145,15 @@ function actionLabel(action: string): string {
   max-width: 260px;
 }
 .trace-action {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
-  padding: 1px 5px;
+  padding: 1px var(--sp-1);
   border-radius: 5px;
   background: color-mix(in srgb, var(--muted) 12%, transparent);
   flex: 0 0 auto;
 }
 .trace-status {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 650;
   flex: 0 0 auto;
 }
@@ -167,17 +167,17 @@ function actionLabel(action: string): string {
   color: var(--muted);
 }
 .trace-reason {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   flex: 1 1 100%;
-  padding-left: 14px;
+  padding-left: var(--sp-4);
 }
 .trace-empty {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .trace-legacy {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 </style>

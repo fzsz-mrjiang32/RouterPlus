@@ -1537,7 +1537,7 @@ onMounted(async () => {
   right: 0;
   bottom: 0;
   z-index: 25;
-  padding: 10px 28px calc(10px + env(safe-area-inset-bottom));
+  padding: var(--sp-3) var(--sp-7) calc(var(--sp-3) + env(safe-area-inset-bottom));
   background: var(--surface);
   border-top: 1px solid var(--line);
   box-shadow: var(--shadow-card);
@@ -1547,23 +1547,23 @@ onMounted(async () => {
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .batch-count {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .batch-dock-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
 }
 .batch-dock-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   width: 100%;
   margin-top: 8px;
@@ -1579,8 +1579,8 @@ onMounted(async () => {
   .batch-dock {
     left: 0;
     bottom: 0;
-    padding: 10px 12px calc(78px + env(safe-area-inset-bottom));
-    border-radius: 16px 16px 0 0;
+    padding: var(--sp-3) var(--sp-3) calc(78px + env(safe-area-inset-bottom));
+    border-radius: var(--radius-tile) var(--radius-tile) 0 0;
   }
   /* 手机：动作行换行排布，按钮保证触达高度（不小于 34px） */
   .batch-dock-actions .btn--sm {
@@ -1597,11 +1597,11 @@ onMounted(async () => {
 .batch-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 8px;
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
 }
 .batch-select {
   width: 150px;
@@ -1609,17 +1609,17 @@ onMounted(async () => {
 .rule-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .rule-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--line-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   box-shadow: var(--shadow-card);
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
@@ -1669,7 +1669,7 @@ onMounted(async () => {
 }
 .drag-handle {
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--text-lg);
   line-height: 1;
   cursor: grab;
   user-select: none;
@@ -1682,12 +1682,12 @@ onMounted(async () => {
 .rule-name-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
   flex-wrap: wrap;
 }
 .rule-name {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink);
   max-width: 45vw;
@@ -1706,11 +1706,11 @@ onMounted(async () => {
   gap: 2px;
   flex: none;
   max-width: 190px;
-  padding: 1px 4px 1px 6px;
+  padding: 1px var(--sp-1) 1px var(--sp-2);
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface-2, rgba(127, 127, 127, 0.06));
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 16px;
   color: var(--muted);
 }
@@ -1722,12 +1722,12 @@ onMounted(async () => {
 .dialog-id {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: -6px 0 14px;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px dashed var(--line);
-  border-radius: 8px;
-  font-size: 11.5px;
+  border-radius: var(--ctl-radius-sm);
+  font-size: var(--text-xs);
 }
 .dialog-id-value {
   flex: 1;
@@ -1740,16 +1740,16 @@ onMounted(async () => {
 .rule-meta {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--sp-3);
   margin-top: 5px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   min-width: 0;
 }
 .rule-path {
   flex: none;
   max-width: 100%;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -1758,12 +1758,12 @@ onMounted(async () => {
 .rule-note {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .rule-side {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex: none;
 }
 
@@ -1774,33 +1774,33 @@ onMounted(async () => {
   gap: 2px;
 }
 .order-btns .btn--icon {
-  padding: 2px 8px;
+  padding: 2px var(--sp-2);
   line-height: 1.2;
   min-width: 30px;
 }
 
 /* G4 新建向导类型选择 */
 .wizard-types {
-  padding: 4px 2px 10px;
+  padding: var(--sp-1) 2px var(--sp-3);
 }
 .wizard-hint {
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--muted);
 }
 .wizard-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .wizard-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
   text-align: left;
   border: 1px solid var(--border, rgba(128,128,128,.25));
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--card, rgba(128,128,128,.05));
   cursor: pointer;
   transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
@@ -1812,10 +1812,10 @@ onMounted(async () => {
 }
 .wizard-card-title {
   font-weight: 700;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .wizard-card-desc {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -1827,22 +1827,22 @@ onMounted(async () => {
 .batch-sort-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   max-height: 56vh;
   overflow-y: auto;
 }
 .batch-sort-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--border, rgba(128,128,128,.25));
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--card, rgba(128,128,128,.05));
 }
 .batch-sort-no {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   width: 20px;
   flex: none;
 }
@@ -1853,26 +1853,26 @@ onMounted(async () => {
 }
 .batch-sort-link {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   transform: rotate(180deg);
 }
 
 .cat-hint {
   margin: 0 0 12px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
 .cat-group {
   margin-bottom: 10px;
-  padding: 0 12px;
+  padding: 0 var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .cat-group > summary {
-  padding: 11px 0;
-  font-size: 12.5px;
+  padding: var(--sp-3) 0;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
   cursor: pointer;
@@ -1890,19 +1890,19 @@ onMounted(async () => {
   content: '▾';
 }
 .cat-group > .form {
-  padding-bottom: 12px;
+  padding-bottom: var(--sp-3);
 }
 .group-filter-banner {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-bottom: 12px;
-  padding: 9px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--accent-24);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--accent-8);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .grow {
@@ -1917,13 +1917,13 @@ onMounted(async () => {
 .row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 .field > .label {
   display: block;
@@ -1935,38 +1935,38 @@ onMounted(async () => {
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .rule-tabs :deep(.n-tabs-nav) {
   margin-bottom: 16px;
 }
 .hint {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
 .block-hint {
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   margin: 0;
 }
 .upload-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .file-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   max-width: 100%;
   overflow: hidden;
@@ -1976,12 +1976,12 @@ onMounted(async () => {
 .switch-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 8px;
 }
 .switch-row .row-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .switch-row .hint {
@@ -1995,18 +1995,18 @@ onMounted(async () => {
 .pick-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   max-height: 52vh;
   overflow-y: auto;
 }
 .pick-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   width: 100%;
-  padding: 9px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   font-family: inherit;
   text-align: left;
@@ -2020,20 +2020,20 @@ onMounted(async () => {
 .pick-name {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
 .pick-meta {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 899px) {
   .rule-card {
     flex-wrap: wrap;
     align-items: flex-start;
-    padding: 12px 14px;
+    padding: var(--sp-3) var(--sp-4);
   }
   .rule-name {
     max-width: 62vw;
@@ -2064,25 +2064,25 @@ onMounted(async () => {
 /* 触发条件页：覆写上游响应码与条件同页，视觉上与条件区隔开 */
 .condition-override {
   margin-top: 16px;
-  padding-top: 14px;
+  padding-top: var(--sp-4);
   border-top: 1px dashed var(--line);
 }
 /* JSON 字段页：每个字段用卡片分隔，双栏编辑器紧凑排布 */
 .json-field-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-bottom: 18px;
 }
 .json-field-block > .label {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
 }
 .grid-2-json {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .grid-2-json > div {
   min-width: 0;

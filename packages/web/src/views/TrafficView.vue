@@ -998,7 +998,7 @@ onUnmounted(() => {
 <style scoped>
 .filters {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
@@ -1026,8 +1026,8 @@ onUnmounted(() => {
   background: var(--field);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
-  padding: 1px 7px;
+  font-size: var(--text-2xs);
+  padding: 1px var(--sp-2);
   margin-left: 5px;
   max-width: 120px;
   overflow: hidden;
@@ -1043,25 +1043,25 @@ onUnmounted(() => {
 .match-mode-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 12px;
-  padding: 8px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--accent-24);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--accent-8);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .match-mode-bar .label {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
 }
 .t-devices {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   flex-wrap: wrap;
   margin-top: 4px;
 }
@@ -1089,23 +1089,23 @@ onUnmounted(() => {
 .f-fields-wrap {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   max-width: 100%;
 }
 .f-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 2px var(--sp-3);
 }
 .f-hint {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .f-crawler {
   white-space: nowrap;
 }
 .crawler-cell {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   color: var(--ok);
   white-space: nowrap;
@@ -1118,12 +1118,12 @@ onUnmounted(() => {
 }
 .filters--mobile {
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 10px;
 }
 .filters-row {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .filters-row > * {
   flex: 1;
@@ -1134,7 +1134,7 @@ onUnmounted(() => {
   justify-content: center;
 }
 .chev {
-  font-size: 11px;
+  font-size: var(--text-xs);
   transition: transform 0.18s ease;
 }
 .chev.open {
@@ -1142,7 +1142,7 @@ onUnmounted(() => {
 }
 
 .table-card {
-  padding: 10px 14px 12px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-3);
   /* RP++：桌面表格列宽已整体收紧到 ~1060px，常规 1280/1366 屏无需横向滚动。
      极窄窗口仍允许滚动，但不裁剪末列；overflow-y 保持 hidden 避免与列 tooltip 打架。 */
   overflow-x: auto;
@@ -1150,11 +1150,11 @@ onUnmounted(() => {
 }
 /* RP++：紧凑行高 + 缩小单元格内边距，配合缩窄列宽做到「一屏看全」。 */
 .traffic-table :deep(.n-data-table-td) {
-  padding: 4px 6px;
+  padding: var(--sp-1) var(--sp-2);
   line-height: 1.35;
 }
 .traffic-table :deep(.n-data-table-th) {
-  padding: 6px;
+  padding: var(--sp-2);
 }
 .user-cell,
 .ip-cell,
@@ -1162,7 +1162,7 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .path-cell {
   display: block;
@@ -1176,12 +1176,12 @@ onUnmounted(() => {
 .rule-cell {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .rule-count {
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 650;
   color: var(--ok);
   font-variant-numeric: tabular-nums;
@@ -1194,7 +1194,7 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .rule-cell--none .rule-text {
@@ -1204,13 +1204,13 @@ onUnmounted(() => {
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .t-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 12px 14px;
+  border-radius: var(--radius-tile);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
   cursor: pointer;
 }
@@ -1221,21 +1221,21 @@ onUnmounted(() => {
 .t-line1 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .t-path {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink);
 }
 .t-line2 {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-top: 7px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   min-width: 0;
   overflow: hidden;
@@ -1250,13 +1250,13 @@ onUnmounted(() => {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   white-space: nowrap;
 }
 .t-clock {
   padding-left: 2px;
   border-left: 1px solid var(--line);
-  padding-left: 10px;
+  padding-left: var(--sp-3);
 }
 
 .pull {
@@ -1267,7 +1267,7 @@ onUnmounted(() => {
   transition: height 0.18s ease;
 }
 .pull-text {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .auto-refresh-btn.on {
@@ -1286,7 +1286,7 @@ onUnmounted(() => {
 .err {
   margin-bottom: 12px;
   color: var(--bad);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .new-banner .banner-btn {
   background: var(--surface);
@@ -1296,7 +1296,7 @@ onUnmounted(() => {
 .load-more {
   display: flex;
   justify-content: center;
-  padding: 18px 0 6px;
+  padding: var(--sp-5) 0 var(--sp-2);
 }
 .dur--bad {
   color: var(--bad);
@@ -1309,7 +1309,7 @@ onUnmounted(() => {
 }
 .geo {
   display: block;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   margin-top: 2px;
 }
 /* v0.11.7：流量 ID 单元格（按钮形态，可点复制） */
@@ -1319,7 +1319,7 @@ onUnmounted(() => {
   background: transparent;
   padding: 0;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   cursor: pointer;
   text-align: left;
@@ -1331,9 +1331,9 @@ onUnmounted(() => {
 .block-tag {
   display: inline-block;
   margin-left: 5px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1;
-  padding: 2.5px 6px;
+  padding: 2.5px var(--sp-2);
   border-radius: 999px;
   color: var(--bad);
   border: 1px solid currentColor;
@@ -1343,13 +1343,13 @@ onUnmounted(() => {
 .t-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 4px;
   min-width: 0;
 }
 .block-summary {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--bad);
   min-width: 0;
 }
@@ -1358,9 +1358,9 @@ onUnmounted(() => {
   flex: none;
   display: inline-block;
   margin-left: 5px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1;
-  padding: 2.5px 6px;
+  padding: 2.5px var(--sp-2);
   border-radius: 999px;
   color: var(--warn);
   border: 1px solid currentColor;
@@ -1371,9 +1371,9 @@ onUnmounted(() => {
   flex: none;
   display: inline-block;
   margin-left: 5px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1;
-  padding: 2.5px 6px;
+  padding: 2.5px var(--sp-2);
   border-radius: 999px;
   color: var(--text-3);
   border: 1px solid var(--line);
@@ -1393,9 +1393,9 @@ button.quick-ban-btn {
   background: transparent;
   color: var(--bad);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
-  padding: 0 12px;
+  padding: 0 var(--sp-3);
   min-height: 36px;
   cursor: pointer;
   flex: none;
@@ -1406,43 +1406,43 @@ button.quick-ban-btn.banned {
 }
 .quick-ban-ip {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   word-break: break-all;
 }
 .quick-ban-method {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: var(--sp-1);
   margin-top: 12px;
 }
 /* 移动卡片第三行：IP 归属地 */
 .t-geo {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   margin-top: 3px;
 }
 .t-rule {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-top: 5px;
-  padding-top: 5px;
+  padding-top: var(--sp-1);
   border-top: 1px dashed var(--line-soft);
   min-width: 0;
 }
 .batch-filter-banner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 12px;
-  padding: 9px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--accent-24);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--accent-8);
 }
 .batch-filter-banner .label {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
 }

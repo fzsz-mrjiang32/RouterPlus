@@ -222,23 +222,23 @@ watch(
 <style scoped>
 .crawler-bar {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
 }
 .crawler-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .crawler-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--ink);
 }
 .crawler-score {
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -265,9 +265,9 @@ watch(
 }
 .crawler-badge {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
-  padding: 2px 8px;
+  padding: 2px var(--sp-2);
   border-radius: 999px;
   border: 1px solid currentColor;
   color: var(--ok);
@@ -287,7 +287,7 @@ watch(
   background: transparent;
   color: var(--accent);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 2px 0;
   cursor: pointer;
@@ -306,41 +306,41 @@ watch(
 }
 .crawler-detail {
   margin-top: 10px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--sp-2);
 }
 .crawler-detail-grid {
   display: grid;
   grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
   align-items: start;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .dim-list {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--sp-2);
 }
 .dim-row {
   display: grid;
   grid-template-columns: minmax(82px, 38%) 38px minmax(0, 1fr);
   align-items: baseline;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .dim-weight {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   margin-left: 4px;
 }
 .dim-name {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .dim-hit {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 700;
 }
 .dim-hit--yes {
@@ -350,65 +350,65 @@ watch(
   color: var(--muted);
 }
 .dim-evidence {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
   word-break: break-all;
 }
 .marks-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 4px;
 }
 .mark-list {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .mark-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-2);
   border-bottom: 1px solid var(--line-soft);
 }
 .mark-row:last-child {
   border-bottom: 0;
 }
 .mark-path {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   min-width: 0;
   word-break: break-all;
 }
 .mark-hint {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .mark-label {
   display: block;
   margin: 10px 0 5px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 /* 移动端：雷达图在上、七维明细在下，360px 可用 */
 @media (max-width: 720px) {
   .crawler-detail-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    gap: var(--sp-2);
   }
 }
 @media (max-width: 420px) {
   .dim-row {
     grid-template-columns: minmax(72px, 38%) 36px minmax(0, 1fr);
-    gap: 5px;
+    gap: var(--sp-1);
   }
   .dim-name {
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   .dim-evidence {
-    font-size: 10px;
+    font-size: var(--text-2xs);
   }
 }
 </style>

@@ -127,14 +127,14 @@ function goto(): void {
   z-index: 9999;
   display: grid;
   place-items: center;
-  padding: 16px;
+  padding: var(--sp-4);
   background: color-mix(in srgb, var(--bg, #000) 62%, transparent);
   backdrop-filter: blur(3px);
 }
 .ob-card {
   width: min(460px, 100%);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-tile);
   background: var(--surface);
   box-shadow: 0 20px 60px rgb(0 0 0 / 30%);
   overflow: hidden;
@@ -143,15 +143,15 @@ function goto(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
+  padding: var(--sp-4) var(--sp-5);
   border-bottom: 1px solid var(--line-soft);
 }
 .ob-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   font-weight: 700;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .ob-brand-mark {
   color: var(--accent);
@@ -164,8 +164,8 @@ function goto(): void {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  font-size: 12px;
-  padding: 4px 8px;
+  font-size: var(--text-sm);
+  padding: var(--sp-1) var(--sp-2);
   border-radius: 6px;
 }
 .ob-skip:hover {
@@ -174,8 +174,8 @@ function goto(): void {
 }
 .ob-progress {
   display: flex;
-  gap: 6px;
-  padding: 12px 18px 0;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5) 0;
 }
 .ob-dot {
   flex: 1;
@@ -191,13 +191,13 @@ function goto(): void {
   background: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .ob-body {
-  padding: 22px 22px 26px;
+  padding: var(--sp-6) var(--sp-6) var(--sp-6);
   min-height: 190px;
 }
 .ob-icon {
   width: 52px;
   height: 52px;
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   display: grid;
   place-items: center;
   background: var(--accent-16);
@@ -206,19 +206,19 @@ function goto(): void {
 }
 .ob-title {
   margin: 0 0 8px;
-  font-size: 18px;
+  font-size: var(--text-xl);
 }
 .ob-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 1.7;
   color: var(--ink-2);
 }
 .ob-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 14px 18px;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-5);
   border-top: 1px solid var(--line-soft);
 }
 .grow {

@@ -1958,15 +1958,15 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 <style scoped>
 .ports {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
 .port {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-3) var(--sp-4);
   min-width: 150px;
   box-shadow: var(--shadow-soft);
 }
@@ -1975,26 +1975,26 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   border-style: dashed;
 }
 .port-num {
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 700;
   letter-spacing: -0.02em;
 }
 .port-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .port-err {
   color: var(--bad);
-  font-size: 11px;
+  font-size: var(--text-xs);
   margin-top: 4px;
 }
 .port-add {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   align-items: center;
   margin-bottom: 12px;
@@ -2003,12 +2003,12 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .dns-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 /* DNS 记录浏览（v0.9.5 恢复） */
 .rec-section-title {
   margin: 18px 0 10px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2017,7 +2017,7 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .rec-selector {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
@@ -2028,28 +2028,28 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .rec-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .rec-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .rec-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .rec-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   word-break: break-all;
 }
 .rec-content {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   word-break: break-all;
   color: var(--ink-2);
 }
@@ -2057,20 +2057,20 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 8px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 .rec-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .type-tag {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   border: 1px solid var(--line);
   background: var(--field);
@@ -2103,22 +2103,22 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .dns-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .dns-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .dns-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .dns-meta {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 6px;
 }
@@ -2128,19 +2128,19 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .dns-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 10px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 .tag {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   white-space: nowrap;
   border-radius: 6px;
   background: var(--field);
   border: 1px solid var(--line);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--ink-2);
 }
@@ -2164,12 +2164,12 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 }
 .bar {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
 .table-card {
-  padding: 8px 14px 10px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
@@ -2178,13 +2178,13 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 }
 .cell-name {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .mono {
   font-family: var(--mono);
 }
 .small {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .muted {
   color: var(--muted);
@@ -2196,22 +2196,22 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   color: var(--warn);
 }
 .empty {
-  padding: 24px;
+  padding: var(--sp-6);
   text-align: center;
 }
 .dns-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
 .dns-chip {
   background: var(--field);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 3px 9px;
-  font-size: 11.5px;
+  border-radius: var(--ctl-radius-sm);
+  padding: 3px var(--sp-2);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 .dns-chip .del {
@@ -2222,26 +2222,26 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .grid-3 {
   display: grid;
   grid-template-columns: 1fr 1.4fr 1fr;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .row-inline {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
 }
 .switches {
   display: flex;
-  gap: 16px;
+  gap: var(--sp-4);
   flex-wrap: wrap;
   margin: 4px 0 12px;
 }
 .hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 4px;
   line-height: 1.45;
@@ -2251,44 +2251,44 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .dlg-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .field {
   min-width: 0;
 }
 .field > .label {
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-2);
 }
 .row-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .scope-tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 
 /* 分段小标题：把弹窗分成 入站 / 上游 两块，避免十几项平铺 */
 .sec-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
   margin: 4px 0 8px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 .map-preview {
   background: var(--field);
   border: 1px dashed var(--line);
-  border-radius: 10px;
-  padding: 9px 11px;
-  font-size: 11.5px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--text-xs);
   color: var(--ink-2);
   word-break: break-all;
   margin: 0 0 14px;
@@ -2296,24 +2296,24 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 /* v0.10.0 G9：端口绑定列表 */
 .port-bindings {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-3) var(--sp-3);
   margin-bottom: 14px;
 }
 .port-binding-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  padding: 5px 0;
+  padding: var(--sp-1) 0;
 }
 .port-kind { width: 92px; flex: none; }
 .port-num { width: 130px; flex: none; }
 .port-cert { flex: 1; min-width: 140px; }
-.port-no-cert { flex: 1; font-size: 11px; color: var(--muted); }
+.port-no-cert { flex: 1; font-size: var(--text-xs); color: var(--muted); }
 .port-add-row {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 8px;
   flex-wrap: wrap;
 }
@@ -2330,8 +2330,8 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   margin: 0 6px 6px 0;
 }
 .cert-mode-body {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   border: 1px solid var(--line-soft);
   margin-bottom: 14px;
@@ -2343,10 +2343,10 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   border: 1px solid var(--line-soft);
   margin-bottom: 14px;
@@ -2358,7 +2358,7 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   margin-top: 2px;
 }
 .cf-tip {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--warn);
   white-space: nowrap;
 }
@@ -2377,7 +2377,7 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   margin: 4px 0 10px;
 }
 .net-title {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2386,43 +2386,43 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .net-grid {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 2px 0 4px;
+  gap: var(--sp-3);
+  padding: 2px 0 var(--sp-1);
 }
 .net-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .net-text {
   min-width: 0;
   flex: 1;
 }
 .net-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-2);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .net-item .hint {
   margin-top: 2px;
 }
 .mini-tag {
-  padding: 0 5px;
+  padding: 0 var(--sp-1);
   border-radius: 5px;
   background: var(--field);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
 }
 .ttl-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 6px;
 }
@@ -2431,13 +2431,13 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .site-cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .site-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .site-card.off {
@@ -2447,7 +2447,7 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .sc-title {
   display: flex;
@@ -2457,23 +2457,23 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 }
 .sc-map {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--ink-2);
   word-break: break-all;
 }
 .sc-tags {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 8px;
 }
 .sc-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 10px;
-  padding-top: 8px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 
@@ -2490,18 +2490,18 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
   }
   :global(.site-dialog .n-card__content) {
     max-height: 78vh;
-    padding: 2px 14px 6px;
+    padding: 2px var(--sp-4) var(--sp-2);
   }
   :global(.site-dialog .n-card-header) {
-    padding: 14px 16px 4px;
+    padding: var(--sp-4) var(--sp-4) var(--sp-1);
   }
   :global(.site-dialog .n-card__footer) {
-    padding: 8px 14px 14px;
+    padding: var(--sp-2) var(--sp-4) var(--sp-4);
   }
   :global(.site-dialog .n-radio-group) {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--sp-2);
   }
 }
 
@@ -2524,11 +2524,11 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 }
 .cert-err {
   margin-bottom: 10px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--ctl-radius-sm);
   background: var(--danger-soft, rgba(220, 38, 38, 0.08));
   color: var(--danger, #b91c1c);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   word-break: break-all;
 }
 .cert-grid {
@@ -2539,8 +2539,8 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .cert-kv {
   display: flex;
   align-items: baseline;
-  gap: 14px;
-  padding: 9px 0;
+  gap: var(--sp-4);
+  padding: var(--sp-2) 0;
   border-bottom: 1px solid var(--line-soft);
   min-width: 0;
 }
@@ -2550,13 +2550,13 @@ const recordColumns = computed<DataTableColumns<DnsRecord>>(() => [
 .cert-kv .k {
   flex: none;
   width: 92px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .cert-kv .v {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   word-break: break-all;
 }
 </style>

@@ -198,28 +198,28 @@ function confirmAdd(): void {
 .picker {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--sp-5);
   align-items: start;
 }
 .pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
   min-width: 0;
 }
 .pane-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .pane-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
   color: var(--ink);
 }
 .empty-state {
-  padding: 24px 8px;
+  padding: var(--sp-6) var(--sp-2);
 }
 .field > .label {
   display: block;
@@ -227,7 +227,7 @@ function confirmAdd(): void {
 }
 .hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }

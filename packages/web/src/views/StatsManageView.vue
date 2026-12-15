@@ -338,9 +338,9 @@ async function clearEverything(): Promise<void> {
 
 <style scoped>
 .db-panel { margin-bottom: 16px; }
-.db-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.db-actions { display: flex; align-items: center; gap: 6px; }
-.db-body { display: flex; align-items: center; gap: 28px; margin-top: 18px; flex-wrap: wrap; }
+.db-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-3); flex-wrap: wrap; }
+.db-actions { display: flex; align-items: center; gap: var(--sp-2); }
+.db-body { display: flex; align-items: center; gap: var(--sp-7); margin-top: 18px; flex-wrap: wrap; }
 .db-pie {
   position: relative;
   width: 180px;
@@ -356,12 +356,12 @@ async function clearEverything(): Promise<void> {
   background: var(--surface, #fff);
 }
 .db-pie-center { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.db-pie-center strong { font-size: 15px; color: var(--ink); }
-.db-pie-center span { font-size: 11px; color: var(--muted); }
+.db-pie-center strong { font-size: var(--text-lg); color: var(--ink); }
+.db-pie-center span { font-size: var(--text-xs); color: var(--muted); }
 /* min-width: 0 必须显式写：flex 子项默认 min-width:auto，长名称会把整行撑出容器，
    右侧百分比被卡片裁掉（截图里 52.0% 只剩 52.0）。 */
 .db-legend { flex: 1 1 280px; min-width: 0; }
-.db-legend-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; color: var(--ink); border-bottom: 1px solid var(--line); min-width: 0; }
+.db-legend-row { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; font-size: var(--text-sm); color: var(--ink); border-bottom: 1px solid var(--line); min-width: 0; }
 .db-legend-row i { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; }
 .db-legend-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-legend-row b { font-variant-numeric: tabular-nums; flex: none; }
@@ -372,12 +372,12 @@ async function clearEverything(): Promise<void> {
 }
 .panel-title {
   margin: 0 0 6px;
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 700;
   color: var(--ink);
 }
 .hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -386,13 +386,13 @@ async function clearEverything(): Promise<void> {
 }
 .label {
   margin-bottom: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
 .chips {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .chip {
@@ -402,8 +402,8 @@ async function clearEverything(): Promise<void> {
   background: var(--surface);
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 12px;
-  padding: 7px 13px;
+  font-size: var(--text-sm);
+  padding: var(--sp-2) var(--sp-3);
   cursor: pointer;
 }
 .chip:hover {
@@ -418,32 +418,32 @@ async function clearEverything(): Promise<void> {
 .custom-time {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-top: 10px;
 }
 .custom-time input {
   width: 100%;
   max-width: 320px;
-  padding: 9px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
   color: var(--ink);
   font-family: var(--font);
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .modes {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .mode {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 12px;
+  gap: var(--sp-1);
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   cursor: pointer;
 }
@@ -455,7 +455,7 @@ async function clearEverything(): Promise<void> {
   accent-color: var(--accent);
 }
 .mode-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
@@ -465,13 +465,13 @@ async function clearEverything(): Promise<void> {
 .impact {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 18px;
 }
 .actions {
   margin-top: 18px;
-  padding-top: 16px;
+  padding-top: var(--sp-4);
   border-top: 1px solid var(--line-soft);
 }
 @media (max-width: 560px) {
@@ -486,14 +486,14 @@ async function clearEverything(): Promise<void> {
 .opts {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-top: 14px;
 }
 .opt {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--sp-2);
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }

@@ -143,12 +143,12 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
 .sf-leaf {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
-  gap: 8px 12px;
+  gap: var(--sp-2) var(--sp-3);
   align-items: center;
-  padding: 5px 0;
+  padding: var(--sp-1) 0;
 }
 .sf-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -164,7 +164,7 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
   max-width: 200px;
 }
 .sf-hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   line-height: 1.5;
 }
@@ -174,19 +174,19 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
 }
 .sf-group {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-3) var(--sp-3);
   margin: 8px 0;
   background: var(--field);
 }
 .sf-group-head {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 6px;
 }
 .sf-group-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-1);
 }
@@ -200,26 +200,26 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
 .sf-array-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 6px;
 }
 .sf-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   background: var(--hover-bg);
   border-radius: 999px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
 }
 .sf-empty {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 8px 0;
+  padding: var(--sp-2) 0;
 }
 .sf-item {
   border: 1px dashed var(--line);
-  border-radius: 10px;
-  padding: 8px 12px 10px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   margin-bottom: 8px;
 }
 .sf-item-head {
@@ -229,7 +229,7 @@ const items = computed(() => (Array.isArray(value.value) ? (value.value as Recor
   margin-bottom: 4px;
 }
 .sf-item-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-2);
 }

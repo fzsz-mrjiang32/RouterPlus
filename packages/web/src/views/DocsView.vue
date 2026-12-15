@@ -83,7 +83,7 @@ void load();
 .docs {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: 22px;
+  gap: var(--sp-6);
   align-items: start;
 }
 .docs-nav {
@@ -98,10 +98,10 @@ void load();
   border: 0;
   background: transparent;
   text-align: left;
-  padding: 7px 10px;
-  border-radius: 8px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--ctl-radius-sm);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -117,26 +117,26 @@ void load();
   min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--shadow-soft);
-  padding: 14px 20px 28px;
+  padding: var(--sp-4) var(--sp-5) var(--sp-7);
 }
 .doc-source {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 14px;
 }
 .doc-error {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--danger, #ef4444);
   margin: 0 0 10px;
 }
 .doc-loading {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
-  padding: 24px 0;
+  padding: var(--sp-6) 0;
 }
 .mono {
   font-family: var(--mono);
@@ -144,36 +144,36 @@ void load();
 
 /* ---- 统一 markdown 排版：固定各级字体大小，避免不一致 ---- */
 .markdown-body {
-  font-size: 13px;
+  font-size: var(--text-md);
   line-height: 1.75;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .markdown-body :deep(h1) {
-  font-size: 21px;
+  font-size: var(--text-2xl);
   line-height: 1.4;
   margin: 4px 0 16px;
   color: var(--ink);
   font-weight: 700;
 }
 .markdown-body :deep(h2) {
-  font-size: 17px;
+  font-size: var(--text-xl);
   line-height: 1.45;
   margin: 26px 0 10px;
-  padding-bottom: 6px;
+  padding-bottom: var(--sp-2);
   border-bottom: 1px solid var(--line-soft);
   color: var(--ink);
   font-weight: 650;
 }
 .markdown-body :deep(h3) {
-  font-size: 14.5px;
+  font-size: var(--text-lg);
   line-height: 1.5;
   margin: 20px 0 8px;
   color: var(--ink);
   font-weight: 650;
 }
 .markdown-body :deep(h4) {
-  font-size: 13px;
+  font-size: var(--text-md);
   margin: 16px 0 6px;
   color: var(--ink);
   font-weight: 650;
@@ -184,7 +184,7 @@ void load();
 .markdown-body :deep(ul),
 .markdown-body :deep(ol) {
   margin: 0 0 12px;
-  padding-left: 22px;
+  padding-left: var(--sp-6);
 }
 .markdown-body :deep(li) {
   margin: 3px 0;
@@ -202,22 +202,22 @@ void load();
 }
 .markdown-body :deep(code) {
   font-family: var(--mono);
-  font-size: 12px;
-  padding: 1px 5px;
+  font-size: var(--text-sm);
+  padding: 1px var(--sp-1);
   border-radius: 5px;
   background: var(--field);
   border: 1px solid var(--line);
 }
 .markdown-body :deep(pre) {
   margin: 0 0 14px;
-  padding: 12px 14px;
-  border-radius: 12px;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   border: 1px solid var(--line);
   overflow-x: auto;
 }
 .markdown-body :deep(pre code) {
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   padding: 0;
   border: 0;
@@ -225,9 +225,9 @@ void load();
 }
 .markdown-body :deep(blockquote) {
   margin: 0 0 12px;
-  padding: 8px 14px;
+  padding: var(--sp-2) var(--sp-4);
   border-left: 3px solid var(--accent);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--ctl-radius-sm) var(--ctl-radius-sm) 0;
   background: var(--field);
   color: var(--muted);
 }
@@ -238,12 +238,12 @@ void load();
   overflow-x: auto;
   border-collapse: collapse;
   margin: 0 0 14px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .markdown-body :deep(th),
 .markdown-body :deep(td) {
   border: 1px solid var(--line-soft);
-  padding: 7px 9px;
+  padding: var(--sp-2) var(--sp-2);
   vertical-align: top;
   text-align: left;
 }
@@ -259,15 +259,15 @@ void load();
 }
 .markdown-body :deep(img) {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
 }
 @media (max-width: 767px) {
   .docs {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--sp-3);
   }
   .docs-body {
-    padding: 12px 14px 20px;
+    padding: var(--sp-3) var(--sp-4) var(--sp-5);
   }
   .docs-nav {
     position: static;

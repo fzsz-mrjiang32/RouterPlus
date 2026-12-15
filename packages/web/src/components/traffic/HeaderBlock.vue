@@ -172,12 +172,12 @@ watch(
 .header-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .hb-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .hb-mode {
@@ -192,8 +192,8 @@ watch(
   background: var(--surface);
   color: var(--muted);
   font-family: inherit;
-  font-size: 10.5px;
-  padding: 3px 9px;
+  font-size: var(--text-2xs);
+  padding: 3px var(--sp-2);
   cursor: pointer;
 }
 .hb-mode button.on {
@@ -204,22 +204,22 @@ watch(
 .status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 2px var(--sp-2);
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
 }
 .raw-block {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -227,32 +227,32 @@ watch(
   overflow: auto;
 }
 .hb-note {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .hdr-table {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
 }
 .hdr-row {
   display: grid;
   grid-template-columns: minmax(96px, 32%) minmax(0, 1fr) 26px 30px;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-2);
   border-bottom: 1px solid var(--line-soft);
 }
 .hdr-row:last-child {
   border-bottom: 0;
 }
 .hdr-k {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   word-break: break-all;
 }
 .hdr-v {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   word-break: break-all;
 }
@@ -273,20 +273,20 @@ watch(
 }
 .hb-json {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .hb-editor {
   margin-top: 4px;
 }
 .hb-editor-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   margin-bottom: 4px;
 }
 .hb-hint {
   margin-top: 4px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 </style>

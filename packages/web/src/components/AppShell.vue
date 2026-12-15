@@ -544,7 +544,7 @@ onUnmounted(() => {
   margin-bottom: 14px;
 }
 .nav-group-label {
-  padding: 0 12px 6px;
+  padding: 0 var(--sp-3) var(--sp-2);
   font-size: var(--text-2xs);
   font-weight: 650;
   letter-spacing: 0.06em;
@@ -562,7 +562,7 @@ onUnmounted(() => {
   width: 232px;
   display: flex;
   flex-direction: column;
-  padding: 18px 14px 16px;
+  padding: var(--sp-5) var(--sp-4) var(--sp-4);
   background: var(--surface);
   border-right: 1px solid var(--line);
   z-index: 20;
@@ -570,14 +570,14 @@ onUnmounted(() => {
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 6px 18px;
+  gap: var(--sp-3);
+  padding: var(--sp-1) var(--sp-2) var(--sp-5);
 }
 .logo {
   width: 34px;
   height: 34px;
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   display: grid;
   place-items: center;
   color: #fff;
@@ -598,15 +598,15 @@ onUnmounted(() => {
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   height: 40px;
-  padding: 0 12px;
-  border-radius: 11px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--ctl-radius);
   color: var(--ink-2);
   font-size: var(--text-md);
   font-weight: 500;
@@ -623,15 +623,15 @@ onUnmounted(() => {
 /* RP++ 资源占用迷你条 */
 .resource-mini {
   margin-bottom: 10px;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .resource-mini-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: 3px 0;
 }
 .rm-label {
@@ -663,7 +663,7 @@ onUnmounted(() => {
 .rm-val {
   flex: 0 0 38px;
   text-align: right;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
 }
 .shell.sidebar-collapsed .resource-mini {
@@ -674,14 +674,14 @@ onUnmounted(() => {
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 4px 0;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-1) 0;
   border-top: 1px solid var(--line-soft);
 }
 .theme-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   height: var(--ctl-h);
   padding: 0 var(--ctl-inset-x);
   border: 1px solid var(--line);
@@ -689,7 +689,7 @@ onUnmounted(() => {
   color: var(--ink-2);
   border-radius: var(--ctl-radius);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   cursor: pointer;
 }
@@ -727,7 +727,7 @@ onUnmounted(() => {
   color: var(--bad);
 }
 .copy {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: #b3bbc8;
   text-align: center;
 }
@@ -741,7 +741,7 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
   color: var(--muted);
   cursor: pointer;
@@ -753,8 +753,8 @@ onUnmounted(() => {
 }
 .shell.sidebar-collapsed .sidebar {
   width: 60px;
-  padding-left: 10px;
-  padding-right: 10px;
+  padding-left: var(--sp-3);
+  padding-right: var(--sp-3);
 }
 .shell.sidebar-collapsed .brand-text,
 .shell.sidebar-collapsed .nav-item span,
@@ -766,7 +766,7 @@ onUnmounted(() => {
 .shell.sidebar-collapsed .brand {
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .shell.sidebar-collapsed .nav-item {
   justify-content: center;
@@ -807,7 +807,7 @@ onUnmounted(() => {
 .content {
   max-width: 1180px;
   margin: 0 auto;
-  padding: 28px;
+  padding: var(--sp-7);
 }
 
 /* ---------- 移动端浮动底栏 ---------- */
@@ -818,7 +818,7 @@ onUnmounted(() => {
   right: 0;
   bottom: calc(10px + env(safe-area-inset-bottom));
   z-index: 30;
-  padding: 0 10px;
+  padding: 0 var(--sp-3);
   transition: transform 0.32s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.24s ease;
   pointer-events: none;
 }
@@ -834,8 +834,8 @@ onUnmounted(() => {
   display: flex;
   align-items: stretch;
   gap: 1px;
-  padding: 6px 8px;
-  border-radius: 20px;
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--radius-card);
   border: 1px solid var(--line);
   background: var(--dock-bg, rgba(255, 255, 255, 0.9));
   backdrop-filter: blur(18px) saturate(1.4);
@@ -863,7 +863,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: 2px;
   height: 44px;
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -921,7 +921,7 @@ onUnmounted(() => {
 .sidebar-search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: 0 12px 10px;
   padding: 0 var(--ctl-pad-x-sm);
   height: var(--ctl-h);
@@ -930,7 +930,7 @@ onUnmounted(() => {
   background: var(--surface-2, rgba(127, 127, 127, 0.06));
   color: var(--muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: border-color 0.2s, color 0.2s;
 }
@@ -947,11 +947,11 @@ onUnmounted(() => {
 }
 .sidebar-search-kbd {
   flex: none;
-  padding: 1px 4px;
+  padding: 1px var(--sp-1);
   border: 1px solid var(--line);
   border-radius: 4px;
   font-family: var(--mono, monospace);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   opacity: 0.8;
 }
 .sidebar.is-collapsed .sidebar-search {
@@ -1014,7 +1014,7 @@ onUnmounted(() => {
     margin-left: 0;
   }
   .content {
-    padding: 18px 14px calc(96px + env(safe-area-inset-bottom));
+    padding: var(--sp-5) var(--sp-4) calc(96px + env(safe-area-inset-bottom));
   }
   .dock-wrap {
     display: block;
@@ -1027,7 +1027,7 @@ onUnmounted(() => {
 /* 极窄屏：7 项均分，收紧间距/图标/字号，保证每项仍可读、触控区不小于 40px */
 @media (max-width: 380px) {
   .dock {
-    padding: 5px 3px;
+    padding: var(--sp-1) 3px;
     gap: 0;
   }
   .dock-item {
@@ -1040,7 +1040,7 @@ onUnmounted(() => {
     height: 17px;
   }
   .dock-label {
-    font-size: 9px;
+    font-size: var(--text-2xs);
     letter-spacing: 0;
     transform: scale(0.9);
   }

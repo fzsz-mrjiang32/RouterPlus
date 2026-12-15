@@ -347,15 +347,15 @@ const greeting = computed(() => t('welcome.greeting'));
 .welcome {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: var(--sp-6);
 }
 .hero {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 26px 28px;
-  border-radius: 18px;
+  gap: var(--sp-6);
+  padding: var(--sp-6) var(--sp-7);
+  border-radius: var(--radius-tile);
   border: 1px solid var(--line);
   background:
     radial-gradient(120% 120% at 100% 0%, var(--accent-8, rgba(47, 92, 246, 0.1)) 0%, transparent 60%),
@@ -398,42 +398,42 @@ const greeting = computed(() => t('welcome.greeting'));
 }
 .hero-art-label text {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-family: var(--font-mono, monospace);
   text-anchor: middle;
 }
 .hero-badge {
   display: inline-block;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--accent);
-  padding: 3px 9px;
+  padding: 3px var(--sp-2);
   border: 1px solid var(--accent-8, rgba(47, 92, 246, 0.18));
   border-radius: 999px;
 }
 .hero h1 {
   margin: 14px 0 6px;
-  font-size: clamp(22px, 3.4vw, 32px);
+  font-size: clamp(var(--text-2xl), 3.4vw, var(--text-huge));
   letter-spacing: -0.02em;
 }
 .hero-sub {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--muted);
   line-height: 1.7;
 }
 .quote {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin: 18px 0 0;
-  padding: 12px 14px;
+  padding: var(--sp-3) var(--sp-4);
   border-left: 3px solid var(--line);
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 var(--ctl-radius) var(--ctl-radius) 0;
   background: var(--field);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   line-height: 1.6;
 }
@@ -449,7 +449,7 @@ const greeting = computed(() => t('welcome.greeting'));
 .main-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
-  gap: 20px;
+  gap: var(--sp-5);
   /* v2.0.0-a8：改为顶部对齐——此前 stretch 会让内容较少的左栏被右栏撑高，
    * 底部留出一大片空白（用户反馈「空间利用不起来」）。现在左栏按自身内容收尾，
    * 需要「填满」的位置交给概览块自己吸收，而不是把整栏拉长。 */
@@ -470,37 +470,37 @@ const greeting = computed(() => t('welcome.greeting'));
 .section-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .section-title {
-  font-size: 14px;
+  font-size: var(--text-md);
   margin: 0;
 }
 .visit-count {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   background: var(--field);
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
 }
 .section-hint {
   margin: 6px 0 12px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .quick-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .quick-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   color: var(--ink);
   text-decoration: none;
@@ -518,7 +518,7 @@ const greeting = computed(() => t('welcome.greeting'));
   height: 38px;
   display: grid;
   place-items: center;
-  border-radius: 11px;
+  border-radius: var(--ctl-radius);
   background: var(--accent-8, rgba(47, 92, 246, 0.08));
   color: var(--accent);
 }
@@ -529,11 +529,11 @@ const greeting = computed(() => t('welcome.greeting'));
   min-width: 0;
 }
 .quick-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
 }
 .quick-desc {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .quick-arrow {
@@ -544,11 +544,11 @@ const greeting = computed(() => t('welcome.greeting'));
 .docs-tip {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-4);
   margin-top: 16px;
-  padding: 16px 18px;
+  padding: var(--sp-4) var(--sp-5);
   border: 1px dashed var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .docs-icon {
@@ -560,11 +560,11 @@ const greeting = computed(() => t('welcome.greeting'));
   min-width: 0;
 }
 .docs-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
 }
 .docs-desc {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-top: 2px;
 }
@@ -574,14 +574,14 @@ const greeting = computed(() => t('welcome.greeting'));
   display: flex;
   flex-direction: column;
   margin-top: 16px;
-  padding: 16px 18px;
+  padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .glance-more {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--accent);
   text-decoration: none;
   white-space: nowrap;
@@ -595,15 +595,15 @@ const greeting = computed(() => t('welcome.greeting'));
   flex-direction: column;
   margin-top: 2px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
 }
 .glance-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 14px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   min-height: 58px;
   color: var(--ink);
   text-decoration: none;
@@ -626,12 +626,12 @@ const greeting = computed(() => t('welcome.greeting'));
   min-width: 0;
 }
 .glance-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .glance-value {
   flex: none;
-  font-size: 20px;
+  font-size: var(--text-xl);
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -649,11 +649,11 @@ const greeting = computed(() => t('welcome.greeting'));
   color: var(--muted);
 }
 .glance-foot {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .glance-value--text {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   text-align: right;
 }
@@ -661,8 +661,8 @@ const greeting = computed(() => t('welcome.greeting'));
   flex: 1;
   display: grid;
   place-items: center;
-  padding: 18px;
-  font-size: 12px;
+  padding: var(--sp-5);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -681,14 +681,14 @@ const greeting = computed(() => t('welcome.greeting'));
 }
 .repo-loading,
 .repo-empty {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
-  padding: 14px 2px;
+  padding: var(--sp-4) 2px;
 }
 .repo-list {
   list-style: none;
   margin: 0 0 12px;
-  padding: 0 4px 0 0;
+  padding: 0 var(--sp-1) 0 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -710,8 +710,8 @@ const greeting = computed(() => t('welcome.greeting'));
 }
 .repo-item {
   display: flex;
-  gap: 11px;
-  padding: 11px 6px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-2);
   border-bottom: 1px solid var(--line-soft);
 }
 .repo-item:last-child {
@@ -723,7 +723,7 @@ const greeting = computed(() => t('welcome.greeting'));
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
   color: var(--muted);
 }
@@ -738,9 +738,9 @@ const greeting = computed(() => t('welcome.greeting'));
 .repo-item-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .repo-kind {
@@ -758,7 +758,7 @@ const greeting = computed(() => t('welcome.greeting'));
 .repo-title {
   display: block;
   margin-top: 3px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
   text-decoration: none;
@@ -770,7 +770,7 @@ const greeting = computed(() => t('welcome.greeting'));
 /* 提交说明最多两行：一条长描述会把整列撑高、把后续条目挤出可视区 */
 .repo-desc {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.55;
   display: -webkit-box;
@@ -811,10 +811,10 @@ const greeting = computed(() => t('welcome.greeting'));
  * 在窄屏上显得拥挤。这里分层收紧：先在小平板/大屏手机(<=640)收敛，再在手机(<=460)单列。 */
 @media (max-width: 640px) {
   .welcome {
-    gap: 16px;
+    gap: var(--sp-4);
   }
   .hero {
-    padding: 18px 16px;
+    padding: var(--sp-5) var(--sp-4);
   }
   /* hero 图文改上下排列，装饰图收窄并降透明度，给文案让位 */
   .hero-copy {
@@ -827,28 +827,28 @@ const greeting = computed(() => t('welcome.greeting'));
     opacity: 0.75;
   }
   .hero h1 {
-    font-size: clamp(20px, 6vw, 26px);
+    font-size: clamp(var(--text-xl), 6vw, var(--text-2xl));
   }
   .hero-sub {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .quick-section,
   .repo-section {
-    padding: 14px;
+    padding: var(--sp-4);
   }
   .quick-grid {
-    gap: 10px;
+    gap: var(--sp-3);
   }
 }
 
 @media (max-width: 460px) {
   .welcome {
-    gap: 14px;
+    gap: var(--sp-4);
   }
   .hero {
     align-items: flex-start;
-    padding: 16px 14px;
-    border-radius: 14px;
+    padding: var(--sp-4) var(--sp-4);
+    border-radius: var(--radius-panel);
   }
   /* 手机隐藏装饰图，彻底消除拥挤 */
   .hero-art {
@@ -856,20 +856,20 @@ const greeting = computed(() => t('welcome.greeting'));
   }
   .hero h1 {
     margin: 10px 0 4px;
-    font-size: 22px;
+    font-size: var(--text-2xl);
   }
   .quote {
     margin-top: 12px;
-    padding: 9px 11px;
-    font-size: 12px;
+    padding: var(--sp-2) var(--sp-3);
+    font-size: var(--text-sm);
   }
   .quick-grid {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   .quick-card {
-    padding: 12px 14px;
-    gap: 10px;
+    padding: var(--sp-3) var(--sp-4);
+    gap: var(--sp-3);
   }
   .quick-icon {
     width: 34px;
@@ -880,24 +880,24 @@ const greeting = computed(() => t('welcome.greeting'));
   }
   .docs-tip {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--sp-2);
     margin-top: 12px;
-    padding: 12px 14px;
+    padding: var(--sp-3) var(--sp-4);
   }
   .quick-section,
   .repo-section {
-    padding: 12px;
-    border-radius: 14px;
+    padding: var(--sp-3);
+    border-radius: var(--radius-panel);
   }
   .repo-item {
-    padding: 8px 2px;
-    gap: 8px;
+    padding: var(--sp-2) 2px;
+    gap: var(--sp-2);
   }
   .repo-title {
-    font-size: 12px;
+    font-size: var(--text-sm);
   }
   .repo-desc {
-    font-size: 10.5px;
+    font-size: var(--text-2xs);
   }
 }
 </style>

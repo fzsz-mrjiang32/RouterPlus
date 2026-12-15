@@ -221,7 +221,7 @@ async function confirm(): Promise<void> {
 <style scoped>
 .desc {
   margin: 0 0 14px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -230,14 +230,14 @@ async function confirm(): Promise<void> {
 }
 .label {
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
 .file-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   min-width: 0;
 }
 .file-name {
@@ -245,7 +245,7 @@ async function confirm(): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .hidden-file {
@@ -253,7 +253,7 @@ async function confirm(): Promise<void> {
 }
 .hint {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
@@ -263,22 +263,22 @@ async function confirm(): Promise<void> {
 .diff-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 16px;
-  padding-top: 14px;
+  padding-top: var(--sp-4);
   border-top: 1px solid var(--line);
 }
 .diff-title {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--ink);
 }
 .filter-check {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: var(--sp-1);
+  font-size: var(--text-xs);
   color: var(--muted);
   cursor: pointer;
 }
@@ -287,26 +287,26 @@ async function confirm(): Promise<void> {
 }
 .diff-meta {
   display: flex;
-  gap: 16px;
+  gap: var(--sp-4);
   flex-wrap: wrap;
   margin: 8px 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .diff-wrap {
   max-height: 320px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .diff-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .diff-table th,
 .diff-table td {
-  padding: 7px 9px;
+  padding: var(--sp-2) var(--sp-2);
   text-align: left;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -327,14 +327,14 @@ async function confirm(): Promise<void> {
   white-space: nowrap;
 }
 .empty {
-  padding: 20px;
+  padding: var(--sp-5);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .foot-hint {
   margin: 10px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .foot-hint.warn {
@@ -343,7 +343,7 @@ async function confirm(): Promise<void> {
 .foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .grow {
   flex: 1;

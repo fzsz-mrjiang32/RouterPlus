@@ -117,8 +117,61 @@ UnoCSS theme **不写任何字面量**，全部引用 `style.css` 的 CSS 变量
 
 ---
 
+## 阶段 A 续作：存量硬编码清零（v2.0.0-b2 第二批）
+
+首批只做了 PageHeader 一个示范，`ui-*` shortcuts 的实际使用面仍是 0，65 个组件里 1.7k 处裸 px 照旧——「统一」没有真正落到存量上。第二批把这件事做实：
+
+### 1. 令牌化 codemod（`scripts/unify-design-tokens.mjs`）
+
+对 61 个 `<style>` 块的裸 px 做「就近取档」映射，写盘前可 `--dry` 预览：
+
+| 维度 | 映射 | 档位 |
+|---|---|---|
+| `font-size` | `--text-*` | 10/11/12/13/15/18/22/34 |
+| `gap` / `row-gap` / `column-gap` / `padding*` | `--sp-1..7` | 4/8/12/16/20/24/32 |
+| `border-radius` | `--ctl-radius-sm` / `--ctl-radius` / `--radius-panel|tile|card|hero` | 8/10/14/16/20/24 |
+
+并列值（10.5/11.5/12.5、10、12）的取舍规则：**字号与圆角取小、间距取大**——字号取小避免正文被放大挤掉信息密度，间距取大避免元素被挤在一起。
+
+**刻意不动的边界**（写进脚本注释，避免后人误以为是漏网）：
+
+- 小于最小档的值（间距 <4px、圆角 <8px、字号 <10px）：发丝级微调，映射到 4px/8px 会明显改观感；
+- `border-radius: 999px`（药丸/圆形）与 `50%`（正圆）；
+- `font-size: 14px`（正文基准，守卫已白名单）；
+- 颜色字面量 `#xxx`：需要语义判断（浅色 tint 在深色主题下应走 `color-mix`），自动替换风险高，留待逐组件迁移。
+
+结果：**替换 1692 处**（sp 995 / text 529 / radius+ctl 168），61 个文件。
+
+### 2. 守卫扩容（`scripts/check-design-tokens.mjs`）
+
+原守卫只查 `font-size` 与控件高度，所以「间距/圆角不统一」根本拦不住。现在新增：
+
+- 间距必须落在 4px 标尺上（<4px 的发丝微调、>32px 的页面级布局偏移豁免）；
+- 圆角必须落在圆角阶梯上（<8px、999px、50% 豁免）。
+
+**基线从 519 条清到 0 条**（`design-token-baseline.json` 现在是 `[]`）：历史债务全部还完，从此任何新增硬编码都会直接 exit 1。已实测：注入 `gap: 10px; border-radius: 12px; font-size: 12.5px` 三条，守卫全部拦下。
+
+### 3. 首个原子类组件（SectionTabs.vue）
+
+33 行 scoped CSS → 原子类，`uno.config.ts` 补 `rounded-ctl` / `rounded-ctl-sm` 两档圆角（对齐 `--ctl-radius`）。
+
+顺带记下一个 UnoCSS 的硬边界：**伪元素规则（`::-webkit-scrollbar`）不要用任意变体写**。`[&::-webkit-scrollbar]:(hidden)` 会被 UnoCSS 转成非法选择器（构建出 `css-syntax-error`），这类规则只能留在 `<style scoped>` 里。SectionTabs 因此保留了 4 行 scoped 样式，并在组件里写明原因。
+
+### 4. 验证
+
+| 验证项 | 结果 |
+|---|---|
+| `pnpm --filter web lint:tokens` | ✓ 当前 0 条 / 基线 0 条 / 新增 0 条（原 519 条已清零） |
+| `pnpm --filter web build` | ✓ 通过（`vue-tsc` + vite） |
+| `pnpm --filter web test` | ✓ 11 项通过 |
+| 守卫回归自测 | ✓ 注入 3 条违规全部被拦 |
+
+---
+
 ## 相关文件
 
 - 新增：`packages/web/uno.config.ts`、`packages/web/src/ui/{feedback,feedback-core,naive-theme}.ts`、`packages/web/test/feedback-core.spec.ts`
+- 新增（第二批）：`scripts/unify-design-tokens.mjs`
 - 修改：`packages/web/src/{main.ts,App.vue,style.css,vite.config.ts}`、36 个组件的 import、`ApiDocsPanel.vue`、`PageHeader.vue`
+- 修改（第二批）：61 个组件的 `<style>` 令牌化、`scripts/check-design-tokens.mjs`、`scripts/design-token-baseline.json`（清空）、`packages/web/uno.config.ts`、`SectionTabs.vue`
 - 依赖：`unocss@^66.14`、`@unocss/reset@^66.14`、`naive-ui@^2.45.3`

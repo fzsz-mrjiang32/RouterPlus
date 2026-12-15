@@ -1085,17 +1085,17 @@ const upstreamHost = computed(() => {
 .drawer-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .dhead {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   min-width: 0;
 }
 .dpath {
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--ink);
   max-width: 46vw;
 }
@@ -1106,8 +1106,8 @@ const upstreamHost = computed(() => {
   border-radius: 999px;
   background: var(--field);
   color: var(--muted);
-  font-size: 10.5px;
-  padding: 3px 9px;
+  font-size: var(--text-2xs);
+  padding: 3px var(--sp-2);
   cursor: pointer;
   max-width: 100%;
   overflow: hidden;
@@ -1121,41 +1121,41 @@ const upstreamHost = computed(() => {
 /* v0.11.7：拦截原因面板 */
 .block-panel {
   border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line));
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 .block-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .block-source {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--bad);
 }
 .block-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 .block-row {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  font-size: 11.5px;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
   color: var(--ink-2);
   min-width: 0;
 }
 .block-row .label {
   flex: 0 0 auto;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   min-width: 64px;
 }
@@ -1165,22 +1165,22 @@ const upstreamHost = computed(() => {
 }
 .block-hint {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 /* v0.11.7：待识别设备号 + 手动重试反查 */
 .pending-panel {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  padding: 8px 12px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--accent-24);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--accent-8);
 }
 .pending-id {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .ellipsis {
@@ -1192,7 +1192,7 @@ const upstreamHost = computed(() => {
 /* F10.4：左 rail + 右详情（rail 34px，间距 10px）；移动端 rail 收窄 */
 .hop-layout {
   display: flex;
-  gap: 10px;
+  gap: var(--sp-3);
   align-items: flex-start;
   min-width: 0;
 }
@@ -1203,7 +1203,7 @@ const upstreamHost = computed(() => {
 .tab-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
   min-width: 0;
 }
 
@@ -1214,14 +1214,14 @@ const upstreamHost = computed(() => {
   gap: 1px;
   background: var(--line-soft);
   border: 1px solid var(--line-soft);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   overflow: hidden;
 }
 .conn-cell {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 12px 14px;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   min-width: 0;
 }
@@ -1233,14 +1233,14 @@ const upstreamHost = computed(() => {
   grid-column: 1 / -1;
 }
 .error-bar {
-  padding: 10px 14px;
-  border-radius: 12px;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--ctl-radius);
   background: var(--field);
   border: 1px solid var(--bad);
 }
 .err-msg {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--bad);
   word-break: break-all;
 }
@@ -1249,13 +1249,13 @@ const upstreamHost = computed(() => {
 .detail-notice {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted, #888);
   background: var(--field);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .detail-notice button {
   margin-left: auto;
@@ -1263,7 +1263,7 @@ const upstreamHost = computed(() => {
   background: transparent;
   color: inherit;
   border-radius: 6px;
-  padding: 2px 10px;
+  padding: 2px var(--sp-3);
   cursor: pointer;
 }
 .detail-notice--err {
@@ -1317,16 +1317,16 @@ const upstreamHost = computed(() => {
 /* 四块折叠 */
 .block-block {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-tile);
   background: var(--surface);
   overflow: hidden;
 }
 .blk-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
-  padding: 12px 14px;
+  padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 0;
   border-bottom: 1px solid var(--line-soft);
@@ -1335,7 +1335,7 @@ const upstreamHost = computed(() => {
   text-align: left;
 }
 .blk-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--ink);
 }
@@ -1347,19 +1347,19 @@ const upstreamHost = computed(() => {
   transform: rotate(180deg);
 }
 .blk-body {
-  padding: 12px 14px 16px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .body-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .edit-hint {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 /* v2.0.0-a3：体查看模式切换 */
 .body-viewbar {
@@ -1379,8 +1379,8 @@ const upstreamHost = computed(() => {
   background: var(--surface);
   color: var(--muted);
   font-family: inherit;
-  font-size: 10.5px;
-  padding: 3px 11px;
+  font-size: var(--text-2xs);
+  padding: 3px var(--sp-3);
   cursor: pointer;
 }
 .view-switch button.on {
@@ -1390,12 +1390,12 @@ const upstreamHost = computed(() => {
 }
 .body-hex {
   margin: 0;
-  padding: 12px;
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   white-space: pre;
   overflow: auto;
@@ -1433,11 +1433,11 @@ const upstreamHost = computed(() => {
 .hist-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-bottom: 6px;
 }
 .hist-head .mono {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
 }
 .hist-toggle {
   width: 100%;
@@ -1447,29 +1447,29 @@ const upstreamHost = computed(() => {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  padding: 4px 0;
+  padding: var(--sp-1) 0;
 }
 .hist-toggle:hover .label {
   color: var(--accent);
 }
 .hist-empty {
-  font-size: 11.5px;
-  padding: 6px 2px;
+  font-size: var(--text-xs);
+  padding: var(--sp-2) 2px;
 }
 .hist-list {
   max-height: 208px;
   overflow-y: auto;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .hist-row {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr) 44px 60px 64px;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
-  padding: 7px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
   border-bottom: 1px solid var(--line-soft);
   background: transparent;
@@ -1499,7 +1499,7 @@ const upstreamHost = computed(() => {
   box-shadow: 0 0 0 3px var(--accent-16);
 }
 .hist-time {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
@@ -1510,13 +1510,13 @@ const upstreamHost = computed(() => {
 }
 .hist-ms,
 .hist-size {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   text-align: right;
   white-space: nowrap;
 }
 .geo {
   display: block;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   margin-top: 2px;
 }
 
@@ -1524,11 +1524,11 @@ const upstreamHost = computed(() => {
 .compare-layout {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .compare-picker {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   max-height: 96px;
   overflow-y: auto;
@@ -1536,15 +1536,15 @@ const upstreamHost = computed(() => {
 .compare-pick {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   appearance: none;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 10.5px;
-  padding: 3px 8px;
+  font-size: var(--text-2xs);
+  padding: 3px var(--sp-2);
   cursor: pointer;
 }
 .compare-pick.on {
@@ -1554,33 +1554,33 @@ const upstreamHost = computed(() => {
 .compare-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .compare-col {
   min-width: 0;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
-  padding: 10px;
+  padding: var(--sp-3);
 }
 .compare-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 700;
   color: var(--accent);
   margin-bottom: 6px;
 }
 .compare-line {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
   word-break: break-all;
 }
 .compare-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin: 8px 0 4px;
 }
 .ban-dialog-ip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   word-break: break-all;
   margin: 0 0 10px;
 }
@@ -1588,7 +1588,7 @@ const upstreamHost = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: var(--sp-1);
 }
 
 @media (max-width: 899px) {

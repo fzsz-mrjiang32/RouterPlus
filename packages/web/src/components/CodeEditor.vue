@@ -232,7 +232,7 @@ function onCursor(e: Event): void {
 .code-editor {
   position: relative;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
   background: var(--field);
 }
@@ -242,7 +242,7 @@ function onCursor(e: Event): void {
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 /* ---------- 手机端：高亮层 + 透明 textarea ---------- */
@@ -251,25 +251,25 @@ function onCursor(e: Event): void {
   position: sticky;
   top: 0;
   z-index: 3;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.4;
-  padding: 5px 10px;
+  padding: var(--sp-1) var(--sp-3);
   color: var(--accent, #2f5cf6);
   background: var(--field);
   border: 1px solid var(--line);
   border-bottom: 0;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--ctl-radius) var(--ctl-radius) 0 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .code-breadcrumb + .code-mobile-box {
-  border-radius: 0 0 12px 12px;
+  border-radius: 0 0 var(--ctl-radius) var(--ctl-radius);
 }
 .code-mobile-box {
   position: relative;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   overflow: hidden;
 }
@@ -285,8 +285,8 @@ function onCursor(e: Event): void {
   border: 0;
   width: 100%;
   height: 100%;
-  padding: 10px 12px;
-  font-size: 16px;
+  padding: var(--sp-3) var(--sp-3);
+  font-size: var(--text-lg);
   line-height: 1.55;
   white-space: pre;
   overflow: auto;
@@ -317,7 +317,7 @@ function onCursor(e: Event): void {
 }
 .code-lint {
   margin-top: 5px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--bad, #dc2626);
   word-break: break-all;
 }

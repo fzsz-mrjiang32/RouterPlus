@@ -658,17 +658,17 @@ onMounted(() => {
 .rule-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 16px;
 }
 .wa-card {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--line-soft);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   box-shadow: var(--shadow-card);
 }
 .wa-card.off {
@@ -682,52 +682,52 @@ onMounted(() => {
 .wa-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   min-width: 0;
 }
 .wa-value {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink);
   max-width: 46vw;
 }
 .wa-note {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .wa-side {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex: none;
 }
 .protected-card,
 .trusted-card {
-  padding: 14px 16px;
+  padding: var(--sp-4) var(--sp-4);
   margin-bottom: 12px;
 }
 .label {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink);
 }
 .chips {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 8px;
 }
 .chip {
-  padding: 3px 9px;
+  padding: 3px var(--sp-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .hint {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
@@ -737,11 +737,11 @@ onMounted(() => {
   align-items: center;
   height: 17px;
   margin-left: 6px;
-  padding: 0 6px;
+  padding: 0 var(--sp-2);
   border-radius: 5px;
   background: var(--accent-8);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 650;
   letter-spacing: 0;
   text-transform: none;
@@ -749,7 +749,7 @@ onMounted(() => {
 .row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .grow {
   flex: 1;
@@ -760,7 +760,7 @@ onMounted(() => {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 .field > .label {
   margin-bottom: 6px;
@@ -769,17 +769,17 @@ onMounted(() => {
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .import-result {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .skipped {
   max-height: 140px;
   overflow-y: auto;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .spin {
   animation: waf-spin 0.9s linear infinite;

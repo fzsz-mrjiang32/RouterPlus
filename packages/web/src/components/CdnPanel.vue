@@ -258,21 +258,21 @@ defineExpose({ load });
 </template>
 
 <style scoped>
-.cdn-panel { padding: 4px 0; }
-.cdn-hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
-.cdn-stats { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; margin-bottom: 12px; padding: 10px 12px; background: var(--field); border-radius: 6px; }
+.cdn-panel { padding: var(--sp-1) 0; }
+.cdn-hint { color: var(--muted); font-size: var(--text-md); margin: 0 0 12px; line-height: 1.6; }
+.cdn-stats { display: flex; flex-wrap: wrap; gap: var(--sp-5); align-items: center; font-size: var(--text-md); margin-bottom: 12px; padding: var(--sp-3) var(--sp-3); background: var(--field); border-radius: 6px; }
 .stat { display: flex; flex-direction: column; gap: 2px; }
-.stat b { font-size: 16px; }
+.stat b { font-size: var(--text-lg); }
 .ok { color: var(--ok); }
-.cdn-purge { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-.cdn-sub { font-size: 14px; margin: 16px 0 8px; }
-.cdn-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-.cdn-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 16px 0; }
+.cdn-purge { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-bottom: 16px; }
+.cdn-sub { font-size: var(--text-md); margin: 16px 0 8px; }
+.cdn-form { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.cdn-empty { color: var(--muted); font-size: var(--text-md); text-align: center; padding: var(--sp-4) 0; }
 .w-80 { width: 80px; }
 .w-90 { width: 90px; }
 .w-120 { width: 120px; }
 .w-160 { width: 160px; }
 .w-180 { width: 180px; }
 .w-240 { width: 240px; }
-.row-actions { display: flex; gap: 8px; }
+.row-actions { display: flex; gap: var(--sp-2); }
 </style>

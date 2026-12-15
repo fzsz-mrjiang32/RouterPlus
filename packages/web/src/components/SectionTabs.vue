@@ -38,13 +38,19 @@ function isOn(to: string): boolean {
 </script>
 
 <template>
-  <nav class="subnav" aria-label="section">
+  <!-- v2.0.0-b2：样式主体改为 UnoCSS 令牌化原子类（原先 33 行 scoped CSS）。
+       唯一保留的 scoped 规则是滚动条隐藏——它需要 ::-webkit-scrollbar 伪元素，
+       原子类无法表达（任意变体会被 UnoCSS 转成非法选择器）。 -->
+  <nav
+    class="subnav flex items-center gap-sp-1 p-sp-1 mb-sp-4 border border-solid border-line rounded-ctl bg-surface overflow-x-auto"
+    aria-label="section"
+  >
     <RouterLink
       v-for="item in items"
       :key="item.to"
       :to="item.to"
-      class="subnav-item"
-      :class="{ on: isOn(item.to) }"
+      class="flex-none px-sp-4 py-sp-2 rounded-ctl-sm text-md font-600 whitespace-nowrap"
+      :class="isOn(item.to) ? 'bg-accent-8 text-accent' : 'text-ink-2 hover:bg-field'"
     >
       {{ t(item.key) }}
     </RouterLink>
@@ -53,34 +59,9 @@ function isOn(to: string): boolean {
 
 <style scoped>
 .subnav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  margin-bottom: 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  overflow-x: auto;
   scrollbar-width: none;
 }
 .subnav::-webkit-scrollbar {
   display: none;
-}
-.subnav-item {
-  flex: none;
-  padding: 7px 14px;
-  border-radius: 9px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-2);
-  white-space: nowrap;
-}
-.subnav-item:hover {
-  background: var(--field);
-}
-.subnav-item.on {
-  background: var(--accent-8);
-  color: var(--accent);
 }
 </style>

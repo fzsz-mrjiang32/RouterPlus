@@ -73,16 +73,16 @@ watch(
 <style scoped>
 .media {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   overflow: hidden;
 }
 .media-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 0;
   background: var(--surface);
   font-family: inherit;
@@ -100,26 +100,26 @@ watch(
   transform: rotate(180deg);
 }
 .media-body {
-  padding: 10px;
+  padding: var(--sp-3);
   border-top: 1px solid var(--line-soft);
   background: var(--field);
 }
 .media-fallback {
-  font-size: 11px;
-  padding: 12px 4px;
+  font-size: var(--text-xs);
+  padding: var(--sp-3) var(--sp-1);
 }
 .media-img {
   display: block;
   max-width: 100%;
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
 }
 .media-video {
   display: block;
   width: 100%;
   max-height: 360px;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
 }
 .media-audio {
@@ -131,7 +131,7 @@ watch(
   width: 100%;
   height: 420px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
 }
 </style>

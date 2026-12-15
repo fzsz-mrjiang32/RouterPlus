@@ -314,28 +314,28 @@ function valueHint(leaf: CondLeafState): string {
 .cond {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .cond-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .cond-title {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 650;
   color: var(--ink);
 }
 .cond-head-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
@@ -345,10 +345,10 @@ function valueHint(leaf: CondLeafState): string {
 .logic-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .logic-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .logic-select {
@@ -356,21 +356,21 @@ function valueHint(leaf: CondLeafState): string {
 }
 .cond-empty {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px dashed var(--line);
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--ctl-radius);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .cond-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
-  padding: 8px;
+  padding: var(--sp-2);
   background: var(--field);
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .f-field {
   width: 132px;
@@ -387,7 +387,7 @@ function valueHint(leaf: CondLeafState): string {
 }
 .row-hint {
   flex: 1 0 100%;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .icon-btn {
@@ -397,9 +397,9 @@ function valueHint(leaf: CondLeafState): string {
   color: var(--muted);
   width: 26px;
   height: 26px;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1;
   flex: none;
 }
@@ -410,10 +410,10 @@ function valueHint(leaf: CondLeafState): string {
 .cond-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
 }
 .group-head {
@@ -423,12 +423,12 @@ function valueHint(leaf: CondLeafState): string {
 }
 .cond-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .json-box :deep(textarea) {
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 @media (max-width: 899px) {
   .f-field,

@@ -377,19 +377,19 @@ onMounted(async () => {
 .resource-bar {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: var(--sp-5);
   flex-wrap: wrap;
-  padding: 14px 18px;
+  padding: var(--sp-4) var(--sp-5);
   margin-bottom: 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .resource-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   font-weight: 650;
   color: var(--accent);
 }
@@ -400,22 +400,22 @@ onMounted(async () => {
 }
 .resource-env {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
 }
 .worker-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .worker-card {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 14px 16px;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-4);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
 }
 .worker-card.off {
@@ -433,35 +433,35 @@ onMounted(async () => {
 .worker-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .worker-name {
   font-weight: 650;
-  font-size: 13.5px;
+  font-size: var(--text-md);
 }
 .route {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--accent);
   background: var(--field);
-  padding: 1px 6px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
 }
 .worker-note {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .worker-meta {
   display: flex;
-  gap: 14px;
+  gap: var(--sp-4);
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .worker-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -469,27 +469,27 @@ onMounted(async () => {
   margin-bottom: 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .form-field.inline {
   flex-direction: row;
   align-items: center;
 }
 .form-field label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .result {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   max-height: 240px;
   overflow: auto;
   white-space: pre-wrap;
@@ -497,24 +497,24 @@ onMounted(async () => {
 }
 .route-preview {
   display: inline-block;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--accent);
   word-break: break-all;
 }
 .run-duration {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .empty {
-  padding: 40px;
+  padding: var(--sp-7);
   text-align: center;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 @media (max-width: 720px) {
   .worker-card {

@@ -824,7 +824,7 @@ onUnmounted(() => {
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--sp-5);
 }
 .dashboard > .stat-grid,
 .dashboard > .card,
@@ -832,11 +832,11 @@ onUnmounted(() => {
   margin: 0;
 }
 .dashboard :deep(.stat-card) {
-  padding: 22px 24px;
+  padding: var(--sp-6) var(--sp-6);
 }
 .dashboard .traffic-card,
 .dashboard .chart-card {
-  gap: 24px;
+  gap: var(--sp-6);
 }
 .err {
   margin-bottom: 16px;
@@ -861,15 +861,15 @@ onUnmounted(() => {
 }
 .legend {
   display: flex;
-  gap: 14px;
+  gap: var(--sp-4);
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .dot {
   width: 8px;
@@ -941,27 +941,27 @@ onUnmounted(() => {
 }
 .legend-hint {
   margin: 10px 0 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--muted);
 }
 .status-legend {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px 14px;
+  gap: var(--sp-2) var(--sp-4);
   margin-top: 14px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .status-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   color: var(--ink-2);
   /* v0.11.7：图例项改成按钮（点击跳流量页） */
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 2px 4px;
+  padding: 2px var(--sp-1);
   border-radius: 6px;
   font-family: inherit;
   font-size: inherit;
@@ -979,17 +979,17 @@ onUnmounted(() => {
 .hourly-wrap {
   max-height: 260px;
   overflow-y: auto;
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   border: 1px solid var(--line-soft);
 }
 .hourly {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .hourly th,
 .hourly td {
-  padding: 7px 10px;
+  padding: var(--sp-2) var(--sp-3);
   text-align: left;
   border-bottom: 1px solid var(--line-soft);
   white-space: nowrap;
@@ -1001,7 +1001,7 @@ onUnmounted(() => {
   background: var(--surface);
   color: var(--muted);
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .hourly tbody tr:last-child td {
   border-bottom: 0;
@@ -1024,28 +1024,28 @@ onUnmounted(() => {
 /* Top 路径整行可点击：跳流量页按路径看历史 */
 .bar-row {
   cursor: pointer;
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   transition: background 0.15s ease;
 }
 .bar-row:hover {
   background: var(--surface-2, rgba(0, 0, 0, 0.04));
 }
 .rank {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   width: 18px;
 }
 .path {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink);
 }
 .count {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   text-align: right;
 }
 .count .muted {
   display: block;
-  font-size: 11px;
+  font-size: var(--text-xs);
   margin-top: 2px;
 }
 
@@ -1053,7 +1053,7 @@ onUnmounted(() => {
 .traffic-card {
   display: grid;
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
-  gap: 20px;
+  gap: var(--sp-5);
   align-items: stretch;
   margin-bottom: 16px;
 }
@@ -1062,13 +1062,13 @@ onUnmounted(() => {
   flex-direction: column;
   min-width: 0;
   border-right: 1px solid var(--line-soft);
-  padding-right: 18px;
+  padding-right: var(--sp-5);
 }
 .traffic-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 4px;
 }
 .traffic-head .card-title {
@@ -1077,7 +1077,7 @@ onUnmounted(() => {
 }
 /* 统计口径单独一行，不再和单位切换抢宽度 */
 .traffic-foot {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1088,10 +1088,10 @@ onUnmounted(() => {
 }
 .seg--unit > button {
   min-width: 40px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .traffic-value {
-  font-size: 34px;
+  font-size: var(--text-huge);
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.15;
@@ -1099,7 +1099,7 @@ onUnmounted(() => {
   margin: 6px 0 2px;
 }
 .traffic-value small {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--muted);
   margin-left: 5px;
@@ -1108,16 +1108,16 @@ onUnmounted(() => {
 .traffic-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: var(--sp-4);
   margin-top: auto;
-  padding-top: 12px;
-  font-size: 11.5px;
+  padding-top: var(--sp-3);
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .tlegend {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .tlegend b {
   color: var(--ink-2);
@@ -1151,7 +1151,7 @@ onUnmounted(() => {
   align-items: flex-end;
   gap: 3px;
   height: 148px;
-  padding-top: 6px;
+  padding-top: var(--sp-2);
 }
 .tbar {
   flex: 1 1 0;
@@ -1210,31 +1210,31 @@ onUnmounted(() => {
   height: 16px;
   line-height: 16px;
   text-align: center;
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   white-space: nowrap;
 }
 
 @media (max-width: 899px) {
   .dashboard {
-    gap: 16px;
+    gap: var(--sp-4);
   }
   .dashboard :deep(.stat-card) {
-    padding: 18px 18px;
+    padding: var(--sp-5) var(--sp-5);
   }
   .grid-2 {
     grid-template-columns: 1fr;
-    gap: 14px;
+    gap: var(--sp-4);
   }
   .traffic-card {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: var(--sp-3);
   }
   .traffic-side {
     border-right: 0;
     padding-right: 0;
     border-bottom: 1px solid var(--line-soft);
-    padding-bottom: 12px;
+    padding-bottom: var(--sp-3);
   }
   .traffic-legend {
     margin-top: 8px;

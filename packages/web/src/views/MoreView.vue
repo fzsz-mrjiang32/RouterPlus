@@ -71,9 +71,9 @@ const visible = entries;
 .more-card {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--sp-4);
   min-height: 74px;
-  padding: 16px 18px;
+  padding: var(--sp-4) var(--sp-5);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -92,7 +92,7 @@ const visible = entries;
   width: 36px;
   height: 36px;
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   color: var(--accent);
 }
@@ -107,11 +107,11 @@ const visible = entries;
   flex: 1;
 }
 .mc-title {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 650;
 }
 .mc-hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--muted);
   /* 卡片等高靠行数而不是撑高：说明文字最多两行，超出省略 */

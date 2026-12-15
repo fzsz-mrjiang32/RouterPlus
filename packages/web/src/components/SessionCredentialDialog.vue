@@ -104,21 +104,21 @@ async function copyAll(): Promise<void> {
 <style scoped>
 .desc {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--muted);
 }
 .cred-list {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
 }
 .cred-row {
   display: grid;
   grid-template-columns: 104px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 9px 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--line-soft);
 }
 .cred-row:last-child {
@@ -130,12 +130,12 @@ async function copyAll(): Promise<void> {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .cred-label {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .cred-value {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink);
   word-break: break-all;
 }
@@ -152,8 +152,8 @@ async function copyAll(): Promise<void> {
   background: var(--surface);
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 11px;
-  padding: 3px 7px;
+  font-size: var(--text-xs);
+  padding: 3px var(--sp-2);
   cursor: pointer;
 }
 .copy-btn:hover {
@@ -164,7 +164,7 @@ async function copyAll(): Promise<void> {
 .foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .grow {
   flex: 1;

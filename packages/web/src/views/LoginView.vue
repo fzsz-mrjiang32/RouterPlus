@@ -76,7 +76,7 @@ async function submit(): Promise<void> {
 }
 .login-title {
   margin: 0 0 20px;
-  font-size: 22px;
+  font-size: var(--text-2xl);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -85,7 +85,7 @@ async function submit(): Promise<void> {
   padding: 0 var(--ctl-pad-x);
 }
 .login-input :deep(.n-input__input-el) {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   letter-spacing: 0.08em;
 }
 .login-input.is-error :deep(.n-input) {

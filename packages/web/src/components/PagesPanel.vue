@@ -435,12 +435,12 @@ onMounted(async () => {
 .page-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .page-card {
-  padding: 14px 16px;
+  padding: var(--sp-4) var(--sp-4);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: var(--shadow-soft);
 }
@@ -455,18 +455,18 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .pc-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
   color: var(--ink);
 }
 .pc-name {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -475,17 +475,17 @@ onMounted(async () => {
 .pc-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .pc-meta {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px 16px;
+  gap: var(--sp-3) var(--sp-4);
   margin: 12px 0 0;
 }
 .pc-field dt {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -493,7 +493,7 @@ onMounted(async () => {
 }
 .pc-field dd {
   margin: 3px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -501,36 +501,36 @@ onMounted(async () => {
 }
 .route-preview {
   display: inline-block;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--accent);
   word-break: break-all;
 }
 .pc-note {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--muted);
 }
 .form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .field .label {
   margin-bottom: 6px;
 }
 .hint {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }

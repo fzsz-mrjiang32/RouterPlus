@@ -200,30 +200,30 @@ function onMoreCommand(command: string): void {
 .overview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .no-upstream {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .node-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .node-card {
   appearance: none;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
-  padding: 10px;
+  padding: var(--sp-3);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--sp-1);
 }
 .node-card:hover {
   border-color: var(--hover-line-strong);
@@ -232,9 +232,9 @@ function onMoreCommand(command: string): void {
 .node-title {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--sp-1);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 700;
 }
 .node-line {
@@ -244,20 +244,20 @@ function onMoreCommand(command: string): void {
   min-width: 0;
 }
 .node-key {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .node-val {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   word-break: break-all;
 }
 .pending-badge {
   align-self: flex-start;
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   line-height: 1.4;
-  padding: 1px 5px;
+  padding: 1px var(--sp-1);
   border-radius: 999px;
   border: 1px solid var(--warn);
   color: var(--warn);
@@ -270,28 +270,28 @@ function onMoreCommand(command: string): void {
 .ov-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 /* F10.24：规则匹配区（主机详情卡下方） */
 .ov-rules {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--surface);
   min-width: 0;
 }
 .ov-rules-label {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   font-weight: 700;
   letter-spacing: 0.05em;
 }
 .ov-hint {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 @media (max-width: 520px) {

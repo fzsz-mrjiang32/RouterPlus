@@ -141,13 +141,13 @@ const hitCount = computed(() => props.points.filter((p) => p.hit).length);
   gap: 2px;
 }
 figcaption {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 700;
   color: var(--ink-2);
 }
 .radar-sub {
   margin-left: 6px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -188,7 +188,7 @@ figcaption {
   stroke: var(--bad);
 }
 .radar-label {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   fill: var(--ink-2);
 }
@@ -197,7 +197,7 @@ figcaption {
 }
 @media (max-width: 400px) {
   .radar-label {
-    font-size: 9.5px;
+    font-size: var(--text-2xs);
   }
 }
 </style>

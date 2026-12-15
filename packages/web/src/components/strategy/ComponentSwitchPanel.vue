@@ -179,32 +179,32 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
 
 <style scoped>
 .cs-panel {
-  padding: 4px 0 10px;
+  padding: var(--sp-1) 0 var(--sp-3);
 }
 .cs-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin: 2px 0 10px;
   line-height: 1.6;
 }
 .cs-app {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 8px 12px 10px;
+  border-radius: var(--ctl-radius);
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
   margin-bottom: 10px;
 }
 .cs-app-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .cs-app-name {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .cs-app-id {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
@@ -213,32 +213,32 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
   margin-left: auto;
 }
 .cs-code-count {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .cs-warning {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: #b54708;
   background: #fdf7ee;
   border: 1px solid #f5d9b8;
-  border-radius: 8px;
-  padding: 5px 9px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-1) var(--sp-2);
   margin-top: 8px;
 }
 .cs-codes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 4px;
+  gap: var(--sp-1);
   margin-top: 8px;
 }
 .cs-code {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 3px 8px;
-  font-size: 12px;
+  border-radius: var(--ctl-radius-sm);
+  padding: 3px var(--sp-2);
+  font-size: var(--text-sm);
 }
 .cs-code.on {
   border-color: #f0c2be;
@@ -246,7 +246,7 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
 }
 .cs-code-id {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -254,24 +254,24 @@ const rawJson = computed(() => JSON.stringify(props.modelValue, null, 2));
   margin-top: 12px;
 }
 .cs-extra-head {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin-bottom: 4px;
 }
 .cs-extra-body {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   background: var(--field);
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-3);
   max-height: 180px;
   overflow: auto;
 }
 .cs-loading {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 20px;
+  padding: var(--sp-5);
 }
 @media (max-width: 900px) {
   .cs-mode {

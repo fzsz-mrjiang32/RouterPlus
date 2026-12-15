@@ -115,19 +115,19 @@ watch(visible, (open) => {
 <style scoped>
 .host-desc {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .host-label {
   display: block;
   margin: 12px 0 5px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .host-file {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .host-choose {
   position: relative;
@@ -142,7 +142,7 @@ watch(visible, (open) => {
 }
 .host-filename {
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   word-break: break-all;
 }
 </style>

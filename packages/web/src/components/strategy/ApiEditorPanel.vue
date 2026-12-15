@@ -182,17 +182,17 @@ watch(
 .api-editor {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   min-height: 0;
 }
 .api-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .api-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   white-space: nowrap;
 }
@@ -205,39 +205,39 @@ watch(
 .api-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
   background: var(--field);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
 }
 .api-path {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--accent, #2f5cf6);
   font-weight: 600;
 }
 .api-desc {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
 }
 .api-view-switch {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .api-error {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--bad, #dc2626);
 }
 .api-ok {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--good, #16a34a);
 }
 .api-body {
   min-height: 340px;
 }
 .api-tip {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-3);
   line-height: 1.6;
   margin: 0;

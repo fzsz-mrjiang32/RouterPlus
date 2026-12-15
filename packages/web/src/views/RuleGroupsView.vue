@@ -442,15 +442,15 @@ onMounted(load);
 .groups {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .group-card {
   position: relative;
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 13px 14px;
+  border-radius: var(--radius-panel);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .color-bar {
@@ -462,7 +462,7 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 /* v0.10.3：规则组排序改为显式上下移，去掉拖拽态样式 */
 .move-group {
@@ -496,73 +496,73 @@ onMounted(load);
 .group-stats {
   margin-top: 6px;
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .group-name {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 700;
   color: var(--ink);
 }
 .group-desc {
   margin: 6px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
 .group-meta {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 6px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .group-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-top: 10px;
-  padding-top: 9px;
+  padding-top: var(--sp-2);
   border-top: 1px solid var(--line-soft);
 }
 .form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .field {
   min-width: 0;
 }
 .label {
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
 .hint {
   margin: 5px 0 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
 .defaults {
-  padding: 12px;
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--sp-3);
   margin-top: 10px;
 }
 .check-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: var(--sp-2);
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .check-line input {
@@ -570,24 +570,24 @@ onMounted(load);
 }
 .delete-text {
   margin: 0 0 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--ink-2);
 }
 .modes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .mode {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--field);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -602,9 +602,9 @@ onMounted(load);
   flex: 1;
 }
 .empty {
-  padding: 24px;
+  padding: var(--sp-6);
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .spin {

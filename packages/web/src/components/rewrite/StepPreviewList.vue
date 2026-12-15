@@ -174,13 +174,13 @@ async function preview(): Promise<void> {
 .step-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--sp-4);
   align-items: start;
 }
 .col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 @media (max-width: 899px) {
@@ -192,10 +192,10 @@ async function preview(): Promise<void> {
 .preview-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .list-title {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 650;
   color: var(--ink);
 }
@@ -205,28 +205,28 @@ async function preview(): Promise<void> {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .step {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-2);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   min-width: 0;
 }
 .idx {
   width: 16px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   flex: none;
 }
 .op {
   flex: none;
-  font-size: 10.5px;
-  padding: 2px 6px;
+  font-size: var(--text-2xs);
+  padding: 2px var(--sp-2);
   border-radius: 6px;
   background: var(--accent-16);
   color: var(--accent);
@@ -235,12 +235,12 @@ async function preview(): Promise<void> {
 .summary {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .ops {
   display: flex;
-  gap: 4px;
+  gap: var(--sp-1);
   flex: none;
 }
 .icon-btn {
@@ -252,7 +252,7 @@ async function preview(): Promise<void> {
   height: 24px;
   border-radius: 7px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--text-xs);
   line-height: 1;
 }
 .icon-btn:disabled {
@@ -265,7 +265,7 @@ async function preview(): Promise<void> {
 }
 .hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .hint--warn {

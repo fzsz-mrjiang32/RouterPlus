@@ -463,16 +463,16 @@ onMounted(load);
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 14px;
+  gap: var(--sp-4);
   margin-bottom: 26px;
 }
 .ipban-card {
-  padding: 12px 14px;
+  padding: var(--sp-3) var(--sp-4);
   margin-bottom: 16px;
 }
 .ip-form {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
@@ -499,19 +499,19 @@ onMounted(load);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .name {
   font-weight: 700;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .ver {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   margin-top: 2px;
 }
 .desc {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   line-height: 1.5;
   margin: 10px 0;
@@ -519,14 +519,14 @@ onMounted(load);
 }
 .caps {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .badge {
   margin-left: 6px;
-  padding: 1px 6px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   vertical-align: middle;
 }
@@ -550,22 +550,22 @@ onMounted(load);
   color: var(--ok);
 }
 .kernel {
-  padding: 14px 16px;
+  padding: var(--sp-4) var(--sp-4);
   margin-bottom: 26px;
 }
 .kernel-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
   margin-bottom: 12px;
 }
 .kernel-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
+  gap: var(--sp-4);
 }
 .kernel-title {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ink);
   margin-bottom: 6px;
@@ -573,8 +573,8 @@ onMounted(load);
 .kernel-line {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
-  font-size: 11.5px;
+  gap: var(--sp-3);
+  font-size: var(--text-xs);
   line-height: 1.7;
   border-bottom: 1px dashed var(--line-soft);
 }
@@ -587,37 +587,37 @@ onMounted(load);
 }
 .tag {
   display: inline-block;
-  padding: 1px 7px;
+  padding: 1px var(--sp-2);
   border-radius: 6px;
   background: var(--field);
   border: 1px solid var(--line);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--ink-2);
 }
 .foot {
   margin-top: 12px;
   border-top: 1px solid var(--line-soft);
-  padding-top: 8px;
+  padding-top: var(--sp-2);
 }
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   margin-bottom: 6px;
 }
 .section-head h3 {
-  font-size: 14px;
+  font-size: var(--text-md);
   margin: 0;
 }
 .hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin: 0 0 12px;
 }
 .table-card {
-  padding: 8px 14px 10px;
+  padding: var(--sp-2) var(--sp-4) var(--sp-3);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
@@ -626,28 +626,28 @@ onMounted(load);
 }
 .row-inline {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   width: 100%;
 }
 .dns-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 .dns-form .label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   margin-bottom: 6px;
 }
 .row-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .mono {
   font-family: var(--mono);
 }
 .small {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .cfg-form {
   display: flex;
@@ -658,8 +658,8 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 12px 0;
+  gap: var(--sp-5);
+  padding: var(--sp-3) 0;
   border-bottom: 1px solid var(--line-soft);
 }
 /* 手机：标签与控件上下堆叠，避免横向挤压/滚动 */
@@ -667,7 +667,7 @@ onMounted(load);
   .cfg-row {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   .cfg-ctl {
     width: 100%;
@@ -680,12 +680,12 @@ onMounted(load);
   min-width: 0;
 }
 .cfg-label {
-  font-size: 13px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .cfg-hint {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.5;
 }

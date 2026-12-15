@@ -349,80 +349,80 @@ function switchTab(next: 'form' | 'json'): void {
 
 <style scoped>
 .pref-panel {
-  padding: 4px 0 10px;
+  padding: var(--sp-1) 0 var(--sp-3);
 }
 .pref-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--sp-3);
   margin-bottom: 8px;
 }
 .pref-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin: 2px 0;
   line-height: 1.6;
 }
 .pref-search { width: 220px; flex: 0 0 auto; }
-.pref-nested { margin-top: 8px; padding: 8px; border: 1px dashed var(--line-soft); border-radius: 8px; }
-.pref-nested-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
-.pref-nested-row label { width: 140px; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.pref-nested { margin-top: 8px; padding: var(--sp-2); border: 1px dashed var(--line-soft); border-radius: var(--ctl-radius-sm); }
+.pref-nested-row { display: flex; align-items: center; gap: var(--sp-2); padding: 3px 0; }
+.pref-nested-row label { width: 140px; font-size: var(--text-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
 
 .pref-tabs {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-shrink: 0;
 }
 .pref-issues {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: #b42318;
 }
 .pref-raw :deep(textarea) {
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .pref-error {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: #b42318;
   background: #fdf2f1;
   border: 1px solid #f4c7c3;
-  border-radius: 8px;
-  padding: 6px 10px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-2) var(--sp-3);
   margin-bottom: 6px;
 }
 .pref-groups {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .pref-group-title {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .pref-group-count {
   margin-left: 8px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .pref-fields {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 2px 6px 8px;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-2) var(--sp-2);
 }
 .pref-field {
   display: grid;
   grid-template-columns: minmax(120px, 190px) minmax(140px, 1fr) minmax(90px, 170px);
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .pref-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-1);
 }
 .pref-key {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   overflow: hidden;
@@ -434,12 +434,12 @@ function switchTab(next: 'form' | 'json'): void {
 }
 .pref-input :deep(textarea) {
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .pref-loading {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 20px;
+  padding: var(--sp-5);
 }
 @media (max-width: 900px) {
   .pref-field {

@@ -140,24 +140,24 @@ function onStepsChange(value: string): void {
 .rw-tools {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .rw-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   color: var(--muted);
 }
 .script-phase {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   margin: 12px 0;
 }
 .script-phase .label {
@@ -165,13 +165,13 @@ function onStepsChange(value: string): void {
 }
 .script-example {
   margin-top: 12px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .script-example pre {
   margin: 8px 0 0;
-  padding: 10px;
-  border-radius: 8px;
+  padding: var(--sp-3);
+  border-radius: var(--ctl-radius-sm);
   background: rgba(128,128,128,.08);
   overflow-x: auto;
 }

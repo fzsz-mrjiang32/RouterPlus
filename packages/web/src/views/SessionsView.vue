@@ -595,7 +595,7 @@ onMounted(load);
 
 <style scoped>
 .batch-card {
-  padding: 10px 14px;
+  padding: var(--sp-3) var(--sp-4);
   margin-bottom: 12px;
   /* 操作栏吸顶：不透出下方表格内容，避免文字重叠 */
   position: sticky;
@@ -607,16 +607,16 @@ onMounted(load);
 .batch-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
 }
 .batch-select {
   width: 150px;
 }
 .table-card {
-  padding: 6px 8px 8px;
+  padding: var(--sp-2) var(--sp-2) var(--sp-2);
   /* 极端窄屏：宁可让卡片横向滚动，也不要把末列裁掉 */
   overflow-x: auto;
   overflow-y: hidden;
@@ -630,24 +630,24 @@ onMounted(load);
   min-width: 0;
 }
 .acc-name {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink);
 }
 .acc-sub {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   margin-top: 2px;
   color: var(--muted);
 }
 .key-btn {
   max-width: 100%;
-  padding: 3px 6px;
+  padding: 3px var(--sp-2);
   margin-left: -6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   cursor: pointer;
   text-align: left;
 }
@@ -657,26 +657,26 @@ onMounted(load);
 }
 .ban-reason {
   display: block;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   margin-top: 3px;
   max-width: 120px;
 }
 .cards {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .s-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 13px 14px;
+  border-radius: var(--radius-tile);
+  padding: var(--sp-3) var(--sp-4);
   box-shadow: var(--shadow-soft);
 }
 .s-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-bottom: 10px;
 }
 /* F10.8：移动端行选择框，触达面积 ≥36px */
@@ -698,33 +698,33 @@ onMounted(load);
 .s-account {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .s-kv {
   display: grid;
   grid-template-columns: 78px minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--sp-3);
   align-items: center;
   padding: 3px 0;
 }
 .s-kv .mono {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   min-width: 0;
 }
 .s-reason {
   margin-top: 8px;
-  padding: 6px 9px;
-  border-radius: 8px;
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--ctl-radius-sm);
   background: color-mix(in srgb, var(--bad) 7%, var(--surface));
   color: var(--bad);
-  font-size: 11px;
+  font-size: var(--text-xs);
   word-break: break-all;
 }
 .s-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   justify-content: flex-end;
   margin-top: 10px;
 }

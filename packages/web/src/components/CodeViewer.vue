@@ -99,18 +99,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .code-viewer {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
   background: var(--field);
 }
 .code-pre {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--sp-3) var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   overflow: auto;
   white-space: pre;

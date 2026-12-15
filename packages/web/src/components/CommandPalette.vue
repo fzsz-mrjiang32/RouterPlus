@@ -511,7 +511,7 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 11vh 16px 16px;
+  padding: 11vh var(--sp-4) var(--sp-4);
   background: rgba(0, 0, 0, 0.38);
   backdrop-filter: blur(2px);
 }
@@ -521,7 +521,7 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   width: min(640px, 100%);
   max-height: min(72vh, 620px);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.5);
   overflow: hidden;
@@ -529,8 +529,8 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
 .cp-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
@@ -542,11 +542,11 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   background: transparent;
   color: var(--text-1, var(--ink));
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .cp-loading {
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--muted);
 }
 .cp-esc {
@@ -565,13 +565,13 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: var(--sp-2);
 }
 .cp-hint {
   margin: 0;
-  padding: 22px 12px;
+  padding: var(--sp-6) var(--sp-3);
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .cp-group + .cp-group {
@@ -581,25 +581,25 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px 4px;
-  font-size: 10.5px;
+  padding: var(--sp-2) var(--sp-3) var(--sp-1);
+  font-size: var(--text-2xs);
   font-weight: 650;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
 }
 .cp-group-count {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   opacity: 0.7;
 }
 .cp-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--sp-2) var(--sp-3);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: transparent;
   color: var(--text-1, var(--ink));
   font-family: inherit;
@@ -617,11 +617,11 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   flex: 1;
 }
 .cp-title {
-  font-size: 12.8px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 .cp-sub {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   font-family: var(--mono);
 }
@@ -637,10 +637,10 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px 10px;
-  padding: 8px 14px;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
   border-top: 1px solid var(--line);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -648,13 +648,13 @@ onBeforeUnmount(() => window.clearTimeout(pluginTimer));
 
 @media (max-width: 640px) {
   .cp-mask {
-    padding: 3vh 8px 8px;
+    padding: 3vh var(--sp-2) var(--sp-2);
   }
   .cp {
     max-height: min(88vh, 760px);
   }
   .cp-input {
-    font-size: 16px; /* 防 iOS 聚焦缩放 */
+    font-size: var(--text-lg); /* 防 iOS 聚焦缩放 */
   }
   .cp-foot {
     display: none;

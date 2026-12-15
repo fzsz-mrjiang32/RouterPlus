@@ -472,13 +472,13 @@ defineExpose({
 .fbar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 14px;
 }
 .fbar-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .fbar-search {
@@ -509,7 +509,7 @@ defineExpose({
   outline: 0;
   background: transparent;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--ink);
 }
 .fbar-input::placeholder {
@@ -549,11 +549,11 @@ defineExpose({
   justify-content: center;
   min-width: 17px;
   height: 17px;
-  padding: 0 4px;
+  padding: 0 var(--sp-1);
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 700;
 }
 .fbar-go,
@@ -564,19 +564,19 @@ defineExpose({
 .fbar-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .fchip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   height: 28px;
-  padding: 0 6px 0 9px;
+  padding: 0 var(--sp-2) 0 var(--sp-2);
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
   max-width: 100%;
@@ -586,12 +586,12 @@ defineExpose({
   background: var(--hover-bg);
 }
 .fchip--range {
-  padding-left: 8px;
+  padding-left: var(--sp-2);
   border-style: dashed;
 }
 .fchip-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 .fchip-value {
   font-weight: 600;
@@ -619,7 +619,7 @@ defineExpose({
 .fdlg {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--sp-4);
 }
 .fdlg-block {
   min-width: 0;
@@ -628,61 +628,61 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--sp-3);
   margin-bottom: 8px;
 }
 .fdlg-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.02em;
 }
 .fdlg-note {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .fdlg-clear {
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   cursor: pointer;
   padding: 0;
 }
 .fdlg-empty {
   margin: 0;
-  padding: 14px;
+  padding: var(--sp-4);
   border: 1px dashed var(--line);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .fdlg-conds {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .fchip--draft {
   cursor: default;
-  padding-left: 4px;
+  padding-left: var(--sp-1);
 }
 .fchip-main {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   border: 0;
   background: transparent;
-  padding: 0 0 0 5px;
+  padding: 0 0 0 var(--sp-1);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
 .fdlg-fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .fdlg-field {
   height: var(--ctl-h-sm);
@@ -691,7 +691,7 @@ defineExpose({
   border-radius: var(--ctl-radius-sm);
   background: var(--surface);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -713,29 +713,29 @@ defineExpose({
 .fdlg-custom {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--sp-2);
   margin-top: 8px;
 }
 .fdlg-custom-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--sp-1);
   flex: 1 1 200px;
   min-width: 0;
 }
 .fdlg-custom-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .fdlg-value {
-  padding: 12px;
+  padding: var(--sp-3);
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
 }
 .fdlg-text {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .fdlg-input {
   flex: 1;
@@ -746,7 +746,7 @@ defineExpose({
   border-radius: var(--ctl-radius);
   background: var(--surface);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink);
   outline: 0;
 }
@@ -756,7 +756,7 @@ defineExpose({
 .fdlg-enums {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 .fdlg-enum {
   height: var(--ctl-h-sm);
@@ -765,7 +765,7 @@ defineExpose({
   border-radius: var(--ctl-radius-sm);
   background: var(--surface);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -782,7 +782,7 @@ defineExpose({
 .fdlg-list-wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .fdlg-list {
   display: flex;
@@ -791,21 +791,21 @@ defineExpose({
   max-height: 180px;
   overflow: auto;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-sm);
   background: var(--surface);
-  padding: 4px;
+  padding: var(--sp-1);
 }
 .fdlg-item {
   display: flex;
   align-items: center;
   width: 100%;
   min-height: 30px;
-  padding: 0 8px;
+  padding: 0 var(--sp-2);
   border: 0;
   border-radius: 6px;
   background: transparent;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
   text-align: left;
   cursor: pointer;
@@ -818,18 +818,18 @@ defineExpose({
   color: var(--accent);
 }
 .fdlg-hint {
-  padding: 8px;
-  font-size: 12px;
+  padding: var(--sp-2);
+  font-size: var(--text-sm);
 }
 .fdlg-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .fdlg-footer-right {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 @media (max-width: 560px) {
   .fbar-go span,

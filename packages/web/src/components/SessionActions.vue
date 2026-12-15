@@ -104,7 +104,7 @@ function onSelect(key: string): void {
 
 <style scoped>
 .session-actions-trigger {
-  padding: 2px 6px;
+  padding: 2px var(--sp-2);
   line-height: 1;
 }
 </style>
@@ -114,9 +114,9 @@ function onSelect(key: string): void {
 .session-menu-item {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 12px;
-  font-size: 13px;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--text-md);
   color: var(--ink-2);
   white-space: nowrap;
 }

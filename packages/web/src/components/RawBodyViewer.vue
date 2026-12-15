@@ -248,31 +248,31 @@ async function copyShortLink(): Promise<void> {
 
 <style scoped>
 .warn-bar {
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--ctl-radius);
   background: color-mix(in srgb, var(--warn) 10%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
   color: var(--warn);
-  font-size: 12px;
+  font-size: var(--text-sm);
   margin-bottom: 10px;
 }
 .meta {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   margin-bottom: 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   flex-wrap: wrap;
 }
 .loading {
-  padding: 28px;
+  padding: var(--sp-7);
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .viewer-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-bottom: 8px;
 }
@@ -289,8 +289,8 @@ async function copyShortLink(): Promise<void> {
   background: var(--surface);
   color: var(--muted);
   font-family: inherit;
-  font-size: 11px;
-  padding: 4px 12px;
+  font-size: var(--text-xs);
+  padding: var(--sp-1) var(--sp-3);
   cursor: pointer;
 }
 .mode-switch button.on {
@@ -305,11 +305,11 @@ async function copyShortLink(): Promise<void> {
   max-height: 46vh;
   overflow: auto;
   margin: 0;
-  padding: 12px;
+  padding: var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   white-space: pre;
   word-break: break-all;
@@ -325,9 +325,9 @@ textarea.raw-box {
   place-items: center;
   max-height: 46vh;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ctl-radius);
   background: var(--field);
-  padding: 12px;
+  padding: var(--sp-3);
   overflow: auto;
 }
 .img-wrap img {
@@ -336,19 +336,19 @@ textarea.raw-box {
   object-fit: contain;
 }
 .hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   margin-bottom: 8px;
 }
 .actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
   margin-top: 14px;
 }
 .hint-inline {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 </style>

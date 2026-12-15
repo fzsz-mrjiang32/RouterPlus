@@ -102,16 +102,16 @@ function setAll(checked: boolean): void {
 
 <style scoped>
 .di-panel {
-  padding: 4px 0 10px;
+  padding: var(--sp-1) 0 var(--sp-3);
 }
 .di-top {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--sp-3);
   justify-content: space-between;
 }
 .di-tip {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin: 2px 0 8px;
   line-height: 1.6;
@@ -119,17 +119,17 @@ function setAll(checked: boolean): void {
 .di-summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   flex-shrink: 0;
 }
 .di-count {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: #0f7b53;
   border: 1px solid #c6e7d8;
   background: #f1faf6;
   border-radius: 999px;
-  padding: 2px 10px;
+  padding: 2px var(--sp-3);
 }
 .di-count--warn {
   color: #b42318;
@@ -141,31 +141,31 @@ function setAll(checked: boolean): void {
 }
 .di-groups {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
 }
 .di-group-title {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .di-group-count {
   margin-left: 10px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-3);
 }
 .di-switches {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 6px;
-  padding: 2px 4px 8px;
+  gap: var(--sp-2);
+  padding: 2px var(--sp-1) var(--sp-2);
 }
 .di-switch-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 12px;
+  border-radius: var(--ctl-radius-sm);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: background 0.16s ease, border-color 0.16s ease;
 }
@@ -184,13 +184,13 @@ function setAll(checked: boolean): void {
   white-space: nowrap;
 }
 .di-switch-id {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 .di-loading {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-3);
-  padding: 20px;
+  padding: var(--sp-5);
 }
 </style>

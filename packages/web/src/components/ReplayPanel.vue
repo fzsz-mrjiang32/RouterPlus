@@ -297,17 +297,17 @@ const resultText = computed(() => result.value?.body ?? '');
 .replay {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--sp-4);
 }
 .hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .grid-3 {
   display: grid;
   grid-template-columns: 130px minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .grid-3 > div > .label {
   display: block;
@@ -327,42 +327,42 @@ const resultText = computed(() => result.value?.body ?? '');
 .actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
   flex-wrap: wrap;
 }
 .hint-inline {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .err {
-  padding: 9px 12px;
-  border-radius: 10px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--ctl-radius);
   background: #fef3f2;
   border: 1px solid #f7d8d5;
   color: var(--bad);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .result {
   border-top: 1px solid var(--line-soft);
-  padding-top: 14px;
+  padding-top: var(--sp-4);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--sp-3);
 }
 .result-head {
   flex-wrap: wrap;
 }
 .hdr-table {
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--ctl-radius);
   overflow: hidden;
 }
 .hdr-row {
   display: grid;
   grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
-  gap: 10px;
-  padding: 6px 10px;
-  font-size: 11.5px;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--text-xs);
   border-bottom: 1px solid var(--line-soft);
 }
 .hdr-row:last-child {
