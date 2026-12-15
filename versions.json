@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-b1-1",
-    "versionCode": 115,
-    "tag": "2.0.0-b1-1",
-    "releasedAt": "2026-12-15T10:25:49.551+08:00",
-    "changelog": "Rust 五进程后端重写：进程隔离 + 分层封禁与段封禁，面向 DDoS 止血"
+    "version": "2.0.0-b2",
+    "versionCode": 116,
+    "tag": "2.0.0-b2",
+    "releasedAt": "2026-12-15T11:46:16.034+08:00",
+    "changelog": "控制台切到 Rust 后端：全字段 GraphQL 兼容 + 外部集成真实化 + ACME 自动签发 + 采样率配置"
   },
   "versions": [
+    {
+      "version": "2.0.0-b2",
+      "versionCode": 116,
+      "tag": "2.0.0-b2",
+      "releasedAt": "2026-12-15T11:46:16.034+08:00",
+      "changelog": "控制台切到 Rust 后端：全字段 GraphQL 兼容 + 外部集成真实化 + ACME 自动签发 + 采样率配置"
+    },
     {
       "version": "2.0.0-b1-1",
       "versionCode": 115,
