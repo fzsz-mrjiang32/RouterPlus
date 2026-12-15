@@ -11,9 +11,48 @@
  */
 export type QueryMode = 'all' | 'ignore' | 'allowlist';
 
+/**
+ * Vary 策略（v2.0.0-b2 二期）。
+ * - strict（默认）：响应带任何 Vary 都不缓存（一期行为，最安全）；
+ * - accept-language：允许缓存「Vary 仅含 accept-language」的响应，
+ *   并把 accept-language 纳入缓存键——同一 URL 的多语言版本各存一份，不会串。
+ *
+ * 注意：这里放宽的只是「Vary 导致的整条不缓存」，凭证/no-store 的安全前置
+ * 完全不受影响（调用方仍在 hasCredentials / forbidsCache 处拦截）。
+ */
+export type VaryMode = 'strict' | 'accept-language';
+
 export interface CacheKeyPolicy {
   queryMode: QueryMode;
   queryAllow?: string;
+  varyMode?: VaryMode;
+  /** varyMode=accept-language 时由调用方传入请求的 accept-language 值 */
+  acceptLanguage?: string;
+}
+
+/** 规范化 Vary 策略，非法值回退 strict */
+export function normalizeVaryMode(v: string | null | undefined): VaryMode {
+  return v === 'accept-language' ? 'accept-language' : 'strict';
+}
+
+/**
+ * Vary 头是否「只含 accept-language」（可被 accept-language 策略安全覆盖）。
+ * 只要出现第二个变体维度（accept-encoding / x-device / * …）就返回 false，
+ * 因为键里只带了 accept-language，其余维度被忽略就会串号。
+ */
+export function varyIsAcceptLanguageOnly(vary: string | null | undefined): boolean {
+  const tokens = String(vary ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return tokens.length === 1 && tokens[0] === 'accept-language';
+}
+
+/** 规范化 accept-language：只保留主语言标签（zh-CN,zh;q=0.9 → zh-cn），避免权重串键 */
+export function normalizeAcceptLanguage(v: string | null | undefined): string {
+  const first = String(v ?? '').split(',')[0] ?? '';
+  const tag = first.split(';')[0]?.trim().toLowerCase() ?? '';
+  return tag.slice(0, 32);
 }
 
 /** 规范化查询模式，非法值回退 all */
@@ -60,7 +99,7 @@ export function policyPath(pathOnly: string, searchParams: string, policy: Cache
   return kept.length ? `${pathOnly}?${kept.join('&')}` : pathOnly;
 }
 
-/** 构造策略化缓存键：siteId|method|policyPath */
+/** 构造策略化缓存键：siteId|method|policyPath[|lang=xx] */
 export function buildPolicyCacheKey(
   siteId: string | null | undefined,
   method: string,
@@ -70,5 +109,11 @@ export function buildPolicyCacheKey(
 ): string {
   const site = siteId && siteId.trim() ? siteId.trim() : 'default';
   const m = String(method ?? 'GET').toUpperCase();
-  return `${site}|${m}|${policyPath(pathOnly, searchParams, policy)}`;
+  const base = `${site}|${m}|${policyPath(pathOnly, searchParams, policy)}`;
+  // accept-language 策略：语言进键，同一 URL 的多语言响应互不覆盖
+  if (normalizeVaryMode(policy.varyMode) === 'accept-language') {
+    const lang = normalizeAcceptLanguage(policy.acceptLanguage);
+    if (lang) return `${base}|lang=${lang}`;
+  }
+  return base;
 }

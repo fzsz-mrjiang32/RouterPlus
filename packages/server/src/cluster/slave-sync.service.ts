@@ -1,8 +1,16 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { BUILD_VERSION, BUILD_VERSION_CODE } from '../version/build-version';
 import { toJsonText } from '../common/json-field';
 import { canApplySnapshot, type ClusterSnapshot } from './snapshot';
+import { applySnapshotPatch, canApplyPatch, type SnapshotPatch } from './snapshot-diff';
 import { CLUSTER_SCHEMA_VERSION } from './cluster.service';
+import { TrafficService } from '../traffic/traffic.service';
+
+/** 拉取配置的三种响应（二期增量同步） */
+type SnapshotResponse =
+  | { unchanged: true; configVersion: number }
+  | { patch: SnapshotPatch }
+  | ClusterSnapshot;
 
 /**
  * slave 端同步器（一期）。
@@ -38,6 +46,14 @@ export class SlaveSyncService implements OnModuleInit, OnModuleDestroy {
   private currentVersion = 0;
   private online = false;
   private lastError: string | null = null;
+  private readonly startedAt = Date.now();
+
+  /**
+   * 二期：把本节点的运行统计带给 master 做跨节点聚合。
+   * TrafficService 标 Optional —— 没有流量服务的裁剪部署（或单测）仍能跑，
+   * 只是不带统计字段，不影响心跳主流程。
+   */
+  constructor(@Optional() private readonly traffic?: TrafficService) {}
 
   get isEnabled(): boolean {
     return this.enabled;
@@ -145,21 +161,62 @@ export class SlaveSyncService implements OnModuleInit, OnModuleDestroy {
   async syncSnapshot(): Promise<void> {
     if (this.stopped) return;
     try {
-      const data = (await this.get(`/snapshot?since=${this.currentVersion}`)) as
-        | (ClusterSnapshot & { unchanged?: boolean })
-        | null;
-      if (!data || data.unchanged) return;
-      const check = canApplySnapshot(data, this.currentVersion, CLUSTER_SCHEMA_VERSION);
-      if (!check.ok) {
-        this.lastError = check.reason ?? '快照校验失败';
-        this.logger.warn(`拒绝应用快照：${this.lastError}`);
+      const data = (await this.get(`/snapshot?since=${this.currentVersion}`)) as SnapshotResponse | null;
+      if (!data) return;
+      if ('unchanged' in data) return;
+      if ('patch' in data) {
+        await this.applyPatchOrResync(data.patch);
         return;
       }
-      // 原子替换：应用成功后才推进版本，失败时上一版仍可用
-      this.snapshot = data;
-      this.currentVersion = data.configVersion;
-      this.lastError = null;
-      this.logger.log(`已应用配置快照 v${this.currentVersion}`);
+      this.applyFull(data);
+    } catch (err) {
+      this.markOffline(err);
+    }
+  }
+
+  /** 应用全量快照（校验通过才替换，失败保留上一版） */
+  private applyFull(data: ClusterSnapshot): void {
+    const check = canApplySnapshot(data, this.currentVersion, CLUSTER_SCHEMA_VERSION);
+    if (!check.ok) {
+      this.lastError = check.reason ?? '快照校验失败';
+      this.logger.warn(`拒绝应用快照：${this.lastError}`);
+      return;
+    }
+    // 原子替换：应用成功后才推进版本，失败时上一版仍可用
+    this.snapshot = data;
+    this.currentVersion = data.configVersion;
+    this.lastError = null;
+    this.logger.log(`已应用配置快照 v${this.currentVersion}（全量）`);
+  }
+
+  /**
+   * 应用增量补丁。补丁基线对不上（本地无基线 / master 基线已过期）时
+   * 主动拉一次全量——增量是优化，不是正确性依赖。
+   */
+  private async applyPatchOrResync(patch: SnapshotPatch): Promise<void> {
+    const base = this.snapshot;
+    if (!base) {
+      await this.resyncFull();
+      return;
+    }
+    const check = canApplyPatch(patch, base.configVersion, CLUSTER_SCHEMA_VERSION);
+    if (!check.ok) {
+      this.logger.warn(`补丁不可应用（${check.reason}），回退全量快照`);
+      await this.resyncFull();
+      return;
+    }
+    this.snapshot = applySnapshotPatch(base, patch);
+    this.currentVersion = patch.configVersion;
+    this.lastError = null;
+    this.logger.log(`已应用增量补丁 v${this.currentVersion}（基线 v${patch.baseVersion}）`);
+  }
+
+  /** 强制拉全量：把 since 置为 -1，master 必然回完整快照 */
+  private async resyncFull(): Promise<void> {
+    try {
+      const data = (await this.get('/snapshot?since=-1')) as SnapshotResponse | null;
+      if (!data || 'unchanged' in data || 'patch' in data) return;
+      this.applyFull(data);
     } catch (err) {
       this.markOffline(err);
     }
@@ -173,6 +230,7 @@ export class SlaveSyncService implements OnModuleInit, OnModuleDestroy {
         nodeId: this.nodeId,
         configVersion: this.currentVersion,
         lastError: this.lastError,
+        stats: await this.buildStats(),
       })) as { configVersion?: number };
       this.online = true;
       if (typeof res?.configVersion === 'number' && res.configVersion > this.currentVersion) {
@@ -181,6 +239,37 @@ export class SlaveSyncService implements OnModuleInit, OnModuleDestroy {
     } catch (err) {
       this.markOffline(err);
     }
+  }
+
+  /**
+   * 组装上报给 master 的节点统计（键与 master 侧 STATS_KEYS 白名单对齐）。
+   * 任何一项取不到都跳过，绝不因为统计失败影响心跳。
+   */
+  private async buildStats(): Promise<Record<string, number>> {
+    const out: Record<string, number> = {
+      uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
+      memRssMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+    };
+    const snap = this.snapshot;
+    if (snap) {
+      out.rules = snap.rules.length;
+      out.sites = snap.sites.length;
+      out.pages = snap.pages.length;
+      out.workers = snap.workers.length;
+    }
+    if (this.traffic) {
+      try {
+        // 24h 窗口：与概览页口径一致，且 stats() 自带 2.5s 单飞缓存，不会给心跳加压
+        const s = await this.traffic.stats(24);
+        out.requests = s.total;
+        out.bytesIn = s.bytesIn;
+        out.bytesOut = s.bytesOut;
+        out.errorRate = s.errorRate;
+      } catch {
+        /* 统计失败不影响心跳 */
+      }
+    }
+    return out;
   }
 
   /** 离线只读降级：只记状态，不清空已有快照 */

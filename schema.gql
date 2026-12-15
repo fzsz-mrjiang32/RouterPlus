@@ -92,7 +92,9 @@ type CacheRule {
   queryAllow: String!
   queryMode: String!
   siteId: String
+  staleSeconds: Int!
   ttlSeconds: Int!
+  varyMode: String!
 }
 
 input CacheRuleInput {
@@ -103,7 +105,9 @@ input CacheRuleInput {
   queryAllow: String
   queryMode: String
   siteId: String
+  staleSeconds: Int
   ttlSeconds: Int
+  varyMode: String
 }
 
 type CacheStats {
@@ -112,6 +116,7 @@ type CacheStats {
   evictions: Int!
   hits: Int!
   misses: Int!
+  staleHits: Int!
 }
 
 type Certificate {
@@ -191,15 +196,36 @@ type ClusterNode {
   name: String!
   nodeId: String!
   role: String!
+  stats: String
   status: String!
   version: String
   versionCode: Int
+}
+
+type ClusterNodeTraffic {
+  name: String!
+  nodeId: String!
+  stats: String
+  status: String!
 }
 
 type ClusterSummary {
   configVersion: Int!
   offline: Int!
   online: Int!
+  total: Int!
+}
+
+type ClusterTraffic {
+  nodes: [ClusterNodeTraffic!]!
+  totals: ClusterTrafficTotals!
+}
+
+type ClusterTrafficTotals {
+  bytesIn: Float!
+  bytesOut: Float!
+  online: Int!
+  requests: Float!
   total: Int!
 }
 
@@ -800,6 +826,7 @@ type Query {
   certificates: [Certificate!]!
   clusterNodes: [ClusterNode!]!
   clusterSummary: ClusterSummary!
+  clusterTraffic: ClusterTraffic!
   config: Config!
   consoleLogs(level: String, limit: Int, offset: Int): ConsoleLogPage!
   consoleLogsSince(afterSeq: Int!, limit: Int): [ConsoleLog!]!
@@ -855,6 +882,8 @@ type Query {
   wafPresets: [WafPresetInfo!]!
   wafProtectedIps: [String!]!
   workers: [Worker!]!
+  wsConnections(limit: Int): [WsConnection!]!
+  wsStats: WsStats!
 }
 
 type ResourceUsage {
@@ -1447,4 +1476,29 @@ type WorkerRunResult {
   logs: [String!]!
   ok: Boolean!
   result: String!
+}
+
+type WsConnection {
+  at: Float!
+  bytes: Float!
+  durationMs: Int!
+  frames: Int!
+  host: String!
+  outcome: String!
+  path: String!
+  siteId: String
+}
+
+type WsStats {
+  active: Int!
+  byOpcode: String!
+  bytes: Float!
+  connections: Int!
+  denied: Int!
+  dropped: Int!
+  frames: Int!
+  mocked: Int!
+  payloadBytes: Float!
+  redirected: Int!
+  tunneled: Int!
 }

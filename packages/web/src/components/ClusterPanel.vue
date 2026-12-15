@@ -25,24 +25,44 @@ interface ClusterSummary {
   offline: number;
   configVersion: number;
 }
+/** v2.0.0-b2 二期：跨节点聚合统计（只累加在线节点） */
+interface ClusterTrafficTotals {
+  requests: number;
+  bytesIn: number;
+  bytesOut: number;
+  online: number;
+  total: number;
+}
 
 const nodes = ref<ClusterNode[]>([]);
 const summary = ref<ClusterSummary | null>(null);
+const traffic = ref<ClusterTrafficTotals | null>(null);
 const loading = ref(false);
 const newName = ref('');
 const createdToken = ref('');
 
+/** 字节数格式化（与 CDN 面板一致的口径） */
+function fmtBytes(n: number): string {
+  return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
-    const data = await gql<{ clusterNodes: ClusterNode[]; clusterSummary: ClusterSummary }>(
+    const data = await gql<{
+      clusterNodes: ClusterNode[];
+      clusterSummary: ClusterSummary;
+      clusterTraffic: { totals: ClusterTrafficTotals };
+    }>(
       `query {
-        clusterNodes { nodeId name role status configVersion lastSeenAt lastError version versionCode listenAddr }
+        clusterNodes { nodeId name role status configVersion lastSeenAt lastError version versionCode listenAddr stats }
         clusterSummary { total online offline configVersion }
+        clusterTraffic { totals { requests bytesIn bytesOut online total } }
       }`,
     );
     nodes.value = data.clusterNodes ?? [];
     summary.value = data.clusterSummary ?? null;
+    traffic.value = data.clusterTraffic?.totals ?? null;
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : t('cluster.loadFailed'));
   } finally {
@@ -139,6 +159,12 @@ defineExpose({ load });
       <span>{{ t('cluster.online') }}: <b class="ok">{{ summary.online }}</b></span>
       <span>{{ t('cluster.offline') }}: <b class="off">{{ summary.offline }}</b></span>
       <span>{{ t('cluster.configVersion') }}: <b>{{ summary.configVersion }}</b></span>
+      <span v-if="traffic">
+        {{ t('cluster.requests24h') }}: <b>{{ traffic.requests }}</b>
+      </span>
+      <span v-if="traffic">
+        {{ t('cluster.traffic24h') }}: <b>{{ fmtBytes(traffic.bytesIn + traffic.bytesOut) }}</b>
+      </span>
       <NButton size="small" :loading="loading" @click="load">{{ t('cluster.refresh') }}</NButton>
     </div>
 

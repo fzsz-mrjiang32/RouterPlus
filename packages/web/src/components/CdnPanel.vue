@@ -14,6 +14,8 @@ interface CacheRule {
   ttlSeconds: number;
   queryMode: string;
   queryAllow: string;
+  varyMode: string;
+  staleSeconds: number;
   priority: number;
 }
 interface CacheStats {
@@ -22,6 +24,7 @@ interface CacheStats {
   evictions: number;
   currentEntries: number;
   currentBytes: number;
+  staleHits: number;
 }
 interface CacheEntry {
   key: string;
@@ -48,6 +51,8 @@ const draft = ref<CacheRule>({
   ttlSeconds: 60,
   queryMode: 'all',
   queryAllow: '',
+  varyMode: 'strict',
+  staleSeconds: 0,
   priority: 0,
 });
 
@@ -57,13 +62,19 @@ const queryModeOptions = computed(() => [
   { label: t('cdn.modeAllow'), value: 'allowlist' },
 ]);
 
+// v2.0.0-b2 二期：Vary 策略（strict 沿用一期「有 Vary 就不缓存」）
+const varyModeOptions = computed(() => [
+  { label: t('cdn.varyStrict'), value: 'strict' },
+  { label: t('cdn.varyAcceptLanguage'), value: 'accept-language' },
+]);
+
 async function load(): Promise<void> {
   loading.value = true;
   try {
     const data = await gql<{ cacheRules: CacheRule[]; cdnStats: CacheStats; cacheEntries: CacheEntry[] }>(
       `query {
-        cacheRules { id siteId pathPrefix enabled ttlSeconds queryMode queryAllow priority }
-        cdnStats { hits misses evictions currentEntries currentBytes }
+        cacheRules { id siteId pathPrefix enabled ttlSeconds queryMode queryAllow varyMode staleSeconds priority }
+        cdnStats { hits misses evictions currentEntries currentBytes staleHits }
         cacheEntries(limit: 100) { key siteId status sizeBytes storedAt expiresAt hitCount }
       }`,
     );
@@ -97,7 +108,7 @@ function editRule(r: CacheRule): void {
 }
 
 function resetDraft(): void {
-  draft.value = { id: '', siteId: null, pathPrefix: '/', enabled: true, ttlSeconds: 60, queryMode: 'all', queryAllow: '', priority: 0 };
+  draft.value = { id: '', siteId: null, pathPrefix: '/', enabled: true, ttlSeconds: 60, queryMode: 'all', queryAllow: '', varyMode: 'strict', staleSeconds: 0, priority: 0 };
 }
 
 async function deleteRule(r: CacheRule): Promise<void> {
@@ -203,6 +214,7 @@ defineExpose({ load });
       <div class="stat"><span>{{ t('cdn.hits') }}</span><b class="ok">{{ stats.hits }}</b></div>
       <div class="stat"><span>{{ t('cdn.misses') }}</span><b>{{ stats.misses }}</b></div>
       <div class="stat"><span>{{ t('cdn.evictions') }}</span><b>{{ stats.evictions }}</b></div>
+      <div class="stat"><span>{{ t('cdn.staleHits') }}</span><b>{{ stats.staleHits }}</b></div>
       <div class="stat"><span>{{ t('cdn.entries') }}</span><b>{{ stats.currentEntries }}</b></div>
       <div class="stat"><span>{{ t('cdn.bytes') }}</span><b>{{ fmtBytes(stats.currentBytes) }}</b></div>
       <NButton size="small" :loading="loading" @click="load">{{ t('cdn.refresh') }}</NButton>
@@ -227,6 +239,15 @@ defineExpose({ load });
         size="small"
         :placeholder="t('cdn.queryAllow')"
         class="w-160"
+      />
+      <NSelect v-model:value="draft.varyMode" size="small" :options="varyModeOptions" class="w-120" />
+      <NInputNumber
+        v-model:value="draft.staleSeconds"
+        size="small"
+        :placeholder="t('cdn.staleSeconds')"
+        :min="0"
+        :max="3600"
+        class="w-120"
       />
       <NInputNumber v-model:value="draft.priority" size="small" :placeholder="t('cdn.priority')" class="w-80" />
       <NCheckbox v-model:checked="draft.enabled">{{ t('cdn.enabled') }}</NCheckbox>

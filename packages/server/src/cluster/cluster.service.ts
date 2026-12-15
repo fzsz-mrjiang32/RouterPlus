@@ -4,6 +4,7 @@ import { BUILD_VERSION, BUILD_VERSION_CODE } from '../version/build-version';
 import { randomBytes } from 'node:crypto';
 import { hashNodeToken, NODE_TOKEN_PREFIX } from './token';
 import { buildSnapshot, pickSafeConfig, type ClusterSnapshot } from './snapshot';
+import { diffSnapshots, type SnapshotPatch } from './snapshot-diff';
 
 /** schema 版本标记：与快照携带值比对，不一致拒绝应用（设计稿风险点） */
 export const CLUSTER_SCHEMA_VERSION = '1';
@@ -38,6 +39,55 @@ export interface NodeView {
   version: string | null;
   versionCode: number | null;
   listenAddr: string | null;
+  /** 二期：心跳上报的节点统计（JSON 文本，白名单数值键） */
+  stats: string | null;
+}
+
+/**
+ * 节点统计白名单键：只存这些数值，避免 slave 上报任意 JSON 把表撑大。
+ * 与 SlaveSyncService 的 buildStats 对齐。
+ */
+const STATS_KEYS = [
+  'requests',
+  'bytesIn',
+  'bytesOut',
+  'errorRate',
+  'uptimeSec',
+  'rules',
+  'sites',
+  'pages',
+  'workers',
+  'memRssMb',
+] as const;
+
+/** 把 slave 上报的 stats 收敛成白名单 JSON 文本；无有效数值返回 null */
+export function sanitizeNodeStats(input: unknown): string | null {
+  if (!input || typeof input !== 'object') return null;
+  const src = input as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  for (const key of STATS_KEYS) {
+    const v = src[key];
+    if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
+  }
+  if (Object.keys(out).length === 0) return null;
+  return JSON.stringify(out);
+}
+
+/** 解析节点统计文本；损坏或空返回 null */
+export function parseNodeStats(text: string | null): Record<string, number> | null {
+  if (!text) return null;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const out: Record<string, number> = {};
+    for (const key of STATS_KEYS) {
+      const v = (parsed as Record<string, unknown>)[key];
+      if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
 }
 
 function toView(n: {
@@ -51,6 +101,7 @@ function toView(n: {
   version: string | null;
   versionCode: number | null;
   listenAddr: string | null;
+  stats?: string | null;
 }): NodeView {
   return {
     nodeId: n.nodeId,
@@ -63,12 +114,17 @@ function toView(n: {
     version: n.version,
     versionCode: n.versionCode,
     listenAddr: n.listenAddr,
+    stats: n.stats ?? null,
   };
 }
 
 @Injectable()
 export class ClusterService {
   private readonly logger = new Logger(ClusterService.name);
+  /** 上一次构建出的快照（最新版） */
+  private lastBuilt: ClusterSnapshot | null = null;
+  /** 增量基线：上一版快照，用于计算 diff */
+  private baseSnapshot: ClusterSnapshot | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -155,6 +211,8 @@ export class ClusterService {
 
   /** 心跳：更新在线状态与最后时间戳，上报版本/错误 */
   async heartbeat(input: HeartbeatInput): Promise<{ configVersion: number; online: boolean }> {
+    // 二期：落库节点统计（白名单数值键，失败不影响心跳主流程）
+    const stats = sanitizeNodeStats(input.stats);
     await this.prisma.clusterNode.update({
       where: { nodeId: input.nodeId },
       data: {
@@ -162,9 +220,33 @@ export class ClusterService {
         lastSeenAt: new Date(),
         ...(Number.isFinite(input.configVersion) ? { configVersion: input.configVersion } : {}),
         ...(input.lastError !== undefined ? { lastError: input.lastError?.slice(0, 500) ?? null } : {}),
+        ...(stats ? { stats } : {}),
       },
     });
     return { configVersion: await this.getConfigVersion(), online: true };
+  }
+
+  /**
+   * 跨节点聚合（二期）：把各节点心跳上报的统计求和，给出集群级视角。
+   * 只统计在线节点，离线节点的旧数据不计入（避免把 3 小时前的流量算成当前）。
+   */
+  async traffic(): Promise<{
+    nodes: Array<{ nodeId: string; name: string; status: string; stats: Record<string, number> | null }>;
+    totals: { requests: number; bytesIn: number; bytesOut: number; online: number; total: number };
+  }> {
+    const nodes = await this.listNodes();
+    const totals = { requests: 0, bytesIn: 0, bytesOut: 0, online: 0, total: nodes.length };
+    const out: Array<{ nodeId: string; name: string; status: string; stats: Record<string, number> | null }> = [];
+    for (const n of nodes) {
+      const stats = parseNodeStats(n.stats);
+      out.push({ nodeId: n.nodeId, name: n.name, status: n.status, stats });
+      if (n.status !== 'online' || !stats) continue;
+      totals.online++;
+      totals.requests += stats.requests ?? 0;
+      totals.bytesIn += stats.bytesIn ?? 0;
+      totals.bytesOut += stats.bytesOut ?? 0;
+    }
+    return { nodes: out, totals };
   }
 
   /** 上报 slave 应用快照失败/成功（不影响在线判定） */
@@ -177,7 +259,7 @@ export class ClusterService {
 
   /**
    * 生成全量快照。只读取可安全下发的数据表，配置经白名单过滤。
-   * 首版不做增量：since 参数由 controller 处理（相同版本返回 304）。
+   * 二期：同时把上一版快照留作基线，供 snapshotSince 计算增量补丁。
    */
   async snapshot(): Promise<ClusterSnapshot> {
     const [config, rules, sites, strategies, wafRules, bannedIps, pages, workers, configVersion] = await Promise.all([
@@ -191,7 +273,7 @@ export class ClusterService {
       this.prisma.worker.findMany({ where: { enabled: true } }),
       this.getConfigVersion(),
     ]);
-    return buildSnapshot({
+    const next = buildSnapshot({
       config: config ? (config as unknown as Record<string, unknown>) : null,
       rules,
       sites,
@@ -203,6 +285,40 @@ export class ClusterService {
       configVersion,
       schemaVersion: CLUSTER_SCHEMA_VERSION,
     });
+    // 保留上一版作为增量基线：同版本重复调用不覆盖基线，避免把自己 diff 成空
+    if (!this.baseSnapshot || this.baseSnapshot.configVersion !== next.configVersion) {
+      this.baseSnapshot = this.lastBuilt ?? null;
+    }
+    this.lastBuilt = next;
+    return next;
+  }
+
+  /**
+   * 按 slave 的当前版本给出「不变 / 增量补丁 / 全量」三种结果（二期增量同步）。
+   *
+   * - since === 当前版本 → unchanged（省一次全量传输）
+   * - since === 内存基线版本 → 返回 diff 补丁
+   * - 其它（版本过旧 / 基线缺失 / 无法定位记录）→ 回退全量快照
+   *
+   * 回退全量是安全兜底：增量宁可不用，也不能漏发配置。
+   */
+  async snapshotSince(since: number): Promise<
+    | { kind: 'unchanged'; configVersion: number }
+    | { kind: 'patch'; patch: SnapshotPatch }
+    | { kind: 'full'; snapshot: ClusterSnapshot }
+  > {
+    const version = await this.getConfigVersion();
+    if (Number.isFinite(since) && since === version) {
+      return { kind: 'unchanged', configVersion: version };
+    }
+    const base = this.baseSnapshot;
+    const snapshot = await this.snapshot();
+    if (base && Number.isFinite(since) && base.configVersion === since) {
+      const patch = diffSnapshots(base, snapshot);
+      if (patch) return { kind: 'patch', patch };
+      return { kind: 'unchanged', configVersion: version };
+    }
+    return { kind: 'full', snapshot };
   }
 
   /** 构建进程自身的版本信息（注册时上报） */

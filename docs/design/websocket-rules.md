@@ -1,6 +1,6 @@
 # 设计稿：WebSocket 规则
 
-> 状态：**一期已实现（v2.0.0-a14）**：透传（字节级）/头改写/deny/drop/redirect/握手期 mock、规则复用与条件 DSL 已落地；帧级 mock 与帧级可观测仍在二期。以下为设计原文，实现差异见文末「实现说明」。
+> 状态：**一期已实现（v2.0.0-a14）**；**二期部分落地（v2.0.0-b2）**：`protocol=websocket` 条件字段、帧级可观测（帧数/字节/opcode 分布）已实现；帧级 mock 与 WS 专属流量落库仍未做。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 现状
 
@@ -86,3 +86,36 @@ WS 场景下"mock"有两种语义，需明确选一种（评审点）：
 - **引擎关系**：WS 请求由 NestJS `handleUpgrade` 处理，天然不走 Rust 数据面（ Rust 无 WS 支持），无需新增回退位。
 - **降级**：`WsRuleService` 是可选依赖（`@Optional()`），测试夹具未注册时回退"一律断开"原行为，零回归。
 - **未实现**：帧级 mock（Worker 处理帧）、帧级可观测（消息数/字节数）、WS 专属流量记录、独立的 `protocol=websocket` 条件字段（当前用 `header.upgrade=websocket` 表达）——均列二期。
+
+---
+
+## 实现说明（v2.0.0-b2 二期）
+
+### 1. `protocol` 条件字段
+
+- 条件 DSL 新增根字段 `protocol`（`PLAIN_ROOTS`），取值 `http | websocket`，缺省按 `http` 处理（旧规则不受影响）。
+- `CondSubject.protocol` 可选；`WsRuleService.decide` 注入 `protocol: 'websocket'`，于是规则里可以直接写 `protocol = websocket`，不必再靠 `reqHeader.upgrade = websocket` 绕。
+- 原有 `reqHeader.upgrade` 写法继续有效（有测试覆盖两者共存）。
+
+### 2. 帧级可观测
+
+一期「只透传不解析帧」意味着连接建立后完全是黑盒。二期补观测，但**不改透传语义**：
+
+- `src/proxy/ws-frames.ts`：`WsFrameTap` 只读帧头（2~14 字节），解析 opcode 与 payload 长度后直接 `skip` 掉负载，**不缓冲、不改写、不重排**。内存占用恒定为 14 字节帧头缓冲。
+- 挂在 `tunnelUpgrade` 的 `tap` 参数上：`clientSocket.on('data')` / `socket.on('data')` 两个**旁挂监听器**，`pipe()` 原样保留。所以即使解析器出错，最坏也只是统计数字不对，不会破坏连接。
+- 上游 101 后紧跟的 `head` 字节也计入 u2c。
+- 统计：`frames / bytes / payloadBytes / byOpcode{text,binary,ping,pong,close,continuation}`；跨 chunk 分片、多帧同 chunk、126/127 扩展长度、掩码帧都有测试。
+
+**`src/proxy/ws-stats.service.ts`（WsStatsService）**：
+
+- 只存内存不落库（长连接逐条落库会给 SQLite 写放大），与 CDN 统计同一定位；
+- 记录各动作次数（denied / dropped / redirected / mocked / tunneled / blocked）、active 连接数、帧与字节累计、opcode 分布；
+- 最近 50 条连接环形缓冲（`at/siteId/host/path/outcome/durationMs/frames/bytes`）。
+- GraphQL：`wsStats`（聚合）与 `wsConnections(limit)`（最近连接，最新在前）。
+- 透传连接的 `openTunnel()` 在进入隧道前 +1，`socket.once('close')` 时 `closeTunnel()` 回填时长与帧统计并 -1（`active` 不会为负）。
+
+### 3. 仍未实现（保持二期边界）
+
+- **帧级 mock**：Worker 仍只接管握手期（返回 HTTP 响应），不能处理/伪造 WS 帧。
+- **WS 专属流量落库**：握手与连接时长只在 `WsStatsService` 内存里，没有写进 `Traffic` 表（因此流量页看不到 WS 会话）。
+- **帧级内容过滤**：仍只统计不解析内容，无法按帧内容拦截（有意边界，UI/文档需说明）。

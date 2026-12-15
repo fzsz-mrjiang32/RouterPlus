@@ -1,6 +1,6 @@
 # 设计稿：CDN 缓存
 
-> 状态：**一期已实现（v2.0.0-a14）**：缓存规则 CRUD、策略化键、命中统计、手动清除、容量可配与管理 UI 已落地；增量统计持久化、条件缓存、stale-while-revalidate 仍在二期。以下为设计原文，实现差异见文末「实现说明」。
+> 状态：**一期已实现（v2.0.0-a14）**；**二期部分落地（v2.0.0-b2）**：Vary 策略（accept-language）与 stale-while-revalidate 宽限期已实现；增量统计持久化、Rust 数据面 `cache` 回退位仍未做。以下为设计原文，实现差异见文末「实现说明」。
 
 ## 现状
 
@@ -98,3 +98,40 @@ model CacheRule {
 - **安全底线**：缓存资格判断（凭证/no-store/Vary/set-cookie 绕过）完全保留，CDN 规则只覆盖键策略与 TTL，**不放宽任何缓存条件**；有专门回归测试覆盖。
 - **兼容与降级**：`CdnService` 是可选依赖，测试夹具未注册时回退原站点级 `ResponseCache`；未命中任何规则时 TTL/键回退站点级默认。
 - **与集群/引擎**：缓存为节点本地内存，不跨节点共享（一期未做分布式缓存）；Rust 预览数据面缓存回退位（`computeDataPlaneBlockers` 的 `cache` 位）尚未加入，命中缓存站点仍走 NestJS 数据面——留待二期。
+
+---
+
+## 实现说明（v2.0.0-b2 二期）
+
+### 1. Vary 策略：`varyMode`（`CacheRule.varyMode`）
+
+一期遇到响应带 `Vary` 就整条不缓存（最安全，但 `Vary: accept-language` 的多语言站点命中率为 0）。二期加一档：
+
+| varyMode | 行为 |
+|---|---|
+| `strict`（默认） | 任何 `Vary` 都不缓存——与一期完全一致 |
+| `accept-language` | 仅当 `Vary` **恰好只有** `accept-language` 时允许缓存，并把主语言标签（`zh-CN,zh;q=0.9` → `zh-cn`）纳入缓存键 |
+
+- 判定用 `varyIsAcceptLanguageOnly()`：出现第二个变体维度（`accept-encoding`、`*` 等）一律不放宽——键里只带了语言，其余维度被忽略就会串号。
+- 键形如 `siteId|GET|/path|lang=zh-cn`；`normalizeAcceptLanguage` 只取主标签，避免 `q=` 权重差异产生多份缓存。
+- **安全底线不变**：凭证 / `no-store` 的拦截发生在 `isCacheable` 的 Vary 判断之后，放宽 Vary 不会放宽它们（有回归测试）。
+
+### 2. stale-while-revalidate：`staleSeconds`（`CacheRule.staleSeconds`）
+
+`CacheEntry` 新增 `staleUntil`；`set(entry, ttl, staleSeconds)` 时算出宽限期。
+
+**语义是「过期后最多回一次 stale」而不是后台抓取**：
+
+- 过期但仍在 `staleUntil` 内 → `get()` 返回 `stale: true` 的条目，响应头 `x-cache: STALE`，**同时把该条目从缓存删掉**；
+- 于是**下一个**请求必然 miss → 回源 → 写入新内容。
+
+为什么不写后台抓取：后台抓取要绕过改写/WAF/规则链路直接打上游，风险大于收益（可能把本应被规则拦下的内容写进缓存）。用「删条目让下一个请求回源」把回源压力从「刚好撞上过期的那一个请求」挪开，代价是宽限期内最多只有一次 stale，不会出现无限期返回旧内容。
+
+`stats()` 新增 `staleHits` 单独计数，不污染 `hits`。
+
+### 3. 仍未实现（保持二期边界）
+
+- **增量统计持久化**：统计仍只进内存（沿用「统计不打满库」的原则），重启即清零。
+- **条件缓存（按响应头细粒度）**：目前只支持 Vary 维度，没有 `Cache-Control` / `ETag` 语义。
+- **Rust 预览数据面 `cache` 回退位**：命中缓存站点仍走 NestJS 数据面，`computeDataPlaneBlockers()` 未新增 `cache` 能力位。
+- **分布式缓存**：设计稿已明确不做（不引入 Redis）。

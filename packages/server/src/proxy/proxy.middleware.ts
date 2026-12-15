@@ -1741,14 +1741,29 @@ export function createProxyMiddleware(app: INestApplication) {
     // 安全前置（凭证/no-store 不走缓存）保持不变——不放宽任何缓存资格。
     let cacheKey = buildCacheKey(resolvedSite?.id ?? null, method, target.href);
     let cacheTtlSeconds = Math.max(1, resolvedSite?.cacheTtl ?? 60);
+    // v2.0.0-b2 二期：SWR 宽限期（0 = 关闭）与 Vary 策略（strict | accept-language）
+    let cacheStaleSeconds = 0;
+    let cacheVaryMode: 'strict' | 'accept-language' = 'strict';
     const cacheAllowed =
       Boolean(resolvedSite?.cacheEnabled) && !hasCredentials(incomingHeaders) && !forbidsCache(incomingHeaders);
     if (cacheAllowed && cdn) {
       try {
         const matched = await cdn.matchPolicy(resolvedSite?.id ?? null, pathOnly);
         if (matched) {
-          cacheKey = cdn.cacheKey(resolvedSite?.id ?? null, method, target.href, pathOnly, queryString || '', matched);
+          const acceptLanguage =
+            typeof incomingHeaders['accept-language'] === 'string' ? incomingHeaders['accept-language'] : '';
+          cacheKey = cdn.cacheKey(
+            resolvedSite?.id ?? null,
+            method,
+            target.href,
+            pathOnly,
+            queryString || '',
+            matched,
+            acceptLanguage,
+          );
           cacheTtlSeconds = Math.max(1, matched.ttlSeconds);
+          cacheStaleSeconds = Math.max(0, matched.staleSeconds ?? 0);
+          cacheVaryMode = matched.policy.varyMode ?? 'strict';
         }
       } catch (e) {
         logger.warn(`CDN 规则匹配失败，回退默认缓存键: ${String(e)}`);
@@ -1764,7 +1779,8 @@ export function createProxyMiddleware(app: INestApplication) {
             if (!isSafeHeaderValue(v)) continue;
             res.setHeader(k, v);
           }
-          res.setHeader('x-cache', 'HIT');
+          // 二期 SWR：宽限期内命中的过期条目回 STALE，下一次请求回源刷新
+          res.setHeader('x-cache', hit.stale ? 'STALE' : 'HIT');
           res.setHeader('content-length', String(hit.body.length));
           res.end(hit.body);
 
@@ -1777,7 +1793,7 @@ export function createProxyMiddleware(app: INestApplication) {
               reqBody: reqBodyBuf,
               reqContentType,
               status: hit.status,
-              respHeaders: { ...hit.headers, 'x-cache': 'HIT' },
+              respHeaders: { ...hit.headers, 'x-cache': hit.stale ? 'STALE' : 'HIT' },
               respBody: hit.body,
               respContentType: typeof hit.headers['content-type'] === 'string' ? hit.headers['content-type'] : null,
               durationMs: Date.now() - started,
@@ -2156,7 +2172,7 @@ export function createProxyMiddleware(app: INestApplication) {
     // 条件：站点开启缓存 + GET + 200 + 上游无 set-cookie + content-type 非流式 + body ≤ 512KB
     if (
       cacheAllowed &&
-      isCacheable(method, outStatus, up.headers, incomingHeaders) &&
+      isCacheable(method, outStatus, up.headers, incomingHeaders, { varyMode: cacheVaryMode }) &&
       isCacheableBody(outBuf, cdn?.maxBodyBytes)
     ) {
       try {
@@ -2173,6 +2189,7 @@ export function createProxyMiddleware(app: INestApplication) {
             siteId: resolvedSite?.id ?? null,
           },
           ttl,
+          cacheStaleSeconds,
         );
       } catch (e) {
         logger.warn(`写入响应缓存失败: ${String(e)}`);

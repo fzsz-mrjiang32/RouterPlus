@@ -2,7 +2,12 @@ import { UseGuards } from '@nestjs/common';
 import { Args, ID, Int, Mutation, Query, Resolver } from '@nestjs/graphql';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ClusterService } from './cluster.service';
-import { ClusterAddNodeResultModel, ClusterNodeModel, ClusterSummaryModel } from './cluster.types';
+import {
+  ClusterAddNodeResultModel,
+  ClusterNodeModel,
+  ClusterSummaryModel,
+  ClusterTrafficModel,
+} from './cluster.types';
 
 /**
  * 集群管理（控制台侧，需登录）。
@@ -22,6 +27,21 @@ export class ClusterResolver {
   @Query(() => ClusterSummaryModel)
   clusterSummary() {
     return this.cluster.summary();
+  }
+
+  /** 二期：跨节点聚合（各节点心跳统计求和 + 单节点明细） */
+  @Query(() => ClusterTrafficModel)
+  async clusterTraffic() {
+    const data = await this.cluster.traffic();
+    return {
+      nodes: data.nodes.map((n) => ({
+        nodeId: n.nodeId,
+        name: n.name,
+        status: n.status,
+        stats: n.stats ? JSON.stringify(n.stats) : null,
+      })),
+      totals: data.totals,
+    };
   }
 
   @Mutation(() => ClusterAddNodeResultModel)

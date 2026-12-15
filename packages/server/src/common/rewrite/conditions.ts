@@ -61,6 +61,8 @@ export interface CondSubject {
   user: Record<string, unknown> | null;
   clientIp: string | null;
   vars: Record<string, string>;
+  /** v2.0.0-b2 二期：请求协议（http | websocket），缺省按 http 处理 */
+  protocol?: string;
 }
 
 /** 硬限制（validate 期检查，超限直接 ok:false） */
@@ -91,7 +93,7 @@ const ALL_CMP: readonly Cmp[] = [
 const CMP_SET = new Set<string>(ALL_CMP);
 
 /** 无需子路径的根字段 */
-const PLAIN_ROOTS = new Set(['status', 'method', 'path', 'body', 'reqBody', 'clientIp']);
+const PLAIN_ROOTS = new Set(['status', 'method', 'path', 'body', 'reqBody', 'clientIp', 'protocol']);
 /** 必须带子路径的根字段 */
 const DOTTED_ROOTS = new Set(['query', 'header', 'reqHeader', 'user', 'var']);
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -272,6 +274,9 @@ function readField(field: string, subj: CondSubject): unknown {
       return clampBody(subj.reqBody ?? '');
     case 'clientIp':
       return subj.clientIp ?? '';
+    case 'protocol':
+      // v2.0.0-b2 二期：http | websocket（WS 升级期由 ws-rules 注入）
+      return subj.protocol ?? 'http';
     case 'query':
       return subj.query ? subj.query[rest] : undefined;
     case 'header':

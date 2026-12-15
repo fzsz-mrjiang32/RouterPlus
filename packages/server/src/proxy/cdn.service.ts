@@ -8,7 +8,12 @@ import {
   type CacheEntry,
   type CacheStats,
 } from './response-cache';
-import { buildPolicyCacheKey, normalizeQueryMode, type CacheKeyPolicy } from './cache-key';
+import {
+  buildPolicyCacheKey,
+  normalizeQueryMode,
+  normalizeVaryMode,
+  type CacheKeyPolicy,
+} from './cache-key';
 
 export interface CacheRuleInput {
   id?: string;
@@ -18,6 +23,10 @@ export interface CacheRuleInput {
   ttlSeconds?: number;
   queryMode?: string;
   queryAllow?: string;
+  /** 二期：Vary 策略 strict | accept-language */
+  varyMode?: string;
+  /** 二期：过期后仍可命中的宽限期（秒），0 = 关闭 */
+  staleSeconds?: number;
   priority?: number;
 }
 
@@ -25,6 +34,8 @@ export interface CacheRuleInput {
 export interface MatchedCachePolicy {
   policy: CacheKeyPolicy;
   ttlSeconds: number;
+  /** 二期：stale-while-revalidate 宽限期（秒），0 = 关闭 */
+  staleSeconds: number;
   matchedRuleId: string | null;
 }
 
@@ -74,6 +85,8 @@ export class CdnService {
       ttlSeconds: ttl,
       queryMode: normalizeQueryMode(input.queryMode),
       queryAllow: String(input.queryAllow ?? ''),
+      varyMode: normalizeVaryMode(input.varyMode),
+      staleSeconds: Math.max(0, Math.min(3600, Number(input.staleSeconds) || 0)),
       priority: Number.isFinite(input.priority) ? Number(input.priority) : 0,
     };
     const row = input.id
@@ -103,8 +116,13 @@ export class CdnService {
     candidates.sort((a, b) => b.priority - a.priority);
     const best = candidates[0];
     return {
-      policy: { queryMode: normalizeQueryMode(best.queryMode), queryAllow: best.queryAllow },
+      policy: {
+        queryMode: normalizeQueryMode(best.queryMode),
+        queryAllow: best.queryAllow,
+        varyMode: normalizeVaryMode(best.varyMode),
+      },
       ttlSeconds: best.ttlSeconds,
+      staleSeconds: Math.max(0, best.staleSeconds ?? 0),
       matchedRuleId: best.id,
     };
   }
@@ -117,12 +135,16 @@ export class CdnService {
     pathOnly: string,
     searchParams: string,
     matched: MatchedCachePolicy | null,
+    acceptLanguage = '',
   ): string {
     if (!matched) {
       const site = siteId && siteId.trim() ? siteId.trim() : 'default';
       return `${site}|${String(method ?? 'GET').toUpperCase()}|${fullUrl}`;
     }
-    return buildPolicyCacheKey(siteId, method, pathOnly, searchParams, matched.policy);
+    return buildPolicyCacheKey(siteId, method, pathOnly, searchParams, {
+      ...matched.policy,
+      acceptLanguage,
+    });
   }
 
   /* ---------------- 统计与清除 ---------------- */
@@ -148,8 +170,8 @@ export class CdnService {
     this.cache.clear();
   }
 
-  /** 供 proxy 写入的统一入口（带站点标记） */
-  setEntry(entry: CacheEntry, ttlSeconds: number): void {
-    this.cache.set({ ...entry, siteId: entry.siteId ?? null }, ttlSeconds);
+  /** 供 proxy 写入的统一入口（带站点标记）；staleSeconds 为二期宽限期 */
+  setEntry(entry: CacheEntry, ttlSeconds: number, staleSeconds = 0): void {
+    this.cache.set({ ...entry, siteId: entry.siteId ?? null }, ttlSeconds, staleSeconds);
   }
 }

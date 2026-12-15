@@ -119,6 +119,8 @@ export class WsRuleService {
       user: null,
       clientIp,
       vars: {},
+      // 二期：升级请求的协议标记，条件里可直接写 protocol=websocket
+      protocol: 'websocket',
     };
     const passed = matched.filter((r) => {
       if (!wsMethodMatches(r)) return false;

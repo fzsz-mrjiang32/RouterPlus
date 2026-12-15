@@ -1,6 +1,6 @@
 # 设计稿：集群（master / slave）
 
-> 状态：**一期已实现（v2.0.0-a14）**。注册、全量快照下发、心跳、状态汇总、离线只读降级与管理 UI 骨架已落地；增量同步、多 master 选主、跨节点流量聚合仍在二期范围。以下为设计原文，实现与设计的差异在文末「实现说明」标注。
+> 状态：**一期已实现（v2.0.0-a14）**；**二期部分落地（v2.0.0-b2）**：增量同步（diff/patch）、跨节点统计聚合已实现；多 master 选主、配置变更审计广播、快照注入代理热路径仍未做。以下为设计原文，实现与设计的差异在文末「实现说明」标注。
 
 ## 目标与边界
 
@@ -105,3 +105,36 @@ model ClusterState {
 - **管理 UI**：设置页新增「集群」分类（`components/ClusterPanel.vue`），含节点列表、添加/移除、配置版本发布、明文 token 一次性展示。
 - **数据面接入边界**：一期 slave 通过 `SlaveSyncService.getSnapshot()` 暴露已应用快照，但**尚未把快照规则注入代理热路径**——即 slave 目前完成配置同步与状态闭环，规则实际生效的联动留待二期接入点（设计稿"数据面与引擎"一节）。这是有意的边界，避免一期改造代理链路引入回归。
 - **节点级配置**：引擎档位 / OTA 源默认不下发（节点自治），`RP_CLUSTER_SYNC_ENGINE` 尚未实现；OTA 仍按节点单独升级。
+
+---
+
+## 实现说明（v2.0.0-b2 二期）
+
+### 1. 增量同步：内存基线 diff
+
+一期每次版本变化都重传整份快照。二期改为「master 缓存上一版快照做基线，按需算 diff」：
+
+- `src/cluster/snapshot-diff.ts`：`diffSnapshots(base, next)` / `applySnapshotPatch(base, patch)` / `canApplyPatch(patch, …)`，全部纯函数。
+- 每张表按 `id` 比对，产出 `added / updated / removed`（删除只带 id）；配置块变化才整块下发。
+- 字段顺序差异用 `stableStringify` 归一，不会被误判成变更。
+
+**为什么不用「按表 updatedAt 过滤」**（设计原文的设想）：
+
+- `updatedAt` 过滤拿不到**删除**——删掉的规则不会再出现在查询结果里，slave 会一直留着它；
+- 补删除就得引入墓碑表或软删除，改动面和现有 CRUD 冲突；
+- 快照本身是白名单字段的内存结构，一次全量 diff 的成本远低于一次 SQLite 写。
+
+**回退策略（正确性优先）**：`snapshotSince(since)` 返回三种结果——同版本 `unchanged`、命中基线 `patch`、其余（版本过旧 / 基线缺失 / 表内出现无 id 记录）`full`。slave 收到不可应用的补丁（基线版本不符、schema 不匹配）会主动 `?since=-1` 拉一次全量。**增量是优化，不是正确性依赖。**
+
+### 2. 跨节点统计聚合
+
+- slave 心跳新增 `stats`（`buildStats()`）：`uptimeSec / memRssMb / rules / sites / pages / workers` 来自快照规模，`requests / bytesIn / bytesOut / errorRate` 来自 `TrafficService.stats(24)`（24h 窗口，与概览页同口径，自带 2.5s 单飞缓存）。
+- master 侧 `sanitizeNodeStats()` 只落白名单数值键（`STATS_KEYS`），任意 JSON 不会把表撑大；`ClusterNode.stats` 存 JSON 文本。
+- GraphQL：`clusterTraffic` 返回 `{ nodes[], totals{requests,bytesIn,bytesOut,online,total} }`，**只累加在线节点**（离线节点的旧数据不计入，避免把几小时前的流量算成当前）。
+- `TrafficService` 标 `@Optional()` 注入：裁剪部署或单测里没有流量服务时照常心跳，只是不带流量字段。
+
+### 3. 仍未实现（保持二期边界）
+
+- **多 master / 选主（Raft）**：仍是单 master 单点，master 宕机时 slave 离线只读。
+- **配置变更审计广播**：配置变更仍需手动 `bumpClusterConfigVersion`，没有审计事件流。
+- **快照注入代理热路径**：一期就标为边界，二期仍未做——slave 完成同步与状态闭环，但规则实际生效仍需等数据面接入点。**这也意味着上面的 `requests/bytesIn` 统计是 slave 自己数据面的流量，不是 master 下发规则的流量。**

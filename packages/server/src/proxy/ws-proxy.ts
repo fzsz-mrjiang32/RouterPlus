@@ -1,6 +1,7 @@
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Duplex } from 'node:stream';
+import type { WsTapPair } from './ws-frames';
 
 /**
  * WebSocket 升级处理工具（一期：TCP 级字节透传，不解析帧）。
@@ -82,6 +83,7 @@ export function tunnelUpgrade(
   upstreamUrl: URL,
   headers: Record<string, string | string[]>,
   idleTimeoutMs: number,
+  tap?: WsTapPair,
 ): Promise<TunnelResult> {
   return new Promise((resolve) => {
     let settled = false;
@@ -133,7 +135,11 @@ export function tunnelUpgrade(
       respLines.push('', '');
       try {
         clientSocket.write(respLines.join('\r\n'));
-        if (head && head.length) clientSocket.write(head);
+        if (head && head.length) {
+          clientSocket.write(head);
+          // 上游在 101 之后紧跟的首批帧（head）也要计入 u2c 统计
+          tap?.u2c.push(head);
+        }
       } catch {
         socket.destroy();
         clientSocket.destroy();
@@ -147,6 +153,11 @@ export function tunnelUpgrade(
       };
       clientSocket.on('data', resetIdle);
       socket.on('data', resetIdle);
+      // 二期帧级观测：旁挂 data 监听器只读字节，pipe 透传语义完全不变
+      if (tap) {
+        clientSocket.on('data', (chunk: Buffer) => tap.c2u.push(chunk));
+        socket.on('data', (chunk: Buffer) => tap.u2c.push(chunk));
+      }
       clientSocket.on('close', () => { try { socket.destroy(); } catch { /* 忽略 */ } });
       socket.on('close', () => { try { clientSocket.destroy(); } catch { /* 忽略 */ } });
       clientSocket.on('error', cleanup);

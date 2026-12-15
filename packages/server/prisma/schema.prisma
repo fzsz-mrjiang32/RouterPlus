@@ -749,6 +749,8 @@ model ClusterNode {
   version       String?
   versionCode   Int?
   listenAddr    String?
+  /// 二期：心跳上报的节点统计（JSON 文本，只存白名单数值键）
+  stats         String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -773,6 +775,10 @@ model CacheRule {
   queryMode  String   @default("all")
   /// allowlist 模式保留的参数名，逗号分隔
   queryAllow String   @default("")
+  /// 二期：Vary 策略 strict | accept-language
+  varyMode   String   @default("strict")
+  /// 二期：过期后仍可命中的宽限期（stale-while-revalidate，0 = 关闭）
+  staleSeconds Int    @default(0)
   priority   Int      @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

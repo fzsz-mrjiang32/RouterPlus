@@ -1,9 +1,6 @@
 import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { ClusterSnapshot } from './snapshot';
 import { ClusterService } from './cluster.service';
 import { NodeTokenGuard, type NodeRequest } from './node-token.guard';
-
-type SnapshotResponse = ClusterSnapshot | { unchanged: true; configVersion: number };
 
 /**
  * 集群内部接口（slave → master）。
@@ -30,19 +27,18 @@ export class ClusterController {
   }
 
   /**
-   * 拉取全量快照。since 为 slave 当前版本：
-   * - 相同版本返回 304（无变化，省传输）；
-   * - 更高版本返回完整快照。首版不做真正的表级增量。
+   * 拉取配置。since 为 slave 当前版本（二期增量同步）：
+   * - 同版本 → `{ unchanged: true }`（省一次全量传输）
+   * - 命中内存基线 → `{ patch }`（只回增量的 added/updated/removed）
+   * - 其它（版本过旧 / 基线缺失）→ 完整快照
    */
   @Get('snapshot')
   async snapshot(@Query('since') since: string) {
-    const version = await this.cluster.getConfigVersion();
     const current = Number.parseInt(String(since ?? ''), 10);
-    if (Number.isFinite(current) && current === version) {
-      const unchanged: SnapshotResponse = { unchanged: true, configVersion: version };
-      return unchanged;
-    }
-    return this.cluster.snapshot();
+    const result = await this.cluster.snapshotSince(Number.isFinite(current) ? current : -1);
+    if (result.kind === 'unchanged') return { unchanged: true, configVersion: result.configVersion };
+    if (result.kind === 'patch') return { patch: result.patch };
+    return result.snapshot;
   }
 
   /** 心跳：更新在线状态，回带 master 当前配置版本供 slave 判断是否要拉新快照 */

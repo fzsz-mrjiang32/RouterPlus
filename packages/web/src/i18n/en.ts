@@ -2248,6 +2248,8 @@ export default {
 
   // v2.0.0-a14：集群 master/slave（一期）
   cluster: {
+    requests24h: '24h requests',
+    traffic24h: '24h traffic',
     title: 'Cluster',
     experimentalHint: 'Experimental (phase 1): single master with multiple slaves for config distribution and status aggregation. Slaves keep the last applied config when offline; cross-node load balancing and leader election are not implemented.',
     hint: 'Add slave nodes on the master and publish config. Write nodeId/token into each node environment (RP_NODE_ID / RP_NODE_TOKEN / RP_MASTER_URL); slaves register and pull config on startup. Tokens are stored as hashes; the plaintext is shown only once.',
@@ -2304,6 +2306,11 @@ export default {
     ttl: 'TTL (s)',
     queryMode: 'Query mode',
     queryAllow: 'Allowed params (comma separated)',
+    varyMode: 'Vary mode',
+    varyStrict: 'Strict (no cache with Vary)',
+    varyAcceptLanguage: 'By Accept-Language',
+    staleSeconds: 'Stale window (s)',
+    staleHits: 'Stale hits',
     priority: 'Priority',
     enabled: 'Enabled',
     add: 'Add rule',

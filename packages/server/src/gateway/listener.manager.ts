@@ -10,6 +10,9 @@ import { TlsService } from './tls.service';
 import { markInboundTlsDone, markInboundTlsStart } from './inbound-tls';
 // v2.0.0-a14：WebSocket 规则（可选依赖，测试夹具未注册时回退原"一律断开"行为）
 import { WsRuleService } from '../proxy/ws-rules.service';
+// v2.0.0-b2 二期：WS 帧级观测（可选依赖，测试夹具未注册时不统计）
+import { WsStatsService } from '../proxy/ws-stats.service';
+import { WsFrameTap, mergeTapCounters, type WsTapPair } from '../proxy/ws-frames';
 import {
   writeDeny,
   writeRedirect,
@@ -80,6 +83,7 @@ export class ListenerManager implements OnModuleDestroy {
     private readonly sites: SiteService,
     private readonly tls: TlsService,
     @Optional() private readonly wsRules?: WsRuleService,
+    @Optional() private readonly wsStats?: WsStatsService,
   ) {}
 
   /** WS 空闲超时（可配） */
@@ -297,6 +301,7 @@ export class ListenerManager implements OnModuleDestroy {
       }
       if (hit.site.blockWebsocket) {
         this.logger.warn(`站点「${hit.site.name}」已开启阻止 WebSocket，拒绝升级 ${host}${urlPath}`);
+        this.wsStats?.recordOutcome('blocked', { siteId: hit.site.id, host, path: urlPath });
         writeDeny(socket);
         return;
       }
@@ -312,15 +317,19 @@ export class ListenerManager implements OnModuleDestroy {
       switch (decision.kind) {
         case 'drop':
           this.logger.debug(`WS 规则 drop，断开 ${host}${urlPath}`);
+          this.wsStats?.recordOutcome('drop', { siteId: hit.site.id, host, path: urlPath });
           socket.destroy();
           return;
         case 'deny':
+          this.wsStats?.recordOutcome('deny', { siteId: hit.site.id, host, path: urlPath });
           writeDeny(socket);
           return;
         case 'redirect':
+          this.wsStats?.recordOutcome('redirect', { siteId: hit.site.id, host, path: urlPath });
           writeRedirect(socket, decision.status, decision.to);
           return;
         case 'mock':
+          this.wsStats?.recordOutcome('mock', { siteId: hit.site.id, host, path: urlPath });
           writeMock(socket, decision.status, decision.headers, decision.body);
           return;
         case 'tunnel':
@@ -339,7 +348,17 @@ export class ListenerManager implements OnModuleDestroy {
             return;
           }
           const cleanHeaders = sanitizeUpgradeHeaders(req.headers);
-          await tunnelUpgrade(socket, wsUrl, cleanHeaders, this.wsIdleTimeoutMs);
+          // 二期：旁挂帧统计；连接结束（任一方关闭）时回填时长与帧/字节数
+          const tap: WsTapPair = { c2u: new WsFrameTap(), u2c: new WsFrameTap() };
+          const startedAt = Date.now();
+          this.wsStats?.openTunnel();
+          socket.once('close', () => {
+            this.wsStats?.closeTunnel(
+              { siteId: hit.site.id, host, path: urlPath, durationMs: Date.now() - startedAt },
+              mergeTapCounters(tap),
+            );
+          });
+          await tunnelUpgrade(socket, wsUrl, cleanHeaders, this.wsIdleTimeoutMs, tap);
           return;
         }
       }

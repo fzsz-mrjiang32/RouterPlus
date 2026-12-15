@@ -2249,6 +2249,8 @@ export default {
 
   // v2.0.0-a14：集群 master/slave（一期）
   cluster: {
+    requests24h: '24h 请求',
+    traffic24h: '24h 流量',
     title: '集群',
     experimentalHint: '实验性功能（一期）：单 master + 多 slave 的配置下发与状态汇总。slave 离线时保留最后一份配置继续服务；跨节点负载调度与自动选主尚未实现。',
     hint: '在 master 上添加 slave 节点并下发配置。每个节点部署时把 nodeId / token 写入环境变量（RP_NODE_ID / RP_NODE_TOKEN / RP_MASTER_URL），slave 启动后自动注册并拉取配置。token 只存哈希，明文仅添加时显示一次。',
@@ -2305,6 +2307,11 @@ export default {
     ttl: 'TTL(秒)',
     queryMode: '查询策略',
     queryAllow: '保留参数(逗号分隔)',
+    varyMode: 'Vary 策略',
+    varyStrict: '严格（有 Vary 不缓存）',
+    varyAcceptLanguage: '按 Accept-Language 缓存',
+    staleSeconds: '宽限(秒)',
+    staleHits: '过期命中',
     priority: '优先级',
     enabled: '启用',
     add: '添加规则',

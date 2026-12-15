@@ -9,6 +9,8 @@ export class CacheRuleInputModel {
   @Field(() => Int, { nullable: true }) ttlSeconds?: number;
   @Field(() => String, { nullable: true }) queryMode?: string;
   @Field(() => String, { nullable: true }) queryAllow?: string;
+  @Field(() => String, { nullable: true }) varyMode?: string;
+  @Field(() => Int, { nullable: true }) staleSeconds?: number;
   @Field(() => Int, { nullable: true }) priority?: number;
 }
 
@@ -21,6 +23,8 @@ export class CacheRuleModel {
   @Field(() => Int) ttlSeconds!: number;
   @Field() queryMode!: string;
   @Field() queryAllow!: string;
+  @Field() varyMode!: string;
+  @Field(() => Int) staleSeconds!: number;
   @Field(() => Int) priority!: number;
 }
 
@@ -31,6 +35,7 @@ export class CacheStatsModel {
   @Field(() => Int) evictions!: number;
   @Field(() => Int) currentEntries!: number;
   @Field(() => Float) currentBytes!: number;
+  @Field(() => Int) staleHits!: number;
 }
 
 @ObjectType('CacheEntry')
