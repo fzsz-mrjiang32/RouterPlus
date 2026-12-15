@@ -184,6 +184,20 @@ pub fn handle(conn: &Connection, cfg: &Config, tx: &broadcast::Sender<RpcEvent>,
             }
             Ok(json!({"removed": n}))
         }
+        "cert.list" => Ok(json!({"items": cert_list(conn)?})),
+        "cert.upsert" => {
+            let row = cert_upsert(conn, params)?;
+            emit(tx, "config.changed", json!({"kind": "cert"}));
+            Ok(row)
+        }
+        "cert.delete" => {
+            let id = p_str(params, "id").ok_or("缺少 id")?;
+            let n = conn.execute("DELETE FROM certificate WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
+            if n > 0 {
+                emit(tx, "config.changed", json!({"kind": "cert"}));
+            }
+            Ok(json!({"removed": n}))
+        }
         "traffic.flush" => {
             let items = params.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             let mut count = 0usize;
@@ -458,6 +472,72 @@ fn site_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
     .map_err(|e| e.to_string())?;
     let items = site_list(conn)?;
     Ok(items.into_iter().find(|s| s["id"] == id).unwrap_or(Value::Null))
+}
+
+fn cert_list(conn: &Connection) -> Result<Vec<Value>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id,domain,alt_names,cert_pem,key_pem,source,expires_at,created_at,updated_at FROM certificate ORDER BY created_at")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            let alt: String = r.get(2)?;
+            let alt_names: Vec<String> = alt.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "domain": r.get::<_, String>(1)?,
+                "altNames": alt_names,
+                "certPem": r.get::<_, String>(3)?,
+                "keyPem": r.get::<_, String>(4)?,
+                "source": r.get::<_, String>(5)?,
+                "expiresAt": r.get::<_, Option<i64>>(6)?,
+                "createdAt": r.get::<_, i64>(7)?,
+                "updatedAt": r.get::<_, i64>(8)?,
+            }))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+fn cert_upsert(conn: &Connection, params: &Value) -> Result<Value, String> {
+    let domain = p_str(params, "domain").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+    if domain.is_empty() {
+        return Err("缺少 domain（默认证书请填 *）".into());
+    }
+    let cert_pem = p_str(params, "certPem").ok_or("缺少 certPem")?;
+    let key_pem = p_str(params, "keyPem").ok_or("缺少 keyPem")?;
+    // 先校验：PEM 可解析、私钥受支持、证书与私钥匹配。失败就不写库。
+    rp_core::tls::build_certified_key(&cert_pem, &key_pem)?;
+    let meta = rp_core::tls::parse_cert_pem(&cert_pem)?;
+    let expires_at = p_i64(params, "expiresAt").or(meta.expires_at);
+    let alt_names: Vec<String> = match params.get("altNames") {
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_ascii_lowercase())).filter(|s| !s.is_empty()).collect(),
+        Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect(),
+        _ => meta.names.iter().filter(|n| *n != &domain && domain != "*").cloned().collect(),
+    };
+    let now = now_secs();
+    let existing: Option<String> = match p_str(params, "id").filter(|s| !s.is_empty()) {
+        Some(id) => Some(id),
+        None => conn
+            .query_row("SELECT id FROM certificate WHERE domain = ?1 ORDER BY created_at LIMIT 1", params![domain], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?,
+    };
+    let id = existing.unwrap_or_else(gen_id);
+    let source = p_str(params, "source").unwrap_or_else(|| "upload".into());
+    conn.execute(
+        "INSERT INTO certificate(id,domain,alt_names,cert_pem,key_pem,source,expires_at,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)
+         ON CONFLICT(id) DO UPDATE SET
+           domain=excluded.domain, alt_names=excluded.alt_names, cert_pem=excluded.cert_pem,
+           key_pem=excluded.key_pem, source=excluded.source, expires_at=excluded.expires_at,
+           updated_at=excluded.updated_at",
+        params![id, domain, alt_names.join(","), cert_pem, key_pem, source, expires_at, now],
+    )
+    .map_err(|e| e.to_string())?;
+    let items = cert_list(conn)?;
+    Ok(items.into_iter().find(|c| c["id"] == id).unwrap_or(Value::Null))
 }
 
 fn rule_list(conn: &Connection) -> Result<Vec<Value>, String> {

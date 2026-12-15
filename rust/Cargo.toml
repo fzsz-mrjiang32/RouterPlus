@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 edition = "2021"
 license = "MIT"
 
@@ -23,6 +23,7 @@ hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "webpki-roots", "tls12"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = "0.26"
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 bytes = "1"
@@ -36,3 +37,7 @@ regex = "1"
 sha2 = "0.10"
 hex = "0.4"
 libc = "0.2"
+rustls-pemfile = "2"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+x509-parser = "0.18"
+time = "0.3"

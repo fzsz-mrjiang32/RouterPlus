@@ -11,6 +11,7 @@ use rp_core::config::Config;
 use rp_core::ipnet::IpKey;
 use rp_core::rpc::RpcClient;
 use rp_core::time::now_secs;
+use rp_core::tls::{CertRecord, CertStore};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -324,6 +325,7 @@ pub struct AppState {
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleTable>,
     pub waf: ArcSwap<WafEngine>,
+    pub certs: ArcSwap<CertStore>,
     pub metrics: Arc<Metrics>,
     pub traffic: TrafficCollector,
     pub limiter: Arc<ConnLimiter>,
@@ -359,6 +361,49 @@ impl AppState {
             }
             Err(e) => tracing::warn!("加载 WAF 规则失败：{e}"),
         }
+        match self.rpc.call_ok("cert.list", Value::Null).await {
+            Ok(v) => {
+                let rows = v.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+                let mut records = Vec::with_capacity(rows.len());
+                for r in rows {
+                    match serde_json::from_value::<CertRecord>(r) {
+                        Ok(rec) => records.push(rec),
+                        Err(e) => tracing::warn!("证书记录解析失败：{e}"),
+                    }
+                }
+                let (store, warnings) = CertStore::build(&records, now_secs());
+                for w in warnings {
+                    tracing::warn!("{w}");
+                }
+                tracing::info!("证书表已加载：{} 张", store.len());
+                self.certs.store(Arc::new(store));
+            }
+            Err(e) => tracing::warn!("加载证书失败：{e}"),
+        }
+    }
+}
+
+/// 热更新的证书解析器：每次 TLS 握手读取当前 `ArcSwap<CertStore>` 快照，
+/// 面板上传/删除证书后无需重启引擎即可生效。
+pub struct HotCertResolver {
+    state: Arc<AppState>,
+}
+
+impl std::fmt::Debug for HotCertResolver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HotCertResolver").field("certs", &self.state.certs.load().len()).finish()
+    }
+}
+
+impl HotCertResolver {
+    pub fn new(state: Arc<AppState>) -> Self {
+        HotCertResolver { state }
+    }
+}
+
+impl rustls::server::ResolvesServerCert for HotCertResolver {
+    fn resolve(&self, hello: rustls::server::ClientHello<'_>) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        self.state.certs.load().resolve(hello.server_name())
     }
 }
 

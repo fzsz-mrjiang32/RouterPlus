@@ -11,8 +11,9 @@ use rp_core::time::now_secs;
 use rp_engine::anomaly::AnomalyDetector;
 use rp_engine::bans::BanState;
 use rp_engine::metrics::Metrics;
-use rp_engine::proxy::{build_admin_router, serve_proxy};
-use rp_engine::state::{AppState, ConnLimiter, RuleTable, SiteTable, TrafficCollector};
+use rp_core::tls::CertStore;
+use rp_engine::proxy::{build_admin_router, serve_proxy, serve_tls_proxy};
+use rp_engine::state::{AppState, ConnLimiter, HotCertResolver, RuleTable, SiteTable, TrafficCollector};
 use rp_engine::waf::WafEngine;
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,6 +92,7 @@ async fn run(cfg: Config) -> Result<(), String> {
         sites: ArcSwap::from_pointee(SiteTable::default()),
         rules: ArcSwap::from_pointee(RuleTable::default()),
         waf: ArcSwap::from_pointee(WafEngine::default()),
+        certs: ArcSwap::from_pointee(CertStore::default()),
         metrics: Arc::new(Metrics::default()),
         traffic: TrafficCollector::default(),
         limiter: Arc::new(ConnLimiter::new(
@@ -199,8 +201,44 @@ async fn run(cfg: Config) -> Result<(), String> {
         cfg.engine.upstream_header_timeout_ms
     );
 
+    // TLS 数据面（可选）：绑定失败不阻断明文入口，但要留下明确日志
+    let tls_listener = if cfg.engine.https_listen.is_empty() {
+        tracing::info!("未配置 engine.https_listen，TLS 终止未启用");
+        None
+    } else {
+        match TcpListener::bind(&cfg.engine.https_listen).await {
+            Ok(l) => {
+                tracing::info!(
+                    "TLS 数据面监听：{}（已加载证书 {} 张，ALPN 仅 http/1.1）",
+                    cfg.engine.https_listen,
+                    state.certs.load().len()
+                );
+                Some(l)
+            }
+            Err(e) => {
+                tracing::warn!("绑定 TLS 端口 {} 失败：{e}（TLS 终止未启用）", cfg.engine.https_listen);
+                None
+            }
+        }
+    };
+    let tls_config = match &tls_listener {
+        Some(_) => Some(
+            rp_core::tls::server_config(Arc::new(HotCertResolver::new(state.clone())))
+                .map_err(|e| format!("构建 TLS 服务端配置失败：{e}"))?,
+        ),
+        None => None,
+    };
+
+    let tls_future = async {
+        match (tls_listener, tls_config) {
+            (Some(l), Some(c)) => serve_tls_proxy(l, state.clone(), c).await,
+            _ => std::future::pending::<()>().await,
+        }
+    };
+
     tokio::select! {
         _ = serve_proxy(listener, state.clone()) => {}
+        _ = tls_future => {}
         _ = tokio::signal::ctrl_c() => tracing::info!("收到中断信号，退出"),
         _ = shutdown_signal() => tracing::info!("收到终止信号，退出"),
     }

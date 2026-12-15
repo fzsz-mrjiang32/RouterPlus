@@ -133,6 +133,8 @@ async fn run(cfg: Config) -> Result<(), String> {
         .route("/api/sites", get(api::list_sites).post(api::upsert_site).delete(api::delete_site))
         .route("/api/rules", get(api::list_rules).post(api::upsert_rule).delete(api::delete_rule))
         .route("/api/waf", get(api::list_waf).post(api::upsert_waf).delete(api::delete_waf))
+        .route("/api/certs", get(api::list_certs).post(api::create_self_signed_cert).delete(api::delete_cert))
+        .route("/api/certs/upload", post(api::upload_cert))
         .route("/api/stats/overview", get(api::overview))
         .route("/api/engine/status", get(api::engine_status))
         .route("/api/audit", get(api::list_audit))

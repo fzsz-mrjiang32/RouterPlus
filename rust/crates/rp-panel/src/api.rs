@@ -282,6 +282,139 @@ crud!(list_sites, upsert_site, delete_site, "site.list", "site.upsert", "site.de
 crud!(list_rules, upsert_rule, delete_rule, "rule.list", "rule.upsert", "rule.delete");
 crud!(list_waf, upsert_waf, delete_waf, "waf.list", "waf.upsert", "waf.delete");
 
+// ─────────────────────────── 证书（TLS 终止） ───────────────────────────
+
+/// 列表不返回私钥：面板只需要元信息，私钥留在 sqlite 服务里由引擎拉取。
+fn strip_key(mut item: Value) -> Value {
+    if let Some(o) = item.as_object_mut() {
+        o.remove("keyPem");
+    }
+    item
+}
+
+fn body_names(body: &Value, key: &str) -> Vec<String> {
+    match body.get(key) {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
+            .filter(|s| !s.is_empty())
+            .collect(),
+        Some(Value::String(s)) => s.split(',').map(|x| x.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub async fn list_certs(State(st): State<Arc<PanelState>>) -> ApiResult {
+    let res = st.rpc.call_ok("cert.list", Value::Null).await.map_err(ApiError::internal)?;
+    let items: Vec<Value> = res
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(strip_key)
+        .collect();
+    let engine = engine_get(&st, "/status").await.unwrap_or(Value::Null);
+    Ok(Json(json!({"ok": true, "items": items, "engineTls": engine.get("tls").cloned().unwrap_or(Value::Null)})))
+}
+
+/// 生成自签证书并写入证书表：引擎收到 `config.changed` 后毫秒级热加载，无需重启。
+pub async fn create_self_signed_cert(State(st): State<Arc<PanelState>>, req: Request) -> ApiResult {
+    let operator = req.extensions().get::<AuthUser>().map(|u| u.0.clone()).unwrap_or_else(|| "admin".into());
+    let body: Value = serde_json::from_slice(
+        &http_body_util::BodyExt::collect(req.into_body()).await.map_err(|e| ApiError::bad(e.to_string()))?.to_bytes(),
+    )
+    .map_err(|e| ApiError::bad(format!("请求体不是合法 JSON：{e}")))?;
+    let domain = body.get("domain").and_then(|v| v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+    if domain.is_empty() {
+        return Err(ApiError::bad("缺少 domain（默认证书填 *）"));
+    }
+    let alt = body_names(&body, "altNames");
+    let days = body.get("days").and_then(|v| v.as_i64()).unwrap_or(90);
+    let generated = rp_core::tls::generate_self_signed(&domain, &alt, days).map_err(ApiError::bad)?;
+    let alt_names: Vec<String> = generated.names.iter().filter(|n| *n != &domain).cloned().collect();
+    let res = st
+        .rpc
+        .call_ok(
+            "cert.upsert",
+            json!({
+                "domain": domain,
+                "altNames": alt_names,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
+                "source": "self_signed",
+                "expiresAt": generated.expires_at,
+            }),
+        )
+        .await
+        .map_err(ApiError::bad)?;
+    let _ = st
+        .rpc
+        .call_ok(
+            "audit.add",
+            json!({"action": "cert.self_signed", "target": domain, "operator": operator, "detail": {"names": generated.names}}),
+        )
+        .await;
+    Ok(Json(json!({"ok": true, "item": strip_key(res)})))
+}
+
+/// 上传已有证书（PEM 证书链 + 私钥）：先校验可解析且密钥匹配，再落库。
+pub async fn upload_cert(State(st): State<Arc<PanelState>>, req: Request) -> ApiResult {
+    let operator = req.extensions().get::<AuthUser>().map(|u| u.0.clone()).unwrap_or_else(|| "admin".into());
+    let body: Value = serde_json::from_slice(
+        &http_body_util::BodyExt::collect(req.into_body()).await.map_err(|e| ApiError::bad(e.to_string()))?.to_bytes(),
+    )
+    .map_err(|e| ApiError::bad(format!("请求体不是合法 JSON：{e}")))?;
+    let cert_pem = body.get("certPem").and_then(|v| v.as_str()).ok_or_else(|| ApiError::bad("缺少 certPem"))?;
+    let key_pem = body.get("keyPem").and_then(|v| v.as_str()).ok_or_else(|| ApiError::bad("缺少 keyPem"))?;
+    rp_core::tls::build_certified_key(cert_pem, key_pem).map_err(ApiError::bad)?;
+    let meta = rp_core::tls::parse_cert_pem(cert_pem).map_err(ApiError::bad)?;
+    let domain = body
+        .get("domain")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .or_else(|| meta.names.first().cloned())
+        .ok_or_else(|| ApiError::bad("证书里没有可用域名，请显式提供 domain"))?;
+    let alt_names = match body.get("altNames") {
+        Some(_) => body_names(&body, "altNames"),
+        None => meta.names.iter().filter(|n| **n != domain).cloned().collect(),
+    };
+    let res = st
+        .rpc
+        .call_ok(
+            "cert.upsert",
+            json!({
+                "domain": domain,
+                "altNames": alt_names,
+                "certPem": cert_pem,
+                "keyPem": key_pem,
+                "source": "upload",
+                "expiresAt": meta.expires_at,
+            }),
+        )
+        .await
+        .map_err(ApiError::bad)?;
+    let _ = st
+        .rpc
+        .call_ok(
+            "audit.add",
+            json!({"action": "cert.upload", "target": domain, "operator": operator, "detail": {"chainLen": meta.chain_len}}),
+        )
+        .await;
+    Ok(Json(json!({"ok": true, "item": strip_key(res)})))
+}
+
+pub async fn delete_cert(State(st): State<Arc<PanelState>>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    let id = q.get("id").ok_or_else(|| ApiError::bad("缺少 id"))?;
+    let res = st.rpc.call_ok("cert.delete", json!({"id": id})).await.map_err(ApiError::internal)?;
+    let _ = st
+        .rpc
+        .call_ok("audit.add", json!({"action": "cert.delete", "target": id, "operator": "admin"}))
+        .await;
+    Ok(Json(json!({"ok": true, "result": res})))
+}
+
 // ─────────────────────────── 统计 / 状态 / 审计 ───────────────────────────
 
 pub async fn overview(State(st): State<Arc<PanelState>>, Query(q): Query<HashMap<String, String>>) -> ApiResult {

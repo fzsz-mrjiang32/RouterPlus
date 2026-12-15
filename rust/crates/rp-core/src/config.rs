@@ -35,8 +35,12 @@ pub struct SqliteConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EngineConfig {
-    /// 数据面监听地址（代理入口）
+    /// 数据面监听地址（代理入口，明文 HTTP）
     pub listen: String,
+    /// TLS 监听地址（HTTPS 代理入口）；留空 = 不启用 TLS 终止
+    pub https_listen: String,
+    /// TLS 握手超时（毫秒）：慢握手会长期占用连接槽，超时即断
+    pub tls_handshake_timeout_ms: u64,
     /// 控制面/指标地址（仅本机）
     pub admin_listen: String,
     pub upstream_connect_timeout_ms: u64,
@@ -141,6 +145,8 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             listen: "0.0.0.0:8080".into(),
+            https_listen: String::new(),
+            tls_handshake_timeout_ms: 10_000,
             admin_listen: "127.0.0.1:9090".into(),
             upstream_connect_timeout_ms: 3000,
             upstream_header_timeout_ms: 10_000,
@@ -250,6 +256,9 @@ impl Config {
         }
         if let Some(v) = env("RP_ENGINE_ADDR") {
             self.engine.listen = v;
+        }
+        if let Some(v) = env("RP_HTTPS_LISTEN") {
+            self.engine.https_listen = v;
         }
         if let Some(v) = env("RP_ENGINE_ADMIN_ADDR") {
             self.engine.admin_listen = v;

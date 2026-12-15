@@ -18,7 +18,8 @@ cp rp.example.json rp.json
 
 | 进程 | 监听 | 说明 |
 |---|---|---|
-| engine | `0.0.0.0:8080` | 代理数据面 |
+| engine | `0.0.0.0:8080` | 代理数据面（明文 HTTP） |
+| engine | `0.0.0.0:8443` | TLS 终止入口（`engine.https_listen`，留空则关闭；示例配置默认开启） |
 | engine 管理面 | `127.0.0.1:9090` | `/health` `/metrics` `/bans` `/status` |
 | panel | `127.0.0.1:8081` | `/api/*`，非 `/api` 反代到静态服务 |
 | static | `127.0.0.1:8083` | 前端产物 |
@@ -27,8 +28,8 @@ cp rp.example.json rp.json
 ## 测试
 
 ```bash
-cargo test --workspace        # 52 项单测/集成测试
-bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（9 步断言）
+cargo test --workspace        # 68 项单测/集成测试
+bash scripts/e2e.sh debug     # 起整套五进程 + 模拟上游的端到端冒烟（10 步断言，含 TLS 终止）
 ```
 
 ## 常用接口（panel）
@@ -50,6 +51,16 @@ curl -s -X POST http://127.0.0.1:8081/api/bans -H "Authorization: Bearer $TOKEN"
 curl -s -X DELETE "http://127.0.0.1:8081/api/bans?target=1.2.3.4" -H "Authorization: Bearer $TOKEN"
 curl -s "http://127.0.0.1:8081/api/bans/check?ip=1.2.3.4" -H "Authorization: Bearer $TOKEN"
 curl -s "http://127.0.0.1:8081/api/stats/overview?minutes=60" -H "Authorization: Bearer $TOKEN"
+
+# 证书（TLS 终止）：生成自签 / 上传 PEM / 列表 / 删除
+curl -s -X POST http://127.0.0.1:8081/api/certs -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"domain":"example.com","altNames":["www.example.com"],"days":90}'
+curl -s -X POST http://127.0.0.1:8081/api/certs/upload -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d "{\"certPem\":\"<PEM>\",\"keyPem\":\"<PEM>\"}"
+curl -s http://127.0.0.1:8081/api/certs -H "Authorization: Bearer $TOKEN"        # 列表不含私钥
+curl -s -X DELETE "http://127.0.0.1:8081/api/certs?id=<id>" -H "Authorization: Bearer $TOKEN"
 ```
 
 更多端点：`/api/whitelist`、`/api/sites`、`/api/rules`、`/api/waf`、`/api/audit`、`/api/engine/status`、`/api/health`。
+证书写入后引擎通过 `config.changed` 事件热加载，下一次 TLS 握手即生效；HTTPS 入口需在配置里设置
+`engine.https_listen`（或用环境变量 `RP_HTTPS_LISTEN`），未配置时不监听 TLS。

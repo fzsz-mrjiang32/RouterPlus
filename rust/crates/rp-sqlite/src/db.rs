@@ -109,6 +109,18 @@ CREATE TABLE IF NOT EXISTS admin_session(
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS certificate(
+  id TEXT PRIMARY KEY,
+  domain TEXT NOT NULL,
+  alt_names TEXT NOT NULL DEFAULT '',
+  cert_pem TEXT NOT NULL,
+  key_pem TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'self_signed',
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 "#;
 
 pub fn gen_id() -> String {

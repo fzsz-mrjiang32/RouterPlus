@@ -13,6 +13,7 @@ BIN_DIR="$RUST_DIR/target/$PROFILE"
 
 WORK="$(mktemp -d /tmp/rp-e2e.XXXXXX)"
 ENGINE_PORT=28080
+TLS_PORT=28443
 ADMIN_PORT=29090
 PANEL_PORT=28081
 STATIC_PORT=28083
@@ -33,7 +34,7 @@ cat > "$WORK/rp.json" <<JSON
   "data_dir": "$WORK/data",
   "run_dir": "$WORK/run",
   "log_level": "info",
-  "engine": { "listen": "0.0.0.0:$ENGINE_PORT", "admin_listen": "127.0.0.1:$ADMIN_PORT", "max_connections": 1024, "max_connections_per_ip": 64 },
+  "engine": { "listen": "0.0.0.0:$ENGINE_PORT", "https_listen": "0.0.0.0:$TLS_PORT", "admin_listen": "127.0.0.1:$ADMIN_PORT", "max_connections": 1024, "max_connections_per_ip": 64 },
   "panel": { "listen": "127.0.0.1:$PANEL_PORT", "admin_password": "e2e-pass", "static_upstream": "http://127.0.0.1:$STATIC_PORT" },
   "static_service": { "listen": "127.0.0.1:$STATIC_PORT", "root": "$ROOT/packages/web/dist" },
   "ban": { "kernel_enabled": false }
@@ -96,6 +97,17 @@ body="$(curl -s --max-time 5 -H 'Host: test.local' "http://127.0.0.1:$ENGINE_POR
 expect_code "http://127.0.0.1:$ENGINE_PORT/nope" 404 -H 'Host: test.local'
 expect_code "http://127.0.0.1:$ENGINE_PORT/ok" 404 -H 'Host: unknown.local'
 echo "✓ 反向代理与站点匹配"
+
+# TLS 终止：面板签发自签证书 → 事件热加载到引擎（不重启）→ HTTPS 代理
+curl -s -X POST "$P/api/certs" -H "$AUTH" -H "$J" \
+  -d '{"domain":"test.local","altNames":["www.test.local"],"days":7}' >/dev/null
+sleep 0.5
+certs="$(curl -s "$P/api/certs" -H "$AUTH" | jget "len(d['items'])")"
+[ "$certs" = "1" ] || fail "证书未落库（items=$certs）"
+tls_body="$(curl -sk --max-time 5 --resolve "test.local:$TLS_PORT:127.0.0.1" "https://test.local:$TLS_PORT/ok")"
+[ "$tls_body" = "hello-upstream" ] || fail "HTTPS 代理返回异常：$tls_body"
+expect_code "https://test.local:$TLS_PORT/ok" 404 -k --resolve "test.local:$TLS_PORT:127.0.0.1" -H 'Host: unknown.local'
+echo "✓ TLS 终止（自签证书热加载 + HTTPS 反代）"
 
 # 规则拦截 + WAF
 curl -s -X POST "$P/api/rules" -H "$AUTH" -H "$J" -d '{"name":"block-admin","matchPath":"/admin","action":"block"}' >/dev/null

@@ -64,6 +64,8 @@ async fn health(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value
         "sites": st.sites.load().len(),
         "kernelBan": st.bans.kernel_active(),
         "activeConns": st.limiter.active_total(),
+        "certs": st.certs.load().len(),
+        "httpsListen": st.cfg.engine.https_listen,
     }))
 }
 
@@ -92,6 +94,10 @@ async fn status(State(st): State<Arc<AppState>>) -> axum::Json<serde_json::Value
         "rules": st.rules.load().len(),
         "wafRules": st.waf.load().len(),
         "conns": st.limiter.active_total(),
+        "tls": {
+            "listen": st.cfg.engine.https_listen,
+            "certs": st.certs.load().summary(),
+        },
     }))
 }
 
@@ -445,7 +451,18 @@ fn parse_upstream(url: &str) -> Option<(String, String, u16, String)> {
 }
 
 /// 数据面 accept 循环：封禁闸门 + 并发限制 + 每连接一个 tokio 任务
+/// 明文 HTTP 数据面 accept 循环。
 pub async fn serve_proxy(listener: TcpListener, state: Arc<AppState>) {
+    serve_loop(listener, state, None).await;
+}
+
+/// HTTPS 数据面 accept 循环：封禁闸门与并发限制在 TLS 握手**之前**执行，
+/// 被封禁的源连握手都拿不到，避免恶意 TLS 握手消耗 CPU。
+pub async fn serve_tls_proxy(listener: TcpListener, state: Arc<AppState>, tls: Arc<rustls::ServerConfig>) {
+    serve_loop(listener, state, Some(tokio_rustls::TlsAcceptor::from(tls))).await;
+}
+
+async fn serve_loop(listener: TcpListener, state: Arc<AppState>, acceptor: Option<tokio_rustls::TlsAcceptor>) {
     let router = build_router(state.clone());
     loop {
         let (stream, peer): (tokio::net::TcpStream, SocketAddr) = match listener.accept().await {
@@ -457,7 +474,7 @@ pub async fn serve_proxy(listener: TcpListener, state: Arc<AppState>) {
             }
         };
 
-        // 1) 封禁闸门：内存表命中即丢，不进入 HTTP 解析
+        // 1) 封禁闸门：内存表命中即丢，不进入 TLS/HTTP 解析
         if let Verdict::Banned(entry) = state.bans.check(peer.ip()) {
             state.metrics.conn_dropped_banned.inc();
             state.bans.drops.fetch_add(1, Ordering::Relaxed);
@@ -487,22 +504,50 @@ pub async fn serve_proxy(listener: TcpListener, state: Arc<AppState>) {
 
         // （连接任务只需要 state 的 Arc，由 router 持有）
         let app = router.clone();
+        let st = state.clone();
+        let acceptor = acceptor.clone();
         tokio::spawn(async move {
             let _guard = guard;
-            let io = TokioIo::new(stream);
-            let svc = service_fn(move |mut req: Request<Incoming>| {
-                req.extensions_mut().insert(ClientIp(peer.ip()));
-                let mut app = app.clone();
-                async move { app.call(req.map(Body::new)).await }
-            });
-            let mut builder = http1::Builder::new();
-            builder.timer(TokioTimer::new());
-            builder.header_read_timeout(Duration::from_secs(10));
-            let conn = builder.serve_connection(io, svc);
-            if let Err(e) = conn.await {
-                tracing::trace!("连接结束：{e}");
+            match acceptor {
+                Some(acceptor) => {
+                    let budget = Duration::from_millis(st.cfg.engine.tls_handshake_timeout_ms.max(500));
+                    match tokio::time::timeout(budget, acceptor.accept(stream)).await {
+                        Ok(Ok(tls_stream)) => {
+                            st.metrics.tls_handshakes.inc();
+                            serve_http(tls_stream, peer, app).await;
+                        }
+                        Ok(Err(e)) => {
+                            st.metrics.tls_handshake_failed.inc();
+                            tracing::debug!("TLS 握手失败 {}：{e}", peer.ip());
+                        }
+                        Err(_) => {
+                            st.metrics.tls_handshake_failed.inc();
+                            tracing::debug!("TLS 握手超时 {}", peer.ip());
+                        }
+                    }
+                }
+                None => serve_http(stream, peer, app).await,
             }
         });
+    }
+}
+
+async fn serve_http<I>(stream: I, peer: SocketAddr, app: Router)
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let io = TokioIo::new(stream);
+    let svc = service_fn(move |mut req: Request<Incoming>| {
+        req.extensions_mut().insert(ClientIp(peer.ip()));
+        let mut app = app.clone();
+        async move { app.call(req.map(Body::new)).await }
+    });
+    let mut builder = http1::Builder::new();
+    builder.timer(TokioTimer::new());
+    builder.header_read_timeout(Duration::from_secs(10));
+    let conn = builder.serve_connection(io, svc);
+    if let Err(e) = conn.await {
+        tracing::trace!("连接结束：{e}");
     }
 }
 

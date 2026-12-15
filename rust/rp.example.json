@@ -10,6 +10,8 @@
   },
   "engine": {
     "listen": "0.0.0.0:8080",
+    "https_listen": "0.0.0.0:8443",
+    "tls_handshake_timeout_ms": 10000,
     "admin_listen": "127.0.0.1:9090",
     "upstream_connect_timeout_ms": 3000,
     "upstream_header_timeout_ms": 10000,
