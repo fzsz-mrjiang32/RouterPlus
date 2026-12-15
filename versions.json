@@ -1,12 +1,19 @@
 {
   "latest": {
-    "version": "2.0.0-b1",
-    "versionCode": 114,
-    "tag": "v2.0.0-b1",
-    "releasedAt": "2026-12-14T14:20:12.623+08:00",
-    "changelog": "首个 beta：修复中文文件名下载500 + 统一UI规范与6项导航 + 交互式API文档 + SOCKS5认证与Workers进程隔离等二期能力"
+    "version": "2.0.0-b1-1",
+    "versionCode": 115,
+    "tag": "v2.0.0-b1-1",
+    "releasedAt": "2026-12-15T10:25:49.551+08:00",
+    "changelog": "Rust 五进程后端重写：进程隔离 + 分层封禁与段封禁，面向 DDoS 止血"
   },
   "versions": [
+    {
+      "version": "2.0.0-b1-1",
+      "versionCode": 115,
+      "tag": "v2.0.0-b1-1",
+      "releasedAt": "2026-12-15T10:25:49.551+08:00",
+      "changelog": "Rust 五进程后端重写：进程隔离 + 分层封禁与段封禁，面向 DDoS 止血"
+    },
     {
       "version": "2.0.0-b1",
       "versionCode": 114,
