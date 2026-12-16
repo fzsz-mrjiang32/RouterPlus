@@ -1,0 +1,1874 @@
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::Json;
+use axum::Router;
+use serde_json::{json, Value};
+
+use rp::config::Config;
+use rp::state::AppState;
+use rp::{db, traffic};
+
+struct Harness {
+    base: String,
+    upstream_port: u16,
+    upstream_hits: Arc<AtomicUsize>,
+    db_path: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/ok",
+            get(|State(hits): State<Arc<AtomicUsize>>| async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                "hello-upstream"
+            }),
+        )
+        .route("/", get(|| async { "root" }))
+        // 大文本响应，用于验证边缘压缩
+        .route(
+            "/big",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/plain; charset=utf-8",
+                    )],
+                    "abcdefghij".repeat(600),
+                )
+            }),
+        )
+        // 按 Accept-Language 变体，用于验证 Vary 语义
+        .route(
+            "/vary",
+            get(|headers: HeaderMap| async move {
+                let lang = headers
+                    .get("accept-language")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("none")
+                    .to_string();
+                let mut resp = (StatusCode::OK, format!("lang={lang}")).into_response();
+                resp.headers_mut()
+                    .insert("vary", HeaderValue::from_static("Accept-Language"));
+                resp
+            }),
+        )
+        // 回显上游收到的头，用于验证逐跳头剥离与 X-Forwarded-For
+        // 上游自己压缩好的响应：带 Content-Encoding
+        .route(
+            "/gz",
+            get(|| async {
+                let mut out = Vec::new();
+                {
+                    use std::io::Write;
+                    let mut enc =
+                        flate2::write::GzEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(&b"already-compressed".repeat(100)).unwrap();
+                    enc.finish().unwrap();
+                }
+                (
+                    [
+                        (axum::http::header::CONTENT_TYPE, "text/plain"),
+                        (axum::http::header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    out,
+                )
+            }),
+        )
+        .route(
+            "/echo",
+            get(|headers: HeaderMap| async move {
+                let mut map = serde_json::Map::new();
+                for (k, v) in headers.iter() {
+                    map.insert(k.as_str().to_string(), json!(v.to_str().unwrap_or("")));
+                }
+                Json(Value::Object(map))
+            }),
+        )
+        .with_state(hits.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (addr, hits)
+}
+
+async fn start_app() -> Harness {
+    start_app_with(|_| {}).await
+}
+
+async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = Config {
+        listen: "127.0.0.1:0".into(),
+        tls_listen: String::new(),
+        admin_listen: "127.0.0.1:0".into(),
+        data_dir: dir.path().join("data"),
+        web_dir: dir.path().join("web"),
+        traffic_sample_rate: 1.0,
+        admin_password: "test-pass".into(),
+        ..Config::default()
+    };
+    tweak(&mut cfg);
+    std::fs::create_dir_all(&cfg.data_dir).unwrap();
+    std::fs::create_dir_all(&cfg.web_dir).unwrap();
+    std::fs::write(cfg.web_dir.join("index.html"), "rp-test-console").unwrap();
+
+    let pool = db::connect(&cfg.db_path()).await.unwrap();
+    db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password))
+        .await
+        .unwrap();
+    let (tx, rx) = traffic::channel(1024);
+    let state = AppState::new(cfg.clone(), pool.clone(), tx).await.unwrap();
+    traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = rp::app(state);
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (upstream_addr, hits) = start_upstream().await;
+    Harness {
+        base: format!("http://{addr}"),
+        upstream_port: upstream_addr.port(),
+        upstream_hits: hits,
+        db_path: cfg.db_path(),
+        _dir: dir,
+    }
+}
+
+async fn login(client: &reqwest::Client, base: &str) -> String {
+    let resp = client
+        .post(format!("{base}/api/auth/login"))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    body["token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn health_and_auth_flow() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let health: Value = client
+        .get(format!("{}/api/health", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["service"], "routerplus");
+
+    // 未登录访问受保护接口 → 401
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 错误口令 → 401
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "wrong"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 正确口令 → 200 + token，且带 token 可访问
+    let token = login(&client, &h.base).await;
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let me: Value = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["username"], "admin");
+
+    // 登出后同一令牌立即失效（会话是服务端状态，不是只清前端 localStorage）
+    let resp = client
+        .post(format!("{}/api/auth/logout", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let resp = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "登出必须能吊销服务端会话");
+}
+
+#[tokio::test]
+async fn site_crud_and_proxy_pipeline() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    // 站点
+    let site: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "demo",
+            "serverNames": ["test.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let site_id = site["id"].as_i64().unwrap();
+
+    // 代理转发
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "hello-upstream");
+
+    // 未匹配站点 → 404
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "unknown.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+
+    // 规则：block + mock
+    for rule in [
+        json!({"name": "block-admin", "siteId": site_id, "matchPath": "/admin", "action": "block"}),
+        json!({"name": "mock-api", "siteId": site_id, "matchPath": "/mock", "action": "mock", "status": 201, "target": "{\"ok\":true}"}),
+    ] {
+        let resp = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&rule)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+    let resp = client
+        .get(format!("{}/admin/x", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403);
+    let resp = client
+        .get(format!("{}/mock/x", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    assert_eq!(resp.text().await.unwrap(), "{\"ok\":true}");
+
+    // WAF：拦截 .env
+    let resp = client
+        .post(format!("{}/api/waf-rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "dotenv", "kind": "path", "pattern": ".env", "action": "block"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let resp = client
+        .get(format!("{}/.env", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403);
+
+    // 流量：等后台批量落库
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Vec<Value> = client
+        .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!logs.is_empty(), "应记录到流量明细");
+    assert!(logs
+        .iter()
+        .any(|l| l["host"] == "test.local" && l["status"] == 200));
+
+    let ov: Value = client
+        .get(format!("{}/api/stats/overview?minutes=5", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ov["requests"].as_i64().unwrap() >= 1);
+    assert_eq!(ov["activeSites"], 1);
+}
+
+#[tokio::test]
+async fn cache_and_ban_api() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let _: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "cached",
+            "serverNames": ["cache.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let before = h.upstream_hits.load(Ordering::SeqCst);
+    let r1 = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cache.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.headers().get("x-cache").unwrap(), "MISS");
+    let r2 = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cache.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.headers().get("x-cache").unwrap(), "HIT");
+    assert_eq!(r2.text().await.unwrap(), "hello-upstream");
+    assert_eq!(
+        h.upstream_hits.load(Ordering::SeqCst),
+        before + 1,
+        "第二次应命中缓存不回源"
+    );
+
+    // 封禁 API
+    let ban: Value = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "203.0.113.9", "reason": "测试", "ttlSecs": 60}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ban_id = ban["id"].as_i64().unwrap();
+
+    let check: Value = client
+        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["banned"], true);
+
+    let resp = client
+        .delete(format!("{}/api/bans/{ban_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let check: Value = client
+        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["banned"], false);
+}
+
+#[tokio::test]
+async fn console_path_is_configurable_and_system_site_is_immutable() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    // 默认前缀可直接打开面板，接口也能挂在前缀下
+    let resp = client
+        .get(format!("{}/_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp.text().await.unwrap().contains("rp-test-console"));
+    let resp = client
+        .get(format!("{}/_console/api/health", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // 根路径跳到当前前缀
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let resp = no_redirect.get(&h.base).send().await.unwrap();
+    assert_eq!(resp.status(), 303);
+    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+
+    let token = login(&client, &h.base).await;
+
+    // 系统控制台作为只读兜底站点排第一，不可删除/修改
+    let sites: Vec<Value> = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sites[0]["id"], 0);
+    assert_eq!(sites[0]["system"], true);
+    assert_eq!(sites[0]["upstreamPath"], "/_console");
+    assert_eq!(
+        client
+            .delete(format!("{}/api/sites/0", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+    assert_eq!(
+        client
+            .put(format!("{}/api/sites/0", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"name": "x", "upstreamHost": "x"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        409
+    );
+
+    // 热改路径：旧路径立刻失效，新路径的页面与 API 都可用
+    let saved: Value = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"consolePath": "/_admin"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["consolePath"], "/_admin");
+
+    let resp = client
+        .get(format!("{}/_admin/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp.text().await.unwrap().contains("rp-test-console"));
+    let resp = client
+        .get(format!("{}/_admin/api/health", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .post(format!("{}/_admin/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let resp = client
+        .get(format!("{}/_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "旧路径应回落数据面并无站点命中");
+
+    // 内部前缀不允许外部直达
+    let resp = client
+        .get(format!("{}/__rp_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+
+    // 非法路径被拒绝，设置保持不变
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"consolePath": "/api"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422, "非法字段值走 422（C5.3）");
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "consolePath");
+    let settings: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["consolePath"], "/_admin");
+}
+
+async fn create_site(client: &reqwest::Client, base: &str, token: &str, body: Value) {
+    let resp = client
+        .post(format!("{base}/api/sites"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "建站点失败：{:?}", resp.text().await);
+}
+
+/// 站点命中时 `/` 必须回源；只有没有站点接手时才跳控制台。
+#[tokio::test]
+async fn site_root_is_proxied_instead_of_redirected() {
+    let h = start_app().await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "root-site",
+            "serverNames": ["test.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "站点首页不应被控制台跳转接管");
+    assert_eq!(resp.text().await.unwrap(), "root");
+
+    // 没有站点接手 → 仍然跳控制台
+    let resp = client
+        .get(format!("{}/", h.base))
+        .header("host", "unknown.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 303);
+    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+}
+
+/// `Vary` 不同的变体不能互相串味。
+#[tokio::test]
+async fn cache_respects_vary() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "vary-site",
+            "serverNames": ["vary.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }),
+    )
+    .await;
+
+    let get = |lang: &'static str| {
+        let client = client.clone();
+        let base = h.base.clone();
+        async move {
+            client
+                .get(format!("{base}/vary"))
+                .header("host", "vary.local")
+                .header("accept-language", lang)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(get("en").await, "lang=en");
+    assert_eq!(get("en").await, "lang=en", "同变体应命中缓存");
+    assert_eq!(get("de").await, "lang=de", "不同变体不能拿到 en 的缓存");
+    assert_eq!(get("en").await, "lang=en", "切回 en 也不能拿到 de 的缓存");
+}
+
+/// Connection 点名的头属于逐跳头，不能被转发；X-Forwarded-For 由本进程写入。
+#[tokio::test]
+async fn forwarding_headers_are_sanitized() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "echo-site",
+            "serverNames": ["echo.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "echo.local")
+        .header("connection", "X-Secret")
+        .header("x-secret", "leak")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    assert!(
+        seen.get("x-secret").is_none(),
+        "被 Connection 点名的头必须剥掉"
+    );
+    assert_eq!(
+        seen["x-forwarded-for"], "127.0.0.1",
+        "客户端自带的 XFF 不可信"
+    );
+    assert_eq!(seen["x-forwarded-host"], "echo.local");
+}
+
+/// 控制台路径：路径穿越与非绝对路径一律 400，且不影响已有设置。
+#[tokio::test]
+async fn console_path_rejects_traversal_and_relative() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    for bad in ["/../etc", "/a/../b", "panel", "/"] {
+        let resp = client
+            .put(format!("{}/api/settings", h.base))
+            .bearer_auth(&token)
+            .json(&json!({ "consolePath": bad }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            422,
+            "`{bad}` 应被拒绝（字段级校验失败 = 422）"
+        );
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["code"], "invalid_value");
+        assert_eq!(err["error"]["field"], "consolePath");
+    }
+
+    let settings: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["consolePath"], "/_console");
+}
+
+async fn open_db(path: &std::path::Path) -> sqlx::SqlitePool {
+    let opts = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true);
+    sqlx::SqlitePool::connect_with(opts).await.unwrap()
+}
+
+/// 会话令牌只以 sha256 落库，库被读走也换不回可用令牌。
+#[tokio::test]
+async fn sessions_are_stored_hashed() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let pool = open_db(&h.db_path).await;
+    let hashes: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM sessions")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(hashes.len(), 1);
+    assert_ne!(hashes[0], token, "库里不能出现明文令牌");
+    assert_eq!(hashes[0], rp::auth::token_hash(&token));
+    assert_eq!(hashes[0].len(), 64);
+
+    // 明文令牌依然可用（哈希后比对）
+    let resp = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+/// 连续撞库超过阈值后锁定，返回 429 + Retry-After，且正确口令也进不来。
+#[tokio::test]
+async fn login_is_rate_limited() {
+    let h = start_app_with(|c| {
+        c.login_max_attempts = 3;
+        c.login_lock_secs = 30;
+    })
+    .await;
+    let client = reqwest::Client::new();
+
+    for _ in 0..3 {
+        let resp = client
+            .post(format!("{}/api/auth/login", h.base))
+            .json(&json!({"username": "admin", "password": "nope"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401);
+    }
+
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 429, "锁定期间即使口令正确也要挡住");
+    let retry: u64 = resp
+        .headers()
+        .get("retry-after")
+        .expect("应带 Retry-After")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(retry > 0);
+}
+
+/// 改口令吊销其它会话，当前会话保留。
+#[tokio::test]
+async fn password_change_revokes_other_sessions() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token_a = login(&client, &h.base).await;
+    let token_b = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/auth/password", h.base))
+        .bearer_auth(&token_a)
+        .json(&json!({"currentPassword": "test-pass", "newPassword": "test-pass-2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let me_a = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token_a)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_a.status(), 200, "当前会话应保留");
+
+    let me_b = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token_b)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_b.status(), 401, "其它设备的会话应被吊销");
+
+    // 新口令可登录，旧口令不行
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+}
+
+/// viewer 只能读。
+#[tokio::test]
+async fn viewer_cannot_write() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let admin_token = login(&client, &h.base).await;
+
+    // 直接落一个只读账号
+    let pool = open_db(&h.db_path).await;
+    drop(pool);
+    let rw = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&h.db_path)
+        .create_if_missing(false);
+    let rw = sqlx::SqlitePool::connect_with(rw).await.unwrap();
+    let hash = rp::auth::hash_password("viewer-pass").unwrap();
+    sqlx::query("INSERT INTO users(username, password_hash, created_at, role) VALUES('viewer', ?, ?, 'viewer')")
+        .bind(hash)
+        .bind(rp::store::now())
+        .execute(&rw)
+        .await
+        .unwrap();
+    rw.close().await;
+
+    let viewer_token: Value = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "viewer", "password": "viewer-pass"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let viewer_token = viewer_token["token"].as_str().unwrap().to_string();
+    assert!(
+        !viewer_token.is_empty(),
+        "viewer 应能登录（admin token 仍在：{admin_token}）"
+    );
+
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&viewer_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "只读账号可以看");
+
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&viewer_token)
+        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "只读账号不能写");
+}
+
+/// 关掉环回豁免后，127.0.0.1 的封禁真的会拦流量并累计命中。
+#[tokio::test]
+async fn ban_gate_blocks_loopback_when_exemption_disabled() {
+    let h = start_app_with(|c| c.ban_allow_loopback = false).await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "ban-site",
+            "serverNames": ["ban.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "ban.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 120}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "ban.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "封禁应命中环回地址");
+    let hits_before = h.upstream_hits.load(Ordering::SeqCst);
+
+    // 命中计数是异步落库的，给一点时间
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let pool = open_db(&h.db_path).await;
+    let hits: i64 = sqlx::query_scalar("SELECT hits FROM bans WHERE target = '127.0.0.1/32'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(hits >= 1, "封禁命中次数应被记录");
+    assert_eq!(
+        h.upstream_hits.load(Ordering::SeqCst),
+        hits_before,
+        "被封的请求不应到达上游"
+    );
+}
+
+/// 可信反代给的 X-Forwarded-For 决定真实客户端 IP：据此封禁能拦住伪造来源。
+#[tokio::test]
+async fn trusted_proxy_resolves_real_client_ip() {
+    let h = start_app_with(|c| c.trusted_proxies = vec!["127.0.0.1".into()]).await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "tp-site",
+            "serverNames": ["tp.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    // 上游看到的 XFF 应是解析后的真实客户端（9.9.9.9），不是对端 127.0.0.1
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "tp.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(seen["x-forwarded-for"], "9.9.9.9");
+
+    // 封掉这个「真实 IP」，来自同一代理的请求应被挡
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "9.9.9.9", "method": "status403", "ttlSecs": 120}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "tp.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "按 XFF 解析出的客户端 IP 应被拦");
+}
+
+/// 不可信对端自带 XFF 不生效。
+#[tokio::test]
+async fn untrusted_peer_cannot_spoof_client_ip() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "spoof-site",
+            "serverNames": ["spoof.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "spoof.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(seen["x-forwarded-for"], "127.0.0.1");
+}
+
+/// 假上游：回 101 后把收到的字节原样吐回来（隧道只搬字节，不需要真的实现 WS 帧）。
+async fn start_upgrade_upstream() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let mut head = Vec::new();
+                loop {
+                    let Ok(n) = sock.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    head.extend_from_slice(&buf[..n]);
+                    if head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dGVzdA==\r\n\r\n";
+                if sock.write_all(reply.as_bytes()).await.is_err() {
+                    return;
+                }
+                let mut b = [0u8; 1024];
+                loop {
+                    match sock.read(&mut b).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            if sock.write_all(&b[..n]).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+async fn read_head(sock: &mut TcpStream) -> String {
+    let mut buf = [0u8; 2048];
+    let mut head = Vec::new();
+    loop {
+        let n = sock.read(&mut buf).await.unwrap();
+        assert!(n > 0, "连接被提前关闭");
+        head.extend_from_slice(&buf[..n]);
+        if head.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&head).to_string()
+}
+
+/// WebSocket 握手透传：101 原样回给客户端，之后的字节双向直达上游。
+#[tokio::test]
+async fn websocket_upgrade_is_tunneled() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let upstream_port = start_upgrade_upstream().await;
+
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "ws-site",
+            "serverNames": ["ws.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": upstream_port,
+        }),
+    )
+    .await;
+
+    let addr = h.base.trim_start_matches("http://").to_string();
+    let mut sock = TcpStream::connect(&addr).await.unwrap();
+    let req = "GET /ws HTTP/1.1\r\nHost: ws.local\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    sock.write_all(req.as_bytes()).await.unwrap();
+
+    let head = read_head(&mut sock).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "应返回 101，实际：{head}");
+    assert!(head.to_lowercase().contains("upgrade: websocket"));
+
+    // 握手后的字节应被双向搬运
+    sock.write_all(b"hello-through-tunnel").await.unwrap();
+    let mut got = [0u8; 64];
+    let n = sock.read(&mut got).await.unwrap();
+    assert_eq!(&got[..n], b"hello-through-tunnel");
+
+    sock.write_all(b"second-frame").await.unwrap();
+    let n = sock.read(&mut got).await.unwrap();
+    assert_eq!(&got[..n], b"second-frame");
+}
+
+/// 升级请求也要受限：规则 block 命中时直接 403，不会建隧道。
+#[tokio::test]
+async fn upgrade_respects_block_rule() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let upstream_port = start_upgrade_upstream().await;
+
+    let site: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "ws-block",
+            "serverNames": ["wsb.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": upstream_port,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "siteId": site["id"],
+            "name": "block-ws",
+            "matchPath": "/ws",
+            "action": "block",
+            "status": 403,
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let addr = h.base.trim_start_matches("http://").to_string();
+    let mut sock = TcpStream::connect(&addr).await.unwrap();
+    let req = "GET /ws HTTP/1.1\r\nHost: wsb.local\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let head = read_head(&mut sock).await;
+    assert!(
+        head.starts_with("HTTP/1.1 403"),
+        "规则应拦下升级请求：{head}"
+    );
+}
+
+/// 边缘压缩：按 Accept-Encoding 协商，br/gzip 都能解回原文，identity 不压。
+#[tokio::test]
+async fn edge_compresses_by_accept_encoding() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "big-site",
+            "serverNames": ["big.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }),
+    )
+    .await;
+
+    // br：reqwest 自带的解压只认 gzip，这里看头 + 手工解压
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "br")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers().get("content-encoding").unwrap(),
+        "br",
+        "应选 brotli"
+    );
+    assert!(resp.headers().get("vary").is_some());
+    let raw = resp.bytes().await.unwrap();
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut brotli::Decompressor::new(&raw[..], 4096), &mut out).unwrap();
+    assert_eq!(out.len(), 6000, "解压后应是原文长度");
+    assert_eq!(&out[..10], b"abcdefghij");
+
+    // gzip 客户端：拿到 gzip 变体，reqwest 会自动解压
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
+    let gz = resp.bytes().await.unwrap();
+    let mut decoded = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut decoded).unwrap();
+    assert_eq!(decoded.len(), 6000, "gzip 变体应能解回原文");
+
+    // identity 客户端：不压缩，且不能被前两次的缓存串味
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "identity")
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        resp.headers().get("content-encoding").is_none(),
+        "identity 客户端不该收到压缩体"
+    );
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), 6000, "identity 客户端应拿到未压缩原文");
+}
+
+/// 已压缩的响应（上游自带 Content-Encoding）不再二次压缩。
+#[tokio::test]
+async fn does_not_double_compress() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "gz-site",
+            "serverNames": ["gz.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/gz", h.base))
+        .header("host", "gz.local")
+        .header("accept-encoding", "br, gzip")
+        .send()
+        .await
+        .unwrap();
+    // 上游 /gz 就带 Content-Encoding: gzip，引擎应原样透传（值仍是 gzip）
+    assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(resp.headers().get("x-compressed").is_none());
+}
+
+/// 账号管理：建 viewer、登录、只读、删除；viewer 不能管账号。
+#[tokio::test]
+async fn user_management_flow() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let created: Value = client
+        .post(format!("{}/api/users", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(created["role"], "viewer");
+    let alice_id = created["id"].as_i64().unwrap();
+
+    // 重名 → 409
+    let resp = client
+        .post(format!("{}/api/users", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+
+    // alice 能登录、能看、不能写、不能管账号
+    let alice: Value = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "alice", "password": "alice-pass"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(alice["role"], "viewer");
+    let alice_token = alice["token"].as_str().unwrap();
+
+    let resp = client
+        .get(format!("{}/api/users", h.base))
+        .bearer_auth(alice_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "只有管理员能看账号列表");
+
+    // 不能把最后一个管理员降级
+    let resp = client
+        .put(format!("{}/api/users/1", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409, "至少保留一个管理员（状态冲突）");
+
+    // 删除 alice
+    let resp = client
+        .delete(format!("{}/api/users/{alice_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    // 被删账号的会话随之失效（外键 cascade）
+    let resp = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(alice_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+}
+
+/// API Key：只返回一次明文、库里只存哈希、read scope 只读、admin scope 可写、吊销即失效。
+#[tokio::test]
+async fn api_key_scopes_and_revocation() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "ci", "scopes": ["read"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let key = created["key"].as_str().unwrap().to_string();
+    assert!(key.starts_with("npk_"), "密钥应带 npk_ 前缀");
+    assert_eq!(key.len(), 44);
+    let key_id = created["meta"]["id"].as_i64().unwrap();
+
+    // 库里只有哈希
+    let pool = open_db(&h.db_path).await;
+    let stored: String = sqlx::query_scalar("SELECT key_hash FROM api_keys WHERE id = ?")
+        .bind(key_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_ne!(stored, key);
+    assert_eq!(stored, rp::auth::token_hash(&key));
+
+    // read scope：能读、不能写
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "read scope 不能写");
+
+    // admin scope：能写
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "ops", "scopes": ["admin"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let admin_key = created["key"].as_str().unwrap().to_string();
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&admin_key)
+        .json(&json!({"name": "via-key", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    // 吊销后立即失效
+    let resp = client
+        .delete(format!("{}/api/api-keys/{key_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 非法 scope 拒绝
+    let resp = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "bad", "scopes": ["root"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "scopes");
+}
+
+/// /metrics：需要鉴权，计数随流量增长。
+#[tokio::test]
+async fn metrics_endpoint_reports_counters() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "m-site",
+            "serverNames": ["m.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/metrics", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "指标不能裸奔");
+
+    for _ in 0..3 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "m.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    // 一次被规则拦下的请求
+    client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "10.9.9.9", "method": "status403"}))
+        .send()
+        .await
+        .unwrap();
+
+    let body = client
+        .get(format!("{}/metrics", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("rp_requests_total"));
+    let requests: u64 = body
+        .lines()
+        .find(|l| l.starts_with("rp_requests_total "))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse().ok())
+        .unwrap();
+    assert!(requests >= 3, "应至少统计到 3 次数据面请求：{requests}");
+    assert!(body.contains("rp_cache_hits_total"));
+}
+
+/// 契约 C3.3：不会生效的配置必须在保存期被拒绝，而不是运行期静默忽略。
+///
+/// 这条测试对应 `rule.save_validation` 与 `waf.save_validation` 两个能力。
+#[tokio::test]
+async fn invalid_rule_is_rejected_at_save() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let rule_cases = [
+        (
+            json!({"name": "bad-action", "action": "rewrite", "matchPath": "/x"}),
+            "action",
+            "invalid_action",
+        ),
+        (
+            json!({"name": "bad-target", "action": "proxy", "matchPath": "/x", "target": "ftp://up"}),
+            "target",
+            "invalid_target",
+        ),
+        (
+            json!({"name": "bad-path", "action": "block", "matchPath": "api"}),
+            "matchPath",
+            "invalid_path",
+        ),
+    ];
+    for (body, field, code) in rule_cases {
+        let resp = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "应拒绝：{body}");
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["field"], field, "错误要指到字段：{body}");
+        assert_eq!(err["error"]["code"], code);
+    }
+
+    // 合法规则照样能存（校验不能误伤）
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "ok", "action": "block", "matchPath": "/blocked"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let waf_cases = [
+        (
+            json!({"name": "w1", "kind": "header", "pattern": "x", "action": "block"}),
+            "kind",
+        ),
+        (
+            json!({"name": "w2", "kind": "ip", "pattern": "not-an-ip", "action": "block"}),
+            "pattern",
+        ),
+        (
+            json!({"name": "w3", "kind": "path", "pattern": "/.env", "action": "challenge"}),
+            "action",
+        ),
+    ];
+    for (body, field) in waf_cases {
+        let resp = client
+            .post(format!("{}/api/waf-rules", h.base))
+            .bearer_auth(&token)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "应拒绝：{body}");
+        let err: Value = resp.json().await.unwrap();
+        assert_eq!(err["error"]["field"], field);
+    }
+}
+
+/// 证书能力：自签 → 列表 → 删除，全链路。
+#[tokio::test]
+async fn certs_self_signed_list_and_delete() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    // 空域名 → 422（字段级错误，而不是 500 或假成功）
+    let resp = client
+        .post(format!("{}/api/certs/self-signed", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "  ", "days": 30}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "domain");
+
+    let cert: Value = client
+        .post(format!("{}/api/certs/self-signed", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "example.test", "altNames": ["www.example.test"], "days": 30}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(cert["domain"], "example.test");
+    assert_eq!(cert["altNames"][0], "www.example.test");
+    assert!(cert["expiresAt"].as_i64().unwrap() > 0);
+    let id = cert["id"].as_i64().unwrap();
+
+    let list: Vec<Value> = client
+        .get(format!("{}/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1);
+
+    let resp = client
+        .delete(format!("{}/api/certs/{id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let list: Vec<Value> = client
+        .get(format!("{}/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list.is_empty(), "删除后列表必须为空");
+}
+
+/// 设置与缓存管理：持久化、未知键拒绝、非法值 422、清缓存返回真实条数。
+#[tokio::test]
+async fn settings_and_cache_admin_flow() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let settings: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["consolePath"], "/_console");
+    assert_eq!(settings["trafficSampleRate"], 1.0);
+
+    let saved: Value = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"trafficSampleRate": 0.25}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["trafficSampleRate"], 0.25);
+
+    let reread: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reread["trafficSampleRate"], 0.25, "设置必须落库");
+
+    // 未知键以前被静默忽略：保存显示成功、实际没生效
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"unknownKey": 1}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["code"], "bad_request");
+
+    // 非法值 → 422 + field
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"trafficSampleRate": 2.0}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "trafficSampleRate");
+
+    let cleared: Value = client
+        .post(format!("{}/api/cache/clear", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(cleared["cleared"].is_number(), "清缓存要返回真实条数");
+}
+
+/// 控制台静态资源：登录页可直接打开，未知路径回落 SPA。
+#[tokio::test]
+async fn console_serves_spa_shell() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let resp = client
+        .get(format!("{}/_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "rp-test-console");
+
+    let resp = client
+        .get(format!("{}/_console/rules", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "hash 路由的深链必须回落 index.html");
+    assert_eq!(resp.text().await.unwrap(), "rp-test-console");
+}
+
+/// 运行信息：版本、监听地址、数据目录都要是真实配置值。
+#[tokio::test]
+async fn system_info_reports_runtime_paths() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let info: Value = client
+        .get(format!("{}/api/system/info", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(info["version"].as_str().is_some_and(|v| !v.is_empty()));
+    assert!(info["listen"].as_str().unwrap().starts_with("127.0.0.1:"));
+    assert!(info["dataDir"].as_str().unwrap().contains("data"));
+    assert!(info["uptimeSecs"].is_number());
+}
+
+/// OpenAPI 文档必须覆盖真实路由：接口改了却忘了导出，前端类型就会漂移。
+#[tokio::test]
+async fn openapi_document_matches_routes() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let doc: Value = client
+        .get(format!("{}/api/openapi.json", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths = doc["paths"].as_object().unwrap();
+    for path in [
+        "/api/rules",
+        "/api/sites",
+        "/api/certs/self-signed",
+        "/api/settings",
+        "/api/stats/overview",
+    ] {
+        assert!(paths.contains_key(path), "{path} 不在 OpenAPI 里");
+    }
+    assert!(doc["info"]["title"].is_string());
+}

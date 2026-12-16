@@ -17,3 +17,12 @@ project.b64
 archive/server/data/
 # 归档旧引擎构建产物（Cargo.lock 提交以保证可复现构建）
 archive/engine/target/
+
+# 重写版（backend/ + frontend/）
+xtask/target/
+backend/data/
+backend/rp.toml
+frontend/dist/
+
+# 发布产物（打包用，不进 git）
+release/

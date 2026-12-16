@@ -1,0 +1,4 @@
+# `cargo xtask <command>`：契约（RouterPlus 工作契约 v1 §1 C1.6）要求的工程命令。
+# 单 crate、无额外框架，与 `model check` 共用同一套源码扫描逻辑。
+[alias]
+xtask = "run --quiet --manifest-path xtask/Cargo.toml --"

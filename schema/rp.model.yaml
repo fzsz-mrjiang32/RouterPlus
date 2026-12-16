@@ -1,0 +1,75 @@
+# RouterPlus 领域模型（唯一事实来源，契约 C2.1）
+#
+# 这里定义的字段会生成：
+#   next/backend/src/models_gen.rs        Rust 结构体（serde + utoipa）
+#   schema/generated/columns.json         建表列清单（model check 与迁移比对）
+#   → OpenAPI（`rp openapi`）→ next/frontend/src/api/schema.d.ts（TS 类型）
+#
+# 所以 TS / 接口文档都不是第二份定义，而是同一条生成链的下游。
+# 改字段：改本文件 → `cargo xtask model gen` → 重新导出 OpenAPI → 前端 gen:api。
+#
+# type 取值：int | string | bool | int? | string? | string[]
+# db: false    计算字段，不对应数据库列
+# lifecycle:   active（默认）| deprecated（必须有 remove_in + replacement）| removed
+schema_version: 2
+
+entities:
+  - name: Site
+    table: sites
+    doc: "站点：把一组 Host 映射到上游。`server_names` 为空表示兜底站点。"
+    fields:
+      - { name: id, type: int }
+      - { name: name, type: string }
+      - { name: enabled, type: bool }
+      - { name: listen_port, type: "int?", doc: "NULL = 任意端口" }
+      - { name: server_names, type: "string[]" }
+      - { name: upstream_scheme, type: string }
+      - { name: upstream_host, type: string }
+      - { name: upstream_port, type: int }
+      - { name: upstream_path, type: string }
+      - { name: cache_enabled, type: bool }
+      - { name: cache_ttl, type: int }
+      - { name: created_at, type: int }
+      - { name: updated_at, type: int }
+      - name: system
+        type: bool
+        db: false
+        serde_default: true
+        skip_if_false: true
+        doc: "系统内置站点（控制台）：只读、不可删除，不对应 sites 表里的行。"
+
+  - name: Rule
+    table: rules
+    doc: "规则：method + 路径前缀命中后执行一个终止动作。"
+    fields:
+      - { name: id, type: int }
+      - { name: site_id, type: "int?", doc: "NULL = 全局规则" }
+      - { name: name, type: string }
+      - { name: enabled, type: bool }
+      - { name: priority, type: int, doc: "升序优先（数值小的先匹配），C3.1" }
+      - { name: match_method, type: string, doc: "`*` = 任意方法" }
+      - { name: match_path, type: string, doc: "空或 `*` = 任意路径；否则是路径前缀" }
+      - { name: action, type: string, doc: "block | redirect | mock | proxy" }
+      - { name: target, type: string, doc: "redirect 目标地址 / mock 响应体 / proxy 上游 URL" }
+      - { name: status, type: int, doc: "mock | block 使用的响应状态码" }
+      - { name: created_at, type: int }
+      - { name: updated_at, type: int }
+
+  - name: TrafficLog
+    table: traffic_logs
+    doc: "流量摘要一条：每条都必须能定位到一次匹配（C6.2）。"
+    fields:
+      - { name: id, type: int }
+      - { name: ts, type: int, doc: "Unix 秒" }
+      - { name: ip, type: string }
+      - { name: method, type: string }
+      - { name: host, type: string }
+      - { name: path, type: string }
+      - { name: query, type: string }
+      - { name: status, type: int }
+      - { name: bytes_in, type: int }
+      - { name: bytes_out, type: int }
+      - { name: duration_ms, type: int }
+      - { name: site_id, type: "int?" }
+      - { name: blocked, type: bool }
+      - { name: ua, type: string }

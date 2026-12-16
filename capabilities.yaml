@@ -1,0 +1,386 @@
+# RouterPlus 能力登记表（契约 C1.1–C1.6）
+#
+# 规则只有一条：**界面上的每个元素，要么能指向一行数据面代码 + 一条 e2e 断言，要么就不会出现在界面上。**
+# `cargo xtask capabilities check` 会做三方比对：
+#   1. 这里每个 implemented 的 plane 能不能点到代码、e2e 能不能在 backend/tests 里搜到；
+#   2. 路由表/前端路由里有没有「界面有、登记无」；
+#   3. 标成 retired / planned 的东西，是不是真的已经不在界面和路由上。
+#
+# 字段：
+#   surface   console:<前端路由 name> / rest:<后端路由> / data-plane:<内部能力>
+#   plane     <文件>:<符号>，符号必须能在文件里搜到
+#   e2e       backend/tests 里的测试函数名（不是描述）
+#   since     首次登记的版本（与 version.json 的 `version` 一致；neo 线第一个预发布是 neo-2.0.0-a1）
+#   reason    为什么降级/下线（retired 必填）
+#   replacement  retired 必填：替代能力 id 或 null（表示没有替代）
+#   issue     planned 必填：占位控件点击后要给出的编号
+version: 1
+
+# `{"ok": true}` 的空实现是禁止的（C1.5）。这里只允许逐条登记的真实响应：
+# plane 必须精确到函数，理由必须写清楚「这个 ok 代表什么真实动作」。
+allow_ok_true:
+  - plane: backend/src/admin/system.rs:health
+    reason: 健康检查的响应体本身就是结果，没有「假装做了某事」的空间
+
+capabilities:
+  # ── 认证 ────────────────────────────────────────────────────
+  - id: auth.login
+    title: 登录 / 会话 cookie
+    status: implemented
+    surface: ["console:login", "rest:/api/auth/login"]
+    plane: backend/src/admin/auth.rs:login
+    e2e: health_and_auth_flow
+    since: "neo-2.0.0-a1"
+
+  - id: auth.session
+    title: 当前用户 / 改口令 / 登出
+    status: implemented
+    surface: ["rest:/api/auth/me", "rest:/api/auth/logout", "rest:/api/auth/password"]
+    plane: backend/src/admin/auth.rs:me
+    e2e: password_change_revokes_other_sessions
+    since: "neo-2.0.0-a1"
+
+  - id: auth.session_storage
+    title: 会话令牌只存 sha256
+    status: implemented
+    surface: ["data-plane:db.sessions"]
+    plane: backend/src/auth.rs:verify_session
+    e2e: sessions_are_stored_hashed
+    since: "neo-2.0.0-a1"
+
+  - id: auth.login_ratelimit
+    title: 登录限速（IP + 账号，指数退避）
+    status: implemented
+    surface: ["data-plane:auth.ratelimit"]
+    plane: backend/src/ratelimit.rs:pub struct LoginLimiter
+    e2e: login_is_rate_limited
+    since: "neo-2.0.0-a1"
+
+  - id: auth.roles
+    title: admin 可写 / viewer 只读
+    status: implemented
+    surface: ["data-plane:auth.roles"]
+    plane: backend/src/admin/mod.rs:ensure_admin
+    e2e: viewer_cannot_write
+    since: "neo-2.0.0-a1"
+
+  # ── 站点 ────────────────────────────────────────────────────
+  - id: site.crud
+    title: 站点增删改查
+    status: implemented
+    surface: ["console:sites", "rest:/api/sites", "rest:/api/sites/{id}"]
+    plane: backend/src/admin/sites.rs:create
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a1"
+
+  - id: site.host_match
+    title: Host 匹配（精确 / 通配 / 兜底）与回源
+    status: implemented
+    surface: ["data-plane:proxy.site_match"]
+    plane: backend/src/proxy.rs:pub async fn handle
+    e2e: site_root_is_proxied_instead_of_redirected
+    since: "neo-2.0.0-a1"
+
+  - id: console.system_site
+    title: 内置「系统控制台」站点（只读、不可删除）
+    status: implemented
+    surface: ["console:sites", "data-plane:console.system_site"]
+    plane: backend/src/admin/sites.rs:console_site
+    e2e: console_path_is_configurable_and_system_site_is_immutable
+    since: "neo-2.0.0-a1"
+
+  # ── 规则 ────────────────────────────────────────────────────
+  - id: rule.crud
+    title: 规则增删改查（block / redirect / mock / proxy）
+    status: implemented
+    surface: ["console:rules", "rest:/api/rules", "rest:/api/rules/{id}"]
+    plane: backend/src/admin/rules.rs:create
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a1"
+
+  - id: rule.semantics
+    title: 匹配顺序（priority → 具体度 → id）与四种动作
+    status: implemented
+    surface: ["data-plane:proxy.rule_match"]
+    plane: backend/src/rules.rs:pub fn compile
+    e2e: upgrade_respects_block_rule
+    since: "neo-2.0.0-a1"
+
+  - id: rule.save_validation
+    title: 规则保存期校验（非法动作/目标/路径当场 422）
+    status: implemented
+    surface: ["rest:/api/rules"]
+    plane: backend/src/rules.rs:pub fn validate
+    e2e: invalid_rule_is_rejected_at_save
+    since: "neo-2.0.0-a1"
+
+  # ── WAF ─────────────────────────────────────────────────────
+  - id: waf.crud
+    title: WAF 规则增删改查（ip / path / ua / query）
+    status: implemented
+    surface: ["console:waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
+    plane: backend/src/admin/waf.rs:create
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a1"
+
+  - id: waf.save_validation
+    title: WAF 保存期校验（未知类型 / 坏网段 / 未实现动作拒绝）
+    status: implemented
+    surface: ["rest:/api/waf-rules"]
+    plane: backend/src/waf.rs:pub fn validate
+    e2e: invalid_rule_is_rejected_at_save
+    since: "neo-2.0.0-a1"
+
+  # ── 封禁 ────────────────────────────────────────────────────
+  - id: ban.crud
+    title: 封禁条目增删查 + 命中查询
+    status: implemented
+    surface: ["console:bans", "rest:/api/bans", "rest:/api/bans/{id}", "rest:/api/bans/check"]
+    plane: backend/src/admin/bans.rs:create
+    e2e: cache_and_ban_api
+    since: "neo-2.0.0-a1"
+
+  - id: ban.gate
+    title: 用户态封禁闸门（CIDR / TTL / drop / 403）
+    status: implemented
+    surface: ["data-plane:proxy.ban_gate"]
+    plane: backend/src/bans.rs:pub struct BanTable
+    e2e: ban_gate_blocks_loopback_when_exemption_disabled
+    since: "neo-2.0.0-a1"
+
+  - id: proxy.client_ip
+    title: 可信反代下的真实客户端 IP
+    status: implemented
+    surface: ["data-plane:proxy.client_ip"]
+    plane: backend/src/proxy.rs:pub async fn handle
+    e2e: trusted_proxy_resolves_real_client_ip
+    since: "neo-2.0.0-a1"
+    note: untrusted_peer_cannot_spoof_client_ip 覆盖伪造场景
+
+  # ── 观测 ────────────────────────────────────────────────────
+  - id: traffic.logs
+    title: 流量明细（采样落库 + 条件筛选）
+    status: implemented
+    surface: ["console:traffic", "rest:/api/traffic/logs"]
+    plane: backend/src/admin/traffic.rs:logs
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a1"
+
+  - id: stats.overview
+    title: 概览统计（最近 N 分钟）
+    status: implemented
+    surface: ["console:dashboard", "rest:/api/stats/overview"]
+    plane: backend/src/admin/traffic.rs:overview
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a1"
+
+  - id: metrics.prometheus
+    title: Prometheus 文本指标
+    status: implemented
+    surface: ["rest:/metrics"]
+    plane: backend/src/metrics.rs:pub fn render
+    e2e: metrics_endpoint_reports_counters
+    since: "neo-2.0.0-a1"
+
+  # ── 证书 ────────────────────────────────────────────────────
+  - id: cert.tls
+    title: TLS 终止（自签 / 上传 PEM / SNI 热加载）
+    status: implemented
+    surface: ["console:certs", "rest:/api/certs", "rest:/api/certs/self-signed", "rest:/api/certs/{id}"]
+    plane: backend/src/admin/certs.rs:self_signed
+    e2e: certs_self_signed_list_and_delete
+    since: "neo-2.0.0-a1"
+
+  # ── 缓存与压缩 ──────────────────────────────────────────────
+  - id: cache.response
+    title: 响应缓存（匿名 GET / TTL / 容量上限 / Vary）
+    status: implemented
+    surface: ["data-plane:proxy.response_cache"]
+    plane: backend/src/cache.rs:pub struct Cache
+    e2e: cache_respects_vary
+    since: "neo-2.0.0-a1"
+
+  - id: cache.clear
+    title: 手动清空缓存
+    status: implemented
+    surface: ["rest:/api/cache/clear"]
+    plane: backend/src/admin/system.rs:clear_cache
+    e2e: settings_and_cache_admin_flow
+    since: "neo-2.0.0-a1"
+
+  - id: compress.edge
+    title: 边缘 gzip / brotli 协商压缩
+    status: implemented
+    surface: ["data-plane:proxy.compression"]
+    plane: backend/src/compress.rs:pub async fn maybe_compress
+    e2e: edge_compresses_by_accept_encoding
+    since: "neo-2.0.0-a1"
+
+  - id: ws.upgrade
+    title: WebSocket / HTTP Upgrade 透传
+    status: implemented
+    surface: ["data-plane:proxy.upgrade"]
+    plane: backend/src/upgrade.rs:pub async fn tunnel
+    e2e: websocket_upgrade_is_tunneled
+    since: "neo-2.0.0-a1"
+
+  - id: proxy.forwarding_headers
+    title: 回源头处理（逐跳头剥离 / XFF 覆盖）
+    status: implemented
+    surface: ["data-plane:proxy.forwarding"]
+    plane: backend/src/proxy.rs:pub async fn handle
+    e2e: forwarding_headers_are_sanitized
+    since: "neo-2.0.0-a1"
+
+  # ── 账号与密钥 ──────────────────────────────────────────────
+  - id: users.crud
+    title: 控制台账号（admin / viewer）
+    status: implemented
+    surface: ["console:users", "rest:/api/users", "rest:/api/users/{id}"]
+    plane: backend/src/admin/users.rs:create
+    e2e: user_management_flow
+    since: "neo-2.0.0-a1"
+
+  - id: apikey.crud
+    title: API Key（只存哈希 / scope / 有效期）
+    status: implemented
+    surface: ["console:api-keys", "rest:/api/api-keys", "rest:/api/api-keys/{id}"]
+    plane: backend/src/admin/apikeys.rs:create
+    e2e: api_key_scopes_and_revocation
+    since: "neo-2.0.0-a1"
+
+  # ── 系统与控制台 ────────────────────────────────────────────
+  - id: settings.kv
+    title: 设置读写（未知键拒绝，非法值 422）
+    status: implemented
+    surface: ["console:settings", "rest:/api/settings"]
+    plane: backend/src/admin/system.rs:put_settings
+    e2e: settings_and_cache_admin_flow
+    since: "neo-2.0.0-a1"
+
+  - id: console.path
+    title: 控制台路径热改（库里的值优先）
+    status: implemented
+    surface: ["console:settings", "data-plane:console.path"]
+    plane: backend/src/admin/mod.rs:console_fallback
+    e2e: console_path_is_configurable_and_system_site_is_immutable
+    since: "neo-2.0.0-a1"
+
+  - id: console.root_redirect
+    title: 根路径跳转控制台（仅在没有站点接手时）
+    status: implemented
+    surface: ["rest:/", "data-plane:console.root_redirect"]
+    plane: backend/src/admin/mod.rs:root_redirect
+    e2e: console_path_is_configurable_and_system_site_is_immutable
+    since: "neo-2.0.0-a1"
+
+  - id: console.shell
+    title: 控制台静态资源托管（SPA 兜底）
+    status: implemented
+    surface: ["data-plane:console.static"]
+    plane: backend/src/admin/mod.rs:serve_console_file
+    e2e: console_serves_spa_shell
+    since: "neo-2.0.0-a1"
+
+  - id: api.health
+    title: 健康检查
+    status: implemented
+    surface: ["rest:/health", "rest:/api/health"]
+    plane: backend/src/admin/system.rs:health
+    e2e: health_and_auth_flow
+    since: "neo-2.0.0-a1"
+
+  - id: api.system_info
+    title: 运行信息（版本 / 监听地址 / 数据目录）
+    status: implemented
+    surface: ["rest:/api/system/info"]
+    plane: backend/src/admin/system.rs:info
+    e2e: system_info_reports_runtime_paths
+    since: "neo-2.0.0-a1"
+
+  - id: api.openapi
+    title: OpenAPI 文档导出
+    status: implemented
+    surface: ["rest:/api/openapi.json"]
+    plane: backend/src/admin/openapi.rs:serve
+    e2e: openapi_document_matches_routes
+    since: "neo-2.0.0-a1"
+
+  # ── 明确未交付的能力（界面/路由上不存在，文档与 release note 也不承诺）──
+  # 这些不是「以后再说」，而是「当前版本没有」——按 §10 的下线定义登记。
+  - id: rule.rewrite.steps
+    title: 改写步骤链（请求头/体/响应头/体逐步改写）
+    status: retired
+    surface: ["data-plane:rules.rewrite_chain"]
+    reason: rewrite 版只做四种终止动作；改写链没有数据面实现，界面也不提供
+    replacement: null
+
+  - id: pages.runtime
+    title: Pages（文件夹当静态站点挂载）
+    status: retired
+    surface: ["data-plane:pages"]
+    reason: 没有静态站点运行时；需要时用站点回源到外部静态服务
+    replacement: site.crud
+
+  - id: worker.runtime
+    title: Workers（JS 钩子）
+    status: retired
+    surface: ["data-plane:workers"]
+    reason: 无 JS 运行时；rewrite 阶段不承诺
+    replacement: null
+
+  - id: cluster.sync
+    title: 集群 / 节点同步
+    status: retired
+    surface: ["data-plane:cluster"]
+    reason: 单二进制单节点，无节点间同步实现
+    replacement: null
+
+  - id: ban.kernel.nftables
+    title: 内核态封禁（nftables）
+    status: retired
+    surface: ["data-plane:bans.nftables"]
+    reason: 只保留用户态闸门；内核态封禁未接，面板不再提供开关
+    replacement: ban.gate
+
+  - id: console.under_attack
+    title: Under Attack 模式
+    status: retired
+    surface: ["data-plane:console.under_attack"]
+    reason: 旧实现的开关写库但不生效；rewrite 不提供该开关
+    replacement: null
+
+  - id: traffic.replay
+    title: 流量回放
+    status: retired
+    surface: ["data-plane:traffic.replay"]
+    reason: 没有回放实现；旧路由是空实现（compat_ok），已删除
+    replacement: null
+
+  - id: managed_files
+    title: 托管文件与文件夹（旧面板）
+    status: retired
+    surface: ["data-plane:managed_files"]
+    reason: 旧路由是空实现（compat_ok），已删除
+    replacement: null
+
+  - id: ota.apply
+    title: OTA 在线升级
+    status: retired
+    surface: ["data-plane:ota.apply"]
+    reason: 旧路由是空实现（compat_ok），已删除；升级走部署流程
+    replacement: null
+
+  - id: graphql.compat
+    title: GraphQL 兼容层
+    status: retired
+    surface: ["data-plane:graphql"]
+    reason: 控制面只保留 REST + OpenAPI，不再维护第二套接口
+    replacement: api.openapi
+
+  - id: cert.acme
+    title: ACME 自动签发
+    status: retired
+    surface: ["data-plane:certs.acme"]
+    reason: 只支持自签与上传 PEM；自动签发未实现
+    replacement: cert.tls

@@ -1,0 +1,132 @@
+import type { components } from './schema'
+import { client, tokenStore } from './client'
+
+export type Site = components['schemas']['Site']
+export type SiteInput = components['schemas']['SiteInput']
+export type Rule = components['schemas']['Rule']
+export type RuleInput = components['schemas']['RuleInput']
+export type WafRule = components['schemas']['WafRule']
+export type WafRuleInput = components['schemas']['WafRuleInput']
+export type Ban = components['schemas']['Ban']
+export type BanInput = components['schemas']['BanInput']
+export type Cert = components['schemas']['Cert']
+export type TrafficLog = components['schemas']['TrafficLog']
+export type Overview = components['schemas']['Overview']
+export type SystemInfo = components['schemas']['SystemInfo']
+export type LoginRequest = components['schemas']['LoginRequest']
+export type User = components['schemas']['User']
+export type UserInput = components['schemas']['UserInput']
+export type ApiKey = components['schemas']['ApiKey']
+export type ApiKeyCreated = components['schemas']['ApiKeyCreated']
+
+interface ApiResult<T> {
+  data?: T
+  error?: unknown
+  response: Response
+}
+
+/** 后端统一错误体（契约 C5.2）：`{"error":{"code","message","field?","capability?"}}` */
+interface ErrorEnvelope {
+  error?: { code?: string; message?: string; field?: string; capability?: string }
+}
+
+function messageOf(error: unknown, status: number): string {
+  const err = (error as ErrorEnvelope | undefined)?.error
+  if (err?.message) {
+    // 字段级错误把字段名带上，用户能直接知道改哪一格（C3.3）
+    return err.field ? `${err.message}（${err.field}）` : err.message
+  }
+  return `请求失败（${status}）`
+}
+
+/** 统一解包：非 2xx 时抛出后端 `error.message`，组件里 try/catch 即可。 */
+export async function unwrap<T>(p: Promise<ApiResult<T>>): Promise<T> {
+  const { data, error, response } = await p
+  if (!response.ok || error) {
+    throw new Error(messageOf(error, response.status))
+  }
+  return data as T
+}
+
+export const api = {
+  // 认证
+  login: (body: LoginRequest) =>
+    unwrap(
+      client.POST('/api/auth/login', { body }).then((r) => {
+        if (r.data?.token) tokenStore.set(r.data.token)
+        return r
+      }),
+    ),
+  logout: () =>
+    unwrap(client.POST('/api/auth/logout')).finally(() => tokenStore.clear()),
+  me: () => unwrap(client.GET('/api/auth/me')),
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    unwrap(client.POST('/api/auth/password', { body: body as never })),
+
+  // 站点
+  listSites: () => unwrap(client.GET('/api/sites')),
+  createSite: (body: SiteInput) => unwrap(client.POST('/api/sites', { body })),
+  updateSite: (id: number, body: SiteInput) =>
+    unwrap(client.PUT('/api/sites/{id}', { params: { path: { id } }, body })),
+  deleteSite: (id: number) => unwrap(client.DELETE('/api/sites/{id}', { params: { path: { id } } })),
+
+  // 规则
+  listRules: () => unwrap(client.GET('/api/rules')),
+  createRule: (body: RuleInput) => unwrap(client.POST('/api/rules', { body })),
+  updateRule: (id: number, body: RuleInput) =>
+    unwrap(client.PUT('/api/rules/{id}', { params: { path: { id } }, body })),
+  deleteRule: (id: number) => unwrap(client.DELETE('/api/rules/{id}', { params: { path: { id } } })),
+
+  // WAF
+  listWaf: () => unwrap(client.GET('/api/waf-rules')),
+  createWaf: (body: WafRuleInput) => unwrap(client.POST('/api/waf-rules', { body })),
+  updateWaf: (id: number, body: WafRuleInput) =>
+    unwrap(client.PUT('/api/waf-rules/{id}', { params: { path: { id } }, body })),
+  deleteWaf: (id: number) => unwrap(client.DELETE('/api/waf-rules/{id}', { params: { path: { id } } })),
+
+  // 封禁
+  listBans: () => unwrap(client.GET('/api/bans')),
+  createBan: (body: BanInput) => unwrap(client.POST('/api/bans', { body })),
+  deleteBan: (id: number) => unwrap(client.DELETE('/api/bans/{id}', { params: { path: { id } } })),
+  checkBan: (ip: string) => unwrap(client.GET('/api/bans/check', { params: { query: { ip } } })),
+
+  // 流量与统计
+  listLogs: (query: {
+    minutes?: number
+    limit?: number
+    status?: number
+    host?: string
+    ip?: string
+    path?: string
+  }) => unwrap(client.GET('/api/traffic/logs', { params: { query } })),
+  overview: (minutes = 60) =>
+    unwrap(client.GET('/api/stats/overview', { params: { query: { minutes } } })),
+
+  // 证书
+  listCerts: () => unwrap(client.GET('/api/certs')),
+  uploadCert: (body: { domain: string; altNames: string[]; certPem: string; keyPem: string }) =>
+    unwrap(client.POST('/api/certs', { body: body as never })),
+  selfSigned: (body: { domain: string; altNames: string[]; days: number }) =>
+    unwrap(client.POST('/api/certs/self-signed', { body })),
+  deleteCert: (id: number) => unwrap(client.DELETE('/api/certs/{id}', { params: { path: { id } } })),
+
+  // 账号与密钥
+  listUsers: () => unwrap(client.GET('/api/users')),
+  createUser: (body: UserInput) => unwrap(client.POST('/api/users', { body })),
+  updateUser: (id: number, body: { password?: string; role?: string }) =>
+    unwrap(client.PUT('/api/users/{id}', { params: { path: { id } }, body: body as never })),
+  deleteUser: (id: number) => unwrap(client.DELETE('/api/users/{id}', { params: { path: { id } } })),
+
+  listApiKeys: () => unwrap(client.GET('/api/api-keys')),
+  createApiKey: (body: { name: string; scopes: string[]; expiresInDays?: number }) =>
+    unwrap(client.POST('/api/api-keys', { body: body as never })),
+  deleteApiKey: (id: number) =>
+    unwrap(client.DELETE('/api/api-keys/{id}', { params: { path: { id } } })),
+
+  // 设置与系统
+  getSettings: () => unwrap<Record<string, unknown>>(client.GET('/api/settings')),
+  putSettings: (body: Record<string, unknown>) =>
+    unwrap<Record<string, unknown>>(client.PUT('/api/settings', { body: body as never })),
+  clearCache: () => unwrap(client.POST('/api/cache/clear')),
+  systemInfo: () => unwrap(client.GET('/api/system/info')),
+}
