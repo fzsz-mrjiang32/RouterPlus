@@ -90,6 +90,10 @@ pub struct AppState {
     pub api_router: std::sync::OnceLock<axum::Router>,
     pub http: HttpClient,
     pub started: Instant,
+    /// 登录失败限速（IP + 账号双维度）
+    pub login_limiter: crate::ratelimit::LoginLimiter,
+    /// 可信反代网段：只有来自这些地址的 X-Forwarded-For 才被采信
+    pub trusted_proxies: Vec<ipnet::IpNet>,
 }
 
 impl AppState {
@@ -123,6 +127,18 @@ impl AppState {
         let console_path = saved_console
             .unwrap_or_else(|| crate::config::normalize_console_path(&cfg.console_path));
 
+        let trusted_proxies = cfg
+            .trusted_proxies
+            .iter()
+            .filter_map(|s| crate::bans::parse_net(s.trim()))
+            .collect::<Vec<_>>();
+        let login_limiter = crate::ratelimit::LoginLimiter::new(crate::ratelimit::Limits {
+            max_attempts: cfg.login_max_attempts.max(1),
+            window: std::time::Duration::from_secs(cfg.login_window_secs.max(1)),
+            lock_base: std::time::Duration::from_secs(cfg.login_lock_secs.max(1)),
+            lock_max: std::time::Duration::from_secs(cfg.login_lock_max_secs.max(1)),
+        });
+
         let state = Arc::new(Self {
             cfg,
             db,
@@ -138,6 +154,8 @@ impl AppState {
             api_router: std::sync::OnceLock::new(),
             http,
             started: Instant::now(),
+            login_limiter,
+            trusted_proxies,
         });
         state.reload_all().await?;
         Ok(state)
@@ -190,6 +208,27 @@ impl AppState {
 /// 判断一个 IP 是否属于本机环回（环回永远不封禁）。
 pub fn is_loopback(ip: IpAddr) -> bool {
     ip.is_loopback()
+}
+
+impl AppState {
+    /// 解析真实客户端 IP：
+    /// - 对端不在 `trusted_proxies` 里 → 只信对端地址，`X-Forwarded-For` 一概不看；
+    /// - 对端可信 → 从右往左取第一个不属于可信网段的地址（标准 XFF 链语义）。
+    pub fn client_ip(&self, peer: IpAddr, headers: &axum::http::HeaderMap) -> IpAddr {
+        if self.trusted_proxies.is_empty()
+            || !self.trusted_proxies.iter().any(|n| n.contains(&peer))
+        {
+            return peer;
+        }
+        let Some(raw) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) else {
+            return peer;
+        };
+        raw.split(',')
+            .rev()
+            .filter_map(|s| s.trim().parse::<IpAddr>().ok())
+            .find(|ip| !self.trusted_proxies.iter().any(|n| n.contains(ip)))
+            .unwrap_or(peer)
+    }
 }
 
 /// 生成 rustls ServerConfig：SNI 解析器每次都从 `state.tls` 取最新快照，证书热更新即时生效。

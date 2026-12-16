@@ -13,7 +13,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 登录：校验口令 → 建会话 → 写 HttpOnly cookie，同时返回 token 供脚本调用。 */
+        /** 登录：限速 → 校验口令 → 建会话 → 写 HttpOnly cookie（HTTPS 下带 Secure）。 */
         post: operations["auth_login"];
         delete?: never;
         options?: never;
@@ -422,8 +422,8 @@ export interface components {
             keyPem: string;
         };
         ChangePasswordRequest: {
-            current_password: string;
-            new_password: string;
+            currentPassword: string;
+            newPassword: string;
         };
         LoginRequest: {
             password: string;
@@ -432,10 +432,12 @@ export interface components {
         LoginResponse: {
             /** Format: int64 */
             expiresAt: number;
+            role: string;
             token: string;
             username: string;
         };
         MeResponse: {
+            role: string;
             username: string;
         };
         /** @description 概览统计（最近 N 分钟）。 */

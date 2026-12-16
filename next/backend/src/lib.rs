@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod models;
 pub mod proxy;
+pub mod ratelimit;
 pub mod rules;
 pub mod state;
 pub mod store;

@@ -28,9 +28,15 @@ use crate::state::AppState;
 pub struct AuthUser {
     pub id: i64,
     pub username: String,
+    /// admin | viewer；viewer 只能读
+    pub role: String,
 }
 
 pub const SESSION_COOKIE: &str = "rp_session";
+
+/// TLS 监听器注入的请求协议标记，用于决定 Cookie 是否加 `Secure`。
+#[derive(Clone, Copy, Debug)]
+pub struct RequestScheme(pub bool);
 
 /// 从 `Authorization: Bearer <token>` 或 cookie 里取会话令牌。
 pub fn extract_token(headers: &HeaderMap) -> Option<String> {
@@ -57,16 +63,24 @@ pub async fn require_auth(
     next: Next,
 ) -> Result<Response, AppError> {
     let token = extract_token(req.headers()).ok_or(AppError::Unauthorized)?;
-    let (id, username) = crate::auth::verify_session(&st.db, &token)
+    let (id, username, role) = crate::auth::verify_session(&st.db, &token)
         .await?
         .ok_or(AppError::Unauthorized)?;
-    req.extensions_mut().insert(AuthUser { id, username });
+    // viewer 只读：除改自己口令/登出之外，写操作一律 403
+    let read_only_ok = req.method() == axum::http::Method::GET
+        || req.method() == axum::http::Method::HEAD
+        || req.uri().path().starts_with("/api/auth/");
+    if role != "admin" && !read_only_ok {
+        return Err(AppError::Forbidden("只读账号不能执行写操作".into()));
+    }
+    req.extensions_mut().insert(AuthUser { id, username, role });
     Ok(next.run(req).await)
 }
 
-pub fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
+pub fn session_cookie(token: &str, max_age: i64, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("rp_session="))
 }

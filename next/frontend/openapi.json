@@ -15,7 +15,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "登录：校验口令 → 建会话 → 写 HttpOnly cookie，同时返回 token 供脚本调用。",
+        "summary": "登录：限速 → 校验口令 → 建会话 → 写 HttpOnly cookie（HTTPS 下带 Secure）。",
         "operationId": "auth_login",
         "requestBody": {
           "content": {
@@ -1093,14 +1093,14 @@
       "ChangePasswordRequest": {
         "type": "object",
         "required": [
-          "current_password",
-          "new_password"
+          "currentPassword",
+          "newPassword"
         ],
         "properties": {
-          "current_password": {
+          "currentPassword": {
             "type": "string"
           },
-          "new_password": {
+          "newPassword": {
             "type": "string"
           }
         }
@@ -1125,12 +1125,16 @@
         "required": [
           "token",
           "username",
+          "role",
           "expiresAt"
         ],
         "properties": {
           "expiresAt": {
             "type": "integer",
             "format": "int64"
+          },
+          "role": {
+            "type": "string"
           },
           "token": {
             "type": "string"
@@ -1143,9 +1147,13 @@
       "MeResponse": {
         "type": "object",
         "required": [
-          "username"
+          "username",
+          "role"
         ],
         "properties": {
+          "role": {
+            "type": "string"
+          },
           "username": {
             "type": "string"
           }

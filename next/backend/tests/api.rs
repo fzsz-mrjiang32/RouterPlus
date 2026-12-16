@@ -18,6 +18,7 @@ struct Harness {
     base: String,
     upstream_port: u16,
     upstream_hits: Arc<AtomicUsize>,
+    db_path: std::path::PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -68,8 +69,12 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
 }
 
 async fn start_app() -> Harness {
+    start_app_with(|_| {}).await
+}
+
+async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = Config {
+    let mut cfg = Config {
         listen: "127.0.0.1:0".into(),
         tls_listen: String::new(),
         admin_listen: "127.0.0.1:0".into(),
@@ -79,6 +84,7 @@ async fn start_app() -> Harness {
         admin_password: "test-pass".into(),
         ..Config::default()
     };
+    tweak(&mut cfg);
     std::fs::create_dir_all(&cfg.data_dir).unwrap();
     std::fs::create_dir_all(&cfg.web_dir).unwrap();
     std::fs::write(cfg.web_dir.join("index.html"), "rp-test-console").unwrap();
@@ -107,6 +113,7 @@ async fn start_app() -> Harness {
         base: format!("http://{addr}"),
         upstream_port: upstream_addr.port(),
         upstream_hits: hits,
+        db_path: cfg.db_path(),
         _dir: dir,
     }
 }
@@ -695,4 +702,322 @@ async fn console_path_rejects_traversal_and_relative() {
         .await
         .unwrap();
     assert_eq!(settings["consolePath"], "/_console");
+}
+
+async fn open_db(path: &std::path::Path) -> sqlx::SqlitePool {
+    let opts = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true);
+    sqlx::SqlitePool::connect_with(opts).await.unwrap()
+}
+
+/// 会话令牌只以 sha256 落库，库被读走也换不回可用令牌。
+#[tokio::test]
+async fn sessions_are_stored_hashed() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let pool = open_db(&h.db_path).await;
+    let hashes: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM sessions")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(hashes.len(), 1);
+    assert_ne!(hashes[0], token, "库里不能出现明文令牌");
+    assert_eq!(hashes[0], rp::auth::token_hash(&token));
+    assert_eq!(hashes[0].len(), 64);
+
+    // 明文令牌依然可用（哈希后比对）
+    let resp = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+/// 连续撞库超过阈值后锁定，返回 429 + Retry-After，且正确口令也进不来。
+#[tokio::test]
+async fn login_is_rate_limited() {
+    let h = start_app_with(|c| {
+        c.login_max_attempts = 3;
+        c.login_lock_secs = 30;
+    })
+    .await;
+    let client = reqwest::Client::new();
+
+    for _ in 0..3 {
+        let resp = client
+            .post(format!("{}/api/auth/login", h.base))
+            .json(&json!({"username": "admin", "password": "nope"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 401);
+    }
+
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 429, "锁定期间即使口令正确也要挡住");
+    let retry: u64 = resp
+        .headers()
+        .get("retry-after")
+        .expect("应带 Retry-After")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(retry > 0);
+}
+
+/// 改口令吊销其它会话，当前会话保留。
+#[tokio::test]
+async fn password_change_revokes_other_sessions() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token_a = login(&client, &h.base).await;
+    let token_b = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/auth/password", h.base))
+        .bearer_auth(&token_a)
+        .json(&json!({"currentPassword": "test-pass", "newPassword": "test-pass-2"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let me_a = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token_a)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_a.status(), 200, "当前会话应保留");
+
+    let me_b = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token_b)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me_b.status(), 401, "其它设备的会话应被吊销");
+
+    // 新口令可登录，旧口令不行
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+}
+
+/// viewer 只能读。
+#[tokio::test]
+async fn viewer_cannot_write() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let admin_token = login(&client, &h.base).await;
+
+    // 直接落一个只读账号
+    let pool = open_db(&h.db_path).await;
+    drop(pool);
+    let rw = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&h.db_path)
+        .create_if_missing(false);
+    let rw = sqlx::SqlitePool::connect_with(rw).await.unwrap();
+    let hash = rp::auth::hash_password("viewer-pass").unwrap();
+    sqlx::query("INSERT INTO users(username, password_hash, created_at, role) VALUES('viewer', ?, ?, 'viewer')")
+        .bind(hash)
+        .bind(rp::store::now())
+        .execute(&rw)
+        .await
+        .unwrap();
+    rw.close().await;
+
+    let viewer_token: Value = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "viewer", "password": "viewer-pass"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let viewer_token = viewer_token["token"].as_str().unwrap().to_string();
+    assert!(
+        !viewer_token.is_empty(),
+        "viewer 应能登录（admin token 仍在：{admin_token}）"
+    );
+
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&viewer_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "只读账号可以看");
+
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&viewer_token)
+        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "只读账号不能写");
+}
+
+/// 关掉环回豁免后，127.0.0.1 的封禁真的会拦流量并累计命中。
+#[tokio::test]
+async fn ban_gate_blocks_loopback_when_exemption_disabled() {
+    let h = start_app_with(|c| c.ban_allow_loopback = false).await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "ban-site",
+            "serverNames": ["ban.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "ban.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 120}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "ban.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "封禁应命中环回地址");
+    let hits_before = h.upstream_hits.load(Ordering::SeqCst);
+
+    // 命中计数是异步落库的，给一点时间
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let pool = open_db(&h.db_path).await;
+    let hits: i64 = sqlx::query_scalar("SELECT hits FROM bans WHERE target = '127.0.0.1/32'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(hits >= 1, "封禁命中次数应被记录");
+    assert_eq!(
+        h.upstream_hits.load(Ordering::SeqCst),
+        hits_before,
+        "被封的请求不应到达上游"
+    );
+}
+
+/// 可信反代给的 X-Forwarded-For 决定真实客户端 IP：据此封禁能拦住伪造来源。
+#[tokio::test]
+async fn trusted_proxy_resolves_real_client_ip() {
+    let h = start_app_with(|c| c.trusted_proxies = vec!["127.0.0.1".into()]).await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "tp-site",
+            "serverNames": ["tp.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    // 上游看到的 XFF 应是解析后的真实客户端（9.9.9.9），不是对端 127.0.0.1
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "tp.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(seen["x-forwarded-for"], "9.9.9.9");
+
+    // 封掉这个「真实 IP」，来自同一代理的请求应被挡
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "9.9.9.9", "method": "status403", "ttlSecs": 120}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "tp.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "按 XFF 解析出的客户端 IP 应被拦");
+}
+
+/// 不可信对端自带 XFF 不生效。
+#[tokio::test]
+async fn untrusted_peer_cannot_spoof_client_ip() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "spoof-site",
+            "serverNames": ["spoof.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "spoof.local")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(seen["x-forwarded-for"], "127.0.0.1");
 }

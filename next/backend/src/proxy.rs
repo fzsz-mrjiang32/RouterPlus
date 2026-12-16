@@ -55,11 +55,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
     let started = Instant::now();
     let (parts, body) = req.into_parts();
 
-    let ip = parts
+    let peer = parts
         .extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    // 真实客户端 IP：只有来自可信反代的 X-Forwarded-For 才采信
+    let ip = st.client_ip(peer, &parts.headers);
     let method = parts.method.clone();
     let path = parts.uri.path().to_string();
     let query = parts.uri.query().unwrap_or("").to_string();
@@ -87,8 +89,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         req_bytes,
     };
 
-    // 1) 封禁闸门（环回永远放行）
-    if !is_loopback(ip) {
+    // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
+    let loopback_exempt = is_loopback(ip) && st.cfg.ban_allow_loopback;
+    if !loopback_exempt {
         let now = store::now();
         if let Some(entry) = st.bans.load().check(ip, now).cloned() {
             let id = entry.id;
@@ -185,12 +188,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         && !parts.headers.contains_key(header::COOKIE)
         && !parts.headers.contains_key(header::RANGE);
     if cacheable_req {
-        if let Some(entry) = st.cache.get(&cache_key) {
-            // Vary 变体不一致就当作未命中，回源拿正确的那一份
-            if entry.vary_matches(&parts.headers) {
-                let resp = cached_response(&entry);
-                return finish(&st, &ctx, resp, Some(site.id), false, started);
-            }
+        if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
+            let resp = cached_response(&entry);
+            return finish(&st, &ctx, resp, Some(site.id), false, started);
         }
     }
 
@@ -340,20 +340,14 @@ async fn maybe_cache(
                 .collect();
             st.cache.insert(
                 key.to_string(),
+                vary_names.unwrap_or_default(),
+                req_headers,
                 CacheEntry {
                     status: parts.status,
                     headers: stored_headers,
                     body: bytes.clone(),
                     stored: Instant::now(),
                     expires: Instant::now() + ttl,
-                    vary: vary_names
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|n| {
-                            let v = req_headers.get(&n).cloned();
-                            (n, v)
-                        })
-                        .collect(),
                 },
             );
             let mut out = Response::builder().status(parts.status);

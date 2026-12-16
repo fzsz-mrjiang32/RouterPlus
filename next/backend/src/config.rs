@@ -29,6 +29,16 @@ pub struct Config {
     pub console_path: String,
     /// 初始管理员口令（留空则首次启动生成随机口令写到 data/admin-password）
     pub admin_password: String,
+    /// 反向代理白名单（IP/CIDR）：来自这些地址的 X-Forwarded-For 才被采信
+    pub trusted_proxies: Vec<String>,
+    /// 是否放行环回地址（封禁闸门）。生产默认放行本机，便于本机排障；
+    /// 置 false 后 127.0.0.1 也会被封禁命中，测试与非本机部署更严格。
+    pub ban_allow_loopback: bool,
+    /// 登录限速：窗口内最大失败次数 / 窗口秒数 / 首次锁定秒数 / 锁定上限秒数
+    pub login_max_attempts: u32,
+    pub login_window_secs: u64,
+    pub login_lock_secs: u64,
+    pub login_lock_max_secs: u64,
 }
 
 impl Default for Config {
@@ -45,6 +55,12 @@ impl Default for Config {
             log_level: "info".into(),
             console_path: "/_console".into(),
             admin_password: String::new(),
+            trusted_proxies: Vec::new(),
+            ban_allow_loopback: true,
+            login_max_attempts: 5,
+            login_window_secs: 300,
+            login_lock_secs: 60,
+            login_lock_max_secs: 1800,
         }
     }
 }
@@ -96,6 +112,17 @@ impl Config {
         }
         if let Some(v) = var("RP_TRAFFIC_SAMPLE_RATE").and_then(|v| v.parse::<f64>().ok()) {
             self.traffic_sample_rate = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = var("RP_TRUSTED_PROXIES") {
+            self.trusted_proxies = v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+        }
+        if let Some(v) = var("RP_BAN_ALLOW_LOOPBACK").and_then(|v| v.parse::<bool>().ok()) {
+            self.ban_allow_loopback = v;
         }
     }
 

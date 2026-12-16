@@ -136,7 +136,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             let tls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(
                 rp::state::tls_server_config(&state),
             );
-            let app = rp::app(state.clone());
+            // 给 TLS 监听器打上「本连接是 HTTPS」的标记，登录时用来决定 Cookie 的 Secure
+            let app = rp::app(state.clone()).layer(axum::Extension(rp::admin::RequestScheme(true)));
             Some(tokio::spawn(async move {
                 let listener = std::net::TcpListener::bind(addr)?;
                 tracing::info!("TLS 监听 https://{addr}");
