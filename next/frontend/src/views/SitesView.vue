@@ -107,19 +107,29 @@ function remove(row: Site) {
 }
 
 const columns: DataTableColumns<Site> = [
-  { title: '名称', key: 'name', width: 140 },
+  {
+    title: '名称',
+    key: 'name',
+    width: 160,
+    render: (r) => h(NSpace, { size: 'small', align: 'center' }, () => [
+      r.name,
+      r.system ? h(NTag, { size: 'small', bordered: false, type: 'info' }, () => '系统') : null,
+    ]),
+  },
   {
     title: 'Host',
     key: 'serverNames',
     render: (r) =>
-      r.serverNames.length
-        ? r.serverNames.join(', ')
-        : h(NTag, { size: 'small', bordered: false, type: 'warning' }, () => '兜底站点'),
+      r.system
+        ? h(NTag, { size: 'small', bordered: false, type: 'info' }, () => `内置路径 ${r.upstreamPath}`)
+        : r.serverNames.length
+          ? r.serverNames.join(', ')
+          : h(NTag, { size: 'small', bordered: false, type: 'warning' }, () => '兜底站点'),
   },
   {
     title: '上游',
     key: 'upstream',
-    render: (r) => `${r.upstreamScheme}://${r.upstreamHost}:${r.upstreamPort}${r.upstreamPath}`,
+    render: (r) => r.system ? '内置服务（不代理）' : `${r.upstreamScheme}://${r.upstreamHost}:${r.upstreamPort}${r.upstreamPath}`,
   },
   {
     title: '缓存',
@@ -138,10 +148,12 @@ const columns: DataTableColumns<Site> = [
     key: 'actions',
     width: 130,
     render: (r) =>
-      h(NSpace, { size: 'small' }, () => [
-        h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => '编辑'),
-        h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
-      ]),
+      r.system
+        ? h(NTag, { size: 'small', bordered: false }, () => '只读 · 不可删除')
+        : h(NSpace, { size: 'small' }, () => [
+            h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => '编辑'),
+            h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
+          ]),
   },
 ]
 

@@ -60,6 +60,10 @@ pub async fn get_settings(State(st): State<Arc<AppState>>) -> AppResult<Json<Val
         map = saved;
     }
     map.insert("trafficSampleRate".into(), json!(sample));
+    map.insert(
+        "consolePath".into(),
+        json!(st.console_path.load().as_str().to_string()),
+    );
     Ok(Json(Value::Object(map)))
 }
 
@@ -83,13 +87,35 @@ pub async fn put_settings(
         }
         st.sample_rate.store(rate.to_bits(), Ordering::Relaxed);
     }
+    let mut normalized_console: Option<String> = None;
+    if let Some(v) = obj.get("consolePath") {
+        let raw = v
+            .as_str()
+            .ok_or_else(|| AppError::BadRequest("consolePath 必须是字符串".into()))?;
+        let path = crate::config::validate_console_path(raw).map_err(AppError::BadRequest)?;
+        if path.as_str() != st.console_path.load().as_str() {
+            st.console_path.store(Arc::new(path.clone()));
+        }
+        normalized_console = Some(path);
+    }
     let mut saved = match store::get_setting(&st.db, "all").await? {
         Some(Value::Object(m)) => m,
         _ => serde_json::Map::new(),
     };
     for (k, v) in obj {
-        if k == "trafficSampleRate" {
-            saved.insert(k.clone(), v.clone());
+        match k.as_str() {
+            "trafficSampleRate" => {
+                saved.insert(k.clone(), v.clone());
+            }
+            "consolePath" => {
+                saved.insert(
+                    k.clone(),
+                    json!(normalized_console
+                        .clone()
+                        .unwrap_or_else(|| v.as_str().unwrap_or_default().to_string())),
+                );
+            }
+            _ => {}
         }
     }
     store::set_setting(&st.db, "all", &Value::Object(saved)).await?;

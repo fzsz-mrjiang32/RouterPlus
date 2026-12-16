@@ -11,6 +11,8 @@ const message = useMessage()
 const info = ref<SystemInfo | null>(null)
 const sampleRate = ref(0.05)
 const savingRate = ref(false)
+const consolePath = ref('/_console')
+const savingConsole = ref(false)
 const pwd = reactive({ current: '', next: '', confirm: '' })
 const savingPwd = ref(false)
 
@@ -18,6 +20,7 @@ async function load() {
   try {
     const [settings, sys] = await Promise.all([api.getSettings(), api.systemInfo()])
     sampleRate.value = Number(settings.trafficSampleRate ?? 0.05)
+    consolePath.value = String(settings.consolePath ?? '/_console')
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
@@ -33,6 +36,25 @@ async function saveRate() {
     message.error(e instanceof Error ? e.message : '保存失败')
   } finally {
     savingRate.value = false
+  }
+}
+
+async function saveConsole() {
+  if (!/^\/[A-Za-z0-9\-._~]+(\/[A-Za-z0-9\-._~]+)*$/.test(consolePath.value.trim())) {
+    message.warning('路径需以 / 开头，例如 /_console')
+    return
+  }
+  savingConsole.value = true
+  try {
+    const saved = await api.putSettings({ consolePath: consolePath.value.trim() })
+    const path = String(saved.consolePath ?? consolePath.value.trim())
+    message.success('控制台路径已更新，正在跳转…')
+    const hash = location.hash || '#/settings'
+    setTimeout(() => { location.href = `${path}/${hash}` }, 500)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '保存失败')
+  } finally {
+    savingConsole.value = false
   }
 }
 
@@ -88,6 +110,20 @@ onMounted(load)
         </n-form-item>
       </n-form>
       <div class="muted text-12px mt-8px">聚合统计始终全量；明细表按该比例抽样落库。</div>
+    </n-card>
+
+    <n-card title="控制台路径" :bordered="false" size="small" class="mb-12px">
+      <n-form inline label-placement="left" :show-feedback="false">
+        <n-form-item label="访问前缀">
+          <n-input v-model:value="consolePath" placeholder="/_console" style="width: 240px" />
+        </n-form-item>
+        <n-form-item>
+          <n-button type="primary" :loading="savingConsole" @click="saveConsole">保存并跳转</n-button>
+        </n-form-item>
+      </n-form>
+      <div class="muted text-12px mt-8px">
+        面板整体（页面、接口、登录）都隐藏在这个前缀下，旧路径立即失效。系统控制台是内置兜底站点，不能从「站点」里删除；改这里即可。
+      </div>
     </n-card>
 
     <n-card title="响应缓存" :bordered="false" size="small" class="mb-12px">

@@ -8,15 +8,17 @@ pub mod system;
 pub mod traffic;
 pub mod waf;
 
+use std::path::Path;
 use std::sync::Arc;
 
+use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, HeaderValue};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use tower_http::services::{ServeDir, ServeFile};
+use tower::ServiceExt;
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -69,6 +71,114 @@ pub fn session_cookie(token: &str, max_age: i64) -> HeaderValue {
     .unwrap_or_else(|_| HeaderValue::from_static("rp_session="))
 }
 
+/// 对外 fallback：普通请求走数据面；命中当前控制台前缀的请求分发到面板。
+///
+/// 之所以放在 fallback 而不是 middleware：axum 的 middleware 在路由匹配之后运行，
+/// 改写 URI 不会改变命中的路由；而控制台路径是运行时可改的，不能写死在路由表里。
+async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Response {
+    let path = req.uri().path().to_string();
+    let prefix = st.console_path.load().as_str().to_string();
+
+    if path == prefix {
+        return Redirect::to(&format!("{prefix}/")).into_response();
+    }
+    let Some(rest) = path.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
+        return crate::proxy::handle(State(st), req).await;
+    };
+
+    // 前端所有接口都带控制台前缀：改写回根路径后交给管理面 Router。
+    let is_api = rest == "api"
+        || rest.starts_with("api/")
+        || rest == "auth"
+        || rest.starts_with("auth/")
+        || rest == "health"
+        || rest.starts_with("health/");
+    if is_api {
+        let query = req
+            .uri()
+            .query()
+            .map(|q| format!("?{q}"))
+            .unwrap_or_default();
+        let mut req = req;
+        if let Ok(uri) = format!("/{rest}{query}").parse() {
+            *req.uri_mut() = uri;
+        }
+        if let Some(api) = st.api_router.get() {
+            return match api.clone().oneshot(req).await {
+                Ok(resp) => resp,
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "内部错误").into_response(),
+            };
+        }
+    }
+    serve_console_file(&st, rest).await
+}
+
+/// 控制台静态资源：直接读前端产物；未知路径回落到 index.html（SPA hash 路由）。
+async fn serve_console_file(st: &Arc<AppState>, rest: &str) -> Response {
+    let index = st.cfg.web_dir.join("index.html");
+    if !index.exists() {
+        return (
+            StatusCode::OK,
+            format!(
+                "控制台前端未构建：{} 不存在，请先执行 pnpm build\n",
+                index.display()
+            ),
+        )
+            .into_response();
+    }
+    let rel = if rest.is_empty() { "index.html" } else { rest };
+    let safe = rel
+        .split('/')
+        .all(|s| !s.is_empty() && s != "." && s != ".." && !s.contains('\\'));
+    let file = if safe {
+        st.cfg.web_dir.join(rel)
+    } else {
+        index.clone()
+    };
+    let (file, spa) = if file.is_file() {
+        (file, false)
+    } else {
+        (index.clone(), true)
+    };
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut resp = Response::new(Body::from(bytes));
+            resp.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(mime_for(&file)),
+            );
+            if spa {
+                resp.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            }
+            resp
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "页面不存在").into_response(),
+    }
+}
+
+fn mime_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// 根路径重定向到当前控制台路径（随设置热改）。
+async fn root_redirect(State(st): State<Arc<AppState>>) -> Redirect {
+    Redirect::to(&format!("{}/", st.console_path.load().as_str()))
+}
+
 /// 管理面 + 静态资源路由（不含数据面 fallback），本地管理端口直接用这个。
 fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let protected = Router::new()
@@ -117,56 +227,24 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     let mut app = Router::new().merge(public).merge(protected);
 
-    // 控制台静态资源：SPA，未知路径回落到 index.html
-    let console_path = state.cfg.console_path.clone();
-    let index = state.cfg.web_dir.join("index.html");
-    if index.exists() {
-        let serve = ServeDir::new(&state.cfg.web_dir).not_found_service(ServeFile::new(&index));
-        app = app.nest_service(&console_path, serve);
-    } else {
-        let hint = Arc::new(format!(
-            "控制台前端未构建：{} 不存在，请先执行 pnpm build",
-            index.display()
-        ));
-        let route = format!("{console_path}/");
-        app = app.route(
-            &route,
-            get(move || {
-                let hint = hint.clone();
-                async move { (axum::http::StatusCode::OK, format!("{hint}\n")) }
-            }),
-        );
-    }
-    // 根路径跳到控制台
-    let root_target = format!("{console_path}/");
-    app = app.route(
-        "/",
-        get(move || {
-            let target = root_target.clone();
-            async move {
-                (
-                    axum::http::StatusCode::FOUND,
-                    [(
-                        axum::http::header::LOCATION,
-                        axum::http::HeaderValue::from_str(&target)
-                            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("/")),
-                    )],
-                )
-            }
-        }),
-    );
+    // 根路径跳到当前控制台路径
+    app = app.route("/", get(root_redirect));
 
     app
 }
 
-/// 管理面 + 静态资源（无数据面 fallback），本地管理端口用。
+/// 管理面路由（无数据面 fallback），本地管理端口用；同时缓存给控制台别名分发。
 pub fn admin_routes(state: Arc<AppState>) -> Router {
-    base_routes(state.clone()).with_state(state)
+    let api = base_routes(state.clone()).with_state(state.clone());
+    let _ = state.api_router.set(api.clone());
+    api
 }
 
-/// 完整路由：管理面 + 静态资源 + 数据面 fallback，监听对外端口。
+/// 完整路由：管理面 + 控制台静态资源 + 数据面 fallback，监听对外端口。
 pub fn router(state: Arc<AppState>) -> Router {
+    // 先把管理面 Router 缓存下来，fallback 里才能把 <consolePath>/api/* 分发过去。
+    let _ = admin_routes(state.clone());
     base_routes(state.clone())
-        .fallback(crate::proxy::handle)
+        .fallback(console_fallback)
         .with_state(state)
 }

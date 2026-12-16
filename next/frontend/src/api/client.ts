@@ -10,8 +10,15 @@ export const tokenStore = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 }
 
+/**
+ * 面板整体挂在可配置的控制台路径下（默认 /_console）。
+ * hash 路由下 location.pathname 就是当前前缀，所以接口走相对前缀；
+ * dev server 在根路径时得到空串，仍由 Vite 代理到后端。
+ */
+const consoleBase = location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '')
+
 /** 类型化 API 客户端：路径、参数、响应类型全部来自 OpenAPI 生成的 schema。 */
-export const client = createClient<paths>({ baseUrl: '' })
+export const client = createClient<paths>({ baseUrl: consoleBase })
 
 client.use({
   onRequest({ request }) {

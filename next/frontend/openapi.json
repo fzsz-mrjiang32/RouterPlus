@@ -1376,6 +1376,10 @@
               "type": "string"
             }
           },
+          "system": {
+            "type": "boolean",
+            "description": "系统内置站点（控制台）：只读、不可删除，不对应 sites 表里的行。"
+          },
           "updatedAt": {
             "type": "integer",
             "format": "int64"

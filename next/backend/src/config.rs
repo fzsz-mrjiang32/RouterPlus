@@ -119,3 +119,48 @@ impl Config {
         self.data_dir.join("routerplus.db")
     }
 }
+
+/// 控制台路径规范化：去首尾空白与末尾斜杠，始终以 `/` 开头。
+pub fn normalize_console_path(raw: &str) -> String {
+    let s = raw.trim().trim_end_matches('/');
+    if s.is_empty() || !s.starts_with('/') {
+        "/_console".into()
+    } else {
+        s.into()
+    }
+}
+
+/// 控制台路径校验：只允许单层/多层 ASCII 段，且不能抢占 API 或内部路由。
+pub fn validate_console_path(raw: &str) -> Result<String, String> {
+    if raw.trim() == "/" {
+        return Err("控制台路径不能是站点根路径 /".into());
+    }
+    let path = normalize_console_path(raw);
+    if path.len() > 64 {
+        return Err("控制台路径不能超过 64 个字符".into());
+    }
+    let first = path[1..].split('/').next().unwrap_or("");
+    let reserved = [
+        "api",
+        "auth",
+        "health",
+        "graphql",
+        "openapi.json",
+        "system",
+        "__rp_console",
+    ];
+    if reserved.contains(&first.to_ascii_lowercase().as_str()) {
+        return Err(format!(
+            "控制台路径的首段不能是 `{first}`（与内置路由冲突）"
+        ));
+    }
+    if path[1..].split('/').any(|seg| {
+        seg.is_empty()
+            || !seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.~".contains(c))
+    }) {
+        return Err("控制台路径只能包含字母、数字与 - _ . ~，且不能有空段".into());
+    }
+    Ok(path)
+}

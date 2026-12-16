@@ -18,6 +18,9 @@ pub struct Site {
     pub cache_ttl: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// 系统内置站点（控制台）：只读、不可删除，不对应 sites 表里的行。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

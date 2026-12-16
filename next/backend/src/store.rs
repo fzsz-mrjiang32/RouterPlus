@@ -33,6 +33,7 @@ fn map_site(r: &SqliteRow) -> Site {
         cache_ttl: r.get("cache_ttl"),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
+        system: false,
     }
 }
 

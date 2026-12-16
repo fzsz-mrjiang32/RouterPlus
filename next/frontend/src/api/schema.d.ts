@@ -514,6 +514,8 @@ export interface components {
             listenPort?: number | null;
             name: string;
             serverNames: string[];
+            /** @description 系统内置站点（控制台）：只读、不可删除，不对应 sites 表里的行。 */
+            system?: boolean;
             /** Format: int64 */
             updatedAt: number;
             upstreamHost: string;

@@ -49,7 +49,7 @@ async function onLogout() {
       <n-layout-header bordered class="px-5 h-14 flex items-center justify-between">
         <span class="font-medium">{{ title }}</span>
         <n-space align="center" :size="12">
-          <n-tag size="small" :bordered="false" type="success">admin</n-tag>
+          <n-tag size="small" :bordered="false" type="success">管理员</n-tag>
           <n-text depth="3" class="text-13px">{{ auth.username || 'admin' }}</n-text>
           <n-button quaternary size="small" @click="onLogout">
             <template #icon><n-icon :component="LogOutOutline" /></template>

@@ -45,12 +45,14 @@ async fn start_app() -> Harness {
         tls_listen: String::new(),
         admin_listen: "127.0.0.1:0".into(),
         data_dir: dir.path().join("data"),
-        web_dir: dir.path().join("no-web"),
+        web_dir: dir.path().join("web"),
         traffic_sample_rate: 1.0,
         admin_password: "test-pass".into(),
         ..Config::default()
     };
     std::fs::create_dir_all(&cfg.data_dir).unwrap();
+    std::fs::create_dir_all(&cfg.web_dir).unwrap();
+    std::fs::write(cfg.web_dir.join("index.html"), "rp-test-console").unwrap();
 
     let pool = db::connect(&cfg.db_path()).await.unwrap();
     db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password))
@@ -355,4 +357,140 @@ async fn cache_and_ban_api() {
         .await
         .unwrap();
     assert_eq!(check["banned"], false);
+}
+
+#[tokio::test]
+async fn console_path_is_configurable_and_system_site_is_immutable() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    // 默认前缀可直接打开面板，接口也能挂在前缀下
+    let resp = client
+        .get(format!("{}/_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp.text().await.unwrap().contains("rp-test-console"));
+    let resp = client
+        .get(format!("{}/_console/api/health", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // 根路径跳到当前前缀
+    let no_redirect = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let resp = no_redirect.get(&h.base).send().await.unwrap();
+    assert_eq!(resp.status(), 303);
+    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+
+    let token = login(&client, &h.base).await;
+
+    // 系统控制台作为只读兜底站点排第一，不可删除/修改
+    let sites: Vec<Value> = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sites[0]["id"], 0);
+    assert_eq!(sites[0]["system"], true);
+    assert_eq!(sites[0]["upstreamPath"], "/_console");
+    assert_eq!(
+        client
+            .delete(format!("{}/api/sites/0", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    assert_eq!(
+        client
+            .put(format!("{}/api/sites/0", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"name": "x", "upstreamHost": "x"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+
+    // 热改路径：旧路径立刻失效，新路径的页面与 API 都可用
+    let saved: Value = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"consolePath": "/_admin"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(saved["consolePath"], "/_admin");
+
+    let resp = client
+        .get(format!("{}/_admin/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp.text().await.unwrap().contains("rp-test-console"));
+    let resp = client
+        .get(format!("{}/_admin/api/health", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .post(format!("{}/_admin/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let resp = client
+        .get(format!("{}/_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "旧路径应回落数据面并无站点命中");
+
+    // 内部前缀不允许外部直达
+    let resp = client
+        .get(format!("{}/__rp_console/", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+
+    // 非法路径被拒绝，设置保持不变
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"consolePath": "/api"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+    let settings: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["consolePath"], "/_admin");
 }

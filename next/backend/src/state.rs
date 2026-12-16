@@ -84,6 +84,10 @@ pub struct AppState {
     pub traffic_tx: mpsc::Sender<TrafficEvent>,
     /// 流量明细采样率（f64 位模式存 AtomicU64，设置页可热改）
     pub sample_rate: Arc<AtomicU64>,
+    /// 控制台挂载前缀（设置页可热改；数据面路由每次读取最新值）
+    pub console_path: ArcSwap<String>,
+    /// 管理面 Router 缓存：控制台前缀下的 /api|auth|health 别名直接分发到这里
+    pub api_router: std::sync::OnceLock<axum::Router>,
     pub http: HttpClient,
     pub started: Instant,
 }
@@ -108,6 +112,16 @@ impl AppState {
         let sample_rate = Arc::new(AtomicU64::new(
             cfg.traffic_sample_rate.clamp(0.0, 1.0).to_bits(),
         ));
+        // 库里的设置优先于 rp.toml，使控制台路径改一次永久生效。
+        let saved_console = match store::get_setting(&db, "all").await? {
+            Some(serde_json::Value::Object(map)) => map
+                .get("consolePath")
+                .and_then(|v| v.as_str())
+                .and_then(|s| crate::config::validate_console_path(s).ok()),
+            _ => None,
+        };
+        let console_path = saved_console
+            .unwrap_or_else(|| crate::config::normalize_console_path(&cfg.console_path));
 
         let state = Arc::new(Self {
             cfg,
@@ -120,6 +134,8 @@ impl AppState {
             cache,
             traffic_tx,
             sample_rate,
+            console_path: ArcSwap::from_pointee(console_path),
+            api_router: std::sync::OnceLock::new(),
             http,
             started: Instant::now(),
         });
