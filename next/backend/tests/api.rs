@@ -3,7 +3,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::get;
+use axum::Json;
 use axum::Router;
 use serde_json::{json, Value};
 
@@ -29,6 +32,32 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
             }),
         )
         .route("/", get(|| async { "root" }))
+        // 按 Accept-Language 变体，用于验证 Vary 语义
+        .route(
+            "/vary",
+            get(|headers: HeaderMap| async move {
+                let lang = headers
+                    .get("accept-language")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("none")
+                    .to_string();
+                let mut resp = (StatusCode::OK, format!("lang={lang}")).into_response();
+                resp.headers_mut()
+                    .insert("vary", HeaderValue::from_static("Accept-Language"));
+                resp
+            }),
+        )
+        // 回显上游收到的头，用于验证逐跳头剥离与 X-Forwarded-For
+        .route(
+            "/echo",
+            get(|headers: HeaderMap| async move {
+                let mut map = serde_json::Map::new();
+                for (k, v) in headers.iter() {
+                    map.insert(k.as_str().to_string(), json!(v.to_str().unwrap_or("")));
+                }
+                Json(Value::Object(map))
+            }),
+        )
         .with_state(hits.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -493,4 +522,177 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
         .await
         .unwrap();
     assert_eq!(settings["consolePath"], "/_admin");
+}
+
+async fn create_site(client: &reqwest::Client, base: &str, token: &str, body: Value) {
+    let resp = client
+        .post(format!("{base}/api/sites"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "建站点失败：{:?}", resp.text().await);
+}
+
+/// 站点命中时 `/` 必须回源；只有没有站点接手时才跳控制台。
+#[tokio::test]
+async fn site_root_is_proxied_instead_of_redirected() {
+    let h = start_app().await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "root-site",
+            "serverNames": ["test.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "站点首页不应被控制台跳转接管");
+    assert_eq!(resp.text().await.unwrap(), "root");
+
+    // 没有站点接手 → 仍然跳控制台
+    let resp = client
+        .get(format!("{}/", h.base))
+        .header("host", "unknown.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 303);
+    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+}
+
+/// `Vary` 不同的变体不能互相串味。
+#[tokio::test]
+async fn cache_respects_vary() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "vary-site",
+            "serverNames": ["vary.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }),
+    )
+    .await;
+
+    let get = |lang: &'static str| {
+        let client = client.clone();
+        let base = h.base.clone();
+        async move {
+            client
+                .get(format!("{base}/vary"))
+                .header("host", "vary.local")
+                .header("accept-language", lang)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        }
+    };
+
+    assert_eq!(get("en").await, "lang=en");
+    assert_eq!(get("en").await, "lang=en", "同变体应命中缓存");
+    assert_eq!(get("de").await, "lang=de", "不同变体不能拿到 en 的缓存");
+    assert_eq!(get("en").await, "lang=en", "切回 en 也不能拿到 de 的缓存");
+}
+
+/// Connection 点名的头属于逐跳头，不能被转发；X-Forwarded-For 由本进程写入。
+#[tokio::test]
+async fn forwarding_headers_are_sanitized() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "echo-site",
+            "serverNames": ["echo.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let seen: Value = client
+        .get(format!("{}/echo", h.base))
+        .header("host", "echo.local")
+        .header("connection", "X-Secret")
+        .header("x-secret", "leak")
+        .header("x-forwarded-for", "9.9.9.9")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    assert!(
+        seen.get("x-secret").is_none(),
+        "被 Connection 点名的头必须剥掉"
+    );
+    assert_eq!(
+        seen["x-forwarded-for"], "127.0.0.1",
+        "客户端自带的 XFF 不可信"
+    );
+    assert_eq!(seen["x-forwarded-host"], "echo.local");
+}
+
+/// 控制台路径：路径穿越与非绝对路径一律 400，且不影响已有设置。
+#[tokio::test]
+async fn console_path_rejects_traversal_and_relative() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    for bad in ["/../etc", "/a/../b", "panel", "/"] {
+        let resp = client
+            .put(format!("{}/api/settings", h.base))
+            .bearer_auth(&token)
+            .json(&json!({ "consolePath": bad }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400, "`{bad}` 应被拒绝");
+    }
+
+    let settings: Value = client
+        .get(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["consolePath"], "/_console");
 }

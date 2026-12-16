@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use bytes::Bytes;
 
 #[derive(Clone)]
@@ -12,9 +12,18 @@ pub struct CacheEntry {
     pub body: Bytes,
     pub stored: Instant,
     pub expires: Instant,
+    /// 响应 `Vary` 声明的请求头及其入缓存时的取值；命中前必须与当前请求一致。
+    pub vary: Vec<(HeaderName, Option<HeaderValue>)>,
 }
 
 impl CacheEntry {
+    /// 当前请求是否与入缓存时的变体一致（`Vary` 语义）。
+    pub fn vary_matches(&self, req: &HeaderMap) -> bool {
+        self.vary
+            .iter()
+            .all(|(name, want)| req.get(name) == want.as_ref())
+    }
+
     pub fn is_fresh(&self, now: Instant) -> bool {
         self.expires > now
     }

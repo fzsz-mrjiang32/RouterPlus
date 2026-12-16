@@ -28,6 +28,17 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
+/// 从请求头或 URI 里取 Host 与端口（数据面与控制台 fallback 共用）。
+pub fn host_port_of(headers: &HeaderMap, uri: &axum::http::Uri) -> (String, u16) {
+    let raw = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| uri.authority().map(|a| a.to_string()))
+        .unwrap_or_default();
+    split_host_port(&raw)
+}
+
 /// 请求上下文：只用于日志与统计。
 struct Ctx {
     ip: IpAddr,
@@ -52,14 +63,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
     let method = parts.method.clone();
     let path = parts.uri.path().to_string();
     let query = parts.uri.query().unwrap_or("").to_string();
-    let host_raw = parts
-        .headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-        .or_else(|| parts.uri.authority().map(|a| a.to_string()))
-        .unwrap_or_default();
-    let (host, port) = split_host_port(&host_raw);
+    let (host, port) = host_port_of(&parts.headers, &parts.uri);
     let ua = parts
         .headers
         .get(header::USER_AGENT)
@@ -182,8 +186,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         && !parts.headers.contains_key(header::RANGE);
     if cacheable_req {
         if let Some(entry) = st.cache.get(&cache_key) {
-            let resp = cached_response(&entry);
-            return finish(&st, &ctx, resp, Some(site.id), false, started);
+            // Vary 变体不一致就当作未命中，回源拿正确的那一份
+            if entry.vary_matches(&parts.headers) {
+                let resp = cached_response(&entry);
+                return finish(&st, &ctx, resp, Some(site.id), false, started);
+            }
         }
     }
 
@@ -197,6 +204,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         body,
         &upstream_url,
         &host,
+        ip,
     )
     .await
     {
@@ -209,7 +217,8 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
     };
 
     // 8) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
-    let (mut resp, bytes_out) = maybe_cache(&st, &site, cacheable_req, &cache_key, resp).await;
+    let (mut resp, bytes_out) =
+        maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
     // 补上 X-Cache 标记
     resp.headers_mut()
         .insert("x-cache", HeaderValue::from_static("MISS"));
@@ -224,19 +233,31 @@ async fn forward(
     body: Body,
     url: &str,
     original_host: &str,
+    client_ip: IpAddr,
 ) -> anyhow::Result<Response<Body>> {
     let uri: axum::http::Uri = url.parse()?;
     let mut builder = Request::builder().method(method.clone()).uri(uri);
+    // RFC 7230 6.1：Connection 里点名的头也是逐跳头，必须剥掉
+    let connection_named = connection_listed(headers);
     let mut hdrs = HeaderMap::new();
     for (k, v) in headers {
         let name = k.as_str();
-        if HOP_BY_HOP.contains(&name) || name == "host" || name == "content-length" {
+        if HOP_BY_HOP.contains(&name)
+            || connection_named.iter().any(|n| n == name)
+            || name == "host"
+            || name == "content-length"
+        {
             continue;
         }
         hdrs.append(k.clone(), v.clone());
     }
     if let Ok(v) = HeaderValue::from_str(original_host) {
         hdrs.insert(HeaderName::from_static("x-forwarded-host"), v);
+    }
+    // 本进程是边缘入口：X-Forwarded-For 由自己写，客户端自带的一律丢弃，
+    // 否则上游信任该头时可以被任意伪造来源 IP。
+    if let Ok(v) = HeaderValue::from_str(&client_ip.to_string()) {
+        hdrs.insert(HeaderName::from_static("x-forwarded-for"), v);
     }
     hdrs.insert(
         HeaderName::from_static("x-forwarded-proto"),
@@ -263,16 +284,30 @@ async fn forward(
     Ok(out.body(Body::new(incoming))?)
 }
 
+/// `Connection: keep-alive, X-Secret` → `["x-secret"]`（小写）。
+fn connection_listed(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "close" && s != "keep-alive")
+        .collect()
+}
+
 async fn maybe_cache(
     st: &Arc<AppState>,
     site: &Site,
     cacheable_req: bool,
     key: &str,
     resp: Response<Body>,
+    req_headers: &HeaderMap,
 ) -> (Response<Body>, u64) {
     let status = resp.status();
     let headers = resp.headers().clone();
     let has_set_cookie = headers.contains_key(header::SET_COOKIE);
+    let vary_names = vary_names(&headers);
     let content_length = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -281,6 +316,7 @@ async fn maybe_cache(
     let want_cache = cacheable_req
         && status == StatusCode::OK
         && !has_set_cookie
+        && vary_names.is_some()
         && content_length
             .map(|n| n <= st.cfg.cache_max_body_bytes as u64)
             .unwrap_or(false);
@@ -310,6 +346,14 @@ async fn maybe_cache(
                     body: bytes.clone(),
                     stored: Instant::now(),
                     expires: Instant::now() + ttl,
+                    vary: vary_names
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|n| {
+                            let v = req_headers.get(&n).cloned();
+                            (n, v)
+                        })
+                        .collect(),
                 },
             );
             let mut out = Response::builder().status(parts.status);
@@ -333,6 +377,30 @@ async fn maybe_cache(
             (text_response(StatusCode::BAD_GATEWAY, "upstream_error"), 0)
         }
     }
+}
+
+/// 解析响应 `Vary`：`None` 表示不可缓存（`Vary: *` 或非法值），`Some(vec)` 是参与变体的请求头。
+fn vary_names(headers: &HeaderMap) -> Option<Vec<HeaderName>> {
+    let mut names = Vec::new();
+    for v in headers.get_all(header::VARY).iter() {
+        let Ok(s) = v.to_str() else {
+            return None;
+        };
+        for part in s.split(',') {
+            let part = part.trim();
+            if part == "*" {
+                return None;
+            }
+            if part.is_empty() {
+                continue;
+            }
+            match HeaderName::from_bytes(part.as_bytes()) {
+                Ok(n) => names.push(n),
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(names)
 }
 
 fn cached_response(entry: &CacheEntry) -> Response<Body> {

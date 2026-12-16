@@ -46,6 +46,7 @@ next/
 - **SQL 显式写**：不用 ORM、不用编译期检查宏（`query!` 需要连库），迁移文件是唯一 schema 来源；查询集中在 `store.rs`，改表只动两处。
 - **类型贯通**：后端 `utoipa` 生成 OpenAPI，`rp openapi` 导出，前端 `pnpm gen:api` 生成 `schema.d.ts`；接口改字段后前端编译期就能发现。
 - **数据面流水线**：封禁闸门 → 站点匹配 → 规则（block/redirect/mock/proxy）→ WAF → 响应缓存 → 回源；每步都是独立函数，流量事件通过 channel 批量落库，不在请求路径上写 SQLite。
+- **回源头处理**：`Connection` 点名的头按逐跳头剥掉；`X-Forwarded-For` 由引擎写入真实对端 IP（丢弃客户端自带值），`X-Forwarded-Host` / `X-Forwarded-Proto` 一并补上。
 
 ## 运行
 
@@ -73,7 +74,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 - 默认路径 `/_console`，由 `rp.toml` 的 `console_path` 或设置页的「控制台路径」决定；**库里的值优先**，所以改一次就持久生效，不必重启。
 - 页面、静态资源以及面板自身的 `/api`、`/auth`、`/health` 接口**全部**挂在该前缀下；旧路径在保存后立即失效（回落数据面，无站点则 404）。前端从当前 URL 推导 API 前缀，因此改路径后会自动跳转到新地址。
-- 根路径 `/` 302/303 到当前前缀；对外只暴露引擎端口，管理面 `admin_listen` 是另一套纯 API 端口。
+- 根路径 `/` 只有在**没有站点命中该 Host** 时才 302/303 跳到当前前缀；命中站点时照常回源，站点首页不会被面板接管。对外只暴露引擎端口，管理面 `admin_listen` 是另一套纯 API 端口。
 - 校验：必须以 `/` 开头、不能是 `/`、不能抢占 `api/auth/health/graphql/system` 等内置首段，禁止路径穿越。
 
 ## 测试
@@ -92,7 +93,7 @@ cd next/frontend && pnpm build         # vue-tsc 类型检查 + 构建
 | 规则（block / redirect / mock / proxy） | ✅ 前缀 + 方法 + 站点范围 + 优先级 |
 | WAF（ip / path / ua / query） | ✅ |
 | 封禁（单 IP / CIDR、ttl、status403 / drop、命中计数） | ✅ 用户态闸门；内核 nftables 未接 |
-| 响应缓存（匿名 GET、TTL、容量上限） | ✅ 站点级 |
+| 响应缓存（匿名 GET、TTL、容量上限、`Vary` 变体、`Vary: *` 不缓存） | ✅ 站点级 |
 | 流量明细 + 分钟聚合 + 概览 | ✅ 采样落库、按条件筛选 |
 | TLS 终止（自签 / 上传 PEM、SNI 热加载） | ✅ |
 | 控制台前端（8 个页面） | ✅ 概览 / 站点 / 规则 / WAF / 封禁 / 流量 / 证书 / 设置 |

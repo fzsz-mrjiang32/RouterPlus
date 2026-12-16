@@ -132,8 +132,15 @@ pub fn normalize_console_path(raw: &str) -> String {
 
 /// 控制台路径校验：只允许单层/多层 ASCII 段，且不能抢占 API 或内部路由。
 pub fn validate_console_path(raw: &str) -> Result<String, String> {
-    if raw.trim() == "/" {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("控制台路径不能为空".into());
+    }
+    if raw == "/" {
         return Err("控制台路径不能是站点根路径 /".into());
+    }
+    if !raw.starts_with('/') {
+        return Err("控制台路径必须以 / 开头".into());
     }
     let path = normalize_console_path(raw);
     if path.len() > 64 {
@@ -155,12 +162,46 @@ pub fn validate_console_path(raw: &str) -> Result<String, String> {
         ));
     }
     if path[1..].split('/').any(|seg| {
+        // `.` / `..` 会让路由与实际路径不一致（浏览器会自行规范化），等同把面板锁死
         seg.is_empty()
+            || seg == "."
+            || seg == ".."
             || !seg
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "-_.~".contains(c))
     }) {
-        return Err("控制台路径只能包含字母、数字与 - _ . ~，且不能有空段".into());
+        return Err("控制台路径只能包含字母、数字与 - _ . ~，且不能有空段或 . / ..".into());
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_path_accepts_plain_segments() {
+        assert_eq!(validate_console_path("/_console").unwrap(), "/_console");
+        assert_eq!(validate_console_path("/panel/v2").unwrap(), "/panel/v2");
+        // 末尾斜杠被规范化掉
+        assert_eq!(validate_console_path("/panel/").unwrap(), "/panel");
+    }
+
+    #[test]
+    fn console_path_rejects_traversal_and_relative() {
+        assert!(validate_console_path("/../etc").is_err());
+        assert!(validate_console_path("/a/../b").is_err());
+        assert!(validate_console_path("/.").is_err());
+        assert!(validate_console_path("panel").is_err());
+        assert!(validate_console_path("").is_err());
+        assert!(validate_console_path("/").is_err());
+    }
+
+    #[test]
+    fn console_path_rejects_reserved_and_bad_chars() {
+        assert!(validate_console_path("/api").is_err());
+        assert!(validate_console_path("/System").is_err());
+        assert!(validate_console_path("/a b").is_err());
+        assert!(validate_console_path("/a//b").is_err());
+    }
 }

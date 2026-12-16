@@ -82,6 +82,14 @@ async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Resp
     if path == prefix {
         return Redirect::to(&format!("{prefix}/")).into_response();
     }
+    // 根路径：只有没有站点接手时才跳控制台，否则站点首页必须照常回源
+    if path == "/" {
+        let (host, port) = crate::proxy::host_port_of(req.headers(), req.uri());
+        if st.sites.load().match_host(&host, port).is_some() {
+            return crate::proxy::handle(State(st), req).await;
+        }
+        return Redirect::to(&format!("{prefix}/")).into_response();
+    }
     let Some(rest) = path.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
         return crate::proxy::handle(State(st), req).await;
     };
@@ -225,17 +233,15 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/openapi.json", get(openapi::serve))
         .route("/api/system/info", get(system::info));
 
-    let mut app = Router::new().merge(public).merge(protected);
-
-    // 根路径跳到当前控制台路径
-    app = app.route("/", get(root_redirect));
-
-    app
+    Router::new().merge(public).merge(protected)
 }
 
 /// 管理面路由（无数据面 fallback），本地管理端口用；同时缓存给控制台别名分发。
 pub fn admin_routes(state: Arc<AppState>) -> Router {
-    let api = base_routes(state.clone()).with_state(state.clone());
+    // 管理端口没有数据面，根路径直接跳到控制台
+    let api = base_routes(state.clone())
+        .route("/", get(root_redirect))
+        .with_state(state.clone());
     let _ = state.api_router.set(api.clone());
     api
 }
