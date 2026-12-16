@@ -57,8 +57,8 @@ sudo ./update.sh --rollback
 
 | 步骤 | 动作 | 结果 |
 | --- | --- | --- |
-| 1 | `deploy.sh` 全新安装 a1 | 23s 内就绪，`/health` 返回 `neo-2.0.0-a1` |
-| 2 | `update.sh` 升到 a2 | 1s 完成，`/health` 返回 `neo-2.0.0-a2` |
+| 1 | `deploy.sh` 全新安装 a1 | 建库 + 生成管理员口令后即就绪，`/health` 返回 `neo-2.0.0-a1` |
+| 2 | `update.sh` 升到 a2 | 1s 完成（停进程 → 换文件 → 起进程 → 健康检查），`/health` 返回 `neo-2.0.0-a2` |
 | 3 | 用 a1 包尝试降级 | 拒绝：`versionCode 从 202 降到 201`，服务仍是 a2 |
 | 4 | `update.sh --rollback` | 回到 a1，`/health` 校验通过 |
 | 5 | 用故意起不来的 a3 包升级 | 健康检查失败 → **自动回滚到 a2**，退出码 1，`.failed/` 保留 a3 |
