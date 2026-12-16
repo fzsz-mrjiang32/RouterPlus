@@ -1,0 +1,24 @@
+# 运行配置示例：复制为 rp.toml 或通过 RP_CONFIG 指定
+# 环境变量可覆盖：RP_LISTEN / RP_TLS_LISTEN / RP_ADMIN_LISTEN / RP_DATA_DIR / RP_WEB_DIR /
+# RP_ADMIN_PASSWORD / RP_TRAFFIC_SAMPLE_RATE / RP_LOG_LEVEL / RP_CONSOLE_PATH
+
+# 数据面（对外）：HTTP 与 TLS 监听；tls_listen 置空关闭 TLS
+listen = "0.0.0.0:8080"
+tls_listen = "0.0.0.0:8443"
+# 管理面（默认只绑本机，便于本机排障与健康检查）
+admin_listen = "127.0.0.1:8081"
+
+# 数据目录：SQLite（routerplus.db）、初始口令（admin-password）
+data_dir = "./data"
+# 控制台前端构建产物目录（pnpm build 的输出）
+web_dir = "../frontend/dist"
+
+# 初始管理员口令；留空则首次启动生成随机口令写入 data/admin-password
+admin_password = ""
+# 流量明细采样率（0~1，1 = 全量；控制台设置页可热改）
+traffic_sample_rate = 0.05
+# 响应缓存容量与单条响应体上限（字节）
+cache_max_entries = 256
+cache_max_body_bytes = 524288
+log_level = "info"
+console_path = "/_console"

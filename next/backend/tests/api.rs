@@ -1,0 +1,358 @@
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::routing::get;
+use axum::Router;
+use serde_json::{json, Value};
+
+use rp::config::Config;
+use rp::state::AppState;
+use rp::{db, traffic};
+
+struct Harness {
+    base: String,
+    upstream_port: u16,
+    upstream_hits: Arc<AtomicUsize>,
+    _dir: tempfile::TempDir,
+}
+
+async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/ok",
+            get(|State(hits): State<Arc<AtomicUsize>>| async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                "hello-upstream"
+            }),
+        )
+        .route("/", get(|| async { "root" }))
+        .with_state(hits.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (addr, hits)
+}
+
+async fn start_app() -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config {
+        listen: "127.0.0.1:0".into(),
+        tls_listen: String::new(),
+        admin_listen: "127.0.0.1:0".into(),
+        data_dir: dir.path().join("data"),
+        web_dir: dir.path().join("no-web"),
+        traffic_sample_rate: 1.0,
+        admin_password: "test-pass".into(),
+        ..Config::default()
+    };
+    std::fs::create_dir_all(&cfg.data_dir).unwrap();
+
+    let pool = db::connect(&cfg.db_path()).await.unwrap();
+    db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password))
+        .await
+        .unwrap();
+    let (tx, rx) = traffic::channel(1024);
+    let state = AppState::new(cfg.clone(), pool.clone(), tx).await.unwrap();
+    traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = rp::app(state);
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (upstream_addr, hits) = start_upstream().await;
+    Harness {
+        base: format!("http://{addr}"),
+        upstream_port: upstream_addr.port(),
+        upstream_hits: hits,
+        _dir: dir,
+    }
+}
+
+async fn login(client: &reqwest::Client, base: &str) -> String {
+    let resp = client
+        .post(format!("{base}/api/auth/login"))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    body["token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn health_and_auth_flow() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let health: Value = client
+        .get(format!("{}/api/health", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["service"], "routerplus");
+
+    // 未登录访问受保护接口 → 401
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 错误口令 → 401
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "wrong"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 正确口令 → 200 + token，且带 token 可访问
+    let token = login(&client, &h.base).await;
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let me: Value = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["username"], "admin");
+}
+
+#[tokio::test]
+async fn site_crud_and_proxy_pipeline() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    // 站点
+    let site: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "demo",
+            "serverNames": ["test.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let site_id = site["id"].as_i64().unwrap();
+
+    // 代理转发
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "hello-upstream");
+
+    // 未匹配站点 → 404
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "unknown.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+
+    // 规则：block + mock
+    for rule in [
+        json!({"name": "block-admin", "siteId": site_id, "matchPath": "/admin", "action": "block"}),
+        json!({"name": "mock-api", "siteId": site_id, "matchPath": "/mock", "action": "mock", "status": 201, "target": "{\"ok\":true}"}),
+    ] {
+        let resp = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&rule)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+    let resp = client
+        .get(format!("{}/admin/x", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403);
+    let resp = client
+        .get(format!("{}/mock/x", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    assert_eq!(resp.text().await.unwrap(), "{\"ok\":true}");
+
+    // WAF：拦截 .env
+    let resp = client
+        .post(format!("{}/api/waf-rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "dotenv", "kind": "path", "pattern": ".env", "action": "block"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let resp = client
+        .get(format!("{}/.env", h.base))
+        .header("host", "test.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403);
+
+    // 流量：等后台批量落库
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Vec<Value> = client
+        .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!logs.is_empty(), "应记录到流量明细");
+    assert!(logs
+        .iter()
+        .any(|l| l["host"] == "test.local" && l["status"] == 200));
+
+    let ov: Value = client
+        .get(format!("{}/api/stats/overview?minutes=5", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(ov["requests"].as_i64().unwrap() >= 1);
+    assert_eq!(ov["activeSites"], 1);
+}
+
+#[tokio::test]
+async fn cache_and_ban_api() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let _: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "cached",
+            "serverNames": ["cache.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let before = h.upstream_hits.load(Ordering::SeqCst);
+    let r1 = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cache.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r1.headers().get("x-cache").unwrap(), "MISS");
+    let r2 = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cache.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.headers().get("x-cache").unwrap(), "HIT");
+    assert_eq!(r2.text().await.unwrap(), "hello-upstream");
+    assert_eq!(
+        h.upstream_hits.load(Ordering::SeqCst),
+        before + 1,
+        "第二次应命中缓存不回源"
+    );
+
+    // 封禁 API
+    let ban: Value = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "203.0.113.9", "reason": "测试", "ttlSecs": 60}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ban_id = ban["id"].as_i64().unwrap();
+
+    let check: Value = client
+        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["banned"], true);
+
+    let resp = client
+        .delete(format!("{}/api/bans/{ban_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let check: Value = client
+        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["banned"], false);
+}

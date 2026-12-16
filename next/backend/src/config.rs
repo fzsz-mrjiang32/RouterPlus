@@ -1,0 +1,121 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use serde::Deserialize;
+
+/// 启动配置：`rp.toml` + 环境变量覆盖。
+/// 业务配置（站点/规则/封禁等）全部在库里，这里只放进程级参数。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// 数据面监听（HTTP）
+    pub listen: String,
+    /// 数据面 TLS 监听；空串/缺省 = 关闭
+    pub tls_listen: String,
+    /// 管理面监听（默认只绑环回）
+    pub admin_listen: String,
+    /// 数据目录（SQLite、初始口令、证书）
+    pub data_dir: PathBuf,
+    /// 前端构建产物目录；不存在则不挂载静态资源
+    pub web_dir: PathBuf,
+    /// 流量明细采样率（0~1，1 = 全量）
+    pub traffic_sample_rate: f64,
+    /// 响应缓存条目上限 / 单条响应体上限
+    pub cache_max_entries: usize,
+    pub cache_max_body_bytes: usize,
+    /// 日志级别
+    pub log_level: String,
+    /// 控制台挂载前缀
+    pub console_path: String,
+    /// 初始管理员口令（留空则首次启动生成随机口令写到 data/admin-password）
+    pub admin_password: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            listen: "0.0.0.0:8080".into(),
+            tls_listen: "0.0.0.0:8443".into(),
+            admin_listen: "127.0.0.1:8081".into(),
+            data_dir: PathBuf::from("./data"),
+            web_dir: PathBuf::from("../frontend/dist"),
+            traffic_sample_rate: 0.05,
+            cache_max_entries: 256,
+            cache_max_body_bytes: 512 * 1024,
+            log_level: "info".into(),
+            console_path: "/_console".into(),
+            admin_password: String::new(),
+        }
+    }
+}
+
+impl Config {
+    /// 读取顺序：`RP_CONFIG` 指定文件 → `./rp.toml` → 默认值；随后叠加环境变量。
+    pub fn load() -> anyhow::Result<Self> {
+        let path = std::env::var("RP_CONFIG").unwrap_or_else(|_| "rp.toml".into());
+        let mut cfg = if std::path::Path::new(&path).exists() {
+            let text = std::fs::read_to_string(&path)?;
+            toml::from_str(&text)?
+        } else {
+            Config::default()
+        };
+        cfg.apply_env();
+        if cfg.console_path.is_empty() || !cfg.console_path.starts_with('/') {
+            cfg.console_path = "/_console".into();
+        }
+        Ok(cfg)
+    }
+
+    fn apply_env(&mut self) {
+        fn var(key: &str) -> Option<String> {
+            std::env::var(key).ok().filter(|v| !v.is_empty())
+        }
+        if let Some(v) = var("RP_LISTEN") {
+            self.listen = v;
+        }
+        if let Some(v) = var("RP_TLS_LISTEN") {
+            self.tls_listen = v;
+        }
+        if let Some(v) = var("RP_ADMIN_LISTEN") {
+            self.admin_listen = v;
+        }
+        if let Some(v) = var("RP_DATA_DIR") {
+            self.data_dir = v.into();
+        }
+        if let Some(v) = var("RP_WEB_DIR") {
+            self.web_dir = v.into();
+        }
+        if let Some(v) = var("RP_LOG_LEVEL") {
+            self.log_level = v;
+        }
+        if let Some(v) = var("RP_CONSOLE_PATH") {
+            self.console_path = v;
+        }
+        if let Some(v) = var("RP_ADMIN_PASSWORD") {
+            self.admin_password = v;
+        }
+        if let Some(v) = var("RP_TRAFFIC_SAMPLE_RATE").and_then(|v| v.parse::<f64>().ok()) {
+            self.traffic_sample_rate = v.clamp(0.0, 1.0);
+        }
+    }
+
+    pub fn listen_addr(&self) -> anyhow::Result<SocketAddr> {
+        Ok(self.listen.parse()?)
+    }
+
+    pub fn admin_addr(&self) -> anyhow::Result<SocketAddr> {
+        Ok(self.admin_listen.parse()?)
+    }
+
+    pub fn tls_addr(&self) -> Option<SocketAddr> {
+        if self.tls_listen.trim().is_empty() {
+            None
+        } else {
+            self.tls_listen.parse().ok()
+        }
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("routerplus.db")
+    }
+}

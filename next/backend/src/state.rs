@@ -1,0 +1,184 @@
+use std::net::IpAddr;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+use std::time::Instant;
+
+use arc_swap::ArcSwap;
+use hyper_rustls::HttpsConnector;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::TokioExecutor;
+use sqlx::SqlitePool;
+use tokio::sync::mpsc;
+
+use crate::bans::BanTable;
+use crate::cache::Cache;
+use crate::config::Config;
+use crate::error::AppResult;
+use crate::models::Site;
+use crate::rules::RuleSet;
+use crate::tls::TlsStore;
+use crate::traffic::TrafficEvent;
+use crate::waf::WafSet;
+use crate::{store, tls};
+
+pub type HttpClient = Client<HttpsConnector<HttpConnector>, axum::body::Body>;
+
+/// 站点表：按 Host 精确 / 通配 / 兜底匹配。
+#[derive(Clone, Debug, Default)]
+pub struct SiteTable {
+    sites: Vec<Site>,
+}
+
+impl SiteTable {
+    pub fn compile(sites: &[Site]) -> Self {
+        Self {
+            sites: sites.iter().filter(|s| s.enabled).cloned().collect(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.sites.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+
+    /// 匹配顺序：精确 serverName → 通配 `*.x` → 兜底（server_names 为空）。
+    pub fn match_host(&self, host: &str, port: u16) -> Option<&Site> {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let port_ok = |s: &Site| s.listen_port.is_none() || s.listen_port == Some(port as i64);
+        let has_name =
+            |s: &Site, want: &str| s.server_names.iter().any(|n| n.eq_ignore_ascii_case(want));
+
+        if let Some(s) = self.sites.iter().find(|s| port_ok(s) && has_name(s, &host)) {
+            return Some(s);
+        }
+        if let Some((_, rest)) = host.split_once('.') {
+            let wildcard = format!("*.{rest}");
+            if let Some(s) = self
+                .sites
+                .iter()
+                .find(|s| port_ok(s) && has_name(s, &wildcard))
+            {
+                return Some(s);
+            }
+        }
+        self.sites
+            .iter()
+            .find(|s| port_ok(s) && s.server_names.is_empty())
+    }
+}
+
+/// 全局运行状态：配置 + 数据库 + 热更新快照 + 缓存 + 流量通道。
+pub struct AppState {
+    pub cfg: Config,
+    pub db: SqlitePool,
+    pub sites: ArcSwap<SiteTable>,
+    pub rules: ArcSwap<RuleSet>,
+    pub waf: ArcSwap<WafSet>,
+    pub bans: ArcSwap<BanTable>,
+    pub tls: ArcSwap<TlsStore>,
+    pub cache: Cache,
+    pub traffic_tx: mpsc::Sender<TrafficEvent>,
+    /// 流量明细采样率（f64 位模式存 AtomicU64，设置页可热改）
+    pub sample_rate: Arc<AtomicU64>,
+    pub http: HttpClient,
+    pub started: Instant,
+}
+
+impl AppState {
+    pub async fn new(
+        cfg: Config,
+        db: SqlitePool,
+        traffic_tx: mpsc::Sender<TrafficEvent>,
+    ) -> anyhow::Result<Arc<Self>> {
+        // rustls 需要进程级 CryptoProvider（ring）；重复安装会被忽略
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        #[allow(deprecated)]
+        let connector = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .build();
+        let http = Client::builder(TokioExecutor::new()).build(connector);
+        let cache = Cache::new(cfg.cache_max_entries);
+        let sample_rate = Arc::new(AtomicU64::new(
+            cfg.traffic_sample_rate.clamp(0.0, 1.0).to_bits(),
+        ));
+
+        let state = Arc::new(Self {
+            cfg,
+            db,
+            sites: ArcSwap::from_pointee(SiteTable::default()),
+            rules: ArcSwap::from_pointee(RuleSet::default()),
+            waf: ArcSwap::from_pointee(WafSet::default()),
+            bans: ArcSwap::from_pointee(BanTable::default()),
+            tls: ArcSwap::from_pointee(TlsStore::default()),
+            cache,
+            traffic_tx,
+            sample_rate,
+            http,
+            started: Instant::now(),
+        });
+        state.reload_all().await?;
+        Ok(state)
+    }
+
+    pub async fn reload_all(&self) -> AppResult<()> {
+        self.reload_sites().await?;
+        self.reload_rules().await?;
+        self.reload_waf().await?;
+        self.reload_bans().await?;
+        self.reload_tls().await?;
+        Ok(())
+    }
+
+    pub async fn reload_sites(&self) -> AppResult<()> {
+        let sites = store::list_sites(&self.db).await?;
+        self.sites.store(Arc::new(SiteTable::compile(&sites)));
+        Ok(())
+    }
+
+    pub async fn reload_rules(&self) -> AppResult<()> {
+        let rules = store::list_rules(&self.db).await?;
+        self.rules.store(Arc::new(RuleSet::compile(&rules)));
+        Ok(())
+    }
+
+    pub async fn reload_waf(&self) -> AppResult<()> {
+        let rules = store::list_waf_rules(&self.db).await?;
+        self.waf.store(Arc::new(WafSet::compile(&rules)));
+        Ok(())
+    }
+
+    pub async fn reload_bans(&self) -> AppResult<()> {
+        let bans = store::list_active_bans(&self.db).await?;
+        self.bans.store(Arc::new(BanTable::build(&bans)));
+        Ok(())
+    }
+
+    pub async fn reload_tls(&self) -> AppResult<()> {
+        let pems = store::list_cert_pems(&self.db).await?;
+        self.tls.store(Arc::new(TlsStore::build(&pems)));
+        Ok(())
+    }
+
+    pub fn uptime_secs(&self) -> i64 {
+        self.started.elapsed().as_secs() as i64
+    }
+}
+
+/// 判断一个 IP 是否属于本机环回（环回永远不封禁）。
+pub fn is_loopback(ip: IpAddr) -> bool {
+    ip.is_loopback()
+}
+
+/// 生成 rustls ServerConfig：SNI 解析器每次都从 `state.tls` 取最新快照，证书热更新即时生效。
+pub fn tls_server_config(state: &Arc<AppState>) -> Arc<rustls::ServerConfig> {
+    tls::server_config(Arc::new(tls::StateResolver {
+        state: state.clone(),
+    }))
+}

@@ -1,0 +1,720 @@
+use serde_json::Value;
+use sqlx::sqlite::SqliteRow;
+use sqlx::{Row, SqlitePool};
+
+use crate::error::{AppError, AppResult};
+use crate::models::*;
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn json_vec(text: &str) -> Vec<String> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+// ── 站点 ──────────────────────────────────────────────────────
+
+fn map_site(r: &SqliteRow) -> Site {
+    Site {
+        id: r.get("id"),
+        name: r.get("name"),
+        enabled: r.get::<i64, _>("enabled") != 0,
+        listen_port: r.get("listen_port"),
+        server_names: json_vec(&r.get::<String, _>("server_names")),
+        upstream_scheme: r.get("upstream_scheme"),
+        upstream_host: r.get("upstream_host"),
+        upstream_port: r.get("upstream_port"),
+        upstream_path: r.get("upstream_path"),
+        cache_enabled: r.get::<i64, _>("cache_enabled") != 0,
+        cache_ttl: r.get("cache_ttl"),
+        created_at: r.get("created_at"),
+        updated_at: r.get("updated_at"),
+    }
+}
+
+const SITE_COLS: &str = "id, name, enabled, listen_port, server_names, upstream_scheme, upstream_host, upstream_port, upstream_path, cache_enabled, cache_ttl, created_at, updated_at";
+
+pub async fn list_sites(pool: &SqlitePool) -> AppResult<Vec<Site>> {
+    let rows = sqlx::query(&format!("SELECT {SITE_COLS} FROM sites ORDER BY id DESC"))
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(map_site).collect())
+}
+
+pub async fn get_site(pool: &SqlitePool, id: i64) -> AppResult<Option<Site>> {
+    let row = sqlx::query(&format!("SELECT {SITE_COLS} FROM sites WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_site))
+}
+
+pub async fn create_site(pool: &SqlitePool, input: &SiteInput) -> AppResult<Site> {
+    validate_site(input)?;
+    let ts = now();
+    let res = sqlx::query(
+        "INSERT INTO sites(name, enabled, listen_port, server_names, upstream_scheme, upstream_host, upstream_port, upstream_path, cache_enabled, cache_ttl, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(input.name.trim())
+    .bind(input.enabled as i64)
+    .bind(input.listen_port)
+    .bind(serde_json::to_string(&input.server_names)?)
+    .bind(&input.upstream_scheme)
+    .bind(input.upstream_host.trim())
+    .bind(input.upstream_port)
+    .bind(&input.upstream_path)
+    .bind(input.cache_enabled as i64)
+    .bind(input.cache_ttl)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await?;
+    let id = res.last_insert_rowid();
+    get_site(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("站点创建后读不到".into()))
+}
+
+pub async fn update_site(pool: &SqlitePool, id: i64, input: &SiteInput) -> AppResult<Site> {
+    validate_site(input)?;
+    let res = sqlx::query(
+        "UPDATE sites SET name=?, enabled=?, listen_port=?, server_names=?, upstream_scheme=?, upstream_host=?, upstream_port=?, upstream_path=?, cache_enabled=?, cache_ttl=?, updated_at=? WHERE id=?",
+    )
+    .bind(input.name.trim())
+    .bind(input.enabled as i64)
+    .bind(input.listen_port)
+    .bind(serde_json::to_string(&input.server_names)?)
+    .bind(&input.upstream_scheme)
+    .bind(input.upstream_host.trim())
+    .bind(input.upstream_port)
+    .bind(&input.upstream_path)
+    .bind(input.cache_enabled as i64)
+    .bind(input.cache_ttl)
+    .bind(now())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("站点 {id} 不存在")));
+    }
+    get_site(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("站点更新后读不到".into()))
+}
+
+pub async fn delete_site(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM sites WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("站点 {id} 不存在")));
+    }
+    Ok(())
+}
+
+fn validate_site(input: &SiteInput) -> AppResult<()> {
+    if input.name.trim().is_empty() {
+        return Err(AppError::BadRequest("站点名称不能为空".into()));
+    }
+    if input.upstream_host.trim().is_empty() {
+        return Err(AppError::BadRequest("上游主机不能为空".into()));
+    }
+    if !matches!(input.upstream_scheme.as_str(), "http" | "https") {
+        return Err(AppError::BadRequest(
+            "upstreamScheme 只能是 http 或 https".into(),
+        ));
+    }
+    if !(1..=65535).contains(&input.upstream_port) {
+        return Err(AppError::BadRequest("upstreamPort 超出范围".into()));
+    }
+    Ok(())
+}
+
+// ── 规则 ──────────────────────────────────────────────────────
+
+fn map_rule(r: &SqliteRow) -> Rule {
+    Rule {
+        id: r.get("id"),
+        site_id: r.get("site_id"),
+        name: r.get("name"),
+        enabled: r.get::<i64, _>("enabled") != 0,
+        priority: r.get("priority"),
+        match_method: r.get("match_method"),
+        match_path: r.get("match_path"),
+        action: r.get("action"),
+        target: r.get("target"),
+        status: r.get("status"),
+        created_at: r.get("created_at"),
+        updated_at: r.get("updated_at"),
+    }
+}
+
+const RULE_COLS: &str = "id, site_id, name, enabled, priority, match_method, match_path, action, target, status, created_at, updated_at";
+
+pub async fn list_rules(pool: &SqlitePool) -> AppResult<Vec<Rule>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {RULE_COLS} FROM rules ORDER BY priority ASC, id DESC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(map_rule).collect())
+}
+
+pub async fn get_rule(pool: &SqlitePool, id: i64) -> AppResult<Option<Rule>> {
+    let row = sqlx::query(&format!("SELECT {RULE_COLS} FROM rules WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_rule))
+}
+
+pub async fn create_rule(pool: &SqlitePool, input: &RuleInput) -> AppResult<Rule> {
+    validate_rule(input)?;
+    let ts = now();
+    let res = sqlx::query(
+        "INSERT INTO rules(site_id, name, enabled, priority, match_method, match_path, action, target, status, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(input.site_id)
+    .bind(input.name.trim())
+    .bind(input.enabled as i64)
+    .bind(input.priority)
+    .bind(input.match_method.trim())
+    .bind(input.match_path.trim())
+    .bind(&input.action)
+    .bind(&input.target)
+    .bind(input.status)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await?;
+    let id = res.last_insert_rowid();
+    get_rule(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("规则创建后读不到".into()))
+}
+
+pub async fn update_rule(pool: &SqlitePool, id: i64, input: &RuleInput) -> AppResult<Rule> {
+    validate_rule(input)?;
+    let res = sqlx::query(
+        "UPDATE rules SET site_id=?, name=?, enabled=?, priority=?, match_method=?, match_path=?, action=?, target=?, status=?, updated_at=? WHERE id=?",
+    )
+    .bind(input.site_id)
+    .bind(input.name.trim())
+    .bind(input.enabled as i64)
+    .bind(input.priority)
+    .bind(input.match_method.trim())
+    .bind(input.match_path.trim())
+    .bind(&input.action)
+    .bind(&input.target)
+    .bind(input.status)
+    .bind(now())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("规则 {id} 不存在")));
+    }
+    get_rule(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("规则更新后读不到".into()))
+}
+
+pub async fn delete_rule(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM rules WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("规则 {id} 不存在")));
+    }
+    Ok(())
+}
+
+fn validate_rule(input: &RuleInput) -> AppResult<()> {
+    if input.name.trim().is_empty() {
+        return Err(AppError::BadRequest("规则名称不能为空".into()));
+    }
+    if !matches!(
+        input.action.as_str(),
+        "block" | "redirect" | "mock" | "proxy"
+    ) {
+        return Err(AppError::BadRequest(
+            "action 只能是 block / redirect / mock / proxy".into(),
+        ));
+    }
+    if input.action == "redirect" && input.target.trim().is_empty() {
+        return Err(AppError::BadRequest("redirect 需要填写目标地址".into()));
+    }
+    Ok(())
+}
+
+// ── WAF ───────────────────────────────────────────────────────
+
+fn map_waf(r: &SqliteRow) -> WafRule {
+    WafRule {
+        id: r.get("id"),
+        name: r.get("name"),
+        enabled: r.get::<i64, _>("enabled") != 0,
+        kind: r.get("kind"),
+        pattern: r.get("pattern"),
+        action: r.get("action"),
+        created_at: r.get("created_at"),
+    }
+}
+
+const WAF_COLS: &str = "id, name, enabled, kind, pattern, action, created_at";
+
+pub async fn list_waf_rules(pool: &SqlitePool) -> AppResult<Vec<WafRule>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {WAF_COLS} FROM waf_rules ORDER BY id DESC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(map_waf).collect())
+}
+
+pub async fn get_waf_rule(pool: &SqlitePool, id: i64) -> AppResult<Option<WafRule>> {
+    let row = sqlx::query(&format!("SELECT {WAF_COLS} FROM waf_rules WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_waf))
+}
+
+pub async fn create_waf_rule(pool: &SqlitePool, input: &WafRuleInput) -> AppResult<WafRule> {
+    validate_waf(input)?;
+    let res = sqlx::query("INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at) VALUES(?, ?, ?, ?, ?, ?)")
+        .bind(input.name.trim())
+        .bind(input.enabled as i64)
+        .bind(&input.kind)
+        .bind(&input.pattern)
+        .bind(&input.action)
+        .bind(now())
+        .execute(pool)
+        .await?;
+    let id = res.last_insert_rowid();
+    get_waf_rule(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("WAF 规则创建后读不到".into()))
+}
+
+pub async fn update_waf_rule(
+    pool: &SqlitePool,
+    id: i64,
+    input: &WafRuleInput,
+) -> AppResult<WafRule> {
+    validate_waf(input)?;
+    let res = sqlx::query(
+        "UPDATE waf_rules SET name=?, enabled=?, kind=?, pattern=?, action=? WHERE id=?",
+    )
+    .bind(input.name.trim())
+    .bind(input.enabled as i64)
+    .bind(&input.kind)
+    .bind(&input.pattern)
+    .bind(&input.action)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("WAF 规则 {id} 不存在")));
+    }
+    get_waf_rule(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("WAF 规则更新后读不到".into()))
+}
+
+pub async fn delete_waf_rule(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM waf_rules WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("WAF 规则 {id} 不存在")));
+    }
+    Ok(())
+}
+
+fn validate_waf(input: &WafRuleInput) -> AppResult<()> {
+    if input.name.trim().is_empty() {
+        return Err(AppError::BadRequest("WAF 规则名称不能为空".into()));
+    }
+    if input.pattern.trim().is_empty() {
+        return Err(AppError::BadRequest("匹配内容不能为空".into()));
+    }
+    if !matches!(input.kind.as_str(), "ip" | "path" | "ua" | "query") {
+        return Err(AppError::BadRequest(
+            "kind 只能是 ip / path / ua / query".into(),
+        ));
+    }
+    Ok(())
+}
+
+// ── 封禁 ──────────────────────────────────────────────────────
+
+fn map_ban(r: &SqliteRow) -> Ban {
+    Ban {
+        id: r.get("id"),
+        target: r.get("target"),
+        reason: r.get("reason"),
+        source: r.get("source"),
+        method: r.get("method"),
+        hits: r.get("hits"),
+        created_at: r.get("created_at"),
+        expires_at: r.get("expires_at"),
+    }
+}
+
+const BAN_COLS: &str = "id, target, reason, source, method, hits, created_at, expires_at";
+
+/// 有效封禁（未过期），按创建时间倒序。
+pub async fn list_active_bans(pool: &SqlitePool) -> AppResult<Vec<Ban>> {
+    let ts = now();
+    let rows = sqlx::query(&format!(
+        "SELECT {BAN_COLS} FROM bans WHERE expires_at IS NULL OR expires_at > ? ORDER BY id DESC"
+    ))
+    .bind(ts)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(map_ban).collect())
+}
+
+pub async fn get_ban_by_target(pool: &SqlitePool, target: &str) -> AppResult<Option<Ban>> {
+    let row = sqlx::query(&format!("SELECT {BAN_COLS} FROM bans WHERE target = ?"))
+        .bind(target)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_ban))
+}
+
+/// 写入封禁；同目标覆盖（更新原因 / 方式 / 过期时间）。
+pub async fn upsert_ban(pool: &SqlitePool, target: &str, input: &BanInput) -> AppResult<Ban> {
+    let ttl = input.ttl_secs.unwrap_or(0);
+    let expires_at = if ttl > 0 { Some(now() + ttl) } else { None };
+    sqlx::query(
+        "INSERT INTO bans(target, reason, source, method, created_at, expires_at) VALUES(?, ?, 'manual', ?, ?, ?)
+         ON CONFLICT(target) DO UPDATE SET reason=excluded.reason, method=excluded.method, expires_at=excluded.expires_at",
+    )
+    .bind(target)
+    .bind(&input.reason)
+    .bind(&input.method)
+    .bind(now())
+    .bind(expires_at)
+    .execute(pool)
+    .await?;
+    get_ban_by_target(pool, target)
+        .await?
+        .ok_or_else(|| AppError::Internal("封禁写入后读不到".into()))
+}
+
+pub async fn delete_ban(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM bans WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("封禁 {id} 不存在")));
+    }
+    Ok(())
+}
+
+pub async fn sweep_expired_bans(pool: &SqlitePool) -> AppResult<u64> {
+    let res = sqlx::query("DELETE FROM bans WHERE expires_at IS NOT NULL AND expires_at <= ?")
+        .bind(now())
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+// ── 证书 ──────────────────────────────────────────────────────
+
+fn map_cert(r: &SqliteRow) -> Cert {
+    Cert {
+        id: r.get("id"),
+        domain: r.get("domain"),
+        alt_names: json_vec(&r.get::<String, _>("alt_names")),
+        expires_at: r.get("expires_at"),
+        created_at: r.get("created_at"),
+    }
+}
+
+pub async fn list_certs(pool: &SqlitePool) -> AppResult<Vec<Cert>> {
+    let rows = sqlx::query(
+        "SELECT id, domain, alt_names, expires_at, created_at FROM certs ORDER BY id DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(map_cert).collect())
+}
+
+pub struct CertPem {
+    pub domain: String,
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
+pub async fn list_cert_pems(pool: &SqlitePool) -> AppResult<Vec<CertPem>> {
+    let rows = sqlx::query("SELECT domain, cert_pem, key_pem FROM certs ORDER BY id")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|r| CertPem {
+            domain: r.get("domain"),
+            cert_pem: r.get("cert_pem"),
+            key_pem: r.get("key_pem"),
+        })
+        .collect())
+}
+
+pub async fn insert_cert(
+    pool: &SqlitePool,
+    domain: &str,
+    alt_names: &[String],
+    cert_pem: &str,
+    key_pem: &str,
+    expires_at: Option<i64>,
+) -> AppResult<Cert> {
+    let res = sqlx::query("INSERT INTO certs(domain, alt_names, cert_pem, key_pem, expires_at, created_at) VALUES(?, ?, ?, ?, ?, ?)")
+        .bind(domain)
+        .bind(serde_json::to_string(alt_names)?)
+        .bind(cert_pem)
+        .bind(key_pem)
+        .bind(expires_at)
+        .bind(now())
+        .execute(pool)
+        .await?;
+    let id = res.last_insert_rowid();
+    let row =
+        sqlx::query("SELECT id, domain, alt_names, expires_at, created_at FROM certs WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    Ok(map_cert(&row))
+}
+
+pub async fn delete_cert(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM certs WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("证书 {id} 不存在")));
+    }
+    Ok(())
+}
+
+// ── 流量 ──────────────────────────────────────────────────────
+
+pub struct TrafficInsert {
+    pub ts: i64,
+    pub ip: String,
+    pub method: String,
+    pub host: String,
+    pub path: String,
+    pub query: String,
+    pub status: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
+    pub duration_ms: i64,
+    pub site_id: Option<i64>,
+    pub blocked: bool,
+    pub ua: String,
+}
+
+pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(e.ts)
+    .bind(&e.ip)
+    .bind(&e.method)
+    .bind(&e.host)
+    .bind(&e.path)
+    .bind(&e.query)
+    .bind(e.status)
+    .bind(e.bytes_in)
+    .bind(e.bytes_out)
+    .bind(e.duration_ms)
+    .bind(e.site_id)
+    .bind(e.blocked as i64)
+    .bind(&e.ua)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn add_traffic_agg(
+    pool: &SqlitePool,
+    minute: i64,
+    site_id: i64,
+    status_class: i64,
+    bytes_in: i64,
+    bytes_out: i64,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO traffic_agg(minute, site_id, status_class, requests, bytes_in, bytes_out) VALUES(?, ?, ?, 1, ?, ?)
+         ON CONFLICT(minute, site_id, status_class) DO UPDATE SET
+           requests = requests + 1, bytes_in = bytes_in + excluded.bytes_in, bytes_out = bytes_out + excluded.bytes_out",
+    )
+    .bind(minute)
+    .bind(site_id)
+    .bind(status_class)
+    .bind(bytes_in)
+    .bind(bytes_out)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub struct TrafficFilter {
+    pub since: i64,
+    pub limit: i64,
+    pub status: Option<i64>,
+    pub host: Option<String>,
+    pub ip: Option<String>,
+    pub path: Option<String>,
+}
+
+pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResult<Vec<TrafficLog>> {
+    let mut sql = String::from(
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua FROM traffic_logs WHERE ts >= ?",
+    );
+    if f.status.is_some() {
+        sql.push_str(" AND status = ?");
+    }
+    if f.host.is_some() {
+        sql.push_str(" AND host LIKE ?");
+    }
+    if f.ip.is_some() {
+        sql.push_str(" AND ip LIKE ?");
+    }
+    if f.path.is_some() {
+        sql.push_str(" AND path LIKE ?");
+    }
+    sql.push_str(" ORDER BY id DESC LIMIT ?");
+
+    let mut q = sqlx::query(&sql).bind(f.since);
+    if let Some(s) = f.status {
+        q = q.bind(s);
+    }
+    if let Some(h) = &f.host {
+        q = q.bind(format!("%{h}%"));
+    }
+    if let Some(ip) = &f.ip {
+        q = q.bind(format!("%{ip}%"));
+    }
+    if let Some(p) = &f.path {
+        q = q.bind(format!("%{p}%"));
+    }
+    q = q.bind(f.limit.clamp(1, 500));
+    let rows = q.fetch_all(pool).await?;
+    Ok(rows
+        .iter()
+        .map(|r| TrafficLog {
+            id: r.get("id"),
+            ts: r.get("ts"),
+            ip: r.get("ip"),
+            method: r.get("method"),
+            host: r.get("host"),
+            path: r.get("path"),
+            query: r.get("query"),
+            status: r.get("status"),
+            bytes_in: r.get("bytes_in"),
+            bytes_out: r.get("bytes_out"),
+            duration_ms: r.get("duration_ms"),
+            site_id: r.get("site_id"),
+            blocked: r.get::<i64, _>("blocked") != 0,
+            ua: r.get("ua"),
+        })
+        .collect())
+}
+
+/// 最近 N 分钟的聚合统计。
+pub async fn overview(pool: &SqlitePool, minutes: i64) -> AppResult<Overview> {
+    let since = now() - minutes.max(1) * 60;
+    let row = sqlx::query(
+        "SELECT COALESCE(SUM(requests), 0) AS requests,
+                COALESCE(SUM(CASE WHEN status_class IN (4,5) THEN requests ELSE 0 END), 0) AS errors,
+                COALESCE(SUM(bytes_in), 0) AS bytes_in,
+                COALESCE(SUM(bytes_out), 0) AS bytes_out
+         FROM traffic_agg WHERE minute >= ?",
+    )
+    .bind(since / 60)
+    .fetch_one(pool)
+    .await?;
+    let blocked: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM traffic_logs WHERE ts >= ? AND blocked = 1")
+            .bind(since)
+            .fetch_one(pool)
+            .await?;
+    let active_sites: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sites WHERE enabled = 1")
+        .fetch_one(pool)
+        .await?;
+    let active_rules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rules WHERE enabled = 1")
+        .fetch_one(pool)
+        .await?;
+    let active_waf_rules: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM waf_rules WHERE enabled = 1")
+            .fetch_one(pool)
+            .await?;
+    let active_bans: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM bans WHERE expires_at IS NULL OR expires_at > ?")
+            .bind(now())
+            .fetch_one(pool)
+            .await?;
+    Ok(Overview {
+        minutes,
+        requests: row.get("requests"),
+        blocked,
+        errors: row.get("errors"),
+        bytes_in: row.get("bytes_in"),
+        bytes_out: row.get("bytes_out"),
+        active_sites,
+        active_rules,
+        active_waf_rules,
+        active_bans,
+        cache_entries: 0, // 由 admin 层用运行期状态填充
+        uptime_secs: 0,   // 同上
+    })
+}
+
+/// 清理超过保留天数的明细与聚合。
+pub async fn prune_traffic(pool: &SqlitePool, retention_days: i64) -> AppResult<()> {
+    let cutoff = now() - retention_days.max(1) * 86400;
+    sqlx::query("DELETE FROM traffic_logs WHERE ts < ?")
+        .bind(cutoff)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM traffic_agg WHERE minute < ?")
+        .bind(cutoff / 60)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+// ── 设置 ──────────────────────────────────────────────────────
+
+pub async fn get_setting(pool: &SqlitePool, key: &str) -> AppResult<Option<Value>> {
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+}
+
+pub async fn set_setting(pool: &SqlitePool, key: &str, value: &Value) -> AppResult<()> {
+    sqlx::query("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .bind(key)
+        .bind(serde_json::to_string(value)?)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

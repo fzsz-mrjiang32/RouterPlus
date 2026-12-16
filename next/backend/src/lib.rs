@@ -1,0 +1,31 @@
+pub mod admin;
+pub mod auth;
+pub mod bans;
+pub mod cache;
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod models;
+pub mod proxy;
+pub mod rules;
+pub mod state;
+pub mod store;
+pub mod tls;
+pub mod traffic;
+pub mod waf;
+
+use std::sync::Arc;
+
+use axum::Router;
+
+use crate::state::AppState;
+
+/// 完整应用路由：管理面 + 静态资源 + 数据面（fallback）。
+pub fn app(state: Arc<AppState>) -> Router {
+    admin::router(state)
+}
+
+/// 纯管理面路由（本地管理端口用）：不含数据面 fallback，未匹配路径直接 404。
+pub fn admin_only(state: Arc<AppState>) -> Router {
+    admin::admin_routes(state)
+}
