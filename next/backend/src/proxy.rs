@@ -16,6 +16,11 @@ use crate::state::{is_loopback, AppState};
 use crate::store;
 use crate::traffic::TrafficEvent;
 
+/// 是否是逐跳头（RFC 7230 里不该跨代理转发的头）。
+pub fn is_hop_by_hop(name: &str) -> bool {
+    HOP_BY_HOP.contains(&name)
+}
+
 const HOP_BY_HOP: &[&str] = &[
     "connection",
     "keep-alive",
@@ -51,8 +56,14 @@ struct Ctx {
 }
 
 /// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
-pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Response<Body> {
+pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> Response<Body> {
     let started = Instant::now();
+    // 协议升级（WebSocket 等）要在拆分请求前登记，hyper 才能在响应 101 后交出连接
+    let client_upgrade = if crate::upgrade::is_upgrade(req.headers()) {
+        Some(hyper::upgrade::on(&mut req))
+    } else {
+        None
+    };
     let (parts, body) = req.into_parts();
 
     let peer = parts
@@ -180,7 +191,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         return finish(&st, &ctx, resp, None, false, started);
     };
 
-    // 6) 响应缓存（仅匿名 GET、站点开启缓存）
+    // 6) 协议升级：交给隧道模块，缓存/压缩都不参与
+    if let Some(up) = client_upgrade {
+        let resp = crate::upgrade::tunnel(&parts, &site, up).await;
+        return finish(&st, &ctx, resp, Some(site.id), false, started);
+    }
+
+    // 7) 响应缓存（仅匿名 GET、站点开启缓存）
     let cache_key = format!("{}|{}|{}", host, path, query);
     let cacheable_req = method == Method::GET
         && site.cache_enabled
@@ -190,11 +207,12 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
     if cacheable_req {
         if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
             let resp = cached_response(&entry);
+            let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
             return finish(&st, &ctx, resp, Some(site.id), false, started);
         }
     }
 
-    // 7) 回源
+    // 8) 回源
     let base = upstream_override.unwrap_or_else(|| site_base(&site));
     let upstream_url = join_upstream(&base, &path, &query);
     let resp = match forward(
@@ -216,9 +234,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, req: Request<Body>) -> Resp
         }
     };
 
-    // 8) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
+    // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
+    // 出站压缩：缓存里存原文，这里按客户端协商结果现压
+    resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
     // 补上 X-Cache 标记
     resp.headers_mut()
         .insert("x-cache", HeaderValue::from_static("MISS"));

@@ -37,6 +37,9 @@ tower = "0.5"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 utoipa = { version = "5", features = ["macros"] }
+webpki-roots = "1"
+flate2 = { version = "1.1.11", features = ["rust_backend"] }
+brotli = "9.1.5"
 
 [dev-dependencies]
 tempfile = "3"

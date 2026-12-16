@@ -2,6 +2,7 @@ pub mod admin;
 pub mod auth;
 pub mod bans;
 pub mod cache;
+pub mod compress;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -13,6 +14,7 @@ pub mod state;
 pub mod store;
 pub mod tls;
 pub mod traffic;
+pub mod upgrade;
 pub mod waf;
 
 use std::sync::Arc;

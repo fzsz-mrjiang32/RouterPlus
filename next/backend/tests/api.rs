@@ -2,6 +2,9 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
@@ -33,6 +36,19 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
             }),
         )
         .route("/", get(|| async { "root" }))
+        // 大文本响应，用于验证边缘压缩
+        .route(
+            "/big",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/plain; charset=utf-8",
+                    )],
+                    "abcdefghij".repeat(600),
+                )
+            }),
+        )
         // 按 Accept-Language 变体，用于验证 Vary 语义
         .route(
             "/vary",
@@ -49,6 +65,27 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
             }),
         )
         // 回显上游收到的头，用于验证逐跳头剥离与 X-Forwarded-For
+        // 上游自己压缩好的响应：带 Content-Encoding
+        .route(
+            "/gz",
+            get(|| async {
+                let mut out = Vec::new();
+                {
+                    use std::io::Write;
+                    let mut enc =
+                        flate2::write::GzEncoder::new(&mut out, flate2::Compression::default());
+                    enc.write_all(&b"already-compressed".repeat(100)).unwrap();
+                    enc.finish().unwrap();
+                }
+                (
+                    [
+                        (axum::http::header::CONTENT_TYPE, "text/plain"),
+                        (axum::http::header::CONTENT_ENCODING, "gzip"),
+                    ],
+                    out,
+                )
+            }),
+        )
         .route(
             "/echo",
             get(|headers: HeaderMap| async move {
@@ -1020,4 +1057,260 @@ async fn untrusted_peer_cannot_spoof_client_ip() {
         .await
         .unwrap();
     assert_eq!(seen["x-forwarded-for"], "127.0.0.1");
+}
+
+/// 假上游：回 101 后把收到的字节原样吐回来（隧道只搬字节，不需要真的实现 WS 帧）。
+async fn start_upgrade_upstream() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let mut head = Vec::new();
+                loop {
+                    let Ok(n) = sock.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    head.extend_from_slice(&buf[..n]);
+                    if head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dGVzdA==\r\n\r\n";
+                if sock.write_all(reply.as_bytes()).await.is_err() {
+                    return;
+                }
+                let mut b = [0u8; 1024];
+                loop {
+                    match sock.read(&mut b).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            if sock.write_all(&b[..n]).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    port
+}
+
+async fn read_head(sock: &mut TcpStream) -> String {
+    let mut buf = [0u8; 2048];
+    let mut head = Vec::new();
+    loop {
+        let n = sock.read(&mut buf).await.unwrap();
+        assert!(n > 0, "连接被提前关闭");
+        head.extend_from_slice(&buf[..n]);
+        if head.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&head).to_string()
+}
+
+/// WebSocket 握手透传：101 原样回给客户端，之后的字节双向直达上游。
+#[tokio::test]
+async fn websocket_upgrade_is_tunneled() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let upstream_port = start_upgrade_upstream().await;
+
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "ws-site",
+            "serverNames": ["ws.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": upstream_port,
+        }),
+    )
+    .await;
+
+    let addr = h.base.trim_start_matches("http://").to_string();
+    let mut sock = TcpStream::connect(&addr).await.unwrap();
+    let req = "GET /ws HTTP/1.1\r\nHost: ws.local\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    sock.write_all(req.as_bytes()).await.unwrap();
+
+    let head = read_head(&mut sock).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "应返回 101，实际：{head}");
+    assert!(head.to_lowercase().contains("upgrade: websocket"));
+
+    // 握手后的字节应被双向搬运
+    sock.write_all(b"hello-through-tunnel").await.unwrap();
+    let mut got = [0u8; 64];
+    let n = sock.read(&mut got).await.unwrap();
+    assert_eq!(&got[..n], b"hello-through-tunnel");
+
+    sock.write_all(b"second-frame").await.unwrap();
+    let n = sock.read(&mut got).await.unwrap();
+    assert_eq!(&got[..n], b"second-frame");
+}
+
+/// 升级请求也要受限：规则 block 命中时直接 403，不会建隧道。
+#[tokio::test]
+async fn upgrade_respects_block_rule() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let upstream_port = start_upgrade_upstream().await;
+
+    let site: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "ws-block",
+            "serverNames": ["wsb.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": upstream_port,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "siteId": site["id"],
+            "name": "block-ws",
+            "matchPath": "/ws",
+            "action": "block",
+            "status": 403,
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    let addr = h.base.trim_start_matches("http://").to_string();
+    let mut sock = TcpStream::connect(&addr).await.unwrap();
+    let req = "GET /ws HTTP/1.1\r\nHost: wsb.local\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let head = read_head(&mut sock).await;
+    assert!(
+        head.starts_with("HTTP/1.1 403"),
+        "规则应拦下升级请求：{head}"
+    );
+}
+
+/// 边缘压缩：按 Accept-Encoding 协商，br/gzip 都能解回原文，identity 不压。
+#[tokio::test]
+async fn edge_compresses_by_accept_encoding() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "big-site",
+            "serverNames": ["big.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+            "cacheEnabled": true,
+            "cacheTtl": 60,
+        }),
+    )
+    .await;
+
+    // br：reqwest 自带的解压只认 gzip，这里看头 + 手工解压
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "br")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers().get("content-encoding").unwrap(),
+        "br",
+        "应选 brotli"
+    );
+    assert!(resp.headers().get("vary").is_some());
+    let raw = resp.bytes().await.unwrap();
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut brotli::Decompressor::new(&raw[..], 4096), &mut out).unwrap();
+    assert_eq!(out.len(), 6000, "解压后应是原文长度");
+    assert_eq!(&out[..10], b"abcdefghij");
+
+    // gzip 客户端：拿到 gzip 变体，reqwest 会自动解压
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "gzip")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
+    let gz = resp.bytes().await.unwrap();
+    let mut decoded = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut decoded).unwrap();
+    assert_eq!(decoded.len(), 6000, "gzip 变体应能解回原文");
+
+    // identity 客户端：不压缩，且不能被前两次的缓存串味
+    let resp = client
+        .get(format!("{}/big", h.base))
+        .header("host", "big.local")
+        .header("accept-encoding", "identity")
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        resp.headers().get("content-encoding").is_none(),
+        "identity 客户端不该收到压缩体"
+    );
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), 6000, "identity 客户端应拿到未压缩原文");
+}
+
+/// 已压缩的响应（上游自带 Content-Encoding）不再二次压缩。
+#[tokio::test]
+async fn does_not_double_compress() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "gz-site",
+            "serverNames": ["gz.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/gz", h.base))
+        .header("host", "gz.local")
+        .header("accept-encoding", "br, gzip")
+        .send()
+        .await
+        .unwrap();
+    // 上游 /gz 就带 Content-Encoding: gzip，引擎应原样透传（值仍是 gzip）
+    assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(resp.headers().get("x-compressed").is_none());
 }

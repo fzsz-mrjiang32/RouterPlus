@@ -34,6 +34,9 @@ pub struct Config {
     /// 是否放行环回地址（封禁闸门）。生产默认放行本机，便于本机排障；
     /// 置 false 后 127.0.0.1 也会被封禁命中，测试与非本机部署更严格。
     pub ban_allow_loopback: bool,
+    /// 边缘压缩：开启后按 Accept-Encoding 协商 gzip/br；低于閾值的响应不压
+    pub compression_enabled: bool,
+    pub compression_min_bytes: usize,
     /// 登录限速：窗口内最大失败次数 / 窗口秒数 / 首次锁定秒数 / 锁定上限秒数
     pub login_max_attempts: u32,
     pub login_window_secs: u64,
@@ -56,6 +59,8 @@ impl Default for Config {
             console_path: "/_console".into(),
             admin_password: String::new(),
             trusted_proxies: Vec::new(),
+            compression_enabled: true,
+            compression_min_bytes: 1024,
             ban_allow_loopback: true,
             login_max_attempts: 5,
             login_window_secs: 300,
