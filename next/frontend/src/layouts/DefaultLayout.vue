@@ -7,6 +7,7 @@ import {
 import {
   SpeedometerOutline, ServerOutline, OptionsOutline, ShieldCheckmarkOutline,
   BanOutline, PulseOutline, RibbonOutline, SettingsOutline, LogOutOutline,
+  PeopleOutline, KeyOutline,
 } from '@vicons/ionicons5'
 import { useAuthStore } from '../stores/auth'
 
@@ -24,6 +25,8 @@ const menuOptions = [
   { label: '封禁', key: 'bans', icon: icon(BanOutline) },
   { label: '流量', key: 'traffic', icon: icon(PulseOutline) },
   { label: '证书', key: 'certs', icon: icon(RibbonOutline) },
+  { label: '账号', key: 'users', icon: icon(PeopleOutline) },
+  { label: 'API Key', key: 'api-keys', icon: icon(KeyOutline) },
   { label: '设置', key: 'settings', icon: icon(SettingsOutline) },
 ]
 

@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import { h, onMounted, reactive, ref } from 'vue'
+import {
+  NButton, NCard, NDataTable, NForm, NFormItem, NInput, NSelect, NSpace, NTag,
+  useDialog, useMessage,
+} from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
+import { api, type User } from '../api'
+import { formatTime } from '../utils/format'
+
+const message = useMessage()
+const dialog = useDialog()
+const rows = ref<User[]>([])
+const loading = ref(false)
+
+const roleOptions = [
+  { label: '管理员（可写）', value: 'admin' },
+  { label: '只读', value: 'viewer' },
+]
+
+const form = reactive({ username: '', password: '', role: 'viewer' })
+
+async function load() {
+  loading.value = true
+  try {
+    rows.value = await api.listUsers()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function add() {
+  if (!form.username.trim()) return message.warning('请输入用户名')
+  if (form.password.length < 8) return message.warning('口令至少 8 位')
+  try {
+    await api.createUser({
+      username: form.username.trim(),
+      password: form.password,
+      role: form.role,
+    })
+    message.success('已创建')
+    form.username = ''
+    form.password = ''
+    await load()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '创建失败')
+  }
+}
+
+function resetPassword(row: User) {
+  let next = ''
+  dialog.info({
+    title: `重置 ${row.username} 的口令`,
+    content: () => h(NInput, {
+      type: 'password',
+      placeholder: '新口令（至少 8 位）',
+      onUpdateValue: (v: string) => (next = v),
+    }),
+    positiveText: '重置',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      if (next.length < 8) {
+        message.warning('口令至少 8 位')
+        return false
+      }
+      try {
+        await api.updateUser(row.id, { password: next })
+        message.success('已重置，该账号其它会话已失效')
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '重置失败')
+      }
+      return true
+    },
+  })
+}
+
+function toggleRole(row: User) {
+  const next = row.role === 'admin' ? 'viewer' : 'admin'
+  dialog.warning({
+    title: '调整角色',
+    content: `把 ${row.username} 设为「${next === 'admin' ? '管理员' : '只读'}」？`,
+    positiveText: '确认',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await api.updateUser(row.id, { role: next })
+        message.success('已更新')
+        await load()
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '更新失败')
+      }
+    },
+  })
+}
+
+function remove(row: User) {
+  dialog.warning({
+    title: '删除账号',
+    content: `确认删除 ${row.username}？其会话会立即失效。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await api.deleteUser(row.id)
+        message.success('已删除')
+        await load()
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '删除失败')
+      }
+    },
+  })
+}
+
+const columns: DataTableColumns<User> = [
+  { title: '用户名', key: 'username', width: 180 },
+  {
+    title: '角色',
+    key: 'role',
+    width: 120,
+    render: (r) => h(NTag, {
+      size: 'small',
+      bordered: false,
+      type: r.role === 'admin' ? 'info' : 'default',
+    }, () => (r.role === 'admin' ? '管理员' : '只读')),
+  },
+  { title: '创建时间', key: 'createdAt', width: 180, render: (r) => formatTime(r.createdAt) },
+  {
+    title: '操作',
+    key: 'actions',
+    render: (r) => h(NSpace, { size: 4 }, () => [
+      h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetPassword(r) }, () => '重置口令'),
+      h(NButton, { size: 'tiny', quaternary: true, onClick: () => toggleRole(r) }, () => (r.role === 'admin' ? '降为只读' : '设为管理员')),
+      h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
+    ]),
+  },
+]
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title">账号</h2>
+        <div class="page-subtitle">管理员可写，只读账号只能看；至少保留一个管理员</div>
+      </div>
+    </div>
+
+    <n-card :bordered="false" size="small" class="mb-12px">
+      <n-form inline label-placement="left" :show-feedback="false">
+        <n-form-item label="用户名">
+          <n-input v-model:value="form.username" placeholder="字母/数字/-_. " style="width: 180px" />
+        </n-form-item>
+        <n-form-item label="初始口令">
+          <n-input v-model:value="form.password" type="password" placeholder="至少 8 位" style="width: 180px" />
+        </n-form-item>
+        <n-form-item label="角色">
+          <n-select v-model:value="form.role" :options="roleOptions" style="width: 170px" />
+        </n-form-item>
+        <n-form-item>
+          <n-button type="primary" @click="add">添加账号</n-button>
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+  </div>
+</template>

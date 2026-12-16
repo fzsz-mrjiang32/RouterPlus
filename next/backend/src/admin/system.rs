@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
@@ -22,6 +23,18 @@ fn product_version() -> (String, i64) {
         Ok(v) => (v.version, v.version_code),
         Err(_) => (env!("CARGO_PKG_VERSION").to_string(), 0),
     }
+}
+
+/// `/metrics`：Prometheus 文本格式；只读，需要登录或 API Key。
+pub async fn metrics(State(st): State<Arc<AppState>>) -> Response {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        st.metrics.render(),
+    )
+        .into_response()
 }
 
 /// 健康检查：数据面与管理面都挂，返回版本与运行时长。

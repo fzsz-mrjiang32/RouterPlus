@@ -719,3 +719,175 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &Value) -> AppResu
         .await?;
     Ok(())
 }
+
+// ── 账号 ──────────────────────────────────────────────────────
+
+fn map_user(r: &SqliteRow) -> User {
+    User {
+        id: r.get("id"),
+        username: r.get("username"),
+        role: r.get("role"),
+        created_at: r.get("created_at"),
+    }
+}
+
+pub async fn list_users(pool: &SqlitePool) -> AppResult<Vec<User>> {
+    let rows = sqlx::query("SELECT id, username, role, created_at FROM users ORDER BY id")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(map_user).collect())
+}
+
+pub async fn get_user(pool: &SqlitePool, id: i64) -> AppResult<Option<User>> {
+    let row = sqlx::query("SELECT id, username, role, created_at FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_user))
+}
+
+pub async fn create_user(
+    pool: &SqlitePool,
+    username: &str,
+    password_hash: &str,
+    role: &str,
+) -> AppResult<User> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO users(username, password_hash, created_at, role) VALUES(?, ?, ?, ?) RETURNING id",
+    )
+    .bind(username)
+    .bind(password_hash)
+    .bind(now())
+    .bind(role)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
+            AppError::Conflict(format!("用户名 `{username}` 已存在"))
+        }
+        other => other.into(),
+    })?;
+    get_user(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("新建账号读回失败".into()))
+}
+
+pub async fn update_user(
+    pool: &SqlitePool,
+    id: i64,
+    password_hash: Option<&str>,
+    role: Option<&str>,
+) -> AppResult<()> {
+    if let Some(hash) = password_hash {
+        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+            .bind(hash)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    if let Some(role) = role {
+        sqlx::query("UPDATE users SET role = ? WHERE id = ?")
+            .bind(role)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn delete_user(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn count_admins(pool: &SqlitePool) -> AppResult<i64> {
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin'")
+        .fetch_one(pool)
+        .await?;
+    Ok(n)
+}
+
+// ── API Key ───────────────────────────────────────────────────
+
+fn map_api_key(r: &SqliteRow) -> ApiKey {
+    ApiKey {
+        id: r.get("id"),
+        name: r.get("name"),
+        prefix: r.get("prefix"),
+        scopes: json_vec(&r.get::<String, _>("scopes")),
+        enabled: r.get::<i64, _>("enabled") != 0,
+        expires_at: r.get("expires_at"),
+        last_used_at: r.get("last_used_at"),
+        created_at: r.get("created_at"),
+    }
+}
+
+const API_KEY_COLS: &str =
+    "id, name, prefix, scopes, enabled, expires_at, last_used_at, created_at";
+
+pub async fn list_api_keys(pool: &SqlitePool) -> AppResult<Vec<ApiKey>> {
+    let rows = sqlx::query(&format!(
+        "SELECT {API_KEY_COLS} FROM api_keys ORDER BY id DESC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(map_api_key).collect())
+}
+
+pub async fn create_api_key(
+    pool: &SqlitePool,
+    name: &str,
+    prefix: &str,
+    key_hash: &str,
+    scopes: &[String],
+    expires_at: Option<i64>,
+) -> AppResult<ApiKey> {
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO api_keys(name, prefix, key_hash, scopes, enabled, expires_at, created_at)
+         VALUES(?, ?, ?, ?, 1, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(prefix)
+    .bind(key_hash)
+    .bind(serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into()))
+    .bind(expires_at)
+    .bind(now())
+    .fetch_one(pool)
+    .await?;
+    let row = sqlx::query(&format!("SELECT {API_KEY_COLS} FROM api_keys WHERE id = ?"))
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    Ok(map_api_key(&row))
+}
+
+pub async fn delete_api_key(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    sqlx::query("DELETE FROM api_keys WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// 用明文 key 的哈希查有效密钥；顺便返回 scopes。
+pub async fn find_api_key(pool: &SqlitePool, key_hash: &str) -> AppResult<Option<ApiKey>> {
+    let row = sqlx::query(&format!(
+        "SELECT {API_KEY_COLS} FROM api_keys WHERE key_hash = ? AND enabled = 1"
+    ))
+    .bind(key_hash)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(map_api_key))
+}
+
+pub async fn touch_api_key(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    sqlx::query("UPDATE api_keys SET last_used_at = ? WHERE id = ?")
+        .bind(now())
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

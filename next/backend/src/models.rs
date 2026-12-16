@@ -281,3 +281,71 @@ fn default_ban_method() -> String {
 fn default_days() -> i64 {
     90
 }
+
+/// 控制台账号
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    /// admin（可写）| viewer（只读）
+    pub role: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInput {
+    pub username: String,
+    pub password: String,
+    #[serde(default = "default_viewer")]
+    pub role: String,
+}
+
+fn default_viewer() -> String {
+    "viewer".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserUpdate {
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+/// 外部系统用的长期密钥（库里只存哈希，明文只在创建时返回一次）
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKey {
+    pub id: i64,
+    pub name: String,
+    /// 展示用前缀，例如 `npk_1a2b3c4d`
+    pub prefix: String,
+    pub scopes: Vec<String>,
+    pub enabled: bool,
+    pub expires_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyInput {
+    pub name: String,
+    /// 例如 ["admin"] 或 ["read"]
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    /// 有效天数，缺省/0 = 永久
+    #[serde(default)]
+    pub expires_in_days: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyCreated {
+    /// 完整密钥，只在这里返回一次
+    pub key: String,
+    pub meta: ApiKey,
+}

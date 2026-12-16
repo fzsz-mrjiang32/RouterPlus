@@ -18,6 +18,8 @@ export const router = createRouter({
         { path: 'bans', name: 'bans', component: () => import('../views/BansView.vue'), meta: { title: '封禁' } },
         { path: 'traffic', name: 'traffic', component: () => import('../views/TrafficView.vue'), meta: { title: '流量' } },
         { path: 'certs', name: 'certs', component: () => import('../views/CertsView.vue'), meta: { title: '证书' } },
+        { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '账号' } },
+        { path: 'api-keys', name: 'api-keys', component: () => import('../views/ApiKeysView.vue'), meta: { title: 'API Key' } },
         { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '设置' } },
       ],
     },

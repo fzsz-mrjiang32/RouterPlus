@@ -1,3 +1,4 @@
+pub mod apikeys;
 pub mod auth;
 pub mod bans;
 pub mod certs;
@@ -6,6 +7,7 @@ pub mod rules;
 pub mod sites;
 pub mod system;
 pub mod traffic;
+pub mod users;
 pub mod waf;
 
 use std::path::Path;
@@ -56,6 +58,15 @@ pub fn extract_token(headers: &HeaderMap) -> Option<String> {
     })
 }
 
+/// 只有 admin 能碰的管理操作（账号/密钥）。
+pub fn ensure_admin(user: &AuthUser) -> Result<(), AppError> {
+    if user.role == "admin" {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden("需要管理员权限".into()))
+    }
+}
+
 /// 鉴权中间件：未登录返回 401。
 pub async fn require_auth(
     State(st): State<Arc<AppState>>,
@@ -63,10 +74,35 @@ pub async fn require_auth(
     next: Next,
 ) -> Result<Response, AppError> {
     let token = extract_token(req.headers()).ok_or(AppError::Unauthorized)?;
-    let (id, username, role) = crate::auth::verify_session(&st.db, &token)
-        .await?
-        .ok_or(AppError::Unauthorized)?;
-    // viewer 只读：除改自己口令/登出之外，写操作一律 403
+    // 会话（管理员/只读账号）与长期 API Key 最终都归一到 (id, username, role)
+    let (id, username, role) = if token.starts_with("npk_") {
+        let key = crate::store::find_api_key(&st.db, &crate::auth::token_hash(&token))
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        if key
+            .expires_at
+            .map(|e| e <= crate::store::now())
+            .unwrap_or(false)
+        {
+            return Err(AppError::Unauthorized);
+        }
+        let key_id = key.id;
+        let st2 = st.clone();
+        tokio::spawn(async move {
+            let _ = crate::store::touch_api_key(&st2.db, key_id).await;
+        });
+        let role = if key.scopes.iter().any(|s| s == "admin") {
+            "admin"
+        } else {
+            "viewer"
+        };
+        (0, format!("key:{}", key.name), role.to_string())
+    } else {
+        crate::auth::verify_session(&st.db, &token)
+            .await?
+            .ok_or(AppError::Unauthorized)?
+    };
+    // 只读角色：除改自己口令/登出之外，写操作一律 403
     let read_only_ok = req.method() == axum::http::Method::GET
         || req.method() == axum::http::Method::HEAD
         || req.uri().path().starts_with("/api/auth/");
@@ -225,6 +261,13 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/bans", get(bans::list).post(bans::create))
         .route("/api/bans/{id}", axum::routing::delete(bans::delete))
         .route("/api/bans/check", get(bans::check))
+        .route("/api/users", get(users::list).post(users::create))
+        .route(
+            "/api/users/{id}",
+            axum::routing::put(users::update).delete(users::delete),
+        )
+        .route("/api/api-keys", get(apikeys::list).post(apikeys::create))
+        .route("/api/api-keys/{id}", axum::routing::delete(apikeys::delete))
         .route("/api/traffic/logs", get(traffic::logs))
         .route("/api/stats/overview", get(traffic::overview))
         .route("/api/certs", get(certs::list).post(certs::upload))
@@ -235,6 +278,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(system::get_settings).put(system::put_settings),
         )
         .route("/api/cache/clear", post(system::clear_cache))
+        .route("/metrics", get(system::metrics))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_auth,

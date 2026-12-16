@@ -14,6 +14,10 @@ export type TrafficLog = components['schemas']['TrafficLog']
 export type Overview = components['schemas']['Overview']
 export type SystemInfo = components['schemas']['SystemInfo']
 export type LoginRequest = components['schemas']['LoginRequest']
+export type User = components['schemas']['User']
+export type UserInput = components['schemas']['UserInput']
+export type ApiKey = components['schemas']['ApiKey']
+export type ApiKeyCreated = components['schemas']['ApiKeyCreated']
 
 interface ApiResult<T> {
   data?: T
@@ -92,6 +96,19 @@ export const api = {
   selfSigned: (body: { domain: string; altNames: string[]; days: number }) =>
     unwrap(client.POST('/api/certs/self-signed', { body })),
   deleteCert: (id: number) => unwrap(client.DELETE('/api/certs/{id}', { params: { path: { id } } })),
+
+  // 账号与密钥
+  listUsers: () => unwrap(client.GET('/api/users')),
+  createUser: (body: UserInput) => unwrap(client.POST('/api/users', { body })),
+  updateUser: (id: number, body: { password?: string; role?: string }) =>
+    unwrap(client.PUT('/api/users/{id}', { params: { path: { id } }, body: body as never })),
+  deleteUser: (id: number) => unwrap(client.DELETE('/api/users/{id}', { params: { path: { id } } })),
+
+  listApiKeys: () => unwrap(client.GET('/api/api-keys')),
+  createApiKey: (body: { name: string; scopes: string[]; expiresInDays?: number }) =>
+    unwrap(client.POST('/api/api-keys', { body: body as never })),
+  deleteApiKey: (id: number) =>
+    unwrap(client.DELETE('/api/api-keys/{id}', { params: { path: { id } } })),
 
   // 设置与系统
   getSettings: () => unwrap<Record<string, unknown>>(client.GET('/api/settings')),

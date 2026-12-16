@@ -1314,3 +1314,244 @@ async fn does_not_double_compress() {
     assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
     assert!(resp.headers().get("x-compressed").is_none());
 }
+
+/// 账号管理：建 viewer、登录、只读、删除；viewer 不能管账号。
+#[tokio::test]
+async fn user_management_flow() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let created: Value = client
+        .post(format!("{}/api/users", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(created["role"], "viewer");
+    let alice_id = created["id"].as_i64().unwrap();
+
+    // 重名 → 409
+    let resp = client
+        .post(format!("{}/api/users", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+
+    // alice 能登录、能看、不能写、不能管账号
+    let alice: Value = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "alice", "password": "alice-pass"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(alice["role"], "viewer");
+    let alice_token = alice["token"].as_str().unwrap();
+
+    let resp = client
+        .get(format!("{}/api/users", h.base))
+        .bearer_auth(alice_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "只有管理员能看账号列表");
+
+    // 不能把最后一个管理员降级
+    let resp = client
+        .put(format!("{}/api/users/1", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400, "至少保留一个管理员");
+
+    // 删除 alice
+    let resp = client
+        .delete(format!("{}/api/users/{alice_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    // 被删账号的会话随之失效（外键 cascade）
+    let resp = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(alice_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+}
+
+/// API Key：只返回一次明文、库里只存哈希、read scope 只读、admin scope 可写、吊销即失效。
+#[tokio::test]
+async fn api_key_scopes_and_revocation() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "ci", "scopes": ["read"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let key = created["key"].as_str().unwrap().to_string();
+    assert!(key.starts_with("npk_"), "密钥应带 npk_ 前缀");
+    assert_eq!(key.len(), 44);
+    let key_id = created["meta"]["id"].as_i64().unwrap();
+
+    // 库里只有哈希
+    let pool = open_db(&h.db_path).await;
+    let stored: String = sqlx::query_scalar("SELECT key_hash FROM api_keys WHERE id = ?")
+        .bind(key_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_ne!(stored, key);
+    assert_eq!(stored, rp::auth::token_hash(&key));
+
+    // read scope：能读、不能写
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "read scope 不能写");
+
+    // admin scope：能写
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "ops", "scopes": ["admin"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let admin_key = created["key"].as_str().unwrap().to_string();
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&admin_key)
+        .json(&json!({"name": "via-key", "upstreamHost": "127.0.0.1"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    // 吊销后立即失效
+    let resp = client
+        .delete(format!("{}/api/api-keys/{key_id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+
+    // 非法 scope 拒绝
+    let resp = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "bad", "scopes": ["root"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 400);
+}
+
+/// /metrics：需要鉴权，计数随流量增长。
+#[tokio::test]
+async fn metrics_endpoint_reports_counters() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "m-site",
+            "serverNames": ["m.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/metrics", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401, "指标不能裸奔");
+
+    for _ in 0..3 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "m.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    // 一次被规则拦下的请求
+    client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "10.9.9.9", "method": "status403"}))
+        .send()
+        .await
+        .unwrap();
+
+    let body = client
+        .get(format!("{}/metrics", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains("rp_requests_total"));
+    let requests: u64 = body
+        .lines()
+        .find(|l| l.starts_with("rp_requests_total "))
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|v| v.parse().ok())
+        .unwrap();
+    assert!(requests >= 3, "应至少统计到 3 次数据面请求：{requests}");
+    assert!(body.contains("rp_cache_hits_total"));
+}

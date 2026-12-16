@@ -193,6 +193,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
 
     // 6) 协议升级：交给隧道模块，缓存/压缩都不参与
     if let Some(up) = client_upgrade {
+        st.metrics.inc(&st.metrics.upgrades);
         let resp = crate::upgrade::tunnel(&parts, &site, up).await;
         return finish(&st, &ctx, resp, Some(site.id), false, started);
     }
@@ -206,6 +207,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         && !parts.headers.contains_key(header::RANGE);
     if cacheable_req {
         if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
+            st.metrics.inc(&st.metrics.cache_hits);
             let resp = cached_response(&entry);
             let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
             return finish(&st, &ctx, resp, Some(site.id), false, started);
@@ -228,6 +230,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     {
         Ok(r) => r,
         Err(e) => {
+            st.metrics.inc(&st.metrics.upstream_errors);
             tracing::warn!("回源失败 {upstream_url}：{e}");
             let resp = text_response(StatusCode::BAD_GATEWAY, "upstream_error");
             return finish(&st, &ctx, resp, Some(site.id), false, started);
@@ -237,8 +240,15 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
+    if cacheable_req {
+        st.metrics.inc(&st.metrics.cache_misses);
+    }
     // 出站压缩：缓存里存原文，这里按客户端协商结果现压
+    let before = resp.headers().get(header::CONTENT_ENCODING).is_some();
     resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+    if !before && resp.headers().get("x-compressed").is_some() {
+        st.metrics.inc(&st.metrics.compressed);
+    }
     // 补上 X-Cache 标记
     resp.headers_mut()
         .insert("x-cache", HeaderValue::from_static("MISS"));
@@ -452,6 +462,13 @@ fn finish(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
+    st.metrics.inc(&st.metrics.requests);
+    if blocked {
+        st.metrics.inc(&st.metrics.blocked);
+    }
+    st.metrics.add(&st.metrics.bytes_in, ctx.req_bytes);
+    st.metrics.add(&st.metrics.bytes_out, bytes_out);
+
     let event = TrafficEvent {
         ts: store::now(),
         ip: ctx.ip,

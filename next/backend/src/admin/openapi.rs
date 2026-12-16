@@ -48,11 +48,19 @@ use crate::models::*;
         crate::admin::system::get_settings,
         crate::admin::system::put_settings,
         crate::admin::system::clear_cache,
+        crate::admin::users::list,
+        crate::admin::users::create,
+        crate::admin::users::update,
+        crate::admin::users::delete,
+        crate::admin::apikeys::list,
+        crate::admin::apikeys::create,
+        crate::admin::apikeys::delete,
     ),
     components(schemas(
         Site, SiteInput, Rule, RuleInput, WafRule, WafRuleInput, Ban, BanInput, BanCheck,
         Cert, CertUpload, CertSelfSigned, TrafficLog, Overview,
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
+        User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
     )),
     modifiers(&SecurityAddon)
 )]

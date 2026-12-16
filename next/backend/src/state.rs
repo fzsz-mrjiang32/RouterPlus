@@ -94,6 +94,8 @@ pub struct AppState {
     pub login_limiter: crate::ratelimit::LoginLimiter,
     /// 可信反代网段：只有来自这些地址的 X-Forwarded-For 才被采信
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// 进程内指标计数
+    pub metrics: crate::metrics::Metrics,
 }
 
 impl AppState {
@@ -156,6 +158,7 @@ impl AppState {
             started: Instant::now(),
             login_limiter,
             trusted_proxies,
+            metrics: crate::metrics::Metrics::default(),
         });
         state.reload_all().await?;
         Ok(state)

@@ -6,6 +6,7 @@ pub mod compress;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod metrics;
 pub mod models;
 pub mod proxy;
 pub mod ratelimit;
