@@ -17,8 +17,12 @@ next/
 │  │  ├─ rules.rs            规则编译 + 匹配（ArcSwap 快照）
 │  │  ├─ waf.rs              WAF 规则编译 + 匹配
 │  │  ├─ bans.rs             封禁表（CIDR + 过期 + 最具体优先）
-│  │  ├─ cache.rs            响应缓存（有界、TTL）
-│  │  ├─ auth.rs             Argon2 口令 + 会话
+│  │  ├─ cache.rs            响应缓存（有界、TTL、Vary 变体）
+│  │  ├─ auth.rs             Argon2 口令 + 会话（令牌只存 sha256）
+│  │  ├─ ratelimit.rs        登录失败限速（IP + 账号，指数退避锁定）
+│  │  ├─ upgrade.rs          HTTP Upgrade 透传（WebSocket 隧道）
+│  │  ├─ compress.rs         边缘 gzip / brotli 协商压缩
+│  │  ├─ metrics.rs          Prometheus 计数器
 │  │  ├─ traffic.rs          流量事件 → 批量落库（聚合 + 采样明细）
 │  │  ├─ proxy.rs            数据面：封禁 → 站点 → 规则 → WAF → 缓存 → 回源
 │  │  ├─ tls.rs              证书解析 / 自签 / SNI 解析器（热加载）
@@ -46,7 +50,10 @@ next/
 - **SQL 显式写**：不用 ORM、不用编译期检查宏（`query!` 需要连库），迁移文件是唯一 schema 来源；查询集中在 `store.rs`，改表只动两处。
 - **类型贯通**：后端 `utoipa` 生成 OpenAPI，`rp openapi` 导出，前端 `pnpm gen:api` 生成 `schema.d.ts`；接口改字段后前端编译期就能发现。
 - **数据面流水线**：封禁闸门 → 站点匹配 → 规则（block/redirect/mock/proxy）→ WAF → 响应缓存 → 回源；每步都是独立函数，流量事件通过 channel 批量落库，不在请求路径上写 SQLite。
-- **回源头处理**：`Connection` 点名的头按逐跳头剥掉；`X-Forwarded-For` 由引擎写入真实对端 IP（丢弃客户端自带值），`X-Forwarded-Host` / `X-Forwarded-Proto` 一并补上。
+- **回源头处理**：`Connection` 点名的头按逐跳头剥掉；对端不在 `trusted_proxies` 时 `X-Forwarded-For` 一律由引擎覆盖成真实对端 IP，在可信反代之后则按链从右往左取第一个不可信地址作为客户端 IP；`X-Forwarded-Host` / `X-Forwarded-Proto` 一并补上。
+- **WebSocket 透传**：升级请求照样过封禁 / 站点 / 规则 / WAF，命中后与上游做 101 握手并双向对拷字节；`http` 与 `https` 上游都支持，首帧随 101 一起到达的情况也做了补发。
+- **边缘压缩**：按 `Accept-Encoding` 协商 br / gzip，只压完整可缓冲、未压缩的文本类响应；缓存里存原文、出站再压，因此同一份缓存能服务不同编码的客户端。
+- **鉴权分两层**：控制台账号有 `admin` / `viewer` 两种角色（viewer 只读）；外部系统用 `npk_` 前缀的 API Key，库里只存 sha256，`admin` scope 可写、`read` scope 只读，支持有效期。会话令牌同样只存哈希。
 
 ## 运行
 
@@ -80,7 +87,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 ## 测试
 
 ```bash
-cd next/backend && cargo test          # 12 项单测 + 4 项集成测试（真实服务 + 模拟上游）
+cd next/backend && cargo test          # 23 项单测 + 22 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd next/frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 
@@ -88,7 +95,7 @@ cd next/frontend && pnpm build         # vue-tsc 类型检查 + 构建
 
 | 能力 | 状态 |
 | --- | --- |
-| 登录 / 会话 / 改口令 | ✅ Argon2 + HttpOnly cookie + Bearer |
+| 登录 / 会话 / 改口令 | ✅ Argon2 + HttpOnly cookie（HTTPS 下带 Secure）+ Bearer；令牌只存 sha256 |
 | 站点 CRUD + Host 匹配（精确 / 通配 / 兜底） | ✅ |
 | 规则（block / redirect / mock / proxy） | ✅ 前缀 + 方法 + 站点范围 + 优先级 |
 | WAF（ip / path / ua / query） | ✅ |
@@ -96,6 +103,13 @@ cd next/frontend && pnpm build         # vue-tsc 类型检查 + 构建
 | 响应缓存（匿名 GET、TTL、容量上限、`Vary` 变体、`Vary: *` 不缓存） | ✅ 站点级 |
 | 流量明细 + 分钟聚合 + 概览 | ✅ 采样落库、按条件筛选 |
 | TLS 终止（自签 / 上传 PEM、SNI 热加载） | ✅ |
-| 控制台前端（8 个页面） | ✅ 概览 / 站点 / 规则 / WAF / 封禁 / 流量 / 证书 / 设置 |
+| 控制台前端（10 个页面） | ✅ 概览 / 站点 / 规则 / WAF / 封禁 / 流量 / 证书 / 账号 / API Key / 设置 |
 | 控制台路径热改 | ✅ 页面与接口整体挂在可配置前缀下（默认 `/_console`），设置页改完立即生效并自动跳转；内置「系统控制台」站点只读、不可删除 |
-| 改写步骤链 / Pages / Workers / WebSocket / 集群 / 多用户 / API Key | ⏳ 未开始，按需逐项补 |
+| WebSocket / HTTP Upgrade 透传 | ✅ 过完整控制面后与上游 101 握手并双向对拷 |
+| 边缘压缩（br / gzip） | ✅ 按 `Accept-Encoding` 协商，缓存存原文、出站再压 |
+| 多用户 + 角色 | ✅ admin 可写 / viewer 只读，至少保留一个管理员 |
+| API Key | ✅ `npk_` 前缀、库里只存哈希、`admin`/`read` scope、有效期、最近使用时间 |
+| 登录限速 | ✅ IP + 账号双维度，指数退避锁定，429 + `Retry-After` |
+| 可信反代 / 真实客户端 IP | ✅ `trusted_proxies` 网段内的 `X-Forwarded-For` 才采信 |
+| Prometheus 指标 | ✅ `GET /metrics`（需鉴权） |
+| 改写步骤链 / Pages / Workers / 集群 / nftables 内核封禁 | ⏳ 未开始，按需逐项补 |

@@ -150,7 +150,8 @@ async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Resp
         || rest == "auth"
         || rest.starts_with("auth/")
         || rest == "health"
-        || rest.starts_with("health/");
+        || rest.starts_with("health/")
+        || rest == "metrics";
     if is_api {
         let query = req
             .uri()

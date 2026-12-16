@@ -210,6 +210,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
             st.metrics.inc(&st.metrics.cache_hits);
             let resp = cached_response(&entry);
             let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+            if resp.headers().get("x-compressed").is_some() {
+                st.metrics.inc(&st.metrics.compressed);
+            }
             return finish(&st, &ctx, resp, Some(site.id), false, started);
         }
     }
@@ -244,9 +247,8 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         st.metrics.inc(&st.metrics.cache_misses);
     }
     // 出站压缩：缓存里存原文，这里按客户端协商结果现压
-    let before = resp.headers().get(header::CONTENT_ENCODING).is_some();
     resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
-    if !before && resp.headers().get("x-compressed").is_some() {
+    if resp.headers().get("x-compressed").is_some() {
         st.metrics.inc(&st.metrics.compressed);
     }
     // 补上 X-Cache 标记

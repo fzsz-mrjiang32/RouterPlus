@@ -22,3 +22,18 @@ cache_max_entries = 256
 cache_max_body_bytes = 524288
 log_level = "info"
 console_path = "/_console"
+
+# ── 安全 ─────────────────────────────────────────────────────
+# 可信反代网段：只有来自这些地址的 X-Forwarded-For 才被采信（逗号分隔的 IP/CIDR）
+trusted_proxies = []
+# 封禁闸门是否放行环回地址；生产建议 true（便于本机排障），严格环境可关掉
+ban_allow_loopback = true
+# 登录限速：窗口内失败次数达阈值后指数退避锁定
+login_max_attempts = 5
+login_window_secs = 300
+login_lock_secs = 60
+login_lock_max_secs = 1800
+
+# ── 压缩 ─────────────────────────────────────────────────────
+compression_enabled = true
+compression_min_bytes = 1024
