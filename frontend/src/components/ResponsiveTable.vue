@@ -39,11 +39,13 @@ function cell(col: any, row: any) {
   />
   <div v-else class="cards">
     <div v-for="(row, i) in data" :key="row[rowKey ?? 'id'] ?? i" class="card" @click="emit('row-click', row)">
+      <slot name="card" :row="row">
       <div v-for="col in bodyColumns" :key="col.key" class="line">
         <span class="k">{{ col.title }}</span>
         <span class="v"><component :is="cell(col, row)" /></span>
       </div>
       <div v-if="opsColumn" class="ops" @click.stop><component :is="cell(opsColumn, row)" /></div>
+      </slot>
     </div>
     <div v-if="!data.length" class="empty">暂无数据</div>
   </div>

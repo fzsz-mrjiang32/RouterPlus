@@ -11,6 +11,7 @@ import {
   PeopleOutline, KeyOutline, PersonCircleOutline, ArrowBackOutline, MenuOutline,
 } from '@vicons/ionicons5'
 import { useAuthStore } from '../stores/auth'
+import { useThemeStore } from '../stores/theme'
 import { api, type Site } from '../api'
 
 const route = useRoute()
@@ -79,6 +80,7 @@ function syncMobile() {
   isMobile.value = window.innerWidth < 900
 }
 onMounted(() => {
+  useThemeStore().loadRemote()
   syncMobile()
   window.addEventListener('resize', syncMobile)
   loadSite()

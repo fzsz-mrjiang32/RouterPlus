@@ -26,6 +26,7 @@ const ws = ref<WsSessionInfo[]>([])
 let wsTimer: number | undefined
 
 const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
+const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
 /** 手机上默认收起筛选面板（表格已经很窄了） */
 const showFilters = ref(window.innerWidth >= 900)
 const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
@@ -182,9 +183,26 @@ onUnmounted(() => {
       </n-space>
     </n-card>
 
-    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open">
+      <template #card="{ row }">
+        <div class="ticket">
+          <div class="ticket-top">
+            <span class="code" :class="row.status >= 500 ? 'c-bad' : row.status >= 400 ? 'c-warn' : 'c-ok'">{{ row.status }}</span>
+            <span class="dur">{{ row.durationMs }} ms</span>
+          </div>
+          <div class="ticket-path">{{ row.method }} {{ row.path }}</div>
+          <div class="ticket-meta">
+            <span>{{ row.ip }}</span>
+            <span class="dim">站点 {{ row.siteId ?? '—' }}</span>
+          </div>
+          <div class="ticket-rule">
+            {{ row.ruleId ? `命中规则 #${row.ruleId}` : '未命中规则' }}
+          </div>
+        </div>
+      </template>
+    </ResponsiveTable>
 
-    <n-drawer :show="!!detail" :width="640" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
+    <n-drawer :show="!!detail" :width="drawerWidth" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
       <n-drawer-content :title="detail ? `请求详情 #${detail.id}` : '请求详情'" closable>
         <n-tabs v-if="detail" type="line" animated>
           <n-tab-pane name="summary" tab="概要">
@@ -255,6 +273,17 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.ticket { display: flex; flex-direction: column; gap: 4px; }
+.ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
+.ticket-top .code { font-size: 20px; font-weight: 700; line-height: 1.1; }
+.ticket-top .dur { font-size: 12px; opacity: 0.6; }
+.c-ok { color: var(--rp-primary, #18a058); }
+.c-warn { color: #f0a020; }
+.c-bad { color: #d03050; }
+.ticket-path { font-size: 14px; font-weight: 500; word-break: break-all; }
+.ticket-meta { display: flex; justify-content: space-between; font-size: 12px; opacity: 0.75; }
+.ticket-meta .dim { opacity: 0.8; }
+.ticket-rule { font-size: 12px; opacity: 0.6; border-top: 1px dashed rgba(127,127,127,.25); padding-top: 4px; }
 .section-label {
   font-size: 12px;
   color: #8a8f98;

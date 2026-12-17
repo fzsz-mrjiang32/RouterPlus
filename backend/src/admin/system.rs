@@ -91,9 +91,9 @@ pub async fn put_settings(
         .ok_or_else(|| AppError::BadRequest("设置必须是 JSON 对象".into()))?;
     // 未知键一律拒绝：静默忽略会让「保存成功但没生效」变成常态（C3.3 / M1）。
     for key in obj.keys() {
-        if !matches!(key.as_str(), "trafficSampleRate" | "consolePath") {
+        if !matches!(key.as_str(), "trafficSampleRate" | "consolePath" | "ui") {
             return Err(AppError::BadRequest(format!(
-                "未知设置项 `{key}`：设置接口不接受未知键（可用键：trafficSampleRate、consolePath）"
+                "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui"
             )));
         }
     }
@@ -129,6 +129,12 @@ pub async fn put_settings(
     for (k, v) in obj {
         match k.as_str() {
             "trafficSampleRate" => {
+                saved.insert(k.clone(), v.clone());
+            }
+            "ui" => {
+                if !v.is_object() {
+                    return Err(AppError::invalid("ui", "invalid_value", "ui 必须是 JSON 对象"));
+                }
                 saved.insert(k.clone(), v.clone());
             }
             "consolePath" => {
