@@ -12,6 +12,9 @@ const cacheMaxEntries = ref(256)
 const cacheMaxBodyBytes = ref(524288)
 const banAllowLoopback = ref(true)
 const login = reactive({ maxAttempts: 5, windowSecs: 300, lockSecs: 60, lockMaxSecs: 1800 })
+const underAttack = ref('off')
+const uaWhitelist = ref('')
+const uaRate = ref(60)
 const pwd = reactive({ current: '', next: '', confirm: '' })
 const saving = ref(false)
 
@@ -28,6 +31,9 @@ async function load() {
     login.windowSecs = Number(settings.loginWindowSecs ?? 300)
     login.lockSecs = Number(settings.loginLockSecs ?? 60)
     login.lockMaxSecs = Number(settings.loginLockMaxSecs ?? 1800)
+    underAttack.value = String(settings.underAttack ?? 'off')
+    uaWhitelist.value = String(settings.underAttackWhitelist ?? '')
+    uaRate.value = Number(settings.underAttackRatePerMin ?? 60)
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
@@ -110,6 +116,29 @@ onMounted(load)
             <n-input-number v-model:value="captureMaxBytes" :min="0" :max="1048576" :step="512" style="width: 160px" />
             <span class="hint">字节</span>
             <n-button size="small" :loading="saving" @click="save({ captureMaxBytes }, '采集上限已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="Under Attack" class="section">
+      <n-form label-placement="left" label-width="130" :show-feedback="false">
+        <n-form-item label="模式">
+          <n-space align="center" :size="10">
+            <n-select v-model:value="underAttack" style="width: 180px" :options="[{label:'关闭',value:'off'},{label:'JS 挑战',value:'challenge'},{label:'限速',value:'ratelimit'}]" />
+            <n-button size="small" :loading="saving" @click="save({ underAttack }, '已切换')">应用</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="白名单">
+          <n-space align="center" :size="10">
+            <n-input v-model:value="uaWhitelist" placeholder="IP/CIDR，逗号分隔" style="width: 260px" />
+            <n-button size="small" :loading="saving" @click="save({ underAttackWhitelist: uaWhitelist }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="每分钟配额">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="uaRate" :min="1" :max="100000" style="width: 140px" />
+            <n-button size="small" :loading="saving" @click="save({ underAttackRatePerMin: uaRate }, '已保存')">保存</n-button>
           </n-space>
         </n-form-item>
       </n-form>

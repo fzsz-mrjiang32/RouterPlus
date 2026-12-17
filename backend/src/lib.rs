@@ -18,6 +18,7 @@ pub mod state;
 pub mod store;
 pub mod tls;
 pub mod traffic;
+pub mod underattack;
 pub mod upgrade;
 pub mod waf;
 pub mod ws;

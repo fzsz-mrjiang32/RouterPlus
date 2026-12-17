@@ -3,7 +3,7 @@ import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   NLayout, NLayoutSider, NLayoutHeader, NLayoutContent, NMenu, NIcon, NButton, NSpace, NText,
-  NTag, NDrawer, NDrawerContent, NDropdown,
+  NTag, NDrawer, NDrawerContent, NDropdown, NAlert,
 } from 'naive-ui'
 import {
   SpeedometerOutline, ServerOutline, OptionsOutline, ShieldCheckmarkOutline,
@@ -30,6 +30,8 @@ const siteId = computed(() => {
 const inSite = computed(() => siteId.value !== null)
 const isGlobalScope = computed(() => siteId.value === 0)
 const site = ref<Site | null>(null)
+const underAttack = ref('off')
+const uaBanner = ref(false)
 
 const globalMenu = [
   { label: '概览', key: 'dashboard', icon: icon(SpeedometerOutline) },
@@ -81,6 +83,10 @@ function syncMobile() {
 }
 onMounted(() => {
   useThemeStore().loadRemote()
+  api.getSettings().then((s) => {
+    underAttack.value = String((s as any).underAttack ?? 'off')
+    uaBanner.value = underAttack.value !== 'off'
+  }).catch(() => {})
   syncMobile()
   window.addEventListener('resize', syncMobile)
   loadSite()
@@ -155,6 +161,9 @@ async function onUser(key: string) {
         </n-space>
       </n-layout-header>
 
+      <n-alert v-if="uaBanner" type="error" :bordered="false" closable class="m-2">
+        Under Attack 模式已开启（{{ underAttack }}）——所有未被白名单放行的请求都会被挑战或限速。
+      </n-alert>
       <n-layout-content class="bg-#f5f6f9 min-h-[calc(100vh-56px)]">
         <router-view />
       </n-layout-content>

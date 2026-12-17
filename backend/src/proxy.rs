@@ -148,6 +148,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         }
     }
 
+    // 1.5) Under Attack 闸门（off / challenge / ratelimit）
+    if let Some(resp) = st.under_attack.gate(ip, &parts.headers, &path) {
+        return finish(&st, &ctx, resp, None, true, started, None).await;
+    }
+
     // 2) 站点匹配
     let site = st.sites.load().match_host(&host, port).cloned();
     let site_id = site.as_ref().map(|s| s.id);

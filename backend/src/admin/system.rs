@@ -86,6 +86,9 @@ pub async fn get_settings(State(st): State<Arc<AppState>>) -> AppResult<Json<Val
     map.insert("loginWindowSecs".into(), json!(rt.login_window_secs));
     map.insert("loginLockSecs".into(), json!(rt.login_lock_secs));
     map.insert("loginLockMaxSecs".into(), json!(rt.login_lock_max_secs));
+    map.insert("underAttack".into(), json!(st.under_attack.mode().as_str()));
+    map.insert("underAttackWhitelist".into(), json!(st.under_attack.whitelist_text()));
+    map.insert("underAttackRatePerMin".into(), json!(st.under_attack.rate_per_min()));
     Ok(Json(Value::Object(map)))
 }
 
@@ -113,6 +116,9 @@ pub async fn put_settings(
                 | "loginWindowSecs"
                 | "loginLockSecs"
                 | "loginLockMaxSecs"
+                | "underAttack"
+                | "underAttackWhitelist"
+                | "underAttackRatePerMin"
         ) {
             return Err(AppError::BadRequest(format!(
                 "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui"
@@ -201,6 +207,53 @@ pub async fn put_settings(
             }
         }
     }
+    if obj.contains_key("underAttack")
+        || obj.contains_key("underAttackWhitelist")
+        || obj.contains_key("underAttackRatePerMin")
+    {
+        let mode = obj
+            .get("underAttack")
+            .map(|v| {
+                v.as_str()
+                    .map(crate::underattack::Mode::parse)
+                    .ok_or_else(|| {
+                        AppError::invalid("underAttack", "invalid_value", "必须是字符串")
+                    })
+            })
+            .transpose()?
+            .unwrap_or_else(|| st.under_attack.mode());
+        let whitelist = obj
+            .get("underAttackWhitelist")
+            .map(|v| {
+                v.as_str()
+                    .map(crate::underattack::parse_whitelist)
+                    .ok_or_else(|| {
+                        AppError::invalid(
+                            "underAttackWhitelist",
+                            "invalid_value",
+                            "逗号分隔的 IP/CIDR",
+                        )
+                    })
+            })
+            .transpose()?
+            .unwrap_or_else(|| crate::underattack::parse_whitelist(&st.under_attack.whitelist_text()));
+        let rate = obj
+            .get("underAttackRatePerMin")
+            .map(|v| {
+                v.as_i64()
+                    .filter(|n| (1..=100_000).contains(n))
+                    .ok_or_else(|| {
+                        AppError::invalid(
+                            "underAttackRatePerMin",
+                            "invalid_value",
+                            "范围 1–100000 次/分钟",
+                        )
+                    })
+            })
+            .transpose()?
+            .unwrap_or(st.under_attack.rate_per_min() as i64);
+        st.under_attack.set(mode, whitelist, rate as u32);
+    }
     st.cache.set_max_entries(rt.cache_max_entries);
     st.login_limiter.update_limits(crate::ratelimit::Limits {
         max_attempts: rt.login_max_attempts,
@@ -231,7 +284,8 @@ pub async fn put_settings(
                 saved.insert(k.clone(), v.clone());
             }
             "captureMaxBytes" | "cacheMaxEntries" | "cacheMaxBodyBytes" | "banAllowLoopback"
-            | "loginMaxAttempts" | "loginWindowSecs" | "loginLockSecs" | "loginLockMaxSecs" => {
+            | "loginMaxAttempts" | "loginWindowSecs" | "loginLockSecs" | "loginLockMaxSecs"
+            | "underAttack" | "underAttackWhitelist" | "underAttackRatePerMin" => {
                 saved.insert(k.clone(), v.clone());
             }
             "ui" => {

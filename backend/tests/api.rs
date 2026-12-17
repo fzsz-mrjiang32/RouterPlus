@@ -2356,3 +2356,89 @@ async fn settings_runtime_hot_reload() {
         .unwrap();
     assert_eq!(resp.status(), 200, "改回 true 应立即放行");
 }
+
+
+/// Under Attack · challenge：没有 cookie 返回 503 + 脚本，带 cookie 放行。
+#[tokio::test]
+async fn under_attack_challenge_requires_cookie() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({"name": "ua", "serverNames": ["ua.local"], "upstreamScheme": "http",
+               "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port}),
+    )
+    .await;
+    client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"underAttack": "challenge"}))
+        .send()
+        .await
+        .unwrap();
+
+    let resp = client.get(format!("{}/ok", h.base)).header("host", "ua.local").send().await.unwrap();
+    assert_eq!(resp.status(), 503, "无 cookie 应被挑战");
+    let body = resp.text().await.unwrap();
+    assert!(body.contains("document.cookie"), "挑战页要设置 cookie：{body}");
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "ua.local")
+        .header("cookie", "rp_ua=ok")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "带 cookie 应放行");
+
+    // 关闭后立即恢复
+    client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"underAttack": "off"}))
+        .send()
+        .await
+        .unwrap();
+    let resp = client.get(format!("{}/ok", h.base)).header("host", "ua.local").send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+/// Under Attack · ratelimit：超过每分钟配额返回 429 + Retry-After。
+#[tokio::test]
+async fn under_attack_ratelimit_blocks_burst() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({"name": "ua2", "serverNames": ["ua2.local"], "upstreamScheme": "http",
+               "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port}),
+    )
+    .await;
+    client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"underAttack": "ratelimit", "underAttackRatePerMin": 1}))
+        .send()
+        .await
+        .unwrap();
+
+    let first = client.get(format!("{}/ok", h.base)).header("host", "ua2.local").send().await.unwrap();
+    assert_eq!(first.status(), 200, "第一条应放行");
+    let second = client.get(format!("{}/ok", h.base)).header("host", "ua2.local").send().await.unwrap();
+    assert_eq!(second.status(), 429, "超过配额应 429");
+    assert!(second.headers().get("retry-after").is_some());
+
+    client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"underAttack": "off"}))
+        .send()
+        .await
+        .unwrap();
+}

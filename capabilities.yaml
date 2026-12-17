@@ -391,12 +391,13 @@ capabilities:
     reason: 只保留用户态闸门；内核态封禁未接，面板不再提供开关
     replacement: ban.gate
 
-  - id: console.under_attack
-    title: Under Attack 模式
-    status: retired
-    surface: ["data-plane:console.under_attack"]
-    reason: 旧实现的开关写库但不生效；rewrite 不提供该开关
-    replacement: null
+  - id: under_attack.mode
+    title: Under Attack（off / JS 挑战 / 限速三态）
+    status: implemented
+    surface: ["rest:/api/settings", "console:site-settings", "data-plane:proxy.under_attack"]
+    plane: backend/src/underattack.rs:pub fn gate
+    e2e: under_attack_challenge_requires_cookie
+    since: "neo-2.0.0-a2"
 
   - id: traffic.replay
     title: 流量回放

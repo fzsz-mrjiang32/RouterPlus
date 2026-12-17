@@ -20,6 +20,7 @@ use crate::rules::RuleSet;
 use crate::tls::TlsStore;
 use crate::traffic::TrafficEvent;
 use crate::waf::WafSet;
+use crate::underattack;
 use crate::ws::WsRegistry;
 use crate::{store, tls};
 
@@ -129,6 +130,8 @@ pub struct AppState {
     pub ws: WsRegistry,
     /// 运行期可热改的参数（证据采集上限 / 缓存容量 / 环回放行 / 登录限速）
     pub runtime: ArcSwap<RuntimeCfg>,
+    /// Under Attack 三态（设置页热切换）
+    pub under_attack: Arc<underattack::UnderAttack>,
 }
 
 impl AppState {
@@ -150,7 +153,17 @@ impl AppState {
         let cache = Cache::new(cfg.cache_max_entries);
         let mut runtime_cfg = RuntimeCfg::from_config(&cfg);
         // 库里存过的运行参数优先于 rp.toml（重启后仍然生效）
+        let mut saved_ua = (underattack::Mode::Off, Vec::new(), 60u32);
         if let Some(serde_json::Value::Object(m)) = store::get_setting(&db, "all").await? {
+            if let Some(v) = m.get("underAttack").and_then(|v| v.as_str()) {
+                saved_ua.0 = underattack::Mode::parse(v);
+            }
+            if let Some(v) = m.get("underAttackWhitelist").and_then(|v| v.as_str()) {
+                saved_ua.1 = underattack::parse_whitelist(v);
+            }
+            if let Some(n) = m.get("underAttackRatePerMin").and_then(|v| v.as_i64()) {
+                saved_ua.2 = n.max(1) as u32;
+            }
             let num = |k: &str| m.get(k).and_then(|v| v.as_i64());
             if let Some(n) = num("captureMaxBytes") { runtime_cfg.capture_max_bytes = n as usize; }
             if let Some(n) = num("cacheMaxEntries") { runtime_cfg.cache_max_entries = n.max(1) as usize; }
@@ -187,6 +200,8 @@ impl AppState {
             lock_max: std::time::Duration::from_secs(cfg.login_lock_max_secs.max(1)),
         });
 
+        let under_attack = underattack::UnderAttack::default();
+        under_attack.set(saved_ua.0, saved_ua.1, saved_ua.2);
         let state = Arc::new(Self {
             cfg,
             db,
@@ -207,6 +222,7 @@ impl AppState {
             metrics: crate::metrics::Metrics::default(),
             ws: WsRegistry::default(),
             runtime: ArcSwap::from_pointee(runtime_cfg),
+            under_attack: Arc::new(under_attack),
         });
         state.reload_all().await?;
         Ok(state)
