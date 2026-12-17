@@ -120,6 +120,7 @@ impl AppState {
             .build();
         let http = Client::builder(TokioExecutor::new()).build(connector);
         let cache = Cache::new(cfg.cache_max_entries);
+        let capture_limit = cfg.capture_max_bytes;
         let sample_rate = Arc::new(AtomicU64::new(
             cfg.traffic_sample_rate.clamp(0.0, 1.0).to_bits(),
         ));
@@ -165,7 +166,7 @@ impl AppState {
             trusted_proxies,
             metrics: crate::metrics::Metrics::default(),
             ws: WsRegistry::default(),
-            capture_max_bytes: Arc::new(AtomicUsize::new(cfg.capture_max_bytes)),
+            capture_max_bytes: Arc::new(AtomicUsize::new(capture_limit)),
         });
         state.reload_all().await?;
         Ok(state)
