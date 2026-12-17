@@ -1,0 +1,58 @@
+<script setup lang="ts">
+/** 桌面表格 / 手机卡片两套渲染；render 函数（按钮、标签）在卡片里同样生效。 */
+import { computed, defineComponent, h, onMounted, onUnmounted, ref } from 'vue'
+import { NDataTable } from 'naive-ui'
+
+const props = withDefaults(defineProps<{ columns: any[]; data: any[]; loading?: boolean; maxHeight?: number; rowKey?: string }>(), {
+  loading: false,
+  maxHeight: 560,
+})
+const emit = defineEmits<{ (e: 'row-click', row: any): void }>()
+
+const isMobile = ref(false)
+const sync = () => (isMobile.value = window.innerWidth < 900)
+onMounted(() => { sync(); window.addEventListener('resize', sync) })
+onUnmounted(() => window.removeEventListener('resize', sync))
+
+const bodyColumns = computed(() => props.columns.filter((c) => c.key !== 'ops' && c.key !== 'actions'))
+const opsColumn = computed(() => props.columns.find((c) => c.key === 'ops' || c.key === 'actions'))
+
+function cell(col: any, row: any) {
+  const out = col.render ? col.render(row) : row[col.key]
+  return defineComponent({
+    render: () => (out && typeof out === 'object' ? out : h('span', null, out == null || out === '' ? '—' : String(out))),
+  })
+}
+</script>
+
+<template>
+  <n-data-table
+    v-if="!isMobile"
+    :columns="columns"
+    :data="data"
+    :loading="loading"
+    :bordered="false"
+    :max-height="maxHeight"
+    :row-props="(row: any) => ({ style: 'cursor:pointer', onClick: () => emit('row-click', row) })"
+  />
+  <div v-else class="cards">
+    <div v-for="(row, i) in data" :key="row[rowKey ?? 'id'] ?? i" class="card" @click="emit('row-click', row)">
+      <div v-for="col in bodyColumns" :key="col.key" class="line">
+        <span class="k">{{ col.title }}</span>
+        <span class="v"><component :is="cell(col, row)" /></span>
+      </div>
+      <div v-if="opsColumn" class="ops" @click.stop><component :is="cell(opsColumn, row)" /></div>
+    </div>
+    <div v-if="!data.length" class="empty">暂无数据</div>
+  </div>
+</template>
+
+<style scoped>
+.cards { display: flex; flex-direction: column; gap: 8px; }
+.card { background: rgba(127, 127, 127, 0.06); border-radius: 10px; padding: 10px 12px; }
+.line { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; }
+.k { color: #8a8f98; flex: 0 0 auto; }
+.v { text-align: right; word-break: break-all; }
+.ops { margin-top: 6px; display: flex; justify-content: flex-end; }
+.empty { text-align: center; opacity: 0.55; padding: 24px 0; font-size: 13px; }
+</style>

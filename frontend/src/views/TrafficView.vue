@@ -7,6 +7,7 @@ import {
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
 import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 import { formatBytes, formatTime, statusType } from '../utils/format'
 
 const route = useRoute()
@@ -189,14 +190,7 @@ onUnmounted(() => {
       </n-space>
     </n-card>
 
-    <n-data-table
-      :columns="columns"
-      :data="rows"
-      :loading="loading"
-      :bordered="false"
-      :max-height="560"
-      :row-props="(row: TrafficLog) => ({ style: 'cursor:pointer', onClick: () => open(row) })"
-    />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open" />
 
     <n-drawer :show="!!detail" :width="640" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
       <n-drawer-content :title="detail ? `请求详情 #${detail.id}` : '请求详情'" closable>

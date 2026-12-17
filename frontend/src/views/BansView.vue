@@ -6,6 +6,7 @@ import {
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { api, type Ban } from '../api'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 import { formatRemain, formatTime } from '../utils/format'
 
 const message = useMessage()
@@ -139,6 +140,6 @@ onMounted(load)
       </n-space>
     </n-card>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" />
   </div>
 </template>

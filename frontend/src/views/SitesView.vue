@@ -7,6 +7,7 @@ import {
 import type { DataTableColumns } from 'naive-ui'
 import { useRouter } from 'vue-router'
 import { api, type Site, type SiteInput } from '../api'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 
 const router = useRouter()
 const message = useMessage()
@@ -176,7 +177,7 @@ onMounted(load)
       </n-space>
     </div>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" />
 
     <n-drawer v-model:show="showForm" :width="480" placement="right">
       <n-drawer-content :title="editingId == null ? '新建站点' : '编辑站点'">
