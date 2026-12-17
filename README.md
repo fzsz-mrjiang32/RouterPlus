@@ -1,35 +1,7 @@
 # RouterPlus++（neo 线）
 
-自托管的 HTTP/HTTPS 流量入口：按 Host + 路径把请求送到上游，按规则拦截 / 跳转 / 直回 / 改写上游，带响应缓存、边缘压缩、WebSocket 透传、WAF、封禁和流量观测。**单二进制**（数据面 + 控制面 + 内置控制台），数据落在单个 SQLite 文件里，不依赖外部服务。
-
-- 当前版本：**neo-2.0.0-a2**（pre-release；`versionCode = 202`，见 [`version.json`](version.json)）
-- 定位：自有设备 / 自有账号的协议联调、故障注入与流量分析。规则只作用于你部署的这一层，到上游始终走正常 TLS 校验。
-- 许可：GPL-3.0-or-later
-
-> 版本线说明：`neo-` 是重写版的产品线前缀，语义化版本跟在后面（`neo-2.0.0-a1` ↔ Cargo 里的 `2.0.0-a1`）。`versionCode` 是单调递增的整数，部署脚本用它判断能否升级 / 是否降级。
-
-## 能力边界
-
-界面上的每个开关都能指向一行数据面代码和一条 e2e 断言；没有实现的能力不会出现在界面上。完整登记见 [`capabilities.yaml`](capabilities.yaml)，规则见 [`docs/capability-model.md`](docs/capability-model.md)。
-
-| 能力 | 状态 |
-| --- | --- |
-| 登录 / 会话 / 改口令 / 角色（admin 可写、viewer 只读） | ✅ |
-| API Key（`npk_` 前缀、只存哈希、scope、有效期） | ✅ |
-| 站点 CRUD + Host 匹配（精确 / 通配 / 兜底） | ✅ |
-| 规则（block / redirect / mock / proxy），priority 优先的全序匹配 | ✅ |
-| 规则与 WAF 的保存期校验（非法配置 422 + 字段级错误码） | ✅ |
-| WAF（ip / path / ua / query） | ✅ |
-| 封禁（单 IP / CIDR、TTL、drop / 403），用户态闸门 | ✅ |
-| 响应缓存（TTL、容量上限、`Vary` 变体） | ✅ |
-| 流量明细 + 分钟聚合 + 概览 | ✅ |
-| TLS 终止（自签 / 上传 PEM、SNI 热加载） | ✅ |
-| 控制台（11 个页面，路径可热改，默认 `/_console`） | ✅ |
-| WebSocket / HTTP Upgrade 透传 | ✅ |
-| 边缘 gzip / brotli | ✅ |
-| Prometheus 指标 `/metrics`、健康检查 `/health` | ✅ |
-| 改写步骤链、Pages、Workers、集群、nftables 内核封禁、Under Attack、ACME | ⛔ 本版不提供（登记为 `retired`，界面无入口） |
-
+> 自托管的 HTTP/HTTPS 流量入口
+> 
 ## 目录
 
 ```
@@ -57,11 +29,12 @@ cd backend && cargo run -- openapi > ../frontend/openapi.json
 cd frontend && pnpm gen:api
 ```
 
-首次启动没有管理员时：配置了 `admin_password` 就用它，否则生成随机口令写到 `data/admin-password`（0600）。控制台默认在 `/_console`，可在设置页热改。
+首次启动：配置 `admin_password` 或使用 `data/admin-password`生成的随机密码。
+控制台默认在 `/_console`，可在设置页更改以避免未授权的访问。
 
 ## 部署与升级
 
-发布包是**预编译**的：一个 `rp` 二进制 + 已构建的 `dist/` + `version.json` + 两个脚本，目标机不需要 Rust / Node。
+发布包是预编译的 `rp` 二进制和前端dist
 
 ```bash
 tar -xzf routerplus-neo-2.0.0-a1-linux-x86_64.tar.gz
@@ -75,7 +48,8 @@ sudo ./update.sh                       # 用新包升级（自动备份、失败
 sudo ./update.sh --rollback            # 回到上一版本
 ```
 
-脚本会维护 `<prefix>/version.json`（当前版本）、`<prefix>/history.log`（部署/升级/回滚记录）和 `<prefix>/.prev/`（回滚点）。细节与参数见 [`docs/deployment.md`](docs/deployment.md)。
+脚本会维护 `<prefix>/version.json`（当前版本）、`<prefix>/history.log`（部署/升级/回滚记录）和 `<prefix>/.prev/`（回滚点）。
+细节与参数见 [`docs/deployment.md`](docs/deployment.md)。
 
 ## 工程门禁
 
