@@ -101,5 +101,6 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 - [docs/capability-model.md](docs/capability-model.md) —— 四种能力状态，以及怎么新增 / 下线一个能力
 - [docs/deployment.md](docs/deployment.md) —— 部署、升级、回滚、systemd 与目录约定
 - [docs/release-process.md](docs/release-process.md) —— 版本号、预发布、release note 四段式
+- [docs/plan.md](docs/plan.md) —— 分阶段路线图（设置中心 / 模型透明化 / Under Attack / 内核封禁 / 编辑器与重放）
 - [docs/main-port-plan.md](docs/main-port-plan.md) —— 从 main 逐步搬特性的计划（UI → Under Attack → 内核封禁 → 编辑器/回放）
 - [docs/adr/](docs/adr/) —— 架构决策记录；[docs/waivers/](docs/waivers/) —— 明确记录的欠债与到期时间
