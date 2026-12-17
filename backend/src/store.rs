@@ -790,6 +790,49 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &Value) -> AppResu
     Ok(())
 }
 
+// ── 运行期配置（P1.1）────────────────────────────────────────
+
+/// 读取库里保存的运行期参数（键 → JSON 标量）；坏行跳过，不阻塞启动。
+pub async fn load_runtime_cfg(pool: &SqlitePool) -> AppResult<serde_json::Map<String, Value>> {
+    let rows = sqlx::query("SELECT key, value FROM runtime_cfg")
+        .fetch_all(pool)
+        .await?;
+    let mut out = serde_json::Map::new();
+    for r in rows.iter() {
+        let key: String = r.get("key");
+        let raw: String = r.get("value");
+        match serde_json::from_str::<Value>(&raw) {
+            Ok(v) => {
+                out.insert(key, v);
+            }
+            Err(e) => tracing::warn!("runtime_cfg.{key} 不是合法 JSON，已忽略：{e}"),
+        }
+    }
+    Ok(out)
+}
+
+/// 只写发生变化的键（一个事务里 upsert），`updated_at` 随写入刷新。
+pub async fn save_runtime_cfg(pool: &SqlitePool, entries: &[(String, Value)]) -> AppResult<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let ts = now();
+    let mut tx = pool.begin().await?;
+    for (key, value) in entries {
+        sqlx::query(
+            "INSERT INTO runtime_cfg(key, value, updated_at) VALUES(?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        )
+        .bind(key)
+        .bind(serde_json::to_string(value)?)
+        .bind(ts)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 // ── 账号 ──────────────────────────────────────────────────────
 
 fn map_user(r: &SqliteRow) -> User {

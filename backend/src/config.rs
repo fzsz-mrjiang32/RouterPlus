@@ -2,6 +2,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::error::{AppError, AppResult};
 
 /// 启动配置：`rp.toml` + 环境变量覆盖。
 /// 业务配置（站点/规则/封禁等）全部在库里，这里只放进程级参数。
@@ -213,6 +216,166 @@ pub fn validate_console_path(raw: &str) -> Result<String, String> {
 
 fn default_capture_bytes() -> usize {
     4096
+}
+
+/// 运行期参数快照（P1.1）：起点是 `rp.toml` / 环境变量，库里 `runtime_cfg` 覆盖它。
+///
+/// 放在 `ArcSwap` 里整块替换：设置页保存 → 校验 → 落库 → 换快照，下一次请求就按新值走；
+/// 不做「部分字段已生效、部分还没生效」的中间态。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeCfg {
+    /// 证据层单条响应体最多采集多少字节（0 = 不采集）
+    pub capture_max_bytes: usize,
+    /// 响应缓存条目上限（按 Vary 变体计）
+    pub cache_max_entries: usize,
+    /// 单条响应体上限（缓存 / 边缘压缩都按它判断）
+    pub cache_max_body_bytes: usize,
+    /// 封禁闸门是否放行环回地址
+    pub ban_allow_loopback: bool,
+    /// 登录限速：窗口内最大失败次数 / 窗口秒数 / 首次锁定秒数 / 锁定上限秒数
+    pub login_max_attempts: u32,
+    pub login_window_secs: u64,
+    pub login_lock_secs: u64,
+    pub login_lock_max_secs: u64,
+}
+
+/// 字段上限：证据采集 1 MiB、单条响应体 16 MiB、缓存 65536 个变体，足够覆盖单机场景，
+/// 也挡住「填一个 0 或天文数字把内存打爆」的手滑。
+const MAX_CAPTURE_BYTES: u64 = 1024 * 1024;
+const MAX_CACHE_ENTRIES: u64 = 65_536;
+const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_LOGIN_ATTEMPTS: u64 = 100;
+const MAX_LOGIN_WINDOW: u64 = 86_400;
+const MAX_LOCK_SECS: u64 = 86_400;
+
+impl RuntimeCfg {
+    pub fn from_config(cfg: &Config) -> Self {
+        Self {
+            capture_max_bytes: cfg.capture_max_bytes,
+            cache_max_entries: cfg.cache_max_entries,
+            cache_max_body_bytes: cfg.cache_max_body_bytes,
+            ban_allow_loopback: cfg.ban_allow_loopback,
+            login_max_attempts: cfg.login_max_attempts,
+            login_window_secs: cfg.login_window_secs,
+            login_lock_secs: cfg.login_lock_secs,
+            login_lock_max_secs: cfg.login_lock_max_secs,
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "captureMaxBytes": self.capture_max_bytes,
+            "cacheMaxEntries": self.cache_max_entries,
+            "cacheMaxBodyBytes": self.cache_max_body_bytes,
+            "banAllowLoopback": self.ban_allow_loopback,
+            "loginMaxAttempts": self.login_max_attempts,
+            "loginWindowSecs": self.login_window_secs,
+            "loginLockSecs": self.login_lock_secs,
+            "loginLockMaxSecs": self.login_lock_max_secs,
+        })
+    }
+
+    /// 合并一份部分更新。任何一个字段非法就整体拒绝：不做「一半生效」。
+    pub fn merge_json(&self, patch: &Value) -> AppResult<Self> {
+        let obj = patch
+            .as_object()
+            .ok_or_else(|| AppError::BadRequest("runtime 必须是 JSON 对象".into()))?;
+        let mut next = self.clone();
+        for (key, value) in obj {
+            match key.as_str() {
+                "captureMaxBytes" => {
+                    next.capture_max_bytes = int_field(
+                        "runtime.captureMaxBytes",
+                        value,
+                        0,
+                        MAX_CAPTURE_BYTES,
+                    )? as usize;
+                }
+                "cacheMaxEntries" => {
+                    next.cache_max_entries =
+                        int_field("runtime.cacheMaxEntries", value, 1, MAX_CACHE_ENTRIES)? as usize;
+                }
+                "cacheMaxBodyBytes" => {
+                    next.cache_max_body_bytes =
+                        int_field("runtime.cacheMaxBodyBytes", value, 1, MAX_BODY_BYTES)? as usize;
+                }
+                "banAllowLoopback" => {
+                    next.ban_allow_loopback = value.as_bool().ok_or_else(|| {
+                        AppError::invalid("runtime.banAllowLoopback", "invalid_value", "必须是布尔值")
+                    })?;
+                }
+                "loginMaxAttempts" => {
+                    next.login_max_attempts =
+                        int_field("runtime.loginMaxAttempts", value, 1, MAX_LOGIN_ATTEMPTS)? as u32;
+                }
+                "loginWindowSecs" => {
+                    next.login_window_secs =
+                        int_field("runtime.loginWindowSecs", value, 5, MAX_LOGIN_WINDOW)?;
+                }
+                "loginLockSecs" => {
+                    next.login_lock_secs =
+                        int_field("runtime.loginLockSecs", value, 1, MAX_LOCK_SECS)?;
+                }
+                "loginLockMaxSecs" => {
+                    next.login_lock_max_secs =
+                        int_field("runtime.loginLockMaxSecs", value, 1, MAX_LOCK_SECS)?;
+                }
+                other => {
+                    return Err(AppError::BadRequest(format!(
+                        "未知运行参数 `{other}`：可用键：captureMaxBytes、cacheMaxEntries、cacheMaxBodyBytes、banAllowLoopback、loginMaxAttempts、loginWindowSecs、loginLockSecs、loginLockMaxSecs"
+                    )))
+                }
+            }
+        }
+        next.validate()?;
+        Ok(next)
+    }
+
+    /// 把库里读回的键值对合并到快照上；库里的旧值不认识/坏了就跳过并告警，
+    /// 让升级/降级都不会因为一条脏设置起不来。
+    pub fn apply_stored(&mut self, stored: &Map<String, Value>) {
+        for (key, value) in stored {
+            let one = Value::Object(Map::from_iter([(key.clone(), value.clone())]));
+            match self.merge_json(&one) {
+                Ok(next) => *self = next,
+                Err(e) => tracing::warn!("忽略无效的运行期设置 {key}：{e}"),
+            }
+        }
+    }
+
+    fn validate(&self) -> AppResult<()> {
+        if self.login_lock_max_secs < self.login_lock_secs {
+            return Err(AppError::invalid(
+                "runtime.loginLockMaxSecs",
+                "invalid_value",
+                "锁定上限不能小于首次锁定时长",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn login_limits(&self) -> crate::ratelimit::Limits {
+        crate::ratelimit::Limits {
+            max_attempts: self.login_max_attempts.max(1),
+            window: std::time::Duration::from_secs(self.login_window_secs.max(1)),
+            lock_base: std::time::Duration::from_secs(self.login_lock_secs.max(1)),
+            lock_max: std::time::Duration::from_secs(self.login_lock_max_secs.max(1)),
+        }
+    }
+}
+
+fn int_field(field: &'static str, value: &Value, min: u64, max: u64) -> AppResult<u64> {
+    let n = value.as_u64().ok_or_else(|| {
+        AppError::invalid(field, "invalid_value", format!("必须是 {min}~{max} 的整数"))
+    })?;
+    if !(min..=max).contains(&n) {
+        return Err(AppError::invalid(
+            field,
+            "invalid_value",
+            format!("必须是 {min}~{max} 的整数"),
+        ));
+    }
+    Ok(n)
 }
 
 #[cfg(test)]

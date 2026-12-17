@@ -4,8 +4,10 @@
 //! 但 rp 是单实例数据面，这里不做额外抽象。
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -42,16 +44,26 @@ struct Entry {
 /// 限速器：`check` 在验口令前调用，`fail` / `success` 在结果出来后调用。
 #[derive(Debug)]
 pub struct LoginLimiter {
-    limits: Limits,
+    /// 阈值可热改（设置页保存后立刻按新阈值判定）
+    limits: ArcSwap<Limits>,
     entries: Mutex<HashMap<String, Entry>>,
 }
 
 impl LoginLimiter {
     pub fn new(limits: Limits) -> Self {
         Self {
-            limits,
+            limits: ArcSwap::from_pointee(limits),
             entries: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// 换阈值：已累计的失败次数保留，下一次 `check/fail` 就按新阈值算。
+    pub fn set_limits(&self, limits: Limits) {
+        self.limits.store(Arc::new(limits));
+    }
+
+    fn limits(&self) -> Arc<Limits> {
+        self.limits.load_full()
     }
 
     /// 还能试吗？被锁则返回剩余秒数。
@@ -71,13 +83,14 @@ impl LoginLimiter {
         let Ok(mut guard) = self.entries.lock() else {
             return;
         };
+        let limits = self.limits();
         let now = Instant::now();
         let entry = guard.entry(key.to_string()).or_default();
         entry.last_seen = Some(now);
         // 窗口过期就重新计数，避免长时间低频失败也被累计
         let expired = entry
             .window_start
-            .map(|start| now.duration_since(start) > self.limits.window)
+            .map(|start| now.duration_since(start) > limits.window)
             .unwrap_or(true);
         if expired {
             entry.window_start = Some(now);
@@ -87,12 +100,12 @@ impl LoginLimiter {
             }
         }
         entry.failures = entry.failures.saturating_add(1);
-        if entry.failures >= self.limits.max_attempts {
+        if entry.failures >= limits.max_attempts {
             entry.failures = 0;
             entry.window_start = Some(now);
             entry.lock_streak = entry.lock_streak.saturating_add(1);
             let factor = 1u32 << (entry.lock_streak - 1).min(5);
-            let lock = (self.limits.lock_base * factor).min(self.limits.lock_max);
+            let lock = (limits.lock_base * factor).min(limits.lock_max);
             entry.locked_until = Some(now + lock);
         }
     }
@@ -109,8 +122,9 @@ impl LoginLimiter {
         let Ok(mut guard) = self.entries.lock() else {
             return;
         };
+        let limits = self.limits();
         let now = Instant::now();
-        let idle = self.limits.window.max(self.limits.lock_max) * 2;
+        let idle = limits.window.max(limits.lock_max) * 2;
         guard.retain(|_, e| {
             e.locked_until.map(|u| u > now).unwrap_or(false)
                 || e.last_seen

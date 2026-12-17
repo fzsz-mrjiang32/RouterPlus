@@ -110,7 +110,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     };
 
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
-    let loopback_exempt = is_loopback(ip) && st.cfg.ban_allow_loopback;
+    let loopback_exempt = is_loopback(ip) && st.rt().ban_allow_loopback;
     if !loopback_exempt {
         let now = store::now();
         if let Some(entry) = st.bans.load().check(ip, now).cloned() {
@@ -366,12 +366,13 @@ async fn maybe_cache(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok());
 
+    let body_limit = st.rt().cache_max_body_bytes;
     let want_cache = cacheable_req
         && status == StatusCode::OK
         && !has_set_cookie
         && vary_names.is_some()
         && content_length
-            .map(|n| n <= st.cfg.cache_max_body_bytes as u64)
+            .map(|n| n <= body_limit as u64)
             .unwrap_or(false);
 
     if !want_cache {
@@ -380,7 +381,7 @@ async fn maybe_cache(
     }
 
     let (parts, body) = resp.into_parts();
-    let limit = st.cfg.cache_max_body_bytes;
+    let limit = body_limit;
     match axum::body::to_bytes(body, limit).await {
         Ok(bytes) => {
             let len = bytes.len() as u64;
@@ -574,7 +575,7 @@ async fn capture_body(
     st: &Arc<AppState>,
     resp: Response<Body>,
 ) -> (Response<Body>, Option<String>) {
-    let limit = st.cfg.capture_max_bytes;
+    let limit = st.rt().capture_max_bytes;
     let ct = resp
         .headers()
         .get(header::CONTENT_TYPE)

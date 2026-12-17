@@ -274,7 +274,7 @@ export interface paths {
         };
         /** 读取全部设置（键值 JSON）。 */
         get: operations["get_settings"];
-        /** 保存设置：只接受已知键，未知键忽略；`trafficSampleRate` 立即生效。 */
+        /** 保存设置：只接受已知键；全部校验通过后才落库并生效（不会出现「一半生效 + 422」）。 */
         put: operations["put_settings"];
         post?: never;
         delete?: never;

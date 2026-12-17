@@ -22,7 +22,8 @@ struct Harness {
     upstream_port: u16,
     upstream_hits: Arc<AtomicUsize>,
     db_path: std::path::PathBuf,
-    _dir: tempfile::TempDir,
+    /// 数据目录：重启类测试要拿住它，不能让它跟着 Harness 一起被删
+    dir: Arc<tempfile::TempDir>,
 }
 
 async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
@@ -151,7 +152,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         upstream_port: upstream_addr.port(),
         upstream_hits: hits,
         db_path: cfg.db_path(),
-        _dir: dir,
+        dir: Arc::new(dir),
     }
 }
 
@@ -2252,4 +2253,174 @@ async fn stats_series_reports_buckets() {
         }
     }
     assert!(buckets > 0, "至少应有一个分钟桶");
+}
+
+/// 用同一个数据目录再起一套进程内实例：等价于「重启一次」。
+/// 返回 (base, state, 后台任务句柄)；端口重新分配，库与设置完全沿用。
+async fn boot_on(dir: &std::path::Path) -> (String, Arc<AppState>) {
+    let cfg = Config {
+        listen: "127.0.0.1:0".into(),
+        tls_listen: String::new(),
+        admin_listen: "127.0.0.1:0".into(),
+        data_dir: dir.to_path_buf(),
+        web_dir: dir.join("web"),
+        traffic_sample_rate: 1.0,
+        admin_password: "test-pass".into(),
+        ..Config::default()
+    };
+    std::fs::create_dir_all(&cfg.web_dir).unwrap();
+    let pool = db::connect(&cfg.db_path()).await.unwrap();
+    db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password))
+        .await
+        .unwrap();
+    let (tx, mut rx) = traffic::channel(256);
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let state = AppState::new(cfg, pool, tx).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = rp::app(state.clone());
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    (format!("http://{addr}"), state)
+}
+
+/// P1.1：运行期设置改完立即生效、落库、重启后仍是新值。
+#[tokio::test]
+async fn settings_hot_reload() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "hot", "serverNames": ["hot.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    let put = |patch: Value| {
+        let client = client.clone();
+        let base = h.base.clone();
+        let token = token.clone();
+        async move {
+            client
+                .put(format!("{base}/api/settings"))
+                .bearer_auth(&token)
+                .json(&patch)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let hit_site = |client: reqwest::Client, base: String| async move {
+        client
+            .get(format!("{base}/ok"))
+            .header("host", "hot.local")
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+
+    // 默认放行环回：封了也照常回源
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 600}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    assert_eq!(hit_site(client.clone(), h.base.clone()).await, 200);
+
+    // 关掉环回放行（不重启）→ 下一次请求就被封禁闸门挡住
+    let resp = put(json!({"runtime": {"banAllowLoopback": false}})).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["runtime"]["banAllowLoopback"], false);
+    assert_eq!(hit_site(client.clone(), h.base.clone()).await, 403);
+
+    // 阈值调成 1 次失败即锁：下一次错口令就被 429
+    let resp = put(json!({"runtime": {
+        "loginMaxAttempts": 1, "loginWindowSecs": 300,
+        "loginLockSecs": 30, "loginLockMaxSecs": 60,
+        "captureMaxBytes": 1234
+    }}))
+    .await;
+    assert_eq!(resp.status(), 200);
+    let wrong: Value = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "wrong-pass"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(wrong["error"].is_object(), "第一次错口令应当被拒");
+    let locked = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(locked.status(), 429, "新阈值必须立即生效");
+
+    // 非法值：422 + 字段名，且不落库
+    for bad in [
+        json!({"runtime": {"captureMaxBytes": -1}}),
+        json!({"runtime": {"cacheMaxEntries": 0}}),
+        json!({"runtime": {"loginLockSecs": 600, "loginLockMaxSecs": 60}}),
+        json!({"runtime": {"unknownKnob": 1}}),
+    ] {
+        let resp = put(bad.clone()).await;
+        let status = resp.status();
+        let err: Value = resp.json().await.unwrap();
+        assert!(
+            status == 422 || status == 400,
+            "{bad} 应被拒绝，实际 {status}"
+        );
+        if status == 422 {
+            assert!(
+                err["error"]["field"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("runtime."),
+                "422 必须带字段名：{err}"
+            );
+        }
+    }
+
+    // 重启（同一数据目录）→ 设置与封禁都还在
+    let keep = h.dir.clone(); // 句柄活到测试结束，数据目录才不会被清掉
+    let dir = keep.path().join("data");
+    drop(h);
+    let (base2, state2) = boot_on(&dir).await;
+    assert_eq!(state2.rt().capture_max_bytes, 1234);
+    assert!(!state2.rt().ban_allow_loopback);
+    assert_eq!(state2.rt().login_max_attempts, 1);
+    assert_eq!(state2.rt().cache_max_entries, 256, "未改的键保持原值");
+
+    let token2 = login(&client, &base2).await;
+    let settings: Value = client
+        .get(format!("{base2}/api/settings"))
+        .bearer_auth(&token2)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings["runtime"]["captureMaxBytes"], 1234);
+    assert_eq!(settings["runtime"]["banAllowLoopback"], false);
+    assert_eq!(settings["runtime"]["loginMaxAttempts"], 1);
 }

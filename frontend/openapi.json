@@ -586,7 +586,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "保存设置：只接受已知键，未知键忽略；`trafficSampleRate` 立即生效。",
+        "summary": "保存设置：只接受已知键；全部校验通过后才落库并生效（不会出现「一半生效 + 422」）。",
         "operationId": "put_settings",
         "responses": {
           "200": {

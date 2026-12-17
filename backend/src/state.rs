@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 
 use crate::bans::BanTable;
 use crate::cache::Cache;
-use crate::config::Config;
+use crate::config::{Config, RuntimeCfg};
 use crate::error::AppResult;
 use crate::models::Site;
 use crate::rules::RuleSet;
@@ -75,6 +75,8 @@ impl SiteTable {
 /// 全局运行状态：配置 + 数据库 + 热更新快照 + 缓存 + 流量通道。
 pub struct AppState {
     pub cfg: Config,
+    /// 运行期参数快照（P1.1）：采集上限 / 缓存容量 / 环回放行 / 登录限速，设置页热改
+    pub runtime: ArcSwap<RuntimeCfg>,
     pub db: SqlitePool,
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleSet>,
@@ -117,7 +119,13 @@ impl AppState {
             .enable_http1()
             .build();
         let http = Client::builder(TokioExecutor::new()).build(connector);
-        let cache = Cache::new(cfg.cache_max_entries);
+        // 库里的运行期设置优先于 rp.toml（rp.toml 只作为首次启动的默认值）。
+        let mut runtime = RuntimeCfg::from_config(&cfg);
+        match store::load_runtime_cfg(&db).await {
+            Ok(saved) => runtime.apply_stored(&saved),
+            Err(e) => tracing::warn!("读取运行期设置失败，按 rp.toml 启动：{e}"),
+        }
+        let cache = Cache::new(runtime.cache_max_entries);
         let sample_rate = Arc::new(AtomicU64::new(
             cfg.traffic_sample_rate.clamp(0.0, 1.0).to_bits(),
         ));
@@ -137,15 +145,11 @@ impl AppState {
             .iter()
             .filter_map(|s| crate::bans::parse_net(s.trim()))
             .collect::<Vec<_>>();
-        let login_limiter = crate::ratelimit::LoginLimiter::new(crate::ratelimit::Limits {
-            max_attempts: cfg.login_max_attempts.max(1),
-            window: std::time::Duration::from_secs(cfg.login_window_secs.max(1)),
-            lock_base: std::time::Duration::from_secs(cfg.login_lock_secs.max(1)),
-            lock_max: std::time::Duration::from_secs(cfg.login_lock_max_secs.max(1)),
-        });
+        let login_limiter = crate::ratelimit::LoginLimiter::new(runtime.login_limits());
 
         let state = Arc::new(Self {
             cfg,
+            runtime: ArcSwap::from_pointee(runtime),
             db,
             sites: ArcSwap::from_pointee(SiteTable::default()),
             rules: ArcSwap::from_pointee(RuleSet::default()),
@@ -205,6 +209,18 @@ impl AppState {
         let pems = store::list_cert_pems(&self.db).await?;
         self.tls.store(Arc::new(TlsStore::build(&pems)));
         Ok(())
+    }
+
+    /// 运行期参数的当前快照：数据面每次请求读一次，拿到的是同一个整块版本。
+    pub fn rt(&self) -> Arc<RuntimeCfg> {
+        self.runtime.load_full()
+    }
+
+    /// 换上新快照并同步副作用（缓存容量、登录阈值），整块替换、不出现中间态。
+    pub fn set_runtime(&self, next: RuntimeCfg) {
+        self.cache.set_max_entries(next.cache_max_entries);
+        self.login_limiter.set_limits(next.login_limits());
+        self.runtime.store(Arc::new(next));
     }
 
     pub fn uptime_secs(&self) -> i64 {
