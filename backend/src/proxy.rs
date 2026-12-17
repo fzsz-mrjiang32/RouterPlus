@@ -63,6 +63,10 @@ struct Ctx {
     upstream_addr: String,
     /// 上游状态码
     upstream_status: Option<i64>,
+    cache_status: &'static str,
+    compressed: bool,
+    upstream_ms: Option<i64>,
+    trace_id: String,
     /// 是否是协议升级请求（101 的观测由隧道在断开时统一记账）
     ws: bool,
 }
@@ -115,6 +119,10 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         rule_name: String::new(),
         upstream_addr: String::new(),
         upstream_status: None,
+        cache_status: "",
+        compressed: false,
+        upstream_ms: None,
+        trace_id: random_trace_id(),
         ws: client_upgrade.is_some(),
     };
 
@@ -228,6 +236,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     if cacheable_req {
         if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
             st.metrics.inc(&st.metrics.cache_hits);
+            ctx.cache_status = "hit";
             let resp = cached_response(&entry);
             let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
             if resp.headers().get("x-compressed").is_some() {
@@ -262,6 +271,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     };
 
     let upstream_ms = upstream_started.elapsed().as_millis() as u64;
+    ctx.upstream_ms = Some(upstream_ms as i64);
     ctx.upstream_addr = upstream_url
         .split("://")
         .nth(1)
@@ -273,11 +283,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
     if cacheable_req {
+        ctx.cache_status = "miss";
         st.metrics.inc(&st.metrics.cache_misses);
     }
     // 出站压缩：缓存里存原文，这里按客户端协商结果现压
     resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
     if resp.headers().get("x-compressed").is_some() {
+        ctx.compressed = true;
         st.metrics.inc(&st.metrics.compressed);
     }
     // 补上 X-Cache 标记
@@ -555,6 +567,11 @@ async fn finish(
         rule_name: ctx.rule_name.clone(),
         upstream_addr: ctx.upstream_addr.clone(),
         upstream_status: ctx.upstream_status,
+        proxy_addr: st.cfg.listen.clone(),
+        cache_status: ctx.cache_status.to_string(),
+        compressed: ctx.compressed,
+        upstream_ms: ctx.upstream_ms,
+        trace_id: ctx.trace_id.clone(),
         ws: false,
         detail: Some(detail),
     };
@@ -706,4 +723,12 @@ mod tests {
             "https://up.example.com/"
         );
     }
+}
+
+/// 16 位 hex 追踪号：够区分单机请求，不需要引入 UUID 依赖。
+fn random_trace_id() -> String {
+    use rand::RngCore;
+    let mut buf = [0u8; 8];
+    rand::thread_rng().fill_bytes(&mut buf);
+    buf.iter().map(|b| format!("{b:02x}")).collect()
 }

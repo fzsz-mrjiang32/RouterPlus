@@ -1927,6 +1927,13 @@ async fn traffic_detail_captures_headers_and_body() {
                 l["upstreamAddr"]
             );
             assert_eq!(l["upstreamStatus"], 200, "要记录上游状态码");
+            assert_eq!(
+                l["traceId"].as_str().unwrap_or("").len(),
+                16,
+                "每条流量要有 16 位追踪号"
+            );
+            assert!(l["upstreamMs"].is_number(), "要记录回源耗时");
+            assert!(l["proxyAddr"].as_str().unwrap_or("").contains(':'));
             id = l["id"].as_i64();
             break;
         }

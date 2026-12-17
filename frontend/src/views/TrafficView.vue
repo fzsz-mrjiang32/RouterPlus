@@ -226,7 +226,7 @@ onUnmounted(() => {
             <span class="dim">{{ row.upstreamAddr || '本机响应' }}</span>
           </div>
           <div class="ticket-rule">
-            {{ row.ruleName || (row.ruleId ? `#${row.ruleId}` : '未命中规则') }} · {{ row.durationMs }} ms
+            {{ row.ruleName || (row.ruleId ? `#${row.ruleId}` : '未命中') }} · {{ row.durationMs }} ms{{ row.cacheStatus ? ` · ${row.cacheStatus}` : '' }}{{ row.compressed ? ' · 压缩' : '' }}
           </div>
         </div>
       </template>
@@ -244,7 +244,11 @@ onUnmounted(() => {
               <n-descriptions-item label="路径">{{ detail.path }}</n-descriptions-item>
               <n-descriptions-item label="查询串">{{ detail.query || '-' }}</n-descriptions-item>
               <n-descriptions-item label="站点 ID">{{ detail.siteId ?? '-' }}</n-descriptions-item>
-              <n-descriptions-item label="命中规则">{{ detail.ruleId ? `#${detail.ruleId}` : '未命中' }}</n-descriptions-item>
+              <n-descriptions-item label="命中规则">{{ detail.ruleName || (detail.ruleId ? `#${detail.ruleId}` : '未命中') }}</n-descriptions-item>
+              <n-descriptions-item label="追踪号">{{ detail.traceId || '—' }}</n-descriptions-item>
+              <n-descriptions-item label="入口 / 上游">{{ detail.proxyAddr || '—' }} → {{ detail.upstreamAddr || '本机响应' }}</n-descriptions-item>
+              <n-descriptions-item label="缓存 / 压缩">{{ detail.cacheStatus || '—' }} / {{ detail.compressed ? '是' : '否' }}</n-descriptions-item>
+              <n-descriptions-item label="回源耗时">{{ detail.upstreamMs == null ? '—' : detail.upstreamMs + ' ms' }}</n-descriptions-item>
               <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket / Upgrade' : 'HTTP' }}</n-descriptions-item>
               <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
               <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>

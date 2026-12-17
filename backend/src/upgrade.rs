@@ -292,6 +292,11 @@ fn trace_tunnel(
         rule_name: String::new(),
         upstream_addr: String::new(),
         upstream_status: None,
+        proxy_addr: String::new(),
+        cache_status: String::new(),
+        compressed: false,
+        upstream_ms: None,
+        trace_id: String::new(),
         ws: true,
         detail: None,
     };

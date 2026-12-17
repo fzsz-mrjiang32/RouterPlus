@@ -34,6 +34,11 @@ pub struct TrafficEvent {
     pub upstream_status: Option<i64>,
     /// 命中的规则名
     pub rule_name: String,
+    pub proxy_addr: String,
+    pub cache_status: String,
+    pub compressed: bool,
+    pub upstream_ms: Option<i64>,
+    pub trace_id: String,
     /// 证据层内容（只在采样命中时落库）
     pub detail: Option<DetailPayload>,
 }
@@ -132,6 +137,11 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 upstream_addr: e.upstream_addr.clone(),
                 upstream_status: e.upstream_status,
                 rule_name: e.rule_name.clone(),
+                proxy_addr: e.proxy_addr.clone(),
+                cache_status: e.cache_status.clone(),
+                compressed: e.compressed,
+                upstream_ms: e.upstream_ms,
+                trace_id: e.trace_id.clone(),
             };
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {

@@ -1997,7 +1997,13 @@
           "durationMs",
           "blocked",
           "ua",
-          "ws"
+          "ws",
+          "upstreamAddr",
+          "ruleName",
+          "proxyAddr",
+          "cacheStatus",
+          "compressed",
+          "traceId"
         ],
         "properties": {
           "blocked": {
@@ -2010,6 +2016,14 @@
           "bytesOut": {
             "type": "integer",
             "format": "int64"
+          },
+          "cacheStatus": {
+            "type": "string",
+            "description": "hit | miss | bypass"
+          },
+          "compressed": {
+            "type": "boolean",
+            "description": "出站是否被压缩"
           },
           "durationMs": {
             "type": "integer",
@@ -2031,6 +2045,10 @@
           "path": {
             "type": "string"
           },
+          "proxyAddr": {
+            "type": "string",
+            "description": "入口监听地址（代理侧）"
+          },
           "query": {
             "type": "string"
           },
@@ -2041,6 +2059,10 @@
             ],
             "format": "int64",
             "description": "命中的规则；NULL = 没命中"
+          },
+          "ruleName": {
+            "type": "string",
+            "description": "命中的规则名；空 = 未命中"
           },
           "siteId": {
             "type": [
@@ -2053,6 +2075,10 @@
             "type": "integer",
             "format": "int64"
           },
+          "traceId": {
+            "type": "string",
+            "description": "本次请求的追踪号（16 位 hex）"
+          },
           "ts": {
             "type": "integer",
             "format": "int64",
@@ -2060,6 +2086,26 @@
           },
           "ua": {
             "type": "string"
+          },
+          "upstreamAddr": {
+            "type": "string",
+            "description": "实际回源地址 host:port；空 = 本地响应"
+          },
+          "upstreamMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "回源耗时；本地响应为 NULL"
+          },
+          "upstreamStatus": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "上游返回的状态码；本地响应为 NULL"
           },
           "ws": {
             "type": "boolean",

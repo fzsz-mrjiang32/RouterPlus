@@ -768,6 +768,10 @@ export interface components {
             bytesIn: number;
             /** Format: int64 */
             bytesOut: number;
+            /** @description hit | miss | bypass */
+            cacheStatus: string;
+            /** @description 出站是否被压缩 */
+            compressed: boolean;
             /** Format: int64 */
             durationMs: number;
             host: string;
@@ -776,22 +780,40 @@ export interface components {
             ip: string;
             method: string;
             path: string;
+            /** @description 入口监听地址（代理侧） */
+            proxyAddr: string;
             query: string;
             /**
              * Format: int64
              * @description 命中的规则；NULL = 没命中
              */
             ruleId?: number | null;
+            /** @description 命中的规则名；空 = 未命中 */
+            ruleName: string;
             /** Format: int64 */
             siteId?: number | null;
             /** Format: int64 */
             status: number;
+            /** @description 本次请求的追踪号（16 位 hex） */
+            traceId: string;
             /**
              * Format: int64
              * @description Unix 秒
              */
             ts: number;
             ua: string;
+            /** @description 实际回源地址 host:port；空 = 本地响应 */
+            upstreamAddr: string;
+            /**
+             * Format: int64
+             * @description 回源耗时；本地响应为 NULL
+             */
+            upstreamMs?: number | null;
+            /**
+             * Format: int64
+             * @description 上游返回的状态码；本地响应为 NULL
+             */
+            upstreamStatus?: number | null;
             /** @description WebSocket/Upgrade 会话；时长按断开时间算 */
             ws: boolean;
         };

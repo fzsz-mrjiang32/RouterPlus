@@ -98,6 +98,16 @@ pub struct TrafficLog {
     pub upstream_status: Option<i64>,
     /// 命中的规则名；空 = 未命中
     pub rule_name: String,
+    /// 入口监听地址（代理侧）
+    pub proxy_addr: String,
+    /// hit | miss | bypass
+    pub cache_status: String,
+    /// 出站是否被压缩
+    pub compressed: bool,
+    /// 回源耗时；本地响应为 NULL
+    pub upstream_ms: Option<i64>,
+    /// 本次请求的追踪号（16 位 hex）
+    pub trace_id: String,
 }
 
 /// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。

@@ -91,6 +91,11 @@ entities:
       - { name: upstream_addr, type: string, doc: "实际回源地址 host:port；空 = 本地响应" }
       - { name: upstream_status, type: "int?", doc: "上游返回的状态码；本地响应为 NULL" }
       - { name: rule_name, type: string, doc: "命中的规则名；空 = 未命中" }
+      - { name: proxy_addr, type: string, doc: "入口监听地址（代理侧）" }
+      - { name: cache_status, type: string, doc: "hit | miss | bypass" }
+      - { name: compressed, type: bool, doc: "出站是否被压缩" }
+      - { name: upstream_ms, type: "int?", doc: "回源耗时；本地响应为 NULL" }
+      - { name: trace_id, type: string, doc: "本次请求的追踪号（16 位 hex）" }
 
   - name: TrafficDetail
     table: traffic_detail

@@ -2,6 +2,6 @@
   "rules": ["id", "site_id", "name", "enabled", "priority", "match_method", "match_path", "action", "target", "status", "created_at", "updated_at"],
   "sites": ["id", "name", "enabled", "listen_port", "server_names", "upstream_scheme", "upstream_host", "upstream_port", "upstream_path", "cache_enabled", "cache_ttl", "created_at", "updated_at"],
   "traffic_detail": ["traffic_id", "req_headers", "resp_headers", "resp_body", "timings", "created_at"],
-  "traffic_logs": ["id", "ts", "ip", "method", "host", "path", "query", "status", "bytes_in", "bytes_out", "duration_ms", "site_id", "blocked", "ua", "rule_id", "ws", "upstream_addr", "upstream_status", "rule_name"],
+  "traffic_logs": ["id", "ts", "ip", "method", "host", "path", "query", "status", "bytes_in", "bytes_out", "duration_ms", "site_id", "blocked", "ua", "rule_id", "ws", "upstream_addr", "upstream_status", "rule_name", "proxy_addr", "cache_status", "compressed", "upstream_ms", "trace_id"],
   "waf_rules": ["id", "name", "enabled", "kind", "pattern", "action", "created_at", "site_id"]
 }
