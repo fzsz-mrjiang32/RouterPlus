@@ -39,6 +39,7 @@ use crate::models::*;
         crate::admin::bans::check,
         crate::admin::traffic::logs,
         crate::admin::traffic::overview,
+        crate::admin::traffic::series,
         crate::admin::traffic::detail,
         crate::admin::ws::sessions,
         crate::admin::certs::list,

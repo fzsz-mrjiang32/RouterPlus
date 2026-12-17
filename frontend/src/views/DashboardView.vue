@@ -1,44 +1,58 @@
 <script setup lang="ts">
-import { h, onMounted, onUnmounted, ref } from 'vue'
-import { NCard, NGrid, NGridItem, NStatistic, NDataTable, NTag, useMessage } from 'naive-ui'
-import type { DataTableColumns } from 'naive-ui'
-import { api, type Overview, type TrafficLog } from '../api'
-import { formatBytes, formatTime, statusType } from '../utils/format'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { NCard, NGi, NGrid, NSpin, NStatistic, NTag, useMessage } from 'naive-ui'
+import { api, type Overview } from '../api'
+import { formatBytes, formatTime } from '../utils/format'
+
+interface Point { minute: number; requests: number; blocked: number; avgMs: number }
+interface Series { minutes: number; buckets: Point[]; cpuPercent: number; memBytes: number; dbBusy: number }
 
 const message = useMessage()
-const overview = ref<Overview | null>(null)
-const logs = ref<TrafficLog[]>([])
+const ov = ref<Overview | null>(null)
+const series = ref<Series | null>(null)
+const loading = ref(true)
 let timer: number | undefined
-
-const columns: DataTableColumns<TrafficLog> = [
-  { title: '时间', key: 'ts', width: 160, render: (r) => formatTime(r.ts) },
-  { title: '方法', key: 'method', width: 70 },
-  { title: 'Host', key: 'host', ellipsis: { tooltip: true } },
-  { title: '路径', key: 'path', ellipsis: { tooltip: true } },
-  {
-    title: '状态',
-    key: 'status',
-    width: 80,
-    render: (r) => h(NTag, { size: 'small', type: statusType(r.status), bordered: false }, () => String(r.status)),
-  },
-  { title: '耗时', key: 'durationMs', width: 80, render: (r) => `${r.durationMs} ms` },
-]
-
 
 async function load() {
   try {
-    overview.value = await api.overview(60)
-    logs.value = await api.listLogs({ minutes: 60, limit: 20 })
+    const [o, s] = await Promise.all([api.overview(60), api.statsSeries(60)])
+    ov.value = o
+    series.value = s
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
+  } finally {
+    loading.value = false
   }
 }
+
+/** 折线：把数值映射到 0..1，再映射到 SVG 坐标。 */
+function polyline(values: number[], w: number, h: number, maxOverride?: number) {
+  if (!values.length) return ''
+  const max = Math.max(1, maxOverride ?? Math.max(...values))
+  return values
+    .map((v, i) => {
+      const x = values.length === 1 ? w / 2 : (i / (values.length - 1)) * w
+      const y = h - (v / max) * (h - 6) - 3
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+}
+
+const buckets = computed(() => series.value?.buckets ?? [])
+const reqLine = computed(() => polyline(buckets.value.map((b) => b.requests), 720, 140))
+const blockedLine = computed(() => polyline(buckets.value.map((b) => b.blocked), 720, 140, Math.max(...buckets.value.map((b) => b.requests), 1)))
+const msLine = computed(() => polyline(buckets.value.map((b) => b.avgMs), 720, 120))
+const range = computed(() => {
+  const b = buckets.value
+  if (!b.length) return ''
+  return `${formatTime(b[0].minute * 60)} → ${formatTime(b[b.length - 1].minute * 60)}`
+})
 
 onMounted(() => {
   load()
   timer = window.setInterval(load, 5000)
 })
-onUnmounted(() => window.clearInterval(timer))
+onUnmounted(() => timer && window.clearInterval(timer))
 </script>
 
 <template>
@@ -46,44 +60,50 @@ onUnmounted(() => window.clearInterval(timer))
     <div class="page-header">
       <div>
         <h2 class="page-title">概览</h2>
-        <div class="page-subtitle">最近 60 分钟流量与运行状态，每 5 秒刷新</div>
+        <div class="page-subtitle">最近 60 分钟；进程资源每 5 秒刷新</div>
       </div>
+      <n-tag v-if="range" size="small" :bordered="false">{{ range }}</n-tag>
     </div>
 
-    <n-grid :cols="4" :x-gap="12" :y-gap="12" responsive="screen" item-responsive>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="请求数" :value="overview?.requests ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="拦截数" :value="overview?.blocked ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="5xx / 4xx 错误" :value="overview?.errors ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small">
-          <n-statistic label="出站流量" :value="formatBytes(overview?.bytesOut ?? 0)" />
-        </n-card>
-      </n-grid-item>
-    </n-grid>
+    <n-spin :show="loading">
+      <n-grid :cols="3" :x-gap="12" :y-gap="12" responsive="screen" item-responsive>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="CPU 使用率" :value="series ? series.cpuPercent.toFixed(1) + ' %' : '—'" /></n-card></n-gi>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="内存占用" :value="series ? formatBytes(series.memBytes) : '—'" /></n-card></n-gi>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="数据库忙等（累计）" :value="series ? String(series.dbBusy) : '—'" /></n-card></n-gi>
 
-    <n-grid :cols="4" :x-gap="12" :y-gap="12" class="mt-12px" responsive="screen" item-responsive>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="启用站点" :value="overview?.activeSites ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="启用规则" :value="overview?.activeRules ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="生效封禁" :value="overview?.activeBans ?? 0" /></n-card>
-      </n-grid-item>
-      <n-grid-item span="4 s:2 m:1">
-        <n-card :bordered="false" size="small"><n-statistic label="缓存条目" :value="overview?.cacheEntries ?? 0" /></n-card>
-      </n-grid-item>
-    </n-grid>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="请求数" :value="ov?.requests ?? 0" /></n-card></n-gi>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="拦截数" :value="ov?.blocked ?? 0" /></n-card></n-gi>
+        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="缓存条目" :value="ov?.cacheEntries ?? 0" /></n-card></n-gi>
+      </n-grid>
 
-    <n-card title="最近流量" :bordered="false" class="mt-16px" size="small">
-      <n-data-table :columns="columns" :data="logs" :bordered="false" size="small" :max-height="420" />
-    </n-card>
+      <n-card :bordered="false" size="small" class="mt-12px" title="请求数 / 拦截数（每分钟）">
+        <svg v-if="buckets.length" viewBox="0 0 720 140" class="chart" preserveAspectRatio="none">
+          <line x1="0" y1="137" x2="720" y2="137" stroke="rgba(127,127,127,.25)" />
+          <polyline :points="reqLine" fill="none" stroke="#18a058" stroke-width="2" />
+          <polyline :points="blockedLine" fill="none" stroke="#d03050" stroke-width="2" stroke-dasharray="5 4" />
+        </svg>
+        <div v-else class="empty">暂无数据（还没有流量，或还没到第一个分钟桶）</div>
+        <div class="legend">
+          <span><i class="dot" style="background:#18a058" />请求数</span>
+          <span><i class="dot" style="background:#d03050" />拦截数</span>
+        </div>
+      </n-card>
+
+      <n-card :bordered="false" size="small" class="mt-12px" title="平均响应时间（毫秒，每分钟）">
+        <svg v-if="buckets.length" viewBox="0 0 720 120" class="chart" preserveAspectRatio="none">
+          <line x1="0" y1="117" x2="720" y2="117" stroke="rgba(127,127,127,.25)" />
+          <polyline :points="msLine" fill="none" stroke="#2080f0" stroke-width="2" />
+        </svg>
+        <div v-else class="empty">暂无数据</div>
+        <div class="legend"><span><i class="dot" style="background:#2080f0" />平均响应时间</span></div>
+      </n-card>
+    </n-spin>
   </div>
 </template>
+
+<style scoped>
+.chart { width: 100%; height: 140px; display: block; }
+.legend { display: flex; gap: 16px; font-size: 12px; opacity: 0.75; margin-top: 6px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 5px; }
+.empty { padding: 28px 0; text-align: center; font-size: 13px; opacity: 0.55; }
+</style>

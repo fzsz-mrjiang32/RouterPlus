@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSpace, NTag, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NColorPicker, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, useMessage } from 'naive-ui'
 import { useThemeStore } from '../stores/theme'
 import { api } from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -71,6 +71,14 @@ onMounted(load)
           <n-radio-button value="auto">跟随系统</n-radio-button>
         </n-radio-group>
         <span class="op-50 text-12px">存在本机，不写服务端</span>
+      </n-space>
+      <n-space align="center" class="mt-10px">
+        <span class="text-13px">主色</span>
+        <n-color-picker v-model:value="themeStore.primary" :show-alpha="false" style="width: 140px" />
+        <span class="text-13px">圆角</span>
+        <n-select v-model:value="themeStore.radius" style="width: 110px" :options="[{ label: '小', value: 'small' }, { label: '中', value: 'medium' }, { label: '大', value: 'large' }]" />
+        <span class="text-13px">按钮尺寸</span>
+        <n-select v-model:value="themeStore.buttonSize" style="width: 110px" :options="[{ label: '紧凑', value: 'tiny' }, { label: '标准', value: 'small' }, { label: '宽大', value: 'medium' }]" />
       </n-space>
     </n-card>
 

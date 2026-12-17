@@ -331,6 +331,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 概览折线图数据：按分钟的请求/拦截/平均响应时间 + 进程资源快照。 */
+        get: operations["stats_series"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system/info": {
         parameters: {
             query?: never;
@@ -647,6 +664,16 @@ export interface components {
             status?: number;
             target?: string;
         };
+        SeriesPoint: {
+            /** Format: double */
+            avgMs: number;
+            /** Format: int64 */
+            blocked: number;
+            /** Format: int64 */
+            minute: number;
+            /** Format: int64 */
+            requests: number;
+        };
         /** @description 站点：把一组 Host 映射到上游。`server_names` 为空表示兜底站点。 */
         Site: {
             cacheEnabled: boolean;
@@ -688,6 +715,26 @@ export interface components {
             /** Format: int64 */
             upstreamPort?: number;
             upstreamScheme?: string;
+        };
+        StatsSeries: {
+            buckets: components["schemas"]["SeriesPoint"][];
+            /**
+             * Format: double
+             * @description CPU 使用率（%），自上一点以来的平均
+             */
+            cpuPercent: number;
+            /**
+             * Format: int64
+             * @description SQLite 忙等累计次数
+             */
+            dbBusy: number;
+            /**
+             * Format: int64
+             * @description 常驻内存（字节）
+             */
+            memBytes: number;
+            /** Format: int64 */
+            minutes: number;
         };
         SystemInfo: {
             adminListen: string;
@@ -1451,6 +1498,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+        };
+    };
+    stats_series: {
+        parameters: {
+            query?: {
+                /** @description 统计窗口（分钟，默认 60） */
+                minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsSeries"];
                 };
             };
         };

@@ -108,6 +108,8 @@ export const api = {
   wsSessions: () => unwrap(client.GET('/api/ws/sessions')),
   overview: (minutes = 60) =>
     unwrap(client.GET('/api/stats/overview', { params: { query: { minutes } } })),
+  statsSeries: (minutes = 60) =>
+    unwrap(client.GET('/api/stats/series', { params: { query: { minutes } } })),
 
   // 证书
   listCerts: () => unwrap(client.GET('/api/certs')),

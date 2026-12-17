@@ -76,3 +76,100 @@ pub async fn detail(
         )
     })
 }
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesPoint {
+    pub minute: i64,
+    pub requests: i64,
+    pub blocked: i64,
+    pub avg_ms: f64,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsSeries {
+    pub minutes: i64,
+    pub buckets: Vec<SeriesPoint>,
+    /// CPU 使用率（%），自上一点以来的平均
+    pub cpu_percent: f64,
+    /// 常驻内存（字节）
+    pub mem_bytes: i64,
+    /// SQLite 忙等累计次数
+    pub db_busy: i64,
+}
+
+/// 概览折线图数据：按分钟的请求/拦截/平均响应时间 + 进程资源快照。
+#[utoipa::path(operation_id = "stats_series", get, path = "/api/stats/series", tag = "stats",
+    params(("minutes" = Option<i64>, Query, description = "统计窗口（分钟，默认 60）")),
+    responses((status = 200, body = StatsSeries)))]
+pub async fn series(
+    State(st): State<std::sync::Arc<AppState>>,
+    Query(q): Query<OverviewQuery>,
+) -> AppResult<axum::Json<StatsSeries>> {
+    let minutes = q.minutes.unwrap_or(60).clamp(5, 24 * 60);
+    let since_minute = (crate::store::now() - minutes * 60) / 60;
+
+    let agg: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT minute, SUM(requests) FROM traffic_agg WHERE minute >= ? GROUP BY minute ORDER BY minute",
+    )
+    .bind(since_minute)
+    .fetch_all(&st.db)
+    .await?;
+
+    let dur: Vec<(i64, f64)> = sqlx::query_as(
+        "SELECT ts / 60 AS m, AVG(duration_ms) FROM traffic_logs WHERE ts >= ? GROUP BY m",
+    )
+    .bind(since_minute * 60)
+    .fetch_all(&st.db)
+    .await?;
+
+    let blocked: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT ts / 60 AS m, COUNT(*) FROM traffic_logs WHERE blocked = 1 AND ts >= ? GROUP BY m",
+    )
+    .bind(since_minute * 60)
+    .fetch_all(&st.db)
+    .await?;
+
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<i64, SeriesPoint> = BTreeMap::new();
+    for (m, req) in agg {
+        map.entry(m)
+            .or_insert(SeriesPoint {
+                minute: m,
+                requests: 0,
+                blocked: 0,
+                avg_ms: 0.0,
+            })
+            .requests = req;
+    }
+    for (m, ms) in dur {
+        map.entry(m)
+            .or_insert(SeriesPoint {
+                minute: m,
+                requests: 0,
+                blocked: 0,
+                avg_ms: 0.0,
+            })
+            .avg_ms = (ms * 10.0).round() / 10.0;
+    }
+    for (m, b) in blocked {
+        map.entry(m)
+            .or_insert(SeriesPoint {
+                minute: m,
+                requests: 0,
+                blocked: 0,
+                avg_ms: 0.0,
+            })
+            .blocked = b;
+    }
+
+    let (cpu_percent, mem_bytes) = crate::procstat::snapshot();
+    Ok(axum::Json(StatsSeries {
+        minutes,
+        buckets: map.into_values().collect(),
+        cpu_percent: (cpu_percent * 10.0).round() / 10.0,
+        mem_bytes: mem_bytes as i64,
+        db_busy: crate::store::db_busy() as i64,
+    }))
+}

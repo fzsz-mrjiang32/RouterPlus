@@ -6,7 +6,7 @@ const themeStore = useThemeStore()
 </script>
 
 <template>
-  <n-config-provider :locale="zhCN" :date-locale="dateZhCN" :theme="themeStore.theme">
+  <n-config-provider :locale="zhCN" :date-locale="dateZhCN" :theme="themeStore.theme" :theme-overrides="themeStore.themeOverrides">
     <n-message-provider>
       <n-dialog-provider>
         <router-view />

@@ -2204,3 +2204,52 @@ async fn api_key_scopes_are_fine_grained() {
         .unwrap();
     assert_eq!(resp.status(), 201, "sites:write 应能建站点");
 }
+
+/// 概览折线图数据：分钟桶 + 进程资源（CPU / 内存）+ 数据库忙等。
+#[tokio::test]
+async fn stats_series_reports_buckets() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "series", "serverNames": ["series.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "series.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let mut buckets = 0;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let s: Value = client
+            .get(format!("{}/api/stats/series?minutes=10", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(s["cpuPercent"].is_number(), "要有 CPU 使用率");
+        assert!(s["memBytes"].as_i64().unwrap() > 0, "要有内存占用");
+        assert!(s["dbBusy"].is_number());
+        buckets = s["buckets"].as_array().map(|a| a.len()).unwrap_or(0);
+        if buckets > 0 {
+            let b = &s["buckets"][0];
+            assert!(b["requests"].is_number() && b["avgMs"].is_number());
+            break;
+        }
+    }
+    assert!(buckets > 0, "至少应有一个分钟桶");
+}

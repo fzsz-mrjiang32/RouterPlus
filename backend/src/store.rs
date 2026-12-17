@@ -1,6 +1,7 @@
 use serde_json::Value;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{AppError, AppResult};
 use crate::models::*;
@@ -622,6 +623,17 @@ pub async fn add_traffic_agg(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// SQLite 忙等超时次数（database is locked）；只增不减，给概览曲线用。
+pub static DB_BUSY: AtomicU64 = AtomicU64::new(0);
+
+pub fn note_db_busy() {
+    DB_BUSY.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn db_busy() -> u64 {
+    DB_BUSY.load(Ordering::Relaxed)
 }
 
 pub struct TrafficFilter {

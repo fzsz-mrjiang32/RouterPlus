@@ -773,6 +773,39 @@
         }
       }
     },
+    "/api/stats/series": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "概览折线图数据：按分钟的请求/拦截/平均响应时间 + 进程资源快照。",
+        "operationId": "stats_series",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "统计窗口（分钟，默认 60）",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsSeries"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/system/info": {
       "get": {
         "tags": [
@@ -1685,6 +1718,33 @@
           }
         }
       },
+      "SeriesPoint": {
+        "type": "object",
+        "required": [
+          "minute",
+          "requests",
+          "blocked",
+          "avgMs"
+        ],
+        "properties": {
+          "avgMs": {
+            "type": "number",
+            "format": "double"
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minute": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Site": {
         "type": "object",
         "description": "站点：把一组 Host 映射到上游。`server_names` 为空表示兜底站点。",
@@ -1806,6 +1866,43 @@
           },
           "upstreamScheme": {
             "type": "string"
+          }
+        }
+      },
+      "StatsSeries": {
+        "type": "object",
+        "required": [
+          "minutes",
+          "buckets",
+          "cpuPercent",
+          "memBytes",
+          "dbBusy"
+        ],
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesPoint"
+            }
+          },
+          "cpuPercent": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU 使用率（%），自上一点以来的平均"
+          },
+          "dbBusy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "SQLite 忙等累计次数"
+          },
+          "memBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "常驻内存（字节）"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

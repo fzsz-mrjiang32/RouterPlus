@@ -128,7 +128,11 @@ impl AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
-        AppError::Internal(e.to_string())
+        let msg = e.to_string();
+        if msg.contains("database is locked") || msg.contains("database table is locked") {
+            crate::store::note_db_busy();
+        }
+        AppError::Internal(msg)
     }
 }
 

@@ -190,6 +190,14 @@ capabilities:
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
 
+  - id: stats.series
+    title: 概览折线图（请求数 / 拦截数 / 平均响应时间 + 进程资源）
+    status: implemented
+    surface: ["rest:/api/stats/series", "console:dashboard"]
+    plane: backend/src/admin/traffic.rs:series
+    e2e: stats_series_reports_buckets
+    since: "neo-2.0.0-a2"
+
   - id: metrics.prometheus
     title: Prometheus 文本指标
     status: implemented
