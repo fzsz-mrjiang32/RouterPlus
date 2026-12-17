@@ -42,16 +42,21 @@ struct Entry {
 /// 限速器：`check` 在验口令前调用，`fail` / `success` 在结果出来后调用。
 #[derive(Debug)]
 pub struct LoginLimiter {
-    limits: Limits,
+    limits: arc_swap::ArcSwap<Limits>,
     entries: Mutex<HashMap<String, Entry>>,
 }
 
 impl LoginLimiter {
     pub fn new(limits: Limits) -> Self {
         Self {
-            limits,
+            limits: arc_swap::ArcSwap::from_pointee(limits),
             entries: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// 运行期更新阈值（设置页热改）。
+    pub fn update_limits(&self, limits: Limits) {
+        self.limits.store(std::sync::Arc::new(limits));
     }
 
     /// 还能试吗？被锁则返回剩余秒数。
@@ -77,7 +82,7 @@ impl LoginLimiter {
         // 窗口过期就重新计数，避免长时间低频失败也被累计
         let expired = entry
             .window_start
-            .map(|start| now.duration_since(start) > self.limits.window)
+            .map(|start| now.duration_since(start) > self.limits.load().window)
             .unwrap_or(true);
         if expired {
             entry.window_start = Some(now);
@@ -87,12 +92,12 @@ impl LoginLimiter {
             }
         }
         entry.failures = entry.failures.saturating_add(1);
-        if entry.failures >= self.limits.max_attempts {
+        if entry.failures >= self.limits.load().max_attempts {
             entry.failures = 0;
             entry.window_start = Some(now);
             entry.lock_streak = entry.lock_streak.saturating_add(1);
             let factor = 1u32 << (entry.lock_streak - 1).min(5);
-            let lock = (self.limits.lock_base * factor).min(self.limits.lock_max);
+            let lock = (self.limits.load().lock_base * factor).min(self.limits.load().lock_max);
             entry.locked_until = Some(now + lock);
         }
     }
@@ -110,7 +115,7 @@ impl LoginLimiter {
             return;
         };
         let now = Instant::now();
-        let idle = self.limits.window.max(self.limits.lock_max) * 2;
+        let idle = self.limits.load().window.max(self.limits.load().lock_max) * 2;
         guard.retain(|_, e| {
             e.locked_until.map(|u| u > now).unwrap_or(false)
                 || e.last_seen

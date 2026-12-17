@@ -77,12 +77,15 @@ pub async fn get_settings(State(st): State<Arc<AppState>>) -> AppResult<Json<Val
         "consolePath".into(),
         json!(st.console_path.load().as_str().to_string()),
     );
-    map.insert(
-        "captureMaxBytes".into(),
-        json!(st
-            .capture_max_bytes
-            .load(std::sync::atomic::Ordering::Relaxed)),
-    );
+    let rt = **st.runtime.load();
+    map.insert("captureMaxBytes".into(), json!(rt.capture_max_bytes));
+    map.insert("cacheMaxEntries".into(), json!(rt.cache_max_entries));
+    map.insert("cacheMaxBodyBytes".into(), json!(rt.cache_max_body_bytes));
+    map.insert("banAllowLoopback".into(), json!(rt.ban_allow_loopback));
+    map.insert("loginMaxAttempts".into(), json!(rt.login_max_attempts));
+    map.insert("loginWindowSecs".into(), json!(rt.login_window_secs));
+    map.insert("loginLockSecs".into(), json!(rt.login_lock_secs));
+    map.insert("loginLockMaxSecs".into(), json!(rt.login_lock_max_secs));
     Ok(Json(Value::Object(map)))
 }
 
@@ -99,7 +102,17 @@ pub async fn put_settings(
     for key in obj.keys() {
         if !matches!(
             key.as_str(),
-            "trafficSampleRate" | "consolePath" | "ui" | "captureMaxBytes"
+            "trafficSampleRate"
+                | "consolePath"
+                | "ui"
+                | "captureMaxBytes"
+                | "cacheMaxEntries"
+                | "cacheMaxBodyBytes"
+                | "banAllowLoopback"
+                | "loginMaxAttempts"
+                | "loginWindowSecs"
+                | "loginLockSecs"
+                | "loginLockMaxSecs"
         ) {
             return Err(AppError::BadRequest(format!(
                 "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui"
@@ -119,6 +132,7 @@ pub async fn put_settings(
         }
         st.sample_rate.store(rate.to_bits(), Ordering::Relaxed);
     }
+    let mut rt = **st.runtime.load();
     if let Some(v) = obj.get("captureMaxBytes") {
         let n = v.as_i64().ok_or_else(|| {
             AppError::invalid("captureMaxBytes", "invalid_value", "必须是整数（字节）")
@@ -130,9 +144,71 @@ pub async fn put_settings(
                 "范围 0–1048576 字节",
             ));
         }
-        st.capture_max_bytes
-            .store(n as usize, std::sync::atomic::Ordering::Relaxed);
+        rt.capture_max_bytes = n as usize;
     }
+    if let Some(v) = obj.get("cacheMaxEntries") {
+        let n = v
+            .as_i64()
+            .ok_or_else(|| AppError::invalid("cacheMaxEntries", "invalid_value", "必须是整数"))?;
+        if !(1..=65536).contains(&n) {
+            return Err(AppError::invalid("cacheMaxEntries", "invalid_value", "范围 1–65536"));
+        }
+        rt.cache_max_entries = n as usize;
+    }
+    if let Some(v) = obj.get("cacheMaxBodyBytes") {
+        let n = v.as_i64().ok_or_else(|| {
+            AppError::invalid("cacheMaxBodyBytes", "invalid_value", "必须是整数（字节）")
+        })?;
+        if !(0..=64 * 1024 * 1024).contains(&n) {
+            return Err(AppError::invalid(
+                "cacheMaxBodyBytes",
+                "invalid_value",
+                "范围 0–64MiB",
+            ));
+        }
+        rt.cache_max_body_bytes = n as usize;
+    }
+    if let Some(v) = obj.get("banAllowLoopback") {
+        rt.ban_allow_loopback = v
+            .as_bool()
+            .ok_or_else(|| AppError::invalid("banAllowLoopback", "invalid_value", "必须是布尔"))?;
+    }
+    if let Some(v) = obj.get("loginMaxAttempts") {
+        let n = v.as_i64().ok_or_else(|| {
+            AppError::invalid("loginMaxAttempts", "invalid_value", "必须是整数")
+        })?;
+        if !(1..=1000).contains(&n) {
+            return Err(AppError::invalid("loginMaxAttempts", "invalid_value", "范围 1–1000"));
+        }
+        rt.login_max_attempts = n as u32;
+    }
+    for (key, field) in [
+        ("loginWindowSecs", 0),
+        ("loginLockSecs", 1),
+        ("loginLockMaxSecs", 2),
+    ] {
+        if let Some(v) = obj.get(key) {
+            let n = v
+                .as_i64()
+                .ok_or_else(|| AppError::invalid("login", "invalid_value", "必须是整数"))?;
+            if !(1..=86_400).contains(&n) {
+                return Err(AppError::invalid(key, "invalid_value", "范围 1–86400 秒"));
+            }
+            match field {
+                0 => rt.login_window_secs = n as u64,
+                1 => rt.login_lock_secs = n as u64,
+                _ => rt.login_lock_max_secs = n as u64,
+            }
+        }
+    }
+    st.cache.set_max_entries(rt.cache_max_entries);
+    st.login_limiter.update_limits(crate::ratelimit::Limits {
+        max_attempts: rt.login_max_attempts,
+        window: std::time::Duration::from_secs(rt.login_window_secs),
+        lock_base: std::time::Duration::from_secs(rt.login_lock_secs),
+        lock_max: std::time::Duration::from_secs(rt.login_lock_max_secs),
+    });
+    st.runtime.store(std::sync::Arc::new(rt));
     let mut normalized_console: Option<String> = None;
     if let Some(v) = obj.get("consolePath") {
         let raw = v
@@ -154,7 +230,8 @@ pub async fn put_settings(
             "trafficSampleRate" => {
                 saved.insert(k.clone(), v.clone());
             }
-            "captureMaxBytes" => {
+            "captureMaxBytes" | "cacheMaxEntries" | "cacheMaxBodyBytes" | "banAllowLoopback"
+            | "loginMaxAttempts" | "loginWindowSecs" | "loginLockSecs" | "loginLockMaxSecs" => {
                 saved.insert(k.clone(), v.clone());
             }
             "ui" => {

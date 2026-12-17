@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -36,15 +37,20 @@ struct Slot {
 /// 进程内响应缓存：只存完整可缓冲的匿名 GET 响应（有上限，按过期时间清理）。
 pub struct Cache {
     inner: RwLock<HashMap<String, Slot>>,
-    max_entries: usize,
+    max_entries: AtomicUsize,
 }
 
 impl Cache {
     pub fn new(max_entries: usize) -> Self {
         Self {
             inner: RwLock::new(HashMap::new()),
-            max_entries: max_entries.max(1),
+            max_entries: AtomicUsize::new(max_entries.max(1)),
         }
+    }
+
+    /// 运行期调整容量（设置页热改）；0 按 1 处理，超出后按最早淘汰。
+    pub fn set_max_entries(&self, n: usize) {
+        self.max_entries.store(n.max(1), Ordering::Relaxed);
     }
 
     /// 按当前请求取与 `Vary` 变体匹配的条目。
@@ -66,12 +72,12 @@ impl Cache {
             return;
         };
         let now = Instant::now();
-        if total_variants(&guard) >= self.max_entries && !guard.contains_key(&key) {
+        if total_variants(&guard) >= self.max_entries.load(Ordering::Relaxed) && !guard.contains_key(&key) {
             guard.retain(|_, slot| {
                 slot.variants.retain(|_, v| v.is_fresh(now));
                 !slot.variants.is_empty()
             });
-            while total_variants(&guard) >= self.max_entries {
+            while total_variants(&guard) >= self.max_entries.load(Ordering::Relaxed) {
                 let Some(first) = guard.keys().next().cloned() else {
                     break;
                 };

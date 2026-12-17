@@ -128,7 +128,7 @@ pub async fn maybe_compress(
     let Some(encoding) = negotiate(req_headers) else {
         return resp;
     };
-    let limit = st.cfg.cache_max_body_bytes;
+    let limit = st.runtime.load().cache_max_body_bytes;
     let Some(len) = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())

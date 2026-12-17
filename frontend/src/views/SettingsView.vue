@@ -8,6 +8,10 @@ const info = ref<SystemInfo | null>(null)
 const sampleRate = ref(0.05)
 const consolePath = ref('/_console')
 const captureMaxBytes = ref(4096)
+const cacheMaxEntries = ref(256)
+const cacheMaxBodyBytes = ref(524288)
+const banAllowLoopback = ref(true)
+const login = reactive({ maxAttempts: 5, windowSecs: 300, lockSecs: 60, lockMaxSecs: 1800 })
 const pwd = reactive({ current: '', next: '', confirm: '' })
 const saving = ref(false)
 
@@ -17,6 +21,13 @@ async function load() {
     sampleRate.value = Number(settings.trafficSampleRate ?? 0.05)
     consolePath.value = String(settings.consolePath ?? '/_console')
     captureMaxBytes.value = Number(settings.captureMaxBytes ?? 4096)
+    cacheMaxEntries.value = Number(settings.cacheMaxEntries ?? 256)
+    cacheMaxBodyBytes.value = Number(settings.cacheMaxBodyBytes ?? 524288)
+    banAllowLoopback.value = Boolean(settings.banAllowLoopback ?? true)
+    login.maxAttempts = Number(settings.loginMaxAttempts ?? 5)
+    login.windowSecs = Number(settings.loginWindowSecs ?? 300)
+    login.lockSecs = Number(settings.loginLockSecs ?? 60)
+    login.lockMaxSecs = Number(settings.loginLockMaxSecs ?? 1800)
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
@@ -81,11 +92,59 @@ onMounted(load)
             <n-button size="small" :loading="saving" @click="save({ trafficSampleRate: sampleRate }, '采样率已保存')">保存</n-button>
           </n-space>
         </n-form-item>
+        <n-form-item label="缓存条目上限">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="cacheMaxEntries" :min="1" :max="65536" style="width: 150px" />
+            <n-button size="small" :loading="saving" @click="save({ cacheMaxEntries }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="单条缓存上限">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="cacheMaxBodyBytes" :min="0" :max="67108864" :step="1024" style="width: 170px" />
+            <span class="hint">字节</span>
+            <n-button size="small" :loading="saving" @click="save({ cacheMaxBodyBytes }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
         <n-form-item label="证据响应体上限">
           <n-space align="center" :size="10">
             <n-input-number v-model:value="captureMaxBytes" :min="0" :max="1048576" :step="512" style="width: 160px" />
             <span class="hint">字节</span>
             <n-button size="small" :loading="saving" @click="save({ captureMaxBytes }, '采集上限已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="安全" class="section">
+      <n-form label-placement="left" label-width="130" :show-feedback="false">
+        <n-form-item label="环回地址放行">
+          <n-space align="center" :size="10">
+            <n-switch v-model:value="banAllowLoopback" />
+            <n-button size="small" :loading="saving" @click="save({ banAllowLoopback }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="登录失败次数">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="login.maxAttempts" :min="1" :max="1000" style="width: 120px" />
+            <n-button size="small" :loading="saving" @click="save({ loginMaxAttempts: login.maxAttempts }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="计数窗口（秒）">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="login.windowSecs" :min="1" :max="86400" style="width: 120px" />
+            <n-button size="small" :loading="saving" @click="save({ loginWindowSecs: login.windowSecs }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="锁定时长（秒）">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="login.lockSecs" :min="1" :max="86400" style="width: 120px" />
+            <n-button size="small" :loading="saving" @click="save({ loginLockSecs: login.lockSecs }, '已保存')">保存</n-button>
+          </n-space>
+        </n-form-item>
+        <n-form-item label="锁定上限（秒）">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="login.lockMaxSecs" :min="1" :max="86400" style="width: 120px" />
+            <n-button size="small" :loading="saving" @click="save({ loginLockMaxSecs: login.lockMaxSecs }, '已保存')">保存</n-button>
           </n-space>
         </n-form-item>
       </n-form>

@@ -1,5 +1,5 @@
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -72,6 +72,34 @@ impl SiteTable {
     }
 }
 
+/// 可在设置页热改的运行参数（启动值来自 rp.toml，改完落库并在下次启动时优先）。
+#[derive(Clone, Copy, Debug)]
+pub struct RuntimeCfg {
+    pub capture_max_bytes: usize,
+    pub cache_max_entries: usize,
+    pub cache_max_body_bytes: usize,
+    pub ban_allow_loopback: bool,
+    pub login_max_attempts: u32,
+    pub login_window_secs: u64,
+    pub login_lock_secs: u64,
+    pub login_lock_max_secs: u64,
+}
+
+impl RuntimeCfg {
+    pub fn from_config(cfg: &Config) -> Self {
+        Self {
+            capture_max_bytes: cfg.capture_max_bytes,
+            cache_max_entries: cfg.cache_max_entries,
+            cache_max_body_bytes: cfg.cache_max_body_bytes,
+            ban_allow_loopback: cfg.ban_allow_loopback,
+            login_max_attempts: cfg.login_max_attempts,
+            login_window_secs: cfg.login_window_secs,
+            login_lock_secs: cfg.login_lock_secs,
+            login_lock_max_secs: cfg.login_lock_max_secs,
+        }
+    }
+}
+
 /// 全局运行状态：配置 + 数据库 + 热更新快照 + 缓存 + 流量通道。
 pub struct AppState {
     pub cfg: Config,
@@ -99,8 +127,8 @@ pub struct AppState {
     pub metrics: crate::metrics::Metrics,
     /// 进行中的 WebSocket 会话（内存；断开后折算成一条流量日志）
     pub ws: WsRegistry,
-    /// 证据层单条响应体采集上限（设置页可热改）
-    pub capture_max_bytes: Arc<AtomicUsize>,
+    /// 运行期可热改的参数（证据采集上限 / 缓存容量 / 环回放行 / 登录限速）
+    pub runtime: ArcSwap<RuntimeCfg>,
 }
 
 impl AppState {
@@ -120,7 +148,19 @@ impl AppState {
             .build();
         let http = Client::builder(TokioExecutor::new()).build(connector);
         let cache = Cache::new(cfg.cache_max_entries);
-        let capture_limit = cfg.capture_max_bytes;
+        let mut runtime_cfg = RuntimeCfg::from_config(&cfg);
+        // 库里存过的运行参数优先于 rp.toml（重启后仍然生效）
+        if let Some(serde_json::Value::Object(m)) = store::get_setting(&db, "all").await? {
+            let num = |k: &str| m.get(k).and_then(|v| v.as_i64());
+            if let Some(n) = num("captureMaxBytes") { runtime_cfg.capture_max_bytes = n as usize; }
+            if let Some(n) = num("cacheMaxEntries") { runtime_cfg.cache_max_entries = n.max(1) as usize; }
+            if let Some(n) = num("cacheMaxBodyBytes") { runtime_cfg.cache_max_body_bytes = n as usize; }
+            if let Some(v) = m.get("banAllowLoopback").and_then(|v| v.as_bool()) { runtime_cfg.ban_allow_loopback = v; }
+            if let Some(n) = num("loginMaxAttempts") { runtime_cfg.login_max_attempts = n as u32; }
+            if let Some(n) = num("loginWindowSecs") { runtime_cfg.login_window_secs = n as u64; }
+            if let Some(n) = num("loginLockSecs") { runtime_cfg.login_lock_secs = n as u64; }
+            if let Some(n) = num("loginLockMaxSecs") { runtime_cfg.login_lock_max_secs = n as u64; }
+        }
         let sample_rate = Arc::new(AtomicU64::new(
             cfg.traffic_sample_rate.clamp(0.0, 1.0).to_bits(),
         ));
@@ -166,7 +206,7 @@ impl AppState {
             trusted_proxies,
             metrics: crate::metrics::Metrics::default(),
             ws: WsRegistry::default(),
-            capture_max_bytes: Arc::new(AtomicUsize::new(capture_limit)),
+            runtime: ArcSwap::from_pointee(runtime_cfg),
         });
         state.reload_all().await?;
         Ok(state)

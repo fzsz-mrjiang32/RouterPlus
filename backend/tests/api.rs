@@ -2262,3 +2262,90 @@ async fn stats_series_reports_buckets() {
     }
     assert!(buckets > 0, "至少应有一个分钟桶");
 }
+
+/// 运行期设置：改完立即生效（环回放行），并且 GET 能读回八个参数。
+#[tokio::test]
+async fn settings_runtime_hot_reload() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let saved: Value = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "cacheMaxEntries": 128,
+            "cacheMaxBodyBytes": 131072,
+            "banAllowLoopback": false,
+            "loginMaxAttempts": 7,
+            "loginWindowSecs": 120,
+            "loginLockSecs": 30,
+            "loginLockMaxSecs": 600,
+            "captureMaxBytes": 2048
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for key in [
+        "captureMaxBytes", "cacheMaxEntries", "cacheMaxBodyBytes", "banAllowLoopback",
+        "loginMaxAttempts", "loginWindowSecs", "loginLockSecs", "loginLockMaxSecs",
+    ] {
+        assert!(saved.get(key).is_some(), "GET 应回显 {key}");
+    }
+    assert_eq!(saved["cacheMaxEntries"], 128);
+
+    // 立即生效：关掉环回放行后，封禁 127.0.0.1 会拦到自己
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 60}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "管理面不走数据面封禁");
+
+    // 数据面请求被环回封禁拦住（证明 banAllowLoopback 已即时生效）
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "hot", "serverNames": ["hot.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "hot.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "banAllowLoopback=false 应立即生效");
+
+    // 改回 true，立即放行（不用重启）
+    client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"banAllowLoopback": true}))
+        .send()
+        .await
+        .unwrap();
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "hot.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "改回 true 应立即放行");
+}
