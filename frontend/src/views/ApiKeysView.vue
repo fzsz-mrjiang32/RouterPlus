@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { h, onMounted, reactive, ref } from 'vue'
 import {
-  NAlert, NButton, NCard, NDataTable, NForm, NFormItem, NInput, NInputNumber,
-  NSelect, NSpace, NTag, useDialog, useMessage,
+  NAlert, NButton, NCard, NCheckbox, NDataTable, NForm, NFormItem, NInput, NInputNumber,
+  NSpace, NTag, useDialog, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { api, type ApiKey } from '../api'
@@ -15,14 +15,40 @@ const loading = ref(false)
 const freshKey = ref('')
 
 const RESOURCES = ['sites', 'rules', 'waf', 'bans', 'traffic', 'certs', 'settings']
-const scopeOptions = [
-  { label: 'admin（全部读写）', value: 'admin' },
-  { label: 'read（全部只读）', value: 'read' },
-  ...RESOURCES.flatMap((r) => [
-    { label: `${r}:read（只读）`, value: `${r}:read` },
-    { label: `${r}:write（可写，含读）`, value: `${r}:write` },
-  ]),
-]
+const RESOURCE_LABEL: Record<string, string> = {
+  sites: '站点',
+  rules: '规则',
+  waf: 'WAF',
+  bans: '封禁',
+  traffic: '流量',
+  certs: '证书',
+  settings: '设置',
+}
+
+/** 勾选矩阵：写权限隐含读，取消写时如果读还勾着就降级为读。 */
+function has(res: string, level: 'read' | 'write') {
+  return form.scopes.includes(`${res}:${level}`) || (level === 'read' && form.scopes.includes(`${res}:write`))
+}
+function toggle(res: string, level: 'read' | 'write', on: boolean) {
+  const read = `${res}:read`
+  const write = `${res}:write`
+  const readBefore = form.scopes.includes(read)
+  form.scopes = form.scopes.filter((s) => s !== read && s !== write)
+  if (level === 'write') {
+    if (on) form.scopes.push(write)
+    else if (readBefore) form.scopes.push(read)
+  } else if (on) {
+    form.scopes.push(read)
+  }
+  // 去掉 admin/read 这种粗粒度选择：矩阵一旦动过，就以细粒度为准
+  form.scopes = form.scopes.filter((s) => s !== 'admin' && s !== 'read')
+}
+function setAll(mode: 'admin' | 'read' | 'none') {
+  form.scopes = mode === 'none' ? [] : [mode]
+}
+function unlocked() {
+  return !form.scopes.includes('admin') && !form.scopes.includes('read')
+}
 
 const form = reactive({ name: '', scopes: [] as string[], expiresInDays: 0 })
 
@@ -129,7 +155,23 @@ onMounted(load)
           <n-input v-model:value="form.name" placeholder="例如 ci-deploy" style="width: 180px" />
         </n-form-item>
         <n-form-item label="权限">
-          <n-select v-model:value="form.scopes" multiple :options="scopeOptions" style="width: 220px" />
+          <n-space vertical :size="6">
+            <n-space :size="6">
+              <n-button size="tiny" @click="setAll('admin')">全部读写</n-button>
+              <n-button size="tiny" @click="setAll('read')">全部只读</n-button>
+              <n-button size="tiny" quaternary @click="setAll('none')">清空</n-button>
+            </n-space>
+            <div v-if="!unlocked()" class="text-12px op-60">
+              当前是粗粒度（{{ form.scopes.join(', ' ) || '未选择' }}）；勾选下面任意一项即切换为细粒度
+            </div>
+            <div class="matrix">
+              <div v-for="res in RESOURCES" :key="res" class="matrix-row">
+                <span class="matrix-name">{{ RESOURCE_LABEL[res] ?? res }}</span>
+                <n-checkbox :checked="has(res, 'read')" @update:checked="(v: boolean) => toggle(res, 'read', v)">读</n-checkbox>
+                <n-checkbox :checked="has(res, 'write')" @update:checked="(v: boolean) => toggle(res, 'write', v)">写</n-checkbox>
+              </div>
+            </div>
+          </n-space>
         </n-form-item>
         <n-form-item label="有效天数（0=永久）">
           <n-input-number v-model:value="form.expiresInDays" :min="0" style="width: 130px" />
@@ -143,3 +185,9 @@ onMounted(load)
     <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
   </div>
 </template>
+
+<style scoped>
+.matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; }
+.matrix-row { display: flex; align-items: center; gap: 10px; }
+.matrix-name { width: 46px; font-size: 13px; opacity: 0.8; }
+</style>

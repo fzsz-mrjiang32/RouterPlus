@@ -25,6 +25,23 @@ const ws = ref<WsSessionInfo[]>([])
 let wsTimer: number | undefined
 
 const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
+/** 手机上默认收起筛选面板（表格已经很窄了） */
+const showFilters = ref(window.innerWidth >= 900)
+const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
+const banBusy = ref(false)
+
+async function banCurrentIp() {
+  if (!detail.value) return
+  banBusy.value = true
+  try {
+    await api.createBan({ target: detail.value.ip, method: banForm.method, ttlSecs: banForm.ttlSecs, reason: banForm.reason })
+    message.success(`已封禁 ${detail.value.ip}`)
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '封禁失败')
+  } finally {
+    banBusy.value = false
+  }
+}
 
 const minutesOptions = [
   { label: '最近 15 分钟', value: 15 },
@@ -154,7 +171,15 @@ onUnmounted(() => {
     </n-card>
 
     <n-card :bordered="false" size="small" class="mb-12px">
-      <n-space align="center" :wrap="true">
+      <template #header>
+        <n-space align="center" :size="8">
+          <span>筛选</span>
+          <n-button size="tiny" quaternary @click="showFilters = !showFilters">
+            {{ showFilters ? '收起' : '展开' }}
+          </n-button>
+        </n-space>
+      </template>
+      <n-space v-show="showFilters" align="center" :wrap="true">
         <n-select v-model:value="filter.minutes" :options="minutesOptions" style="width: 150px" @update:value="load" />
         <n-input v-model:value="filter.host" placeholder="Host 包含" style="width: 150px" @keyup.enter="load" />
         <n-input v-model:value="filter.ip" placeholder="IP 包含" style="width: 140px" @keyup.enter="load" />
@@ -192,6 +217,15 @@ onUnmounted(() => {
               <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
               <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
             </n-descriptions>
+
+            <n-card :bordered="false" size="small" class="mt-12px" title="封禁这个 IP">
+              <n-space align="center" :wrap="true">
+                <n-select v-model:value="banForm.method" style="width: 170px" :options="[{ label: 'status403（返回 403）', value: 'status403' }, { label: 'drop（直接断开）', value: 'drop' }]" />
+                <n-input-number v-model:value="banForm.ttlSecs" :min="0" style="width: 130px" placeholder="秒，0=永久" />
+                <n-input v-model:value="banForm.reason" style="width: 180px" placeholder="原因" />
+                <n-button type="error" :loading="banBusy" @click="banCurrentIp">封禁 {{ detail.ip }}</n-button>
+              </n-space>
+            </n-card>
           </n-tab-pane>
 
           <n-tab-pane name="req" tab="请求">
