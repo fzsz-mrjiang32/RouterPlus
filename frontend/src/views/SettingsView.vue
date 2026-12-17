@@ -170,22 +170,22 @@ onMounted(load)
           </div>
         </n-form-item>
         <n-grid :cols="1" :x-gap="12" responsive="screen" item-responsive>
-          <n-grid-item span="1 s:2">
+          <n-grid-item span="1 s:1">
             <n-form-item label="失败上限">
               <n-input-number v-model:value="runtime.loginMaxAttempts" :min="1" :max="100" class="grow" />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item span="1 s:2">
+          <n-grid-item span="1 s:1">
             <n-form-item label="窗口秒数">
               <n-input-number v-model:value="runtime.loginWindowSecs" :min="5" :max="86400" class="grow" />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item span="1 s:2">
+          <n-grid-item span="1 s:1">
             <n-form-item label="锁定秒数">
               <n-input-number v-model:value="runtime.loginLockSecs" :min="1" :max="86400" class="grow" />
             </n-form-item>
           </n-grid-item>
-          <n-grid-item span="1 s:2">
+          <n-grid-item span="1 s:1">
             <n-form-item label="锁定上限">
               <n-input-number v-model:value="runtime.loginLockMaxSecs" :min="1" :max="86400" class="grow" />
             </n-form-item>
