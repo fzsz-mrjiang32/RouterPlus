@@ -2,7 +2,7 @@
 
 自托管的 HTTP/HTTPS 流量入口：按 Host + 路径把请求送到上游，按规则拦截 / 跳转 / 直回 / 改写上游，带响应缓存、边缘压缩、WebSocket 透传、WAF、封禁和流量观测。**单二进制**（数据面 + 控制面 + 内置控制台），数据落在单个 SQLite 文件里，不依赖外部服务。
 
-- 当前版本：**neo-2.0.0-a1**（pre-release；`versionCode = 201`，见 [`version.json`](version.json)）
+- 当前版本：**neo-2.0.0-a2**（pre-release；`versionCode = 202`，见 [`version.json`](version.json)）
 - 定位：自有设备 / 自有账号的协议联调、故障注入与流量分析。规则只作用于你部署的这一层，到上游始终走正常 TLS 校验。
 - 许可：GPL-3.0-or-later
 
@@ -101,4 +101,5 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 - [docs/capability-model.md](docs/capability-model.md) —— 四种能力状态，以及怎么新增 / 下线一个能力
 - [docs/deployment.md](docs/deployment.md) —— 部署、升级、回滚、systemd 与目录约定
 - [docs/release-process.md](docs/release-process.md) —— 版本号、预发布、release note 四段式
+- [docs/main-port-plan.md](docs/main-port-plan.md) —— 从 main 逐步搬特性的计划（UI → Under Attack → 内核封禁 → 编辑器/回放）
 - [docs/adr/](docs/adr/) —— 架构决策记录；[docs/waivers/](docs/waivers/) —— 明确记录的欠债与到期时间

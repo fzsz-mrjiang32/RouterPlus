@@ -2,7 +2,7 @@
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
-  NInput, NInputNumber, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
+  NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
@@ -28,7 +28,28 @@ let wsTimer: number | undefined
 const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
 const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
 /** 手机上默认收起筛选面板（表格已经很窄了） */
-const showFilters = ref(window.innerWidth >= 900)
+const showFilter = ref(false)
+const draft = reactive({ host: '', ip: '', path: '', status: null as number | null })
+const activeCount = computed(() => [filter.host, filter.ip, filter.path, filter.status].filter((v) => v !== '' && v !== null && v !== undefined).length)
+const activeSummary = computed(() => [filter.host && `Host~${filter.host}`, filter.ip && `IP~${filter.ip}`, filter.path && `路径~${filter.path}`, filter.status && `状态 ${filter.status}`].filter(Boolean).join(' · '))
+function applyFilter() {
+  filter.host = draft.host
+  filter.ip = draft.ip
+  filter.path = draft.path
+  filter.status = draft.status
+  showFilter.value = false
+  load()
+}
+function resetFilter() {
+  draft.host = draft.ip = draft.path = ''
+  draft.status = null
+}
+function syncDraft() {
+  draft.host = filter.host
+  draft.ip = filter.ip
+  draft.path = filter.path
+  draft.status = filter.status
+}
 const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
 const banBusy = ref(false)
 
@@ -172,16 +193,24 @@ onUnmounted(() => {
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
     </n-card>
 
-    <n-card :bordered="false" size="small" class="mb-12px">
-      <n-space align="center" :wrap="true">
-        <n-select v-model:value="filter.minutes" :options="minutesOptions" style="width: 150px" @update:value="load" />
-        <n-input v-model:value="filter.host" placeholder="Host 包含" style="width: 150px" @keyup.enter="load" />
-        <n-input v-model:value="filter.ip" placeholder="IP 包含" style="width: 140px" @keyup.enter="load" />
-        <n-input v-model:value="filter.path" placeholder="路径包含" style="width: 150px" @keyup.enter="load" />
-        <n-input-number v-model:value="filter.status" placeholder="状态码" :min="100" :max="599" style="width: 110px" clearable />
-        <n-button type="primary" @click="load">查询</n-button>
+    <div class="toolbar">
+      <n-select v-model:value="filter.minutes" :options="minutesOptions" size="small" style="width: 140px" @update:value="load" />
+      <n-button size="small" @click="syncDraft(); showFilter = true">筛选{{ activeCount ? ` · ${activeCount}` : '' }}</n-button>
+      <span v-if="activeCount" class="active-hint">{{ activeSummary }}</span>
+    </div>
+
+    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" style="max-width: 520px">
+      <n-space vertical :size="12">
+        <n-input v-model:value="draft.host" placeholder="Host 包含" clearable />
+        <n-input v-model:value="draft.ip" placeholder="客户端 IP 包含" clearable />
+        <n-input v-model:value="draft.path" placeholder="路径包含" clearable />
+        <n-input-number v-model:value="draft.status" placeholder="状态码" :min="100" :max="599" clearable style="width: 100%" />
+        <n-space justify="end">
+          <n-button quaternary @click="resetFilter">重置</n-button>
+          <n-button type="primary" @click="applyFilter">应用</n-button>
+        </n-space>
       </n-space>
-    </n-card>
+    </n-modal>
 
     <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open">
       <template #card="{ row }">
@@ -284,6 +313,8 @@ onUnmounted(() => {
 .ticket-meta { display: flex; justify-content: space-between; font-size: 12px; opacity: 0.75; }
 .ticket-meta .dim { opacity: 0.8; }
 .ticket-rule { font-size: 12px; opacity: 0.6; border-top: 1px dashed rgba(127,127,127,.25); padding-top: 4px; }
+.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.active-hint { font-size: 12px; opacity: 0.55; }
 .section-label {
   font-size: 12px;
   color: #8a8f98;

@@ -1,20 +1,14 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import {
-  NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NInputNumber,
-  NSpace, useMessage,
-} from 'naive-ui'
+import { NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NInputNumber, NSpace, NSwitch, useMessage } from 'naive-ui'
 import { api, type SystemInfo } from '../api'
-import { formatTime } from '../utils/format'
 
 const message = useMessage()
 const info = ref<SystemInfo | null>(null)
 const sampleRate = ref(0.05)
-const savingRate = ref(false)
 const consolePath = ref('/_console')
-const savingConsole = ref(false)
 const pwd = reactive({ current: '', next: '', confirm: '' })
-const savingPwd = ref(false)
+const saving = ref(false)
 
 async function load() {
   try {
@@ -27,64 +21,28 @@ async function load() {
   }
 }
 
-async function saveRate() {
-  savingRate.value = true
+async function save(patch: Record<string, unknown>, tip: string) {
+  saving.value = true
   try {
-    await api.putSettings({ trafficSampleRate: sampleRate.value })
-    message.success('采样率已保存，立即生效')
+    await api.putSettings(patch)
+    message.success(tip)
   } catch (e) {
     message.error(e instanceof Error ? e.message : '保存失败')
   } finally {
-    savingRate.value = false
+    saving.value = false
   }
 }
 
-async function saveConsole() {
-  if (!/^\/[A-Za-z0-9\-._~]+(\/[A-Za-z0-9\-._~]+)*$/.test(consolePath.value.trim())) {
-    message.warning('路径需以 / 开头，例如 /_console')
-    return
-  }
-  savingConsole.value = true
-  try {
-    const saved = await api.putSettings({ consolePath: consolePath.value.trim() })
-    const path = String(saved.consolePath ?? consolePath.value.trim())
-    message.success('控制台路径已更新，正在跳转…')
-    const hash = location.hash || '#/settings'
-    setTimeout(() => { location.href = `${path}/${hash}` }, 500)
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : '保存失败')
-  } finally {
-    savingConsole.value = false
-  }
-}
-
-async function savePassword() {
-  if (!pwd.current || !pwd.next) {
-    message.warning('请填写当前口令与新口令')
-    return
-  }
-  if (pwd.next !== pwd.confirm) {
-    message.warning('两次输入的新口令不一致')
-    return
-  }
-  savingPwd.value = true
+async function changePwd() {
+  if (pwd.next.length < 8) return message.warning('新口令至少 8 位')
+  if (pwd.next !== pwd.confirm) return message.warning('两次输入不一致')
+  await save({}, '') // 占位，下面走专用接口
   try {
     await api.changePassword({ currentPassword: pwd.current, newPassword: pwd.next })
-    message.success('口令已修改，请重新登录')
+    message.success('口令已更新')
     pwd.current = pwd.next = pwd.confirm = ''
   } catch (e) {
     message.error(e instanceof Error ? e.message : '修改失败')
-  } finally {
-    savingPwd.value = false
-  }
-}
-
-async function clearCache() {
-  try {
-    await api.clearCache()
-    message.success('响应缓存已清空')
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : '清理失败')
   }
 }
 
@@ -96,67 +54,60 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">设置</h2>
-        <div class="page-subtitle">运行参数、管理员口令与系统信息</div>
+        <div class="page-subtitle">全局作用域（site 0）；站点级设置在各站点内</div>
       </div>
     </div>
 
-    <n-card title="流量采样" :bordered="false" size="small" class="mb-12px">
-      <n-form inline label-placement="left" :show-feedback="false">
-        <n-form-item label="明细采样率（0~1）">
-          <n-input-number v-model:value="sampleRate" :min="0" :max="1" :step="0.01" style="width: 160px" />
+    <n-card :bordered="false" size="small" title="常规" class="section">
+      <n-form label-placement="left" label-width="110" :show-feedback="false">
+        <n-form-item label="控制台路径">
+          <n-space align="center" :size="10">
+            <n-input v-model:value="consolePath" placeholder="/_console" style="width: 220px" />
+            <n-button size="small" :loading="saving" @click="save({ consolePath }, '控制台路径已保存')">保存</n-button>
+          </n-space>
         </n-form-item>
-        <n-form-item>
-          <n-button type="primary" :loading="savingRate" @click="saveRate">保存</n-button>
-        </n-form-item>
-      </n-form>
-      <div class="muted text-12px mt-8px">聚合统计始终全量；明细表按该比例抽样落库。</div>
-    </n-card>
-
-    <n-card title="控制台路径" :bordered="false" size="small" class="mb-12px">
-      <n-form inline label-placement="left" :show-feedback="false">
-        <n-form-item label="访问前缀">
-          <n-input v-model:value="consolePath" placeholder="/_console" style="width: 240px" />
-        </n-form-item>
-        <n-form-item>
-          <n-button type="primary" :loading="savingConsole" @click="saveConsole">保存并跳转</n-button>
+        <n-form-item label="说明">
+          <span class="hint">保存后立即生效，旧地址会回落到数据面。</span>
         </n-form-item>
       </n-form>
-      <div class="muted text-12px mt-8px">
-        面板整体（页面、接口、登录）都隐藏在这个前缀下，旧路径立即失效。系统控制台是内置兜底站点，不能从「站点」里删除；改这里即可。
-      </div>
     </n-card>
 
-    <n-card title="响应缓存" :bordered="false" size="small" class="mb-12px">
-      <n-space align="center">
-        <n-button @click="clearCache">清空缓存</n-button>
-        <span class="muted text-12px">清空后所有站点重新回源</span>
-      </n-space>
-    </n-card>
-
-    <n-card title="修改管理员口令" :bordered="false" size="small" class="mb-12px">
-      <n-form label-placement="top" style="max-width: 420px">
-        <n-form-item label="当前口令">
-          <n-input v-model:value="pwd.current" type="password" show-password-on="click" />
+    <n-card :bordered="false" size="small" title="观测" class="section">
+      <n-form label-placement="left" label-width="110" :show-feedback="false">
+        <n-form-item label="流量采样率">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="sampleRate" :min="0" :max="1" :step="0.01" style="width: 140px" />
+            <n-button size="small" :loading="saving" @click="save({ trafficSampleRate: sampleRate }, '采样率已保存')">保存</n-button>
+          </n-space>
         </n-form-item>
-        <n-form-item label="新口令（至少 8 位）">
-          <n-input v-model:value="pwd.next" type="password" show-password-on="click" />
+        <n-form-item label="证据采集">
+          <span class="hint">响应体上限 {{ info ? '按进程配置 capture_max_bytes' : '-' }}；只有文本类且长度已知的响应会采集。</span>
         </n-form-item>
-        <n-form-item label="确认新口令">
-          <n-input v-model:value="pwd.confirm" type="password" show-password-on="click" />
-        </n-form-item>
-        <n-button type="primary" :loading="savingPwd" @click="savePassword">修改口令</n-button>
       </n-form>
     </n-card>
 
-    <n-card title="系统信息" :bordered="false" size="small">
-      <n-descriptions v-if="info" :column="2" label-placement="left" bordered size="small">
-        <n-descriptions-item label="版本">{{ info.version }} ({{ info.versionCode }})</n-descriptions-item>
-        <n-descriptions-item label="运行时长">{{ formatTime(Math.floor(Date.now() / 1000) - info.uptimeSecs) }} 起</n-descriptions-item>
-        <n-descriptions-item label="数据面监听">{{ info.listen }}</n-descriptions-item>
-        <n-descriptions-item label="TLS 监听">{{ info.tlsListen || '未启用' }}</n-descriptions-item>
-        <n-descriptions-item label="管理面监听">{{ info.adminListen }}</n-descriptions-item>
-        <n-descriptions-item label="数据目录">{{ info.dataDir }}</n-descriptions-item>
+    <n-card :bordered="false" size="small" title="账户" class="section">
+      <n-form label-placement="left" label-width="110">
+        <n-form-item label="当前口令"><n-input v-model:value="pwd.current" type="password" show-password-on="click" /></n-form-item>
+        <n-form-item label="新口令"><n-input v-model:value="pwd.next" type="password" show-password-on="click" /></n-form-item>
+        <n-form-item label="确认口令"><n-input v-model:value="pwd.confirm" type="password" show-password-on="click" /></n-form-item>
+        <n-form-item label=" ">
+          <n-button size="small" type="primary" @click="changePwd">修改口令</n-button>
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="关于" class="section">
+      <n-descriptions :column="1" size="small" label-placement="left">
+        <n-descriptions-item label="版本">{{ info?.version }}（{{ info?.versionCode }}）</n-descriptions-item>
+        <n-descriptions-item label="监听">{{ info?.listen }} · TLS {{ info?.tlsListen || '关' }}</n-descriptions-item>
+        <n-descriptions-item label="数据目录">{{ info?.dataDir }}</n-descriptions-item>
       </n-descriptions>
     </n-card>
   </div>
 </template>
+
+<style scoped>
+.section { margin-bottom: 12px; }
+.hint { font-size: 12px; opacity: 0.55; }
+</style>
