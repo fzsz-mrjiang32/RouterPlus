@@ -1,5 +1,6 @@
 # RouterPlus
 
+
 > 自托管的 HTTP/HTTPS 流量入口
 > 
 ## 目录
@@ -33,13 +34,15 @@ cd frontend && pnpm gen:api
 
 控制台默认在 `/_console`，可在设置页更改以避免未授权的访问。
 
+`rp.toml` 只提供**首次启动的默认值**：采集上限、缓存容量、环回放行、登录限速等运行期参数在设置页改完后以库（`runtime_cfg`）为准，保存即生效、重启保留；字段范围与 422 语义见 [`docs/settings.md`](docs/settings.md)。
+
 ## 部署与升级
 
 发布包是预编译的 `rp` 二进制和前端 `dist`
 
 ```bash
-tar -xzf routerplus-neo-2.0.0-a1-linux-x86_64.tar.gz
-cd routerplus-neo-2.0.0-a1-linux-x86_64
+tar -xzf routerplus-neo-2.0.0-a3-linux-x86_64.tar.gz
+cd routerplus-neo-2.0.0-a3-linux-x86_64
 
 sudo ./deploy.sh                       # 装到 /opt/routerplus，监听 8080
 sudo ./deploy.sh --prefix /srv/rp --port 80
@@ -75,6 +78,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 - [docs/architecture.md](docs/architecture.md) —— 单二进制 / 快照热更新 / 数据面流水线等设计取舍
 - [docs/rule-semantics.md](docs/rule-semantics.md) —— 匹配顺序、四种动作、保存期校验（行为变更以此为准）
 - [docs/capability-model.md](docs/capability-model.md) —— 四种能力状态，以及怎么新增 / 下线一个能力
+- [docs/settings.md](docs/settings.md) —— 设置分组、运行期参数范围、热生效与 422 语义
 - [docs/deployment.md](docs/deployment.md) —— 部署、升级、回滚、systemd 与目录约定
 - [docs/release-process.md](docs/release-process.md) —— 版本号、预发布、release note 四段式
 - [docs/main-port-plan.md](docs/main-port-plan.md) —— 从 main 逐步搬特性的计划（UI → Under Attack → 内核封禁 → 编辑器/回放）

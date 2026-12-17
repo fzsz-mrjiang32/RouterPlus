@@ -9,7 +9,7 @@ backend/                      Rust 单二进制（lib + bin `rp`）
 ├─ migrations/                 SQLite schema（sqlx 迁移，编译期嵌入）
 ├─ src/
 │  ├─ main.rs                  CLI：serve / migrate / openapi / hash-password
-│  ├─ config.rs                rp.toml + 环境变量
+│  ├─ config.rs                rp.toml + 环境变量 + RuntimeCfg（运行期参数快照）
 │  ├─ db.rs                    连接池 + 迁移 + 初始管理员
 │  ├─ models.rs                API 数据结构（手写部分：输入体）
 │  ├─ models_gen.rs            @generated：Site / Rule / TrafficLog（勿手改）
@@ -26,7 +26,7 @@ backend/                      Rust 单二进制（lib + bin `rp`）
 │  ├─ traffic.rs               流量事件 → 批量落库（聚合 + 采样明细）
 │  ├─ proxy.rs                 数据面：封禁 → 站点 → 规则 → WAF → 缓存 → 回源
 │  ├─ tls.rs                   证书解析 / 自签 / SNI 解析器（热加载）
-│  ├─ state.rs                 运行状态（配置、快照、缓存、HTTP 客户端）
+│  ├─ state.rs                 运行状态（配置、运行期参数、各表快照、缓存、HTTP 客户端）
 │  ├─ admin/                   控制面：axum 路由 + 每个资源一个文件 + OpenAPI
 │  └─ error.rs                 统一错误 → {"error": {"code","message","field?","capability?"}}
 └─ tests/api.rs                起真实服务 + 模拟上游的集成测试
@@ -52,6 +52,7 @@ capabilities.yaml              能力登记表（界面 ↔ 接口 ↔ e2e）
 
 - **单二进制**：一个 `rp` 进程同时跑数据面、管理面、静态资源；`admin_listen` 再开一个只含管理面的本机端口。不再有进程间 JSON-RPC、pid 编排和 `bootstrap`。
 - **热更新靠快照**：站点 / 规则 / WAF / 封禁 / 证书都是「读库 → 编译 → `ArcSwap` 整体替换」，读路径无锁；写入接口保存后立刻 reload，证书由 SNI 解析器每次握手取最新快照，不需要重启监听。
+- **运行期参数也是快照**：采集上限、缓存容量、环回放行、登录限速放在 `ArcSwap<RuntimeCfg>` 里，`runtime_cfg` 表按字段存（带 `updated_at`）；设置页保存后整块替换，同时把容量推给缓存、把阈值推给登录限速器。`rp.toml` 只作为首次启动默认值，库里的值优先——不会出现「文件里改了、面板改了，实际用的还是第三个数」。
 - **SQL 显式写**：不用 ORM、不用编译期检查宏（`query!` 需要连库），迁移文件是唯一 schema 来源；查询集中在 `store.rs`，改表只动两处。
 - **模型单一来源**：`schema/rp.model.yaml` 定义字段，`cargo xtask model gen` 生成 `backend/src/models_gen.rs` 与建表列清单；TS 类型经 OpenAPI 生成，不手写第二份。
 - **类型贯通**：后端 `utoipa` 生成 OpenAPI，`rp openapi` 导出，前端 `pnpm gen:api` 生成 `schema.d.ts`；接口改字段后前端编译期就能发现。
@@ -94,7 +95,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 ```bash
 cargo xtask check                 # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI（仓库根目录）
-cd backend && cargo test          # 27 项单测 + 28 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
+cd backend && cargo test          # 27 项单测 + 34 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 

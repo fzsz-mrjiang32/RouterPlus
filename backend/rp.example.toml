@@ -1,6 +1,9 @@
 # 运行配置示例：复制为 rp.toml 或通过 RP_CONFIG 指定
 # 环境变量可覆盖：RP_LISTEN / RP_TLS_LISTEN / RP_ADMIN_LISTEN / RP_DATA_DIR / RP_WEB_DIR /
 # RP_ADMIN_PASSWORD / RP_TRAFFIC_SAMPLE_RATE / RP_LOG_LEVEL / RP_CONSOLE_PATH
+#
+# 注意：下面带「设置页可热改」的参数只作为**首次启动的默认值**。一旦在控制台保存过，
+# 库里的 runtime_cfg 优先（重启也以库为准）；改文件不会覆盖已保存的设置。
 
 # 数据面（对外）：HTTP 与 TLS 监听；tls_listen 置空关闭 TLS
 listen = "0.0.0.0:8080"
@@ -17,7 +20,7 @@ web_dir = "../frontend/dist"
 admin_password = ""
 # 流量明细采样率（0~1，1 = 全量；控制台设置页可热改）
 traffic_sample_rate = 0.05
-# 响应缓存容量与单条响应体上限（字节）
+# 响应缓存容量与单条响应体上限（字节；设置页可热改）
 cache_max_entries = 256
 cache_max_body_bytes = 524288
 log_level = "info"
@@ -26,9 +29,9 @@ console_path = "/_console"
 # ── 安全 ─────────────────────────────────────────────────────
 # 可信反代网段：只有来自这些地址的 X-Forwarded-For 才被采信（逗号分隔的 IP/CIDR）
 trusted_proxies = []
-# 封禁闸门是否放行环回地址；生产建议 true（便于本机排障），严格环境可关掉
+# 封禁闸门是否放行环回地址（设置页可热改）；生产建议 true（便于本机排障），严格环境可关掉
 ban_allow_loopback = true
-# 登录限速：窗口内失败次数达阈值后指数退避锁定
+# 登录限速（设置页可热改）：窗口内失败次数达阈值后指数退避锁定
 login_max_attempts = 5
 login_window_secs = 300
 login_lock_secs = 60

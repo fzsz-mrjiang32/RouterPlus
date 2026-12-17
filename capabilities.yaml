@@ -298,6 +298,15 @@ capabilities:
     e2e: settings_and_cache_admin_flow
     since: "neo-2.0.0-a1"
 
+  - id: settings.runtime
+    title: 运行期参数热生效（采集上限 / 缓存容量 / 环回放行 / 登录限速）
+    status: implemented
+    surface: ["rest:/api/settings", "console:site-settings"]
+    plane: backend/src/state.rs:pub fn set_runtime
+    e2e: settings_hot_reload
+    since: "neo-2.0.0-a3"
+    note: 库里的 runtime_cfg 覆盖 rp.toml；整块快照替换，重启保留
+
   - id: console.path
     title: 控制台路径热改（库里的值优先）
     status: implemented

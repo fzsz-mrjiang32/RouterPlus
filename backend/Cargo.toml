@@ -1,6 +1,6 @@
 [package]
 name = "rp"
-version = "2.0.0-a2"
+version = "2.0.0-a3"
 edition = "2021"
 description = "RouterPlus++ backend: single binary, modular data plane + admin API"
 license = "GPL-3.0-or-later"
