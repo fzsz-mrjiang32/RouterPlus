@@ -1,0 +1,13 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "RouterPlus 工程门禁：capabilities / model / size 三项检查（契约 v1 §8.5）"
+
+# 依赖只有 YAML 解析：契约要求 capabilities.yaml / schema/rp.model.yaml 可被机器读取，
+# 手写解析器会把「格式错误」变成「检查静默通过」，所以这里接受这一个依赖（见 C7.5）。
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1"

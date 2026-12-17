@@ -1,0 +1,70 @@
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: #f5f6f9;
+  color: #1f2225;
+}
+
+.page {
+  padding: 16px 20px 32px;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.page-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.page-subtitle {
+  color: #8a8f98;
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.muted {
+  color: #8a8f98;
+}
+
+/* 手机适配：侧栏收进抽屉（见 DefaultLayout），内容区留白收窄，表格横向滚动 */
+@media (max-width: 900px) {
+  .page {
+    padding: 12px 12px 28px;
+  }
+  .page-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .page-title {
+    font-size: 17px;
+  }
+  .n-data-table .n-data-table-wrapper {
+    overflow-x: auto;
+  }
+}
+
+html[data-theme='dark'] body {
+  background: #101014;
+  color: #e5e7eb;
+}
+html[data-theme='dark'] .bg-\#f5f6f9 {
+  background: #101014 !important;
+}

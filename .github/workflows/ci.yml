@@ -1,0 +1,92 @@
+name: ci
+
+# 契约 v1 §8.5 的六道闸：
+#   1) fmt + clippy -D warnings
+#   2) model check（生成物一致 + 字段唯一 + 迁移列一致）
+#   3) capabilities check（登记 ↔ 界面 ↔ e2e 三方一致）
+#   4) unit / golden corpus
+#   5) e2e（真进程，15+ 断言）
+#   6) web typecheck + 构建
+# 另加 size check（§13 单文件 < 600 行）。
+on:
+  push:
+    branches: [rewrite, main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  backend:
+    name: backend (fmt / clippy / model / capabilities / tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            backend -> target
+            xtask -> target
+
+      - name: 1) fmt
+        run: |
+          cargo fmt --manifest-path backend/Cargo.toml --all -- --check
+          cargo fmt --manifest-path xtask/Cargo.toml --all -- --check
+
+      - name: 1) clippy
+        run: |
+          cargo clippy --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings
+
+      - name: 2) model check（生成物 + 字段唯一 + 迁移列）
+        run: cargo xtask model check
+
+      - name: 3) capabilities check（登记 ↔ 界面 ↔ e2e）
+        run: cargo xtask capabilities check
+
+      - name: size check（单文件 < 600 行）
+        run: cargo xtask size check
+
+      - name: waivers check（豁免到期 = 红主干，C11.2）
+        run: cargo xtask waivers check
+
+      - name: debt check（存量债只减不增，C11.4）
+        run: cargo xtask debt check
+
+      - name: OpenAPI 与前端类型来源一致（C5.4）
+        run: cargo xtask openapi check
+
+      - name: 4) unit / golden
+        run: cargo test --manifest-path backend/Cargo.toml --lib
+
+      - name: 5) e2e（真进程 + 模拟上游）
+        run: cargo test --manifest-path backend/Cargo.toml --test api
+
+  frontend:
+    name: frontend (typecheck / build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 6) typecheck + build
+        run: pnpm build

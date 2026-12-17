@@ -1,0 +1,2277 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "RouterPlus++ API",
+    "description": "RouterPlus++ 单二进制后端：数据面代理 + 控制面 REST。除登录与健康检查外都需要会话令牌（Bearer 或 rp_session cookie）。",
+    "license": {
+      "name": "GPL-3.0-or-later",
+      "identifier": "GPL-3.0-or-later"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/api-keys": {
+      "get": {
+        "tags": [
+          "api-keys"
+        ],
+        "operationId": "list_api_keys",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "api-keys"
+        ],
+        "operationId": "create_api_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyCreated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/api-keys/{id}": {
+      "delete": {
+        "tags": [
+          "api-keys"
+        ],
+        "operationId": "delete_api_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "密钥 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "登录：限速 → 校验口令 → 建会话 → 写 HttpOnly cookie（HTTPS 下带 Secure）。",
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_me",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/bans": {
+      "get": {
+        "tags": [
+          "bans"
+        ],
+        "operationId": "list_bans",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Ban"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "bans"
+        ],
+        "summary": "新增封禁：target 支持单个 IP 或 CIDR，例如 `1.2.3.4`、`10.0.0.0/24`。",
+        "operationId": "create_ban",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BanInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ban"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bans/check": {
+      "get": {
+        "tags": [
+          "bans"
+        ],
+        "operationId": "check_ban",
+        "parameters": [
+          {
+            "name": "ip",
+            "in": "query",
+            "description": "待检查的 IP",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanCheck"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bans/{id}": {
+      "delete": {
+        "tags": [
+          "bans"
+        ],
+        "operationId": "delete_ban",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "封禁 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/cache/clear": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "clear_cache",
+        "responses": {
+          "200": {
+            "description": "已清理条数"
+          }
+        }
+      }
+    },
+    "/api/certs": {
+      "get": {
+        "tags": [
+          "certs"
+        ],
+        "operationId": "list_certs",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Cert"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "certs"
+        ],
+        "summary": "上传证书（PEM）：解析校验通过才入库，入库后热加载到 TLS 监听。",
+        "operationId": "upload_cert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cert"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/certs/self-signed": {
+      "post": {
+        "tags": [
+          "certs"
+        ],
+        "summary": "生成自签证书（含 SAN），用于内网 / 调试。",
+        "operationId": "create_self_signed_cert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertSelfSigned"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cert"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/certs/{id}": {
+      "delete": {
+        "tags": [
+          "certs"
+        ],
+        "operationId": "delete_cert",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "证书 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "健康检查：数据面与管理面都挂，返回版本与运行时长。",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rules": {
+      "get": {
+        "tags": [
+          "rules"
+        ],
+        "operationId": "list_rules",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Rule"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "rules"
+        ],
+        "operationId": "create_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rules/{id}": {
+      "get": {
+        "tags": [
+          "rules"
+        ],
+        "operationId": "get_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "rules"
+        ],
+        "operationId": "update_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "rules"
+        ],
+        "operationId": "delete_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "读取全部设置（键值 JSON）。",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "设置键值对"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "保存设置：只接受已知键，未知键忽略；`trafficSampleRate` 立即生效。",
+        "operationId": "put_settings",
+        "responses": {
+          "200": {
+            "description": "保存后的全部设置"
+          }
+        }
+      }
+    },
+    "/api/sites": {
+      "get": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "list_sites",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Site"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "create_site",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sites/{id}": {
+      "get": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "get_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "站点 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "update_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "站点 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Site"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sites"
+        ],
+        "operationId": "delete_site",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "站点 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/stats/overview": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_overview",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "统计窗口（分钟）",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/series": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "概览折线图数据：按分钟的请求/拦截/平均响应时间 + 进程资源快照。",
+        "operationId": "stats_series",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "统计窗口（分钟，默认 60）",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsSeries"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/system/info": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "system_info",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/traffic/logs": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "operationId": "list_traffic_logs",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "最近多少分钟",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "条数上限",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TrafficLog"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/traffic/{id}/detail": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "一条流量的证据内容（请求头 / 响应头 / 响应体片段 / 分阶段耗时）。\n没有采到证据（按采样率丢弃、或响应体不适合缓存）时返回 404 + 明确说明。",
+        "operationId": "traffic_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "流量 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "没有采集到证据"
+          }
+        }
+      }
+    },
+    "/api/users": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "list_users",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "create_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/{id}": {
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "账号 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "账号 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/waf-rules": {
+      "get": {
+        "tags": [
+          "waf"
+        ],
+        "operationId": "list_waf_rules",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WafRule"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "waf"
+        ],
+        "operationId": "create_waf_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WafRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WafRule"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/waf-rules/{id}": {
+      "get": {
+        "tags": [
+          "waf"
+        ],
+        "operationId": "get_waf_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "WAF 规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WafRule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "waf"
+        ],
+        "operationId": "update_waf_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "WAF 规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WafRuleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WafRule"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "waf"
+        ],
+        "operationId": "delete_waf_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "WAF 规则 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/ws/sessions": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "进行中的 WebSocket / Upgrade 会话：前端置顶展示，轮询拿实时字节数与存活时长。",
+        "operationId": "list_ws_sessions",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WsSessionInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiKey": {
+        "type": "object",
+        "description": "外部系统用的长期密钥（库里只存哈希，明文只在创建时返回一次）",
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "enabled",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastUsedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "展示用前缀，例如 `npk_1a2b3c4d`"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ApiKeyCreated": {
+        "type": "object",
+        "required": [
+          "key",
+          "meta"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "完整密钥，只在这里返回一次"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ApiKey"
+          }
+        }
+      },
+      "ApiKeyInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "expiresInDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "有效天数，缺省/0 = 永久"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "例如 [\"admin\"] 或 [\"read\"]"
+          }
+        }
+      },
+      "Ban": {
+        "type": "object",
+        "description": "封禁条目：`target` 是单个 IP 或 CIDR。",
+        "required": [
+          "id",
+          "target",
+          "reason",
+          "source",
+          "method",
+          "hits",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expiresAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "hits": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "BanCheck": {
+        "type": "object",
+        "required": [
+          "ip",
+          "banned"
+        ],
+        "properties": {
+          "ban": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Ban"
+              }
+            ]
+          },
+          "banned": {
+            "type": "boolean"
+          },
+          "ip": {
+            "type": "string"
+          }
+        }
+      },
+      "BanInput": {
+        "type": "object",
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "drop | status403"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "ttlSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "秒；0 或缺省 = 永久"
+          }
+        }
+      },
+      "Cert": {
+        "type": "object",
+        "description": "TLS 证书（TLS 终止用）。",
+        "required": [
+          "id",
+          "domain",
+          "altNames",
+          "createdAt"
+        ],
+        "properties": {
+          "altNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CertSelfSigned": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "altNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "domain": {
+            "type": "string"
+          }
+        }
+      },
+      "CertUpload": {
+        "type": "object",
+        "required": [
+          "domain",
+          "certPem",
+          "keyPem"
+        ],
+        "properties": {
+          "altNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "certPem": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "keyPem": {
+            "type": "string"
+          }
+        }
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": [
+          "token",
+          "username",
+          "role",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "role": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "MeResponse": {
+        "type": "object",
+        "required": [
+          "username",
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "description": "概览统计（最近 N 分钟）。",
+        "required": [
+          "minutes",
+          "requests",
+          "blocked",
+          "errors",
+          "bytesIn",
+          "bytesOut",
+          "activeSites",
+          "activeRules",
+          "activeWafRules",
+          "activeBans",
+          "cacheEntries",
+          "uptimeSecs"
+        ],
+        "properties": {
+          "activeBans": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "activeRules": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "activeSites": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "activeWafRules": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesIn": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cacheEntries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uptimeSecs": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Rule": {
+        "type": "object",
+        "description": "规则：method + 路径前缀命中后执行一个终止动作。",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "priority",
+          "matchMethod",
+          "matchPath",
+          "action",
+          "target",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "block | redirect | mock | proxy"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "matchMethod": {
+            "type": "string",
+            "description": "`*` = 任意方法"
+          },
+          "matchPath": {
+            "type": "string",
+            "description": "空或 `*` = 任意路径；否则是路径前缀"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64",
+            "description": "升序优先（数值小的先匹配），C3.1"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 全局规则"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int64",
+            "description": "mock | block 使用的响应状态码"
+          },
+          "target": {
+            "type": "string",
+            "description": "redirect 目标地址 / mock 响应体 / proxy 上游 URL"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "RuleInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "matchMethod": {
+            "type": "string"
+          },
+          "matchPath": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "SeriesPoint": {
+        "type": "object",
+        "required": [
+          "minute",
+          "requests",
+          "blocked",
+          "avgMs"
+        ],
+        "properties": {
+          "avgMs": {
+            "type": "number",
+            "format": "double"
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minute": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Site": {
+        "type": "object",
+        "description": "站点：把一组 Host 映射到上游。`server_names` 为空表示兜底站点。",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "serverNames",
+          "upstreamScheme",
+          "upstreamHost",
+          "upstreamPort",
+          "upstreamPath",
+          "cacheEnabled",
+          "cacheTtl",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "cacheEnabled": {
+            "type": "boolean"
+          },
+          "cacheTtl": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "listenPort": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 任意端口"
+          },
+          "name": {
+            "type": "string"
+          },
+          "serverNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "system": {
+            "type": "boolean",
+            "description": "系统内置站点（控制台）：只读、不可删除，不对应 sites 表里的行。"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstreamHost": {
+            "type": "string"
+          },
+          "upstreamPath": {
+            "type": "string"
+          },
+          "upstreamPort": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstreamScheme": {
+            "type": "string"
+          }
+        }
+      },
+      "SiteInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "upstreamHost"
+        ],
+        "properties": {
+          "cacheEnabled": {
+            "type": "boolean"
+          },
+          "cacheTtl": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "listenPort": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "serverNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "upstreamHost": {
+            "type": "string"
+          },
+          "upstreamPath": {
+            "type": "string"
+          },
+          "upstreamPort": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstreamScheme": {
+            "type": "string"
+          }
+        }
+      },
+      "StatsSeries": {
+        "type": "object",
+        "required": [
+          "minutes",
+          "buckets",
+          "cpuPercent",
+          "memBytes",
+          "dbBusy"
+        ],
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesPoint"
+            }
+          },
+          "cpuPercent": {
+            "type": "number",
+            "format": "double",
+            "description": "CPU 使用率（%），自上一点以来的平均"
+          },
+          "dbBusy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "SQLite 忙等累计次数"
+          },
+          "memBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "常驻内存（字节）"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SystemInfo": {
+        "type": "object",
+        "required": [
+          "version",
+          "versionCode",
+          "listen",
+          "tlsListen",
+          "adminListen",
+          "dataDir",
+          "uptimeSecs"
+        ],
+        "properties": {
+          "adminListen": {
+            "type": "string"
+          },
+          "dataDir": {
+            "type": "string"
+          },
+          "listen": {
+            "type": "string"
+          },
+          "tlsListen": {
+            "type": "string"
+          },
+          "uptimeSecs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          },
+          "versionCode": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TrafficDetail": {
+        "type": "object",
+        "description": "证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。",
+        "required": [
+          "trafficId",
+          "reqHeaders",
+          "respHeaders",
+          "respBody",
+          "timings",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reqHeaders": {
+            "type": "string",
+            "description": "JSON：[[name, value], ...]，敏感头已打码"
+          },
+          "respBody": {
+            "type": "string",
+            "description": "截断到 capture_max_bytes 的文本；二进制不存"
+          },
+          "respHeaders": {
+            "type": "string"
+          },
+          "timings": {
+            "type": "string",
+            "description": "JSON：{totalMs, upstreamMs}"
+          },
+          "trafficId": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TrafficLog": {
+        "type": "object",
+        "description": "流量摘要一条：每条都必须能定位到一次匹配（C6.2）。",
+        "required": [
+          "id",
+          "ts",
+          "ip",
+          "method",
+          "host",
+          "path",
+          "query",
+          "status",
+          "bytesIn",
+          "bytesOut",
+          "durationMs",
+          "blocked",
+          "ua",
+          "ws"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "bytesIn": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "ruleId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "命中的规则；NULL = 没命中"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "ua": {
+            "type": "string"
+          },
+          "ws": {
+            "type": "boolean",
+            "description": "WebSocket/Upgrade 会话；时长按断开时间算"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "description": "控制台账号",
+        "required": [
+          "id",
+          "username",
+          "role",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "role": {
+            "type": "string",
+            "description": "admin（可写）| viewer（只读）"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "UserInput": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "UserUpdate": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WafRule": {
+        "type": "object",
+        "description": "WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "kind",
+          "pattern",
+          "action",
+          "createdAt"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "block（其余动作未实现）"
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "ip | path | ua | query"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 全局，所有站点继承"
+          }
+        }
+      },
+      "WafRuleInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "pattern"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "作用域：null/缺省 = 全局（所有站点继承）"
+          }
+        }
+      },
+      "WsSessionInfo": {
+        "type": "object",
+        "description": "进行中的 WebSocket 会话快照（只在内存里；断开后转成一条 traffic_logs）。",
+        "required": [
+          "id",
+          "host",
+          "path",
+          "ip",
+          "ua",
+          "startedAt",
+          "elapsedMs",
+          "bytesIn",
+          "bytesOut"
+        ],
+        "properties": {
+          "bytesIn": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "ua": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

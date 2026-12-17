@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "updated": "2026-12-16",
+  "note": "neo-2.0.0-a1 起旧实现（rust/ + packages/）已从分支移除，基线归零；此后任何一侧涨上去都算新债",
+  "baseline": {
+    "legacy_compat_ok_routes": 0,
+    "legacy_elmessage_calls": 0
+  }
+}

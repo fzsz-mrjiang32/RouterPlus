@@ -1,0 +1,689 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::body::Body;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{
+    header, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode,
+};
+use axum::response::IntoResponse;
+
+use crate::cache::CacheEntry;
+use crate::models::Site;
+use crate::rules::Action;
+use crate::state::{is_loopback, AppState};
+use crate::store;
+use crate::traffic::TrafficEvent;
+
+/// 是否是逐跳头（RFC 7230 里不该跨代理转发的头）。
+pub fn is_hop_by_hop(name: &str) -> bool {
+    HOP_BY_HOP.contains(&name)
+}
+
+const HOP_BY_HOP: &[&str] = &[
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+];
+
+/// 从请求头或 URI 里取 Host 与端口（数据面与控制台 fallback 共用）。
+pub fn host_port_of(headers: &HeaderMap, uri: &axum::http::Uri) -> (String, u16) {
+    let raw = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| uri.authority().map(|a| a.to_string()))
+        .unwrap_or_default();
+    split_host_port(&raw)
+}
+
+/// 请求上下文：只用于日志与统计。
+struct Ctx {
+    ip: IpAddr,
+    method: String,
+    host: String,
+    path: String,
+    query: String,
+    ua: String,
+    req_bytes: u64,
+    /// 请求头快照（敏感头已打码，C7.2）
+    req_headers: String,
+    /// 命中的规则 id
+    rule_id: Option<i64>,
+    /// 是否是协议升级请求（101 的观测由隧道在断开时统一记账）
+    ws: bool,
+}
+
+/// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
+pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> Response<Body> {
+    let started = Instant::now();
+    // 协议升级（WebSocket 等）要在拆分请求前登记，hyper 才能在响应 101 后交出连接
+    let client_upgrade = if crate::upgrade::is_upgrade(req.headers()) {
+        Some(hyper::upgrade::on(&mut req))
+    } else {
+        None
+    };
+    let (parts, body) = req.into_parts();
+
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    // 真实客户端 IP：只有来自可信反代的 X-Forwarded-For 才采信
+    let ip = st.client_ip(peer, &parts.headers);
+    let method = parts.method.clone();
+    let path = parts.uri.path().to_string();
+    let query = parts.uri.query().unwrap_or("").to_string();
+    let (host, port) = host_port_of(&parts.headers, &parts.uri);
+    let ua = parts
+        .headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let req_bytes = parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    let mut ctx = Ctx {
+        ip,
+        method: method.to_string(),
+        host: host.clone(),
+        path: path.clone(),
+        query: query.clone(),
+        ua,
+        req_bytes,
+        req_headers: headers_json(&parts.headers),
+        rule_id: None,
+        ws: client_upgrade.is_some(),
+    };
+
+    // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
+    let loopback_exempt = is_loopback(ip) && st.cfg.ban_allow_loopback;
+    if !loopback_exempt {
+        let now = store::now();
+        if let Some(entry) = st.bans.load().check(ip, now).cloned() {
+            let id = entry.id;
+            let st2 = st.clone();
+            tokio::spawn(async move {
+                let _ = sqlx::query("UPDATE bans SET hits = hits + 1 WHERE id = ?")
+                    .bind(id)
+                    .execute(&st2.db)
+                    .await;
+            });
+            let mut resp = text_response(StatusCode::FORBIDDEN, "该 IP 已被封禁");
+            if entry.method == "drop" {
+                resp.headers_mut()
+                    .insert(header::CONNECTION, HeaderValue::from_static("close"));
+            }
+            return finish(&st, &ctx, resp, None, true, started, None).await;
+        }
+    }
+
+    // 2) 站点匹配
+    let site = st.sites.load().match_host(&host, port).cloned();
+    let site_id = site.as_ref().map(|s| s.id);
+
+    // 3) 规则匹配（block / redirect / mock / proxy 改写上游）
+    let mut upstream_override: Option<String> = None;
+    if let Some(rule) = st
+        .rules
+        .load()
+        .find(site_id, method.as_str(), &path)
+        .cloned()
+    {
+        ctx.rule_id = Some(rule.id);
+        match rule.action {
+            Action::Block => {
+                let resp = text_response(StatusCode::FORBIDDEN, "请求被规则拦截");
+                return finish(&st, &ctx, resp, site_id, true, started, None).await;
+            }
+            Action::Redirect => {
+                let code = if (300..400).contains(&rule.status) {
+                    rule.status
+                } else {
+                    302
+                };
+                let location = if rule.target.is_empty() {
+                    "/"
+                } else {
+                    rule.target.as_str()
+                };
+                let resp = Response::builder()
+                    .status(StatusCode::from_u16(code).unwrap_or(StatusCode::FOUND))
+                    .header(header::LOCATION, location)
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+                return finish(&st, &ctx, resp, site_id, false, started, None).await;
+            }
+            Action::Mock => {
+                let code = if (200..600).contains(&rule.status) {
+                    rule.status
+                } else {
+                    200
+                };
+                let resp = Response::builder()
+                    .status(StatusCode::from_u16(code).unwrap_or(StatusCode::OK))
+                    .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .body(Body::from(rule.target.clone()))
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+                return finish(&st, &ctx, resp, site_id, false, started, None).await;
+            }
+            Action::Proxy if rule.target.starts_with("http") => {
+                upstream_override = Some(rule.target.clone());
+            }
+            _ => {}
+        }
+    }
+
+    // 4) WAF
+    if let Some(hit) = st.waf.load().check(ip, &path, &query, &ctx.ua, site_id) {
+        if hit.action == "block" {
+            let resp = text_response(StatusCode::FORBIDDEN, "请求被 WAF 拦截");
+            return finish(&st, &ctx, resp, site_id, true, started, None).await;
+        }
+    }
+
+    // 5) 需要站点才能继续
+    let Some(site) = site else {
+        let resp = text_response(StatusCode::NOT_FOUND, "未匹配到站点");
+        return finish(&st, &ctx, resp, None, false, started, None).await;
+    };
+
+    // 6) 协议升级：交给隧道模块，缓存/压缩都不参与
+    if let Some(up) = client_upgrade {
+        st.metrics.inc(&st.metrics.upgrades);
+        let resp = crate::upgrade::tunnel(&st, &parts, &site, up, ip, &ctx.ua).await;
+        return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
+    }
+
+    // 7) 响应缓存（仅匿名 GET、站点开启缓存）
+    let cache_key = format!("{}|{}|{}", host, path, query);
+    let cacheable_req = method == Method::GET
+        && site.cache_enabled
+        && !parts.headers.contains_key(header::AUTHORIZATION)
+        && !parts.headers.contains_key(header::COOKIE)
+        && !parts.headers.contains_key(header::RANGE);
+    if cacheable_req {
+        if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
+            st.metrics.inc(&st.metrics.cache_hits);
+            let resp = cached_response(&entry);
+            let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+            if resp.headers().get("x-compressed").is_some() {
+                st.metrics.inc(&st.metrics.compressed);
+            }
+            return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
+        }
+    }
+
+    // 8) 回源
+    let base = upstream_override.unwrap_or_else(|| site_base(&site));
+    let upstream_url = join_upstream(&base, &path, &query);
+    let upstream_started = Instant::now();
+    let resp = match forward(
+        &st,
+        &parts.method,
+        &parts.headers,
+        body,
+        &upstream_url,
+        &host,
+        ip,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            st.metrics.inc(&st.metrics.upstream_errors);
+            tracing::warn!("回源失败 {upstream_url}：{e}");
+            let resp = text_response(StatusCode::BAD_GATEWAY, "upstream_error");
+            return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
+        }
+    };
+
+    let upstream_ms = upstream_started.elapsed().as_millis() as u64;
+    // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
+    let (mut resp, bytes_out) =
+        maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
+    if cacheable_req {
+        st.metrics.inc(&st.metrics.cache_misses);
+    }
+    // 出站压缩：缓存里存原文，这里按客户端协商结果现压
+    resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+    if resp.headers().get("x-compressed").is_some() {
+        st.metrics.inc(&st.metrics.compressed);
+    }
+    // 补上 X-Cache 标记
+    resp.headers_mut()
+        .insert("x-cache", HeaderValue::from_static("MISS"));
+    let _ = bytes_out;
+    finish(
+        &st,
+        &ctx,
+        resp,
+        Some(site.id),
+        false,
+        started,
+        Some(upstream_ms),
+    )
+    .await
+}
+
+async fn forward(
+    st: &Arc<AppState>,
+    method: &Method,
+    headers: &HeaderMap,
+    body: Body,
+    url: &str,
+    original_host: &str,
+    client_ip: IpAddr,
+) -> anyhow::Result<Response<Body>> {
+    let uri: axum::http::Uri = url.parse()?;
+    let mut builder = Request::builder().method(method.clone()).uri(uri);
+    // RFC 7230 6.1：Connection 里点名的头也是逐跳头，必须剥掉
+    let connection_named = connection_listed(headers);
+    let mut hdrs = HeaderMap::new();
+    for (k, v) in headers {
+        let name = k.as_str();
+        if HOP_BY_HOP.contains(&name)
+            || connection_named.iter().any(|n| n == name)
+            || name == "host"
+            || name == "content-length"
+        {
+            continue;
+        }
+        hdrs.append(k.clone(), v.clone());
+    }
+    if let Ok(v) = HeaderValue::from_str(original_host) {
+        hdrs.insert(HeaderName::from_static("x-forwarded-host"), v);
+    }
+    // 本进程是边缘入口：X-Forwarded-For 由自己写，客户端自带的一律丢弃，
+    // 否则上游信任该头时可以被任意伪造来源 IP。
+    if let Ok(v) = HeaderValue::from_str(&client_ip.to_string()) {
+        hdrs.insert(HeaderName::from_static("x-forwarded-for"), v);
+    }
+    hdrs.insert(
+        HeaderName::from_static("x-forwarded-proto"),
+        HeaderValue::from_static(if url.starts_with("https") {
+            "https"
+        } else {
+            "http"
+        }),
+    );
+    *builder.headers_mut().unwrap() = hdrs;
+    let req = builder.body(body)?;
+    let resp = st.http.request(req).await?;
+    let (parts, incoming) = resp.into_parts();
+    let mut out = Response::builder().status(parts.status);
+    {
+        let h = out.headers_mut().unwrap();
+        for (k, v) in parts.headers.iter() {
+            if HOP_BY_HOP.contains(&k.as_str()) {
+                continue;
+            }
+            h.append(k.clone(), v.clone());
+        }
+    }
+    Ok(out.body(Body::new(incoming))?)
+}
+
+/// `Connection: keep-alive, X-Secret` → `["x-secret"]`（小写）。
+fn connection_listed(headers: &HeaderMap) -> Vec<String> {
+    headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s != "close" && s != "keep-alive")
+        .collect()
+}
+
+async fn maybe_cache(
+    st: &Arc<AppState>,
+    site: &Site,
+    cacheable_req: bool,
+    key: &str,
+    resp: Response<Body>,
+    req_headers: &HeaderMap,
+) -> (Response<Body>, u64) {
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let has_set_cookie = headers.contains_key(header::SET_COOKIE);
+    let vary_names = vary_names(&headers);
+    let content_length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+
+    let want_cache = cacheable_req
+        && status == StatusCode::OK
+        && !has_set_cookie
+        && vary_names.is_some()
+        && content_length
+            .map(|n| n <= st.cfg.cache_max_body_bytes as u64)
+            .unwrap_or(false);
+
+    if !want_cache {
+        let bytes_out = content_length.unwrap_or(0);
+        return (resp, bytes_out);
+    }
+
+    let (parts, body) = resp.into_parts();
+    let limit = st.cfg.cache_max_body_bytes;
+    match axum::body::to_bytes(body, limit).await {
+        Ok(bytes) => {
+            let len = bytes.len() as u64;
+            let ttl = std::time::Duration::from_secs(site.cache_ttl.max(1) as u64);
+            let stored_headers: Vec<(HeaderName, HeaderValue)> = parts
+                .headers
+                .iter()
+                .filter(|(k, _)| !HOP_BY_HOP.contains(&k.as_str()) && *k != header::CONTENT_LENGTH)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            st.cache.insert(
+                key.to_string(),
+                vary_names.unwrap_or_default(),
+                req_headers,
+                CacheEntry {
+                    status: parts.status,
+                    headers: stored_headers,
+                    body: bytes.clone(),
+                    stored: Instant::now(),
+                    expires: Instant::now() + ttl,
+                },
+            );
+            let mut out = Response::builder().status(parts.status);
+            {
+                let h = out.headers_mut().unwrap();
+                for (k, v) in parts.headers.iter() {
+                    if HOP_BY_HOP.contains(&k.as_str()) {
+                        continue;
+                    }
+                    h.append(k.clone(), v.clone());
+                }
+            }
+            (
+                out.body(Body::from(bytes))
+                    .unwrap_or_else(|_| Response::new(Body::empty())),
+                len,
+            )
+        }
+        Err(e) => {
+            tracing::warn!("缓存缓冲失败：{e}");
+            (text_response(StatusCode::BAD_GATEWAY, "upstream_error"), 0)
+        }
+    }
+}
+
+/// 解析响应 `Vary`：`None` 表示不可缓存（`Vary: *` 或非法值），`Some(vec)` 是参与变体的请求头。
+fn vary_names(headers: &HeaderMap) -> Option<Vec<HeaderName>> {
+    let mut names = Vec::new();
+    for v in headers.get_all(header::VARY).iter() {
+        let Ok(s) = v.to_str() else {
+            return None;
+        };
+        for part in s.split(',') {
+            let part = part.trim();
+            if part == "*" {
+                return None;
+            }
+            if part.is_empty() {
+                continue;
+            }
+            match HeaderName::from_bytes(part.as_bytes()) {
+                Ok(n) => names.push(n),
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(names)
+}
+
+fn cached_response(entry: &CacheEntry) -> Response<Body> {
+    let mut out = Response::builder().status(entry.status);
+    {
+        let h = out.headers_mut().unwrap();
+        for (k, v) in &entry.headers {
+            h.append(k.clone(), v.clone());
+        }
+        let age = entry.age_secs(Instant::now()).to_string();
+        if let Ok(v) = HeaderValue::from_str(&age) {
+            h.insert(header::AGE, v);
+        }
+        h.insert("x-cache", HeaderValue::from_static("HIT"));
+        if let Ok(v) = HeaderValue::from_str(&entry.body.len().to_string()) {
+            h.insert(header::CONTENT_LENGTH, v);
+        }
+    }
+    out.body(Body::from(entry.body.clone()))
+        .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+/// 统一收尾：指标 → 证据采集（头 + 可缓冲的响应体）→ 发流量事件。
+///
+/// 证据只对「文本类 + 长度已知 + 不超过 capture_max_bytes」的响应缓冲，
+/// 其余保持流式转发，避免为了观测把大文件读进内存（C6.3）。
+#[allow(clippy::too_many_arguments)]
+async fn finish(
+    st: &Arc<AppState>,
+    ctx: &Ctx,
+    resp: Response<Body>,
+    site_id: Option<i64>,
+    blocked: bool,
+    started: Instant,
+    upstream_ms: Option<u64>,
+) -> Response<Body> {
+    let status = resp.status().as_u16();
+    let bytes_out = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    st.metrics.inc(&st.metrics.requests);
+    if blocked {
+        st.metrics.inc(&st.metrics.blocked);
+    }
+    st.metrics.add(&st.metrics.bytes_in, ctx.req_bytes);
+    st.metrics.add(&st.metrics.bytes_out, bytes_out);
+
+    // 101 只代表「隧道已建立」；真正的流量与时长由 upgrade::trace_tunnel 在断开时写，
+    // 这里再写一条 ws=false 的记录会变成重复且时长为 0 的噪音。
+    if ctx.ws {
+        return resp;
+    }
+
+    let resp_headers = headers_json(resp.headers());
+    let (resp, resp_body) = capture_body(st, resp).await;
+
+    let total_ms = started.elapsed().as_millis() as u64;
+    let timings = serde_json::json!({
+        "totalMs": total_ms,
+        "upstreamMs": upstream_ms,
+    })
+    .to_string();
+    let detail = crate::traffic::DetailPayload {
+        req_headers: ctx.req_headers.clone(),
+        resp_headers,
+        resp_body: resp_body.unwrap_or_default(),
+        timings,
+    };
+
+    let event = TrafficEvent {
+        ts: store::now(),
+        ip: ctx.ip,
+        method: ctx.method.clone(),
+        host: ctx.host.clone(),
+        path: ctx.path.clone(),
+        query: ctx.query.clone(),
+        status,
+        bytes_in: ctx.req_bytes,
+        bytes_out,
+        duration_ms: total_ms,
+        site_id,
+        blocked,
+        ua: ctx.ua.clone(),
+        rule_id: ctx.rule_id,
+        ws: false,
+        detail: Some(detail),
+    };
+    let _ = st.traffic_tx.try_send(event);
+    resp
+}
+
+/// 敏感头一律打码：证据层不能变成凭据泄漏源（C7.2）。
+fn headers_json(headers: &HeaderMap) -> String {
+    const SECRET: [&str; 6] = [
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+    ];
+    let list: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| {
+            let name = k.as_str().to_ascii_lowercase();
+            let value = if SECRET.contains(&name.as_str()) {
+                "***".to_string()
+            } else {
+                v.to_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|_| format!("<{} bytes>", v.as_bytes().len()))
+            };
+            (name, value)
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// 只有文本类、长度已知且不超过上限的响应才缓冲成证据；返回原响应（重建）。
+async fn capture_body(
+    st: &Arc<AppState>,
+    resp: Response<Body>,
+) -> (Response<Body>, Option<String>) {
+    let limit = st.cfg.capture_max_bytes;
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let textish = ct.starts_with("text/")
+        || ct.contains("json")
+        || ct.contains("xml")
+        || ct.contains("javascript");
+    let len = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    let Some(len) = len else {
+        return (resp, None);
+    };
+    if !textish || len == 0 || len > limit {
+        return (resp, None);
+    }
+    let (parts, body) = resp.into_parts();
+    match axum::body::to_bytes(body, limit).await {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let mut out = Response::builder().status(parts.status);
+            {
+                let h = out.headers_mut().unwrap();
+                for (k, v) in parts.headers.iter() {
+                    h.append(k.clone(), v.clone());
+                }
+            }
+            (
+                out.body(Body::from(bytes))
+                    .unwrap_or_else(|_| Response::new(Body::empty())),
+                Some(text),
+            )
+        }
+        Err(e) => {
+            tracing::warn!("证据采集失败（响应体超限）：{e}");
+            (
+                text_response(StatusCode::BAD_GATEWAY, "upstream_error"),
+                None,
+            )
+        }
+    }
+}
+
+fn site_base(site: &Site) -> String {
+    let path = site.upstream_path.trim_end_matches('/');
+    format!(
+        "{}://{}:{}{}",
+        site.upstream_scheme, site.upstream_host, site.upstream_port, path
+    )
+}
+
+fn join_upstream(base: &str, path: &str, query: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let mut url = format!("{base}{path}");
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(query);
+    }
+    url
+}
+
+fn split_host_port(raw: &str) -> (String, u16) {
+    let raw = raw.trim();
+    if let Some((h, p)) = raw.rsplit_once(':') {
+        if let Ok(port) = p.parse::<u16>() {
+            return (h.trim_matches(['[', ']']).to_ascii_lowercase(), port);
+        }
+    }
+    (raw.trim_matches(['[', ']']).to_ascii_lowercase(), 80)
+}
+
+fn text_response(status: StatusCode, msg: &str) -> Response<Body> {
+    let body = serde_json::json!({ "error": msg }).to_string();
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_port_parsing() {
+        assert_eq!(split_host_port("example.com"), ("example.com".into(), 80));
+        assert_eq!(
+            split_host_port("Example.com:8080"),
+            ("example.com".into(), 8080)
+        );
+        assert_eq!(split_host_port("[::1]:8443"), ("::1".into(), 8443));
+    }
+
+    #[test]
+    fn upstream_url_joining() {
+        assert_eq!(
+            join_upstream("http://127.0.0.1:9000/", "/a/b", "x=1"),
+            "http://127.0.0.1:9000/a/b?x=1"
+        );
+        assert_eq!(
+            join_upstream("https://up.example.com", "/", ""),
+            "https://up.example.com/"
+        );
+    }
+}

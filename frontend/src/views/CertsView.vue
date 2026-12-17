@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import { computed, h, onMounted, reactive, ref } from 'vue'
+import {
+  NButton, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal, NSpace, NTag,
+  useMessage, useDialog,
+} from 'naive-ui'
+import type { DataTableColumns } from 'naive-ui'
+import { useRoute } from 'vue-router'
+import { api, type Cert } from '../api'
+import { formatRemain, formatTime } from '../utils/format'
+
+const route = useRoute()
+const message = useMessage()
+/** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
+const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
+const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
+const dialog = useDialog()
+const rows = ref<Cert[]>([])
+const loading = ref(false)
+
+const showSelfSigned = ref(false)
+const showUpload = ref(false)
+const selfForm = reactive({ domain: '', altNames: '', days: 90 })
+const uploadForm = reactive({ domain: '', altNames: '', certPem: '', keyPem: '' })
+
+async function load() {
+  loading.value = true
+  try {
+    const all = await api.listCerts()
+    if (scopeId.value === null || scopeId.value === 0) {
+      rows.value = all
+    } else {
+      const site = await api.getSite(scopeId.value)
+      const names = new Set((site.serverNames ?? []).map((n) => n.toLowerCase()))
+      rows.value = all.filter((c) => names.has(c.domain.toLowerCase()))
+    }
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function splitNames(text: string) {
+  return text.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+async function submitSelfSigned() {
+  try {
+    await api.selfSigned({
+      domain: selfForm.domain.trim(),
+      altNames: splitNames(selfForm.altNames),
+      days: selfForm.days ?? 90,
+    })
+    message.success('自签证书已生成并热加载')
+    showSelfSigned.value = false
+    await load()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '生成失败')
+  }
+}
+
+async function submitUpload() {
+  try {
+    await api.uploadCert({
+      domain: uploadForm.domain.trim(),
+      altNames: splitNames(uploadForm.altNames),
+      certPem: uploadForm.certPem,
+      keyPem: uploadForm.keyPem,
+    })
+    message.success('证书已上传并热加载')
+    showUpload.value = false
+    await load()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '上传失败')
+  }
+}
+
+function remove(row: Cert) {
+  dialog.warning({
+    title: '删除证书',
+    content: `确认删除 ${row.domain} 的证书？`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await api.deleteCert(row.id)
+        message.success('已删除')
+        await load()
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '删除失败')
+      }
+    },
+  })
+}
+
+const columns: DataTableColumns<Cert> = [
+  { title: '域名', key: 'domain', width: 200 },
+  { title: '备用域名', key: 'altNames', render: (r) => (r.altNames.length ? r.altNames.join(', ') : '-') },
+  { title: '到期', key: 'expiresAt', width: 110, render: (r) => formatRemain(r.expiresAt) },
+  { title: '创建时间', key: 'createdAt', width: 160, render: (r) => formatTime(r.createdAt) },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 80,
+    render: (r) => h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
+  },
+]
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title">证书</h2>
+        <div class="page-subtitle">TLS 终止用证书，按 SNI 匹配域名；保存后热加载，无需重启</div>
+      </div>
+      <n-space>
+        <n-button @click="showUpload = true">上传 PEM</n-button>
+        <n-button type="primary" @click="showSelfSigned = true">生成自签证书</n-button>
+      </n-space>
+    </div>
+
+    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+
+    <n-modal v-model:show="showSelfSigned" preset="card" title="生成自签证书" style="width: 460px">
+      <n-form label-placement="top">
+        <n-form-item label="主域名">
+          <n-input v-model:value="selfForm.domain" placeholder="test.local" />
+        </n-form-item>
+        <n-form-item label="备用域名（逗号分隔）">
+          <n-input v-model:value="selfForm.altNames" placeholder="www.test.local" />
+        </n-form-item>
+        <n-form-item label="有效天数">
+          <n-input-number v-model:value="selfForm.days" :min="1" :max="3650" class="w-full" />
+        </n-form-item>
+      </n-form>
+      <template #footer>
+        <n-space justify="end">
+          <n-button @click="showSelfSigned = false">取消</n-button>
+          <n-button type="primary" @click="submitSelfSigned">生成</n-button>
+        </n-space>
+      </template>
+    </n-modal>
+
+    <n-modal v-model:show="showUpload" preset="card" title="上传证书（PEM）" style="width: 560px">
+      <n-form label-placement="top">
+        <n-form-item label="主域名">
+          <n-input v-model:value="uploadForm.domain" placeholder="example.com" />
+        </n-form-item>
+        <n-form-item label="备用域名（逗号分隔）">
+          <n-input v-model:value="uploadForm.altNames" placeholder="www.example.com" />
+        </n-form-item>
+        <n-form-item label="证书链 PEM">
+          <n-input v-model:value="uploadForm.certPem" type="textarea" :rows="5" placeholder="-----BEGIN CERTIFICATE-----" />
+        </n-form-item>
+        <n-form-item label="私钥 PEM">
+          <n-input v-model:value="uploadForm.keyPem" type="textarea" :rows="4" placeholder="-----BEGIN PRIVATE KEY-----" />
+        </n-form-item>
+      </n-form>
+      <template #footer>
+        <n-space justify="end">
+          <n-button @click="showUpload = false">取消</n-button>
+          <n-button type="primary" @click="submitUpload">上传</n-button>
+        </n-space>
+      </template>
+    </n-modal>
+  </div>
+</template>
