@@ -105,7 +105,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">封禁</h2>
-        <div class="page-subtitle">按单个 IP 或 CIDR 封禁；环回地址永远放行</div>
       </div>
     </div>
 

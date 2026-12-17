@@ -38,9 +38,6 @@ watch(siteId, load)
     <div class="page-header">
       <div>
         <h2 class="page-title">{{ isGlobal ? '全局配置' : site?.name ?? `站点 #${siteId}` }}</h2>
-        <div class="page-subtitle">
-          {{ isGlobal ? '这里的规则与 WAF 对所有站点生效；站点自己配了同类规则时站点优先' : '站点内的规则 / WAF / 证书；没配的继承全局' }}
-        </div>
       </div>
       <n-button v-if="isGlobal" tertiary @click="router.push('/sites')">回到站点列表</n-button>
     </div>
@@ -76,16 +73,14 @@ watch(siteId, load)
     </n-grid>
 
     <n-card :bordered="false" size="small" class="mt-12px">
-      <template #header>作用域说明</template>
+      <template #header>作用域</template>
       <n-descriptions :column="1" size="small" label-placement="left">
         <n-descriptions-item label="当前作用域">
           <n-tag size="small" :bordered="false" :type="isGlobal ? 'warning' : 'success'">
             {{ isGlobal ? '全局（所有站点继承）' : `站点 #${siteId}` }}
           </n-tag>
         </n-descriptions-item>
-        <n-descriptions-item label="匹配顺序">
-          站点内规则 → 全局规则；同层按 priority 升序 → 路径更具体 → id
-        </n-descriptions-item>
+        <n-descriptions-item label="匹配顺序">站点 → 全局；priority → 具体度 → id</n-descriptions-item>
         <n-descriptions-item label="流量">
           <n-button text type="primary" @click="go('site-traffic')">看这个站点的流量 →</n-button>
         </n-descriptions-item>

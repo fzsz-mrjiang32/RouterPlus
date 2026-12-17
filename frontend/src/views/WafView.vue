@@ -118,7 +118,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">WAF</h2>
-        <div class="page-subtitle">按 IP / 路径 / 查询串 / UA 拦截请求，命中即 403</div>
       </div>
       <n-button type="primary" @click="openCreate">新建 WAF 规则</n-button>
     </div>

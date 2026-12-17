@@ -115,7 +115,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">证书</h2>
-        <div class="page-subtitle">TLS 终止用证书，按 SNI 匹配域名；保存后热加载，无需重启</div>
       </div>
       <n-space>
         <n-button @click="showUpload = true">上传 PEM</n-button>

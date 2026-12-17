@@ -183,11 +183,11 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <n-card v-if="ws.length" :bordered="false" size="small" class="mb-12px">
+    <n-card v-if="ws.length" :bordered="false" size="small" class="mb-8px">
       <template #header>
         <n-space align="center" :size="8">
           <n-tag type="success" size="small" :bordered="false">进行中 {{ ws.length }}</n-tag>
-          <span class="text-12px op-60">每 2 秒刷新；时长按断开时间结算</span>
+
         </n-space>
       </template>
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />

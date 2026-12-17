@@ -12,26 +12,27 @@ body {
 }
 
 .page {
-  padding: 16px 20px 32px;
+  padding: 14px 18px 28px;
 }
 
 .page-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 12px;
+  margin-bottom: 10px;
+  min-height: 32px;
 }
 
 .page-title {
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   margin: 0;
+  line-height: 1.3;
 }
 
 .page-subtitle {
-  color: #8a8f98;
-  font-size: 13px;
-  margin-top: 4px;
+  display: none;
 }
 
 .mono {

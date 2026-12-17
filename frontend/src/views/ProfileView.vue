@@ -43,7 +43,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">个人资料</h2>
-        <div class="page-subtitle">当前账号、角色与口令</div>
       </div>
       <n-button tertiary @click="router.push('/')">返回概览</n-button>
     </div>

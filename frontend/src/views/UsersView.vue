@@ -145,7 +145,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">账号</h2>
-        <div class="page-subtitle">管理员可写，只读账号只能看；至少保留一个管理员</div>
       </div>
     </div>
 

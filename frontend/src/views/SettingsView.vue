@@ -54,7 +54,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">设置</h2>
-        <div class="page-subtitle">全局作用域（site 0）；站点级设置在各站点内</div>
       </div>
     </div>
 

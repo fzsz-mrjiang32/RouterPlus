@@ -137,7 +137,6 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">API Key</h2>
-        <div class="page-subtitle">给外部系统的长期凭据：库里只存哈希，明文只显示一次</div>
       </div>
     </div>
 
