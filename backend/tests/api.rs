@@ -2128,3 +2128,79 @@ async fn websocket_session_is_visible_while_open() {
         "断开后不应再出现在进行中列表"
     );
 }
+
+/// API Key 的权限按资源 + 动作细分（C5.2）：不再只有 admin / read 两档。
+#[tokio::test]
+async fn api_key_scopes_are_fine_grained() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "rules-reader", "scopes": ["rules:read"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let key = created["key"].as_str().unwrap().to_string();
+
+    // 能读规则
+    let resp = client
+        .get(format!("{}/api/rules", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "rules:read 应能读规则");
+
+    // 不能读站点（不同资源）
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "rules:read 不应越权读站点");
+
+    // 不能写规则（只读）
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&key)
+        .json(&json!({"name": "x", "action": "block", "matchPath": "/x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 403, "rules:read 不能写规则");
+
+    // write 隐含 read
+    let created: Value = client
+        .post(format!("{}/api/api-keys", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "site-writer", "scopes": ["sites:write"]}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let key = created["key"].as_str().unwrap().to_string();
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "sites:write 应包含读");
+    let resp = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&key)
+        .json(&json!({"name": "k", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "sites:write 应能建站点");
+}

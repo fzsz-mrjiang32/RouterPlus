@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
   NInput, NInputNumber, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { useRoute } from 'vue-router'
 import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
 import { formatBytes, formatTime, statusType } from '../utils/format'
 
+const route = useRoute()
 const message = useMessage()
+/** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
+const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
+const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
 const rows = ref<TrafficLog[]>([])
 const loading = ref(false)
 const detail = ref<TrafficLog | null>(null)
@@ -34,6 +39,7 @@ async function load() {
     rows.value = await api.listLogs({
       minutes: filter.minutes,
       limit: 200,
+      siteId: localScope.value ?? undefined,
       status: filter.status ?? undefined,
       host: filter.host.trim() || undefined,
       ip: filter.ip.trim() || undefined,
@@ -48,7 +54,8 @@ async function load() {
 
 async function loadWs() {
   try {
-    ws.value = await api.wsSessions()
+    const all = await api.wsSessions()
+    ws.value = localScope.value === null ? all : all.filter((x) => x.siteId === localScope.value)
   } catch {
     // 进行中会话是辅助信息，拉不到不打扰用户
   }
@@ -118,6 +125,7 @@ const columns: DataTableColumns<TrafficLog> = [
 
 onMounted(() => {
   load()
+  watch(scopeId, load)
   loadWs()
   wsTimer = window.setInterval(loadWs, 2000)
 })
@@ -186,35 +194,35 @@ onUnmounted(() => {
             </n-descriptions>
           </n-tab-pane>
 
-          <n-tab-pane name="req" tab="请求头">
-            <n-spin :show="evidenceLoading">
-              <div v-if="evidenceError" class="op-60 text-13px">{{ evidenceError }}</div>
-              <n-data-table
-                v-else
-                size="small"
-                :bordered="false"
-                :pagination="false"
-                :columns="[{ title: '头', key: 'name', width: 200 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
-                :data="reqHeaders"
-              />
-            </n-spin>
-          </n-tab-pane>
-
-          <n-tab-pane name="resp" tab="响应头">
+          <n-tab-pane name="req" tab="请求">
+            <div class="section-label">请求头</div>
             <n-data-table
               size="small"
               :bordered="false"
               :pagination="false"
-              :columns="[{ title: '头', key: 'name', width: 200 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
-              :data="respHeaders"
+              :columns="[{ title: '头', key: 'name', width: 190 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
+              :data="reqHeaders"
             />
+            <div class="section-label mt-10px">请求体</div>
+            <div class="op-60 text-13px">请求体暂未采集（GET 无体；POST 体在下一版按 tap 采集）</div>
           </n-tab-pane>
 
-          <n-tab-pane name="body" tab="响应体">
-            <div v-if="evidence?.respBody" class="body-box">{{ evidence.respBody }}</div>
-            <div v-else class="op-60 text-13px">
-              {{ evidenceError || '这条响应没有可展示的响应体（流式/二进制/超过采集上限）' }}
-            </div>
+          <n-tab-pane name="resp" tab="响应">
+            <div class="section-label">响应头</div>
+            <n-data-table
+              size="small"
+              :bordered="false"
+              :pagination="false"
+              :columns="[{ title: '头', key: 'name', width: 190 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
+              :data="respHeaders"
+            />
+            <div class="section-label mt-10px">响应体</div>
+            <n-spin :show="evidenceLoading">
+              <div v-if="evidence?.respBody" class="body-box">{{ evidence.respBody }}</div>
+              <div v-else class="op-60 text-13px">
+                {{ evidenceError || '这条响应没有可展示的响应体（流式/二进制/超过采集上限）' }}
+              </div>
+            </n-spin>
           </n-tab-pane>
 
           <n-tab-pane name="timing" tab="耗时">
@@ -227,6 +235,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.section-label {
+  font-size: 12px;
+  color: #8a8f98;
+  margin-bottom: 6px;
+}
 .body-box {
   margin: 0;
   padding: 10px 12px;

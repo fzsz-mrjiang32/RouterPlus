@@ -68,6 +68,46 @@ pub fn ensure_admin(user: &AuthUser) -> Result<(), AppError> {
     }
 }
 
+/// 路径 → 资源名（API Key 的 scope 用 `<resource>:<read|write>` 表达）。
+fn resource_of(path: &str) -> Option<&'static str> {
+    let rest = path.trim_start_matches('/');
+    let rest = rest.strip_prefix("api/").unwrap_or(rest);
+    let head = rest.split('/').next().unwrap_or("");
+    Some(match head {
+        "sites" => "sites",
+        "rules" => "rules",
+        "waf-rules" => "waf",
+        "bans" => "bans",
+        "traffic" | "stats" | "ws" => "traffic",
+        "certs" => "certs",
+        "settings" | "cache" => "settings",
+        "users" => "users",
+        "api-keys" => "apikeys",
+        "metrics" => "metrics",
+        "auth" => "auth",
+        "system" | "openapi.json" | "health" => "system",
+        _ => return None,
+    })
+}
+
+/// 这个 Key 的 scopes 能不能做 `resource:level` 这件事（C5.2 / §5）。
+fn scopes_allow(scopes: &[String], resource: Option<&str>, level: &str) -> bool {
+    if scopes.iter().any(|s| s == "admin") {
+        return true;
+    }
+    let Some(resource) = resource else {
+        return false;
+    };
+    if scopes.iter().any(|s| s == &format!("{resource}:{level}")) {
+        return true;
+    }
+    // write 隐含 read
+    if level == "read" && scopes.iter().any(|s| s == &format!("{resource}:write")) {
+        return true;
+    }
+    level == "read" && scopes.iter().any(|s| s == "read")
+}
+
 /// 鉴权中间件：未登录返回 401。
 pub async fn require_auth(
     State(st): State<Arc<AppState>>,
@@ -76,6 +116,7 @@ pub async fn require_auth(
 ) -> Result<Response, AppError> {
     let token = extract_token(req.headers()).ok_or(AppError::Unauthorized)?;
     // 会话（管理员/只读账号）与长期 API Key 最终都归一到 (id, username, role)
+    let mut key_scopes: Option<Vec<String>> = None;
     let (id, username, role) = if token.starts_with("npk_") {
         let key = crate::store::find_api_key(&st.db, &crate::auth::token_hash(&token))
             .await?
@@ -97,18 +138,37 @@ pub async fn require_auth(
         } else {
             "viewer"
         };
+        key_scopes = Some(key.scopes.clone());
         (0, format!("key:{}", key.name), role.to_string())
     } else {
         crate::auth::verify_session(&st.db, &token)
             .await?
             .ok_or(AppError::Unauthorized)?
     };
-    // 只读角色：除改自己口令/登出之外，写操作一律 403
-    let read_only_ok = req.method() == axum::http::Method::GET
-        || req.method() == axum::http::Method::HEAD
-        || req.uri().path().starts_with("/api/auth/");
-    if role != "admin" && !read_only_ok {
-        return Err(AppError::Forbidden("只读账号不能执行写操作".into()));
+    if let Some(scopes) = &key_scopes {
+        // API Key：按资源 + 动作判定，不再用「admin/read」一刀切
+        let read = matches!(
+            *req.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        );
+        let level = if read { "read" } else { "write" };
+        let resource = resource_of(req.uri().path());
+        if !scopes_allow(scopes, resource, level) {
+            return Err(AppError::Forbidden(format!(
+                "API Key 缺少 {}:{} 权限（scopes: {}）",
+                resource.unwrap_or("?"),
+                level,
+                scopes.join(", ")
+            )));
+        }
+    } else {
+        // 只读账号：除改自己口令/登出之外，写操作一律 403
+        let read_only_ok = req.method() == axum::http::Method::GET
+            || req.method() == axum::http::Method::HEAD
+            || req.uri().path().starts_with("/api/auth/");
+        if role != "admin" && !read_only_ok {
+            return Err(AppError::Forbidden("只读账号不能执行写操作".into()));
+        }
     }
     req.extensions_mut().insert(AuthUser { id, username, role });
     Ok(next.run(req).await)

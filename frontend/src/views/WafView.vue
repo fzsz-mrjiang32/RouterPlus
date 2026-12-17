@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
   NButton, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NSelect,
   NSpace, NSwitch, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { useRoute } from 'vue-router'
 import { api, type WafRule, type WafRuleInput } from '../api'
 
+const route = useRoute()
 const message = useMessage()
+/** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
+const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
+const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
 const dialog = useDialog()
 const rows = ref<WafRule[]>([])
 const loading = ref(false)
@@ -25,7 +30,7 @@ const kindOptions = [
 
 function openCreate() {
   editingId.value = null
-  Object.assign(form, { name: '', enabled: true, kind: 'path', pattern: '', action: 'block' })
+  Object.assign(form, { name: '', enabled: true, kind: 'path', pattern: '', action: 'block', siteId: localScope.value })
   showForm.value = true
 }
 
@@ -38,7 +43,10 @@ function openEdit(row: WafRule) {
 async function load() {
   loading.value = true
   try {
-    rows.value = await api.listWaf()
+    const all = await api.listWaf()
+    rows.value = scopeId.value === null
+      ? all
+      : all.filter((w) => w.siteId === (scopeId.value === 0 ? null : scopeId.value))
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {

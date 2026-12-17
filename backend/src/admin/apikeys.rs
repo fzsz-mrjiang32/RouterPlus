@@ -18,20 +18,34 @@ fn new_key() -> String {
     format!("npk_{}", auth::random_token(20))
 }
 
+const RESOURCES: [&str; 9] = [
+    "sites", "rules", "waf", "bans", "traffic", "certs", "settings", "users", "apikeys",
+];
+
 fn check_scopes(scopes: &[String]) -> AppResult<()> {
     if scopes.is_empty() {
         return Err(AppError::invalid(
             "scopes",
             "invalid_scopes",
-            "至少给一个 scope（admin 或 read）",
+            "至少给一个 scope：admin、read 或 <resource>:<read|write>",
         ));
     }
     for s in scopes {
-        if !matches!(s.as_str(), "admin" | "read") {
+        if matches!(s.as_str(), "admin" | "read") {
+            continue;
+        }
+        let ok = s
+            .split_once(':')
+            .map(|(res, level)| RESOURCES.contains(&res) && matches!(level, "read" | "write"))
+            .unwrap_or(false);
+        if !ok {
             return Err(AppError::invalid(
                 "scopes",
                 "invalid_scopes",
-                format!("未知 scope `{s}`，只支持 admin / read"),
+                format!(
+                    "未知 scope `{s}`：用 admin / read，或 <resource>:<read|write>，resource ∈ {:?}",
+                    RESOURCES
+                ),
             ));
         }
     }

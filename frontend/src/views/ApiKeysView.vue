@@ -14,12 +14,17 @@ const rows = ref<ApiKey[]>([])
 const loading = ref(false)
 const freshKey = ref('')
 
+const RESOURCES = ['sites', 'rules', 'waf', 'bans', 'traffic', 'certs', 'settings']
 const scopeOptions = [
-  { label: 'read（只读）', value: 'read' },
-  { label: 'admin（读写）', value: 'admin' },
+  { label: 'admin（全部读写）', value: 'admin' },
+  { label: 'read（全部只读）', value: 'read' },
+  ...RESOURCES.flatMap((r) => [
+    { label: `${r}:read（只读）`, value: `${r}:read` },
+    { label: `${r}:write（可写，含读）`, value: `${r}:write` },
+  ]),
 ]
 
-const form = reactive({ name: '', scopes: ['read'] as string[], expiresInDays: 0 })
+const form = reactive({ name: '', scopes: [] as string[], expiresInDays: 0 })
 
 async function load() {
   loading.value = true

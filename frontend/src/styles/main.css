@@ -42,3 +42,21 @@ body {
 .muted {
   color: #8a8f98;
 }
+
+/* 手机适配：侧栏收进抽屉（见 DefaultLayout），内容区留白收窄，表格横向滚动 */
+@media (max-width: 900px) {
+  .page {
+    padding: 12px 12px 28px;
+  }
+  .page-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .page-title {
+    font-size: 17px;
+  }
+  .n-data-table .n-data-table-wrapper {
+    overflow-x: auto;
+  }
+}

@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
   NButton, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
   NSelect, NSpace, NSwitch, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { useRoute } from 'vue-router'
 import { api, type Rule, type RuleInput, type Site } from '../api'
 
+const route = useRoute()
 const message = useMessage()
+/** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
+const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
+const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
 const dialog = useDialog()
 const rows = ref<Rule[]>([])
 const sites = ref<Site[]>([])
@@ -37,7 +42,7 @@ const actionOptions = [
 function resetForm() {
   editingId.value = null
   Object.assign(form, {
-    siteId: null, name: '', enabled: true, priority: 100,
+    siteId: localScope.value, name: '', enabled: true, priority: 100,
     matchMethod: '*', matchPath: '', action: 'block', target: '', status: 0,
   })
 }
@@ -60,7 +65,11 @@ function openEdit(row: Rule) {
 async function load() {
   loading.value = true
   try {
-    ;[rows.value, sites.value] = await Promise.all([api.listRules(), api.listSites()])
+    const [allRules, allSites] = await Promise.all([api.listRules(), api.listSites()])
+    sites.value = allSites
+    rows.value = scopeId.value === null
+      ? allRules
+      : allRules.filter((r) => r.siteId === (scopeId.value === 0 ? null : scopeId.value))
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {

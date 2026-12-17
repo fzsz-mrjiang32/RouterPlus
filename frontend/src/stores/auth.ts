@@ -6,6 +6,7 @@ import { tokenStore } from '../api/client'
 /** 当前登录用户：登录态以服务端会话为准，前端只缓存用户名。 */
 export const useAuthStore = defineStore('auth', () => {
   const username = ref('')
+  const role = ref('')
   const ready = ref(false)
 
   async function fetchMe() {
@@ -16,6 +17,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const me = await api.me()
       username.value = me.username
+      role.value = me.role
       return true
     } catch {
       tokenStore.clear()
@@ -28,6 +30,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(user: string, password: string) {
     const res = await api.login({ username: user, password })
     username.value = res.username
+    role.value = res.role
     ready.value = true
   }
 
@@ -38,7 +41,9 @@ export const useAuthStore = defineStore('auth', () => {
       tokenStore.clear()
     }
     username.value = ''
+    role.value = ''
   }
 
-  return { username, ready, fetchMe, login, logout }
+  return {
+    role, username, ready, fetchMe, login, logout }
 })

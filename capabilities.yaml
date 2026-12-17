@@ -68,7 +68,7 @@ capabilities:
   - id: site.crud
     title: 站点增删改查
     status: implemented
-    surface: ["console:sites", "console:site-detail", "rest:/api/sites", "rest:/api/sites/{id}"]
+    surface: ["console:sites", "console:site-overview", "rest:/api/sites", "rest:/api/sites/{id}"]
     plane: backend/src/admin/sites.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -93,7 +93,7 @@ capabilities:
   - id: rule.crud
     title: 规则增删改查（block / redirect / mock / proxy）
     status: implemented
-    surface: ["console:rules", "rest:/api/rules", "rest:/api/rules/{id}"]
+    surface: ["console:rules", "console:site-rules", "rest:/api/rules", "rest:/api/rules/{id}"]
     plane: backend/src/admin/rules.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -118,7 +118,7 @@ capabilities:
   - id: waf.crud
     title: WAF 规则增删改查（ip / path / ua / query）
     status: implemented
-    surface: ["console:waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
+    surface: ["console:waf", "console:site-waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
     plane: backend/src/admin/waf.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -177,7 +177,7 @@ capabilities:
   - id: traffic.logs
     title: 流量明细（采样落库 + 条件筛选）
     status: implemented
-    surface: ["console:traffic", "rest:/api/traffic/logs"]
+    surface: ["console:traffic", "console:site-traffic", "rest:/api/traffic/logs"]
     plane: backend/src/admin/traffic.rs:logs
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -202,7 +202,7 @@ capabilities:
   - id: cert.tls
     title: TLS 终止（自签 / 上传 PEM / SNI 热加载）
     status: implemented
-    surface: ["console:certs", "rest:/api/certs", "rest:/api/certs/self-signed", "rest:/api/certs/{id}"]
+    surface: ["console:certs", "console:site-certs", "rest:/api/certs", "rest:/api/certs/self-signed", "rest:/api/certs/{id}"]
     plane: backend/src/admin/certs.rs:self_signed
     e2e: certs_self_signed_list_and_delete
     since: "neo-2.0.0-a1"
@@ -264,6 +264,14 @@ capabilities:
     plane: backend/src/admin/users.rs:create
     e2e: user_management_flow
     since: "neo-2.0.0-a1"
+
+  - id: profile.self_service
+    title: 个人资料（账号 / 角色 / 改口令）
+    status: implemented
+    surface: ["console:profile", "data-plane:auth.profile"]
+    plane: frontend/src/views/ProfileView.vue:submit
+    e2e: password_change_revokes_other_sessions
+    since: "neo-2.0.0-a2"
 
   - id: apikey.crud
     title: API Key（只存哈希 / scope / 有效期）

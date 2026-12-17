@@ -13,7 +13,17 @@ export const router = createRouter({
         { path: '', redirect: '/dashboard' },
         { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '概览' } },
         { path: 'sites', name: 'sites', component: () => import('../views/SitesView.vue'), meta: { title: '站点' } },
-        { path: 'sites/:id', name: 'site-detail', component: () => import('../views/SiteDetailView.vue'), meta: { title: '站点配置' } },
+        { path: 'profile', name: 'profile', component: () => import('../views/ProfileView.vue'), meta: { title: '个人资料' } },
+        {
+          path: 'sites/:id',
+          children: [
+            { path: '', name: 'site-overview', component: () => import('../views/SiteDetailView.vue'), meta: { title: '站点' } },
+            { path: 'rules', name: 'site-rules', component: () => import('../views/RulesView.vue'), meta: { title: '站点规则' } },
+            { path: 'waf', name: 'site-waf', component: () => import('../views/WafView.vue'), meta: { title: '站点 WAF' } },
+            { path: 'certs', name: 'site-certs', component: () => import('../views/CertsView.vue'), meta: { title: '站点证书' } },
+            { path: 'traffic', name: 'site-traffic', component: () => import('../views/TrafficView.vue'), meta: { title: '站点流量' } },
+          ],
+        },
         { path: 'rules', name: 'rules', component: () => import('../views/RulesView.vue'), meta: { title: '规则' } },
         { path: 'waf', name: 'waf', component: () => import('../views/WafView.vue'), meta: { title: 'WAF' } },
         { path: 'bans', name: 'bans', component: () => import('../views/BansView.vue'), meta: { title: '封禁' } },

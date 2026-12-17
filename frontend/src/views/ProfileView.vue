@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NSpace, NTag, useMessage } from 'naive-ui'
+import { api } from '../api'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
+const message = useMessage()
+const me = ref<{ username: string; role: string } | null>(null)
+const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
+
+async function load() {
+  try {
+    me.value = await api.me()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载失败')
+  }
+}
+
+async function submit() {
+  if (form.newPassword.length < 8) return message.warning('新口令至少 8 位')
+  if (form.newPassword !== form.confirm) return message.warning('两次输入不一致')
+  try {
+    await api.changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword })
+    message.success('口令已更新，其它设备的会话已失效')
+    form.currentPassword = ''
+    form.newPassword = ''
+    form.confirm = ''
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '修改失败')
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title">个人资料</h2>
+        <div class="page-subtitle">当前账号、角色与口令</div>
+      </div>
+      <n-button tertiary @click="router.push('/')">返回概览</n-button>
+    </div>
+
+    <n-card :bordered="false" size="small" class="mb-12px">
+      <n-descriptions :column="1" label-placement="left" size="small">
+        <n-descriptions-item label="用户名">{{ me?.username ?? auth.username ?? '-' }}</n-descriptions-item>
+        <n-descriptions-item label="角色">
+          <n-tag size="small" :bordered="false" :type="me?.role === 'admin' ? 'success' : 'default'">
+            {{ me?.role === 'admin' ? '管理员（可写）' : '只读' }}
+          </n-tag>
+        </n-descriptions-item>
+        <n-descriptions-item label="会话">
+          服务端会话（令牌只存哈希）；改口令会吊销其它设备
+        </n-descriptions-item>
+      </n-descriptions>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="修改口令">
+      <n-form label-placement="left" label-width="96">
+        <n-form-item label="当前口令"><n-input v-model:value="form.currentPassword" type="password" show-password-on="click" /></n-form-item>
+        <n-form-item label="新口令"><n-input v-model:value="form.newPassword" type="password" show-password-on="click" /></n-form-item>
+        <n-form-item label="确认新口令"><n-input v-model:value="form.confirm" type="password" show-password-on="click" /></n-form-item>
+        <n-space justify="end"><n-button type="primary" @click="submit">保存</n-button></n-space>
+      </n-form>
+    </n-card>
+
+    <n-alert v-if="me?.role !== 'admin'" :bordered="false" class="mt-12px" type="info">
+      只读账号可以查看所有页面，但不能执行写操作；需要写权限请联系管理员调整角色。
+    </n-alert>
+  </div>
+</template>

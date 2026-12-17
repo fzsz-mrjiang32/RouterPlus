@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
   NButton, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal, NSpace, NTag,
   useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { useRoute } from 'vue-router'
 import { api, type Cert } from '../api'
 import { formatRemain, formatTime } from '../utils/format'
 
+const route = useRoute()
 const message = useMessage()
+/** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
+const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
+const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
 const dialog = useDialog()
 const rows = ref<Cert[]>([])
 const loading = ref(false)
@@ -21,7 +26,14 @@ const uploadForm = reactive({ domain: '', altNames: '', certPem: '', keyPem: '' 
 async function load() {
   loading.value = true
   try {
-    rows.value = await api.listCerts()
+    const all = await api.listCerts()
+    if (scopeId.value === null || scopeId.value === 0) {
+      rows.value = all
+    } else {
+      const site = await api.getSite(scopeId.value)
+      const names = new Set((site.serverNames ?? []).map((n) => n.toLowerCase()))
+      rows.value = all.filter((c) => names.has(c.domain.toLowerCase()))
+    }
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
