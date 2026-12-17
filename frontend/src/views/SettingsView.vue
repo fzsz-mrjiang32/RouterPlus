@@ -1,42 +1,76 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NInputNumber, NSpace, NSwitch, useMessage } from 'naive-ui'
-import { api, type SystemInfo } from '../api'
+import { computed, onMounted, reactive, ref } from 'vue'
+import {
+  NButton,
+  NCard,
+  NDescriptions,
+  NDescriptionsItem,
+  NForm,
+  NFormItem,
+  NGrid,
+  NGridItem,
+  NInput,
+  NInputNumber,
+  NSwitch,
+  useMessage,
+} from 'naive-ui'
+import { api, type RuntimeSettings, type SystemInfo } from '../api'
 
 const message = useMessage()
 const info = ref<SystemInfo | null>(null)
 const sampleRate = ref(0.05)
 const consolePath = ref('/_console')
+const saving = ref('')
 const pwd = reactive({ current: '', next: '', confirm: '' })
-const saving = ref(false)
+
+/** 运行期参数：保存后立即生效，重启后从库里读回 */
+const runtime = reactive<RuntimeSettings>({
+  captureMaxBytes: 0,
+  cacheMaxEntries: 256,
+  cacheMaxBodyBytes: 524288,
+  banAllowLoopback: true,
+  loginMaxAttempts: 5,
+  loginWindowSecs: 300,
+  loginLockSecs: 60,
+  loginLockMaxSecs: 1800,
+})
+
+const captureOff = computed(() => runtime.captureMaxBytes === 0)
 
 async function load() {
   try {
     const [settings, sys] = await Promise.all([api.getSettings(), api.systemInfo()])
     sampleRate.value = Number(settings.trafficSampleRate ?? 0.05)
     consolePath.value = String(settings.consolePath ?? '/_console')
+    Object.assign(runtime, (settings.runtime ?? {}) as Partial<RuntimeSettings>)
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   }
 }
 
-async function save(patch: Record<string, unknown>, tip: string) {
-  saving.value = true
+async function save(patch: Record<string, unknown>, tip: string, key: string) {
+  saving.value = key
   try {
     await api.putSettings(patch)
     message.success(tip)
   } catch (e) {
     message.error(e instanceof Error ? e.message : '保存失败')
   } finally {
-    saving.value = false
+    saving.value = ''
   }
+}
+
+/** 只提交这一组字段，避免把没碰过的开关一起写回去 */
+function saveRuntime(keys: (keyof RuntimeSettings)[], tip: string, key: string) {
+  const patch: Record<string, unknown> = {}
+  for (const k of keys) patch[k] = runtime[k]
+  return save({ runtime: patch }, tip, key)
 }
 
 async function changePwd() {
   if (pwd.next.length < 8) return message.warning('新口令至少 8 位')
   if (pwd.next !== pwd.confirm) return message.warning('两次输入不一致')
-  await save({}, '') // 占位，下面走专用接口
   try {
     await api.changePassword({ currentPassword: pwd.current, newPassword: pwd.next })
     message.success('口令已更新')
@@ -59,35 +93,121 @@ onMounted(load)
     </div>
 
     <n-card :bordered="false" size="small" title="常规" class="section">
-      <n-form label-placement="left" label-width="110" :show-feedback="false">
+      <n-form label-placement="left" label-width="104" :show-feedback="false">
         <n-form-item label="控制台路径">
-          <n-space align="center" :size="10">
-            <n-input v-model:value="consolePath" placeholder="/_console" style="width: 220px" />
-            <n-button size="small" :loading="saving" @click="save({ consolePath }, '控制台路径已保存')">保存</n-button>
-          </n-space>
+          <div class="row">
+            <n-input v-model:value="consolePath" placeholder="/_console" class="grow" />
+            <n-button
+              size="small"
+              :loading="saving === 'general'"
+              @click="save({ consolePath }, '控制台路径已保存', 'general')"
+            >保存</n-button>
+          </div>
         </n-form-item>
-        <n-form-item label="说明">
-          <span class="hint">保存后立即生效，旧地址会回落到数据面。</span>
+        <n-form-item label="缓存条目">
+          <n-input-number v-model:value="runtime.cacheMaxEntries" :min="1" :max="65536" :step="64" class="grow" />
+        </n-form-item>
+        <n-form-item label="响应体上限">
+          <n-input-number v-model:value="runtime.cacheMaxBodyBytes" :min="1" :max="16777216" :step="65536" class="grow">
+            <template #suffix>字节</template>
+          </n-input-number>
+        </n-form-item>
+        <n-form-item label=" ">
+          <n-button
+            size="small"
+            type="primary"
+            :loading="saving === 'cache'"
+            @click="saveRuntime(['cacheMaxEntries', 'cacheMaxBodyBytes'], '缓存设置已生效', 'cache')"
+          >保存缓存设置</n-button>
         </n-form-item>
       </n-form>
     </n-card>
 
     <n-card :bordered="false" size="small" title="观测" class="section">
-      <n-form label-placement="left" label-width="110" :show-feedback="false">
+      <n-form label-placement="left" label-width="104" :show-feedback="false">
         <n-form-item label="流量采样率">
-          <n-space align="center" :size="10">
-            <n-input-number v-model:value="sampleRate" :min="0" :max="1" :step="0.01" style="width: 140px" />
-            <n-button size="small" :loading="saving" @click="save({ trafficSampleRate: sampleRate }, '采样率已保存')">保存</n-button>
-          </n-space>
+          <div class="row">
+            <n-input-number v-model:value="sampleRate" :min="0" :max="1" :step="0.01" class="grow" />
+            <n-button
+              size="small"
+              :loading="saving === 'sample'"
+              @click="save({ trafficSampleRate: sampleRate }, '采样率已保存', 'sample')"
+            >保存</n-button>
+          </div>
         </n-form-item>
         <n-form-item label="证据采集">
-          <span class="hint">响应体上限 {{ info ? '按进程配置 capture_max_bytes' : '-' }}；只有文本类且长度已知的响应会采集。</span>
+          <div class="row">
+            <n-input-number
+              v-model:value="runtime.captureMaxBytes"
+              :min="0"
+              :max="1048576"
+              :step="512"
+              class="grow"
+              :disabled="false"
+            >
+              <template #suffix>{{ captureOff ? '关' : '字节' }}</template>
+            </n-input-number>
+            <n-button
+              size="small"
+              :loading="saving === 'capture'"
+              @click="saveRuntime(['captureMaxBytes'], captureOff ? '证据采集已关闭' : '采集上限已生效', 'capture')"
+            >保存</n-button>
+          </div>
+        </n-form-item>
+      </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="安全" class="section">
+      <n-form label-placement="left" label-width="104" :show-feedback="false">
+        <n-form-item label="环回放行">
+          <div class="row">
+            <n-switch v-model:value="runtime.banAllowLoopback" class="grow" />
+            <n-button
+              size="small"
+              :loading="saving === 'loopback'"
+              @click="saveRuntime(['banAllowLoopback'], '封禁闸门已更新', 'loopback')"
+            >保存</n-button>
+          </div>
+        </n-form-item>
+        <n-grid :cols="1" :x-gap="12" responsive="screen" item-responsive>
+          <n-grid-item span="1 s:2">
+            <n-form-item label="失败上限">
+              <n-input-number v-model:value="runtime.loginMaxAttempts" :min="1" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:2">
+            <n-form-item label="窗口秒数">
+              <n-input-number v-model:value="runtime.loginWindowSecs" :min="5" :max="86400" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:2">
+            <n-form-item label="锁定秒数">
+              <n-input-number v-model:value="runtime.loginLockSecs" :min="1" :max="86400" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:2">
+            <n-form-item label="锁定上限">
+              <n-input-number v-model:value="runtime.loginLockMaxSecs" :min="1" :max="86400" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+        </n-grid>
+        <n-form-item label=" ">
+          <n-button
+            size="small"
+            type="primary"
+            :loading="saving === 'login'"
+            @click="saveRuntime(
+              ['loginMaxAttempts', 'loginWindowSecs', 'loginLockSecs', 'loginLockMaxSecs'],
+              '登录限速已生效',
+              'login',
+            )"
+          >保存登录限速</n-button>
         </n-form-item>
       </n-form>
     </n-card>
 
     <n-card :bordered="false" size="small" title="账户" class="section">
-      <n-form label-placement="left" label-width="110">
+      <n-form label-placement="left" label-width="104">
         <n-form-item label="当前口令"><n-input v-model:value="pwd.current" type="password" show-password-on="click" /></n-form-item>
         <n-form-item label="新口令"><n-input v-model:value="pwd.next" type="password" show-password-on="click" /></n-form-item>
         <n-form-item label="确认口令"><n-input v-model:value="pwd.confirm" type="password" show-password-on="click" /></n-form-item>
@@ -109,5 +229,11 @@ onMounted(load)
 
 <style scoped>
 .section { margin-bottom: 12px; }
-.hint { font-size: 12px; opacity: 0.55; }
+.row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.grow { flex: 1 1 auto; min-width: 0; }
+/* 手机：标签收窄，控件占满剩余宽度，任何一行都不折行 */
+@media (max-width: 560px) {
+  :deep(.n-form-item-label) { width: 84px !important; }
+  :deep(.n-input-number) { width: 100%; }
+}
 </style>

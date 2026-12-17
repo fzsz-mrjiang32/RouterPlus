@@ -21,6 +21,18 @@ export type UserInput = components['schemas']['UserInput']
 export type ApiKey = components['schemas']['ApiKey']
 export type ApiKeyCreated = components['schemas']['ApiKeyCreated']
 
+/** 运行期参数（`/api/settings` 的 runtime 块）：保存即生效，重启保留 */
+export interface RuntimeSettings {
+  captureMaxBytes: number
+  cacheMaxEntries: number
+  cacheMaxBodyBytes: number
+  banAllowLoopback: boolean
+  loginMaxAttempts: number
+  loginWindowSecs: number
+  loginLockSecs: number
+  loginLockMaxSecs: number
+}
+
 interface ApiResult<T> {
   data?: T
   error?: unknown
