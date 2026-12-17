@@ -149,6 +149,7 @@ pub fn check(repo: &Repo) -> Report {
     let router_ts =
         std::fs::read_to_string(repo.root.join("frontend/src/router/index.ts")).unwrap_or_default();
     let real_pages = scan::pages(&router_ts);
+    let mounted_views = scan::view_imports(&router_ts);
     if real_pages.is_empty() {
         rep.err("没有从 frontend/src/router/index.ts 扫到任何页面：扫描器失效（C12.2）");
     }
@@ -353,14 +354,13 @@ pub fn check(repo: &Repo) -> Report {
             rep.err(format!("页面 {p} 没有登记在任何能力里（C1.1）"));
         }
     }
-    // 孤儿视图：有 .vue 但路由表里没有
+    // 孤儿视图：有 .vue 但路由表里没 import
     for view in scan::views(&repo.root.join("frontend/src")) {
-        let Some(name) = view.strip_suffix("View") else {
+        if !view.ends_with("View") {
             rep.err(format!("视图 {view}.vue 命名不符合 <Name>View.vue"));
             continue;
-        };
-        let kebab = kebab(name);
-        if !real_pages.iter().any(|p| p == &kebab) {
+        }
+        if !mounted_views.iter().any(|v| v == &view) {
             rep.err(format!(
                 "视图 {view}.vue 没有对应的前端路由（孤儿界面：用户进不去，但代码还在）"
             ));
@@ -428,19 +428,4 @@ fn pascal(page: &str) -> String {
             }
         })
         .collect()
-}
-
-fn kebab(view: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in view.chars().enumerate() {
-        if c.is_uppercase() {
-            if i > 0 {
-                out.push('-');
-            }
-            out.extend(c.to_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }

@@ -197,13 +197,37 @@ fn serde_json_pretty(map: &BTreeMap<&str, Vec<&str>>) -> Result<String, String> 
 
 /// 解析迁移文件里的 `CREATE TABLE` 列清单。
 pub fn migration_columns(root: &Path) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for file in scan::files(root, "backend/migrations", "sql") {
         let src = scan::read(&file);
         let mut current: Option<String> = None;
         for raw in src.lines() {
             let line = raw.trim();
             if line.starts_with("--") || line.is_empty() {
+                continue;
+            }
+            // 追加列：`ALTER TABLE t ADD [COLUMN] c TYPE`。不认这条，0003 之后的列
+            // 就会一直「模型有、迁移无」，门禁红着也没人敢改。
+            if let Some(rest) = line.strip_prefix("ALTER TABLE ") {
+                let mut parts = rest.split_whitespace();
+                let table = parts.next().unwrap_or("").trim_matches('`');
+                let kw = parts.next().unwrap_or("");
+                let column = if kw.eq_ignore_ascii_case("ADD") {
+                    let maybe = parts.next().unwrap_or("");
+                    if maybe.eq_ignore_ascii_case("COLUMN") {
+                        parts.next().unwrap_or("")
+                    } else {
+                        maybe
+                    }
+                } else {
+                    ""
+                };
+                let column = column.trim_end_matches(';').trim_matches('`');
+                if !table.is_empty() && !column.is_empty() {
+                    out.entry(table.to_string())
+                        .or_default()
+                        .push(column.to_string());
+                }
                 continue;
             }
             if let Some(rest) = line.strip_prefix("CREATE TABLE ") {
@@ -234,7 +258,7 @@ pub fn migration_columns(root: &Path) -> BTreeMap<String, Vec<String>> {
                     continue;
                 }
                 out.entry(table.clone())
-                    .or_insert_with(Vec::new)
+                    .or_default()
                     .push(first.to_string());
             }
         }

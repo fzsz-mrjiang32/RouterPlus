@@ -61,6 +61,28 @@ pub fn routes(mod_rs: &str) -> Vec<String> {
     out
 }
 
+/// 路由表里真正 import 的视图名（`views/XxxView.vue` → `XxxView`）。
+///
+/// 孤儿界面要看「有没有路由把组件挂上来」，不能拿文件名去猜路由 `name`：
+/// 同一批视图在站点作用域下叫 `site-rules` / `site-settings`，按名字比对会把
+/// 正常的嵌套路由全判成孤儿。
+pub fn view_imports(router_ts: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = router_ts;
+    while let Some(pos) = rest.find("views/") {
+        let tail = &rest[pos + "views/".len()..];
+        let end = tail
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(tail.len());
+        let name = &tail[..end];
+        if !name.is_empty() && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+        rest = &tail[end..];
+    }
+    out
+}
+
 /// 前端路由名（`console.<name>` 的唯一来源）。
 pub fn pages(router_ts: &str) -> Vec<String> {
     let mut out = Vec::new();
