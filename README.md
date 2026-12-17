@@ -1,18 +1,18 @@
-# RouterPlus++（neo 线）
+# RouterPlus
 
 > 自托管的 HTTP/HTTPS 流量入口
 > 
 ## 目录
 
 ```
-backend/          Rust 单二进制（lib + bin `rp`）：数据面 + 管理面 + 静态资源
-frontend/         Vue 3 + Vite + TS + Pinia + Naive UI（构建产物 dist/ 由后端托管）
-schema/           rp.model.yaml：领域字段唯一来源（生成 models_gen.rs 与列清单）
-xtask/            工程门禁：capabilities / model / size / waivers / debt / openapi
-capabilities.yaml 能力登记表（界面 ↔ 接口 ↔ e2e）
-deploy.sh         首次部署（用本目录里预编译好的 rp + dist）
-update.sh         升级 / 回滚（带 .prev 回滚点与健康检查）
-docs/             架构、能力模型、规则语义、ADR、豁免、部署与发布
+backend/          Rust 后端（lib + bin `rp`）
+frontend/         Vue 3 前端
+schema/           数据模型
+xtask/            工程门禁
+capabilities.yaml 能力登记表
+deploy.sh         Linux 首次部署脚本
+update.sh         Linux 升级 / 回滚脚本
+docs/             文档
 ```
 
 ## 本地开发
@@ -30,11 +30,12 @@ cd frontend && pnpm gen:api
 ```
 
 首次启动：配置 `admin_password` 或使用 `data/admin-password`生成的随机密码。
+
 控制台默认在 `/_console`，可在设置页更改以避免未授权的访问。
 
 ## 部署与升级
 
-发布包是预编译的 `rp` 二进制和前端dist
+发布包是预编译的 `rp` 二进制和前端 `dist`
 
 ```bash
 tar -xzf routerplus-neo-2.0.0-a1-linux-x86_64.tar.gz
@@ -48,13 +49,14 @@ sudo ./update.sh                       # 用新包升级（自动备份、失败
 sudo ./update.sh --rollback            # 回到上一版本
 ```
 
-脚本会维护 `<prefix>/version.json`（当前版本）、`<prefix>/history.log`（部署/升级/回滚记录）和 `<prefix>/.prev/`（回滚点）。
+脚本会维护 `<prefix>/version.json`、`<prefix>/history.log`和`<prefix>/.prev/`。
+
 细节与参数见 [`docs/deployment.md`](docs/deployment.md)。
 
 ## 工程门禁
 
 ```bash
-cargo xtask check      # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI，一次跑完
+cargo xtask check    
 ```
 
 | 命令 | 检查什么 | 失败意味着 |
