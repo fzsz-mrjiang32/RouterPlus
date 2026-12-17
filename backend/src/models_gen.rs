@@ -92,6 +92,12 @@ pub struct TrafficLog {
     pub rule_id: Option<i64>,
     /// WebSocket/Upgrade 会话；时长按断开时间算
     pub ws: bool,
+    /// 实际回源地址 host:port；空 = 本地响应
+    pub upstream_addr: String,
+    /// 上游返回的状态码；本地响应为 NULL
+    pub upstream_status: Option<i64>,
+    /// 命中的规则名；空 = 未命中
+    pub rule_name: String,
 }
 
 /// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。

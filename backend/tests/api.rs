@@ -1918,6 +1918,12 @@ async fn traffic_detail_captures_headers_and_body() {
             .unwrap();
         if let Some(l) = logs.iter().find(|l| l["host"] == "detail.local") {
             assert_eq!(l["ws"], false);
+            assert!(
+                l["upstreamAddr"].as_str().unwrap_or("").contains("127.0.0.1"),
+                "要记录真实回源地址：{}",
+                l["upstreamAddr"]
+            );
+            assert_eq!(l["upstreamStatus"], 200, "要记录上游状态码");
             id = l["id"].as_i64();
             break;
         }

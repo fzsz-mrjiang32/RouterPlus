@@ -28,6 +28,12 @@ pub struct TrafficEvent {
     pub rule_id: Option<i64>,
     /// WebSocket/Upgrade 会话（时长按断开时间算）
     pub ws: bool,
+    /// 实际回源 host:port；空 = 本地响应
+    pub upstream_addr: String,
+    /// 上游状态码；本地响应为 None
+    pub upstream_status: Option<i64>,
+    /// 命中的规则名
+    pub rule_name: String,
     /// 证据层内容（只在采样命中时落库）
     pub detail: Option<DetailPayload>,
 }
@@ -123,6 +129,9 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 ua: e.ua.clone(),
                 rule_id: e.rule_id,
                 ws: e.ws,
+                upstream_addr: e.upstream_addr.clone(),
+                upstream_status: e.upstream_status,
+                rule_name: e.rule_name.clone(),
             };
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {

@@ -88,6 +88,9 @@ entities:
       - { name: ua, type: string }
       - { name: rule_id, type: "int?", doc: "命中的规则；NULL = 没命中" }
       - { name: ws, type: bool, doc: "WebSocket/Upgrade 会话；时长按断开时间算" }
+      - { name: upstream_addr, type: string, doc: "实际回源地址 host:port；空 = 本地响应" }
+      - { name: upstream_status, type: "int?", doc: "上游返回的状态码；本地响应为 NULL" }
+      - { name: rule_name, type: string, doc: "命中的规则名；空 = 未命中" }
 
   - name: TrafficDetail
     table: traffic_detail

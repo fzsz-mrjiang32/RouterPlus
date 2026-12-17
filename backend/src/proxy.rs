@@ -57,6 +57,12 @@ struct Ctx {
     req_headers: String,
     /// 命中的规则 id
     rule_id: Option<i64>,
+    /// 命中的规则名
+    rule_name: String,
+    /// 实际回源地址（host:port）；空 = 本地响应
+    upstream_addr: String,
+    /// 上游状态码
+    upstream_status: Option<i64>,
     /// 是否是协议升级请求（101 的观测由隧道在断开时统一记账）
     ws: bool,
 }
@@ -106,6 +112,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         req_bytes,
         req_headers: headers_json(&parts.headers),
         rule_id: None,
+        rule_name: String::new(),
+        upstream_addr: String::new(),
+        upstream_status: None,
         ws: client_upgrade.is_some(),
     };
 
@@ -144,6 +153,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         .cloned()
     {
         ctx.rule_id = Some(rule.id);
+        ctx.rule_name = rule.name.clone();
         match rule.action {
             Action::Block => {
                 let resp = text_response(StatusCode::FORBIDDEN, "请求被规则拦截");
@@ -252,6 +262,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     };
 
     let upstream_ms = upstream_started.elapsed().as_millis() as u64;
+    ctx.upstream_addr = upstream_url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or_default()
+        .to_string();
+    ctx.upstream_status = Some(resp.status().as_u16() as i64);
     // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
@@ -535,6 +552,9 @@ async fn finish(
         blocked,
         ua: ctx.ua.clone(),
         rule_id: ctx.rule_id,
+        rule_name: ctx.rule_name.clone(),
+        upstream_addr: ctx.upstream_addr.clone(),
+        upstream_status: ctx.upstream_status,
         ws: false,
         detail: Some(detail),
     };

@@ -289,6 +289,9 @@ fn trace_tunnel(
         blocked: false,
         ua: ua.to_string(),
         rule_id: None,
+        rule_name: String::new(),
+        upstream_addr: String::new(),
+        upstream_status: None,
         ws: true,
         detail: None,
     };

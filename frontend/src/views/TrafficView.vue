@@ -217,15 +217,16 @@ onUnmounted(() => {
         <div class="ticket">
           <div class="ticket-top">
             <span class="code" :class="row.status >= 500 ? 'c-bad' : row.status >= 400 ? 'c-warn' : 'c-ok'">{{ row.status }}</span>
-            <span class="dur">{{ row.durationMs }} ms</span>
+            <span class="dur">{{ row.upstreamStatus ?? '—' }}</span>
           </div>
           <div class="ticket-path">{{ row.method }} {{ row.path }}</div>
           <div class="ticket-meta">
             <span>{{ row.ip }}</span>
-            <span class="dim">站点 {{ row.siteId ?? '—' }}</span>
+            <span class="dim">{{ row.host }}</span>
+            <span class="dim">{{ row.upstreamAddr || '本机响应' }}</span>
           </div>
           <div class="ticket-rule">
-            {{ row.ruleId ? `命中规则 #${row.ruleId}` : '未命中规则' }}
+            {{ row.ruleName || (row.ruleId ? `#${row.ruleId}` : '未命中规则') }} · {{ row.durationMs }} ms
           </div>
         </div>
       </template>
