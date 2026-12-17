@@ -93,7 +93,7 @@ capabilities:
   - id: rule.crud
     title: 规则增删改查（block / redirect / mock / proxy）
     status: implemented
-    surface: ["console:rules", "console:site-rules", "rest:/api/rules", "rest:/api/rules/{id}"]
+    surface: ["console:site-rules", "rest:/api/rules", "rest:/api/rules/{id}"]
     plane: backend/src/admin/rules.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -118,7 +118,7 @@ capabilities:
   - id: waf.crud
     title: WAF 规则增删改查（ip / path / ua / query）
     status: implemented
-    surface: ["console:waf", "console:site-waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
+    surface: ["console:site-waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
     plane: backend/src/admin/waf.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -202,7 +202,7 @@ capabilities:
   - id: cert.tls
     title: TLS 终止（自签 / 上传 PEM / SNI 热加载）
     status: implemented
-    surface: ["console:certs", "console:site-certs", "rest:/api/certs", "rest:/api/certs/self-signed", "rest:/api/certs/{id}"]
+    surface: ["console:site-certs", "rest:/api/certs", "rest:/api/certs/self-signed", "rest:/api/certs/{id}"]
     plane: backend/src/admin/certs.rs:self_signed
     e2e: certs_self_signed_list_and_delete
     since: "neo-2.0.0-a1"
@@ -285,7 +285,7 @@ capabilities:
   - id: settings.kv
     title: 设置读写（未知键拒绝，非法值 422）
     status: implemented
-    surface: ["console:settings", "rest:/api/settings"]
+    surface: ["console:site-settings", "rest:/api/settings"]
     plane: backend/src/admin/system.rs:put_settings
     e2e: settings_and_cache_admin_flow
     since: "neo-2.0.0-a1"
@@ -293,7 +293,7 @@ capabilities:
   - id: console.path
     title: 控制台路径热改（库里的值优先）
     status: implemented
-    surface: ["console:settings", "data-plane:console.path"]
+    surface: ["console:site-settings", "data-plane:console.path"]
     plane: backend/src/admin/mod.rs:console_fallback
     e2e: console_path_is_configurable_and_system_site_is_immutable
     since: "neo-2.0.0-a1"

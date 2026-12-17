@@ -33,14 +33,10 @@ const site = ref<Site | null>(null)
 const globalMenu = [
   { label: '概览', key: 'dashboard', icon: icon(SpeedometerOutline) },
   { label: '站点', key: 'sites', icon: icon(ServerOutline) },
-  { label: '规则', key: 'rules', icon: icon(OptionsOutline) },
-  { label: 'WAF', key: 'waf', icon: icon(ShieldCheckmarkOutline) },
   { label: '封禁', key: 'bans', icon: icon(BanOutline) },
   { label: '流量', key: 'traffic', icon: icon(PulseOutline) },
-  { label: '证书', key: 'certs', icon: icon(RibbonOutline) },
   { label: '账号', key: 'users', icon: icon(PeopleOutline) },
   { label: 'API Key', key: 'api-keys', icon: icon(KeyOutline) },
-  { label: '设置', key: 'settings', icon: icon(SettingsOutline) },
 ]
 
 const siteMenu = computed(() => [
@@ -49,6 +45,7 @@ const siteMenu = computed(() => [
   { label: 'WAF', key: 'site-waf', icon: icon(ShieldCheckmarkOutline) },
   { label: '证书', key: 'site-certs', icon: icon(RibbonOutline) },
   { label: '流量', key: 'site-traffic', icon: icon(PulseOutline) },
+  ...(isGlobalScope.value ? [{ label: '设置', key: 'site-settings', icon: icon(SettingsOutline) }] : []),
 ])
 
 const menuOptions = computed(() => (inSite.value ? siteMenu.value : globalMenu))

@@ -60,3 +60,11 @@ body {
     overflow-x: auto;
   }
 }
+
+html[data-theme='dark'] body {
+  background: #101014;
+  color: #e5e7eb;
+}
+html[data-theme='dark'] .bg-\#f5f6f9 {
+  background: #101014 !important;
+}

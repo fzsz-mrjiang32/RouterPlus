@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NSpace, NTag, useMessage } from 'naive-ui'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSpace, NTag, useMessage } from 'naive-ui'
+import { useThemeStore } from '../stores/theme'
 import { api } from '../api'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 const message = useMessage()
+const themeStore = useThemeStore()
 const me = ref<{ username: string; role: string } | null>(null)
 const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
 
@@ -58,6 +60,18 @@ onMounted(load)
           服务端会话（令牌只存哈希）；改口令会吊销其它设备
         </n-descriptions-item>
       </n-descriptions>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="外观" class="mb-12px">
+      <n-space align="center">
+        <span class="text-13px">主题</span>
+        <n-radio-group v-model:value="themeStore.mode" size="small">
+          <n-radio-button value="light">浅色</n-radio-button>
+          <n-radio-button value="dark">深色</n-radio-button>
+          <n-radio-button value="auto">跟随系统</n-radio-button>
+        </n-radio-group>
+        <span class="op-50 text-12px">存在本机，不写服务端</span>
+      </n-space>
     </n-card>
 
     <n-card :bordered="false" size="small" title="修改口令">
