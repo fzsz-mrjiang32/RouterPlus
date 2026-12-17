@@ -126,13 +126,20 @@ const columns: DataTableColumns<Site> = [
       r.system
         ? h(NTag, { size: 'small', bordered: false, type: 'info' }, () => `内置路径 ${r.upstreamPath}`)
         : r.serverNames.length
-          ? r.serverNames.join(', ')
+          ? h('span', { class: 'mono' }, r.serverNames.join(', '))
           : h(NTag, { size: 'small', bordered: false, type: 'warning' }, () => '兜底站点'),
   },
   {
     title: '上游',
     key: 'upstream',
-    render: (r) => r.system ? '内置服务（不代理）' : `${r.upstreamScheme}://${r.upstreamHost}:${r.upstreamPort}${r.upstreamPath}`,
+    render: (r) =>
+      r.system
+        ? '内置服务（不代理）'
+        : h(
+            'span',
+            { class: 'mono' },
+            `${r.upstreamScheme}://${r.upstreamHost}:${r.upstreamPort}${r.upstreamPath}`,
+          ),
   },
   {
     title: '缓存',
@@ -166,10 +173,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">站点</h2>
-        <div class="page-subtitle">按 Host 把请求转发到上游；规则 / WAF / 证书在站点内配置，未配置的继承全局</div>
+        <div class="page-sub">按 Host 把请求转发到上游；规则 / WAF / 证书在站点内配置，未配置的继承全局</div>
       </div>
       <n-space>
         <n-button tertiary @click="router.push('/sites/0')">全局规则 / WAF</n-button>

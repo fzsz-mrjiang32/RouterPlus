@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { NAlert, NButton, NCard, NColorPicker, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, useMessage } from 'naive-ui'
 import { useThemeStore } from '../stores/theme'
@@ -12,6 +12,16 @@ const message = useMessage()
 const themeStore = useThemeStore()
 const me = ref<{ username: string; role: string } | null>(null)
 const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
+
+/** 主色为空 = 跟随品牌令牌；选择器需要显示实际颜色，所以读一次计算值 */
+const primaryModel = computed({
+  get: () =>
+    themeStore.primary ||
+    getComputedStyle(document.documentElement).getPropertyValue('--brand').trim(),
+  set: (v: string) => {
+    themeStore.primary = v
+  },
+})
 
 async function load() {
   try {
@@ -40,10 +50,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">个人资料</h2>
-        <div class="page-subtitle">当前账号、角色与口令</div>
+        <div class="page-sub">当前账号、角色与口令</div>
       </div>
       <n-button tertiary @click="router.push('/')">返回概览</n-button>
     </div>
@@ -70,15 +80,16 @@ onMounted(load)
           <n-radio-button value="dark">深色</n-radio-button>
           <n-radio-button value="auto">跟随系统</n-radio-button>
         </n-radio-group>
-        <span class="op-50 text-12px">存在本机，不写服务端</span>
+        <span class="hint">本机与服务端双写</span>
       </n-space>
       <n-space align="center" class="mt-10px">
         <span class="text-13px">主色</span>
-        <n-color-picker v-model:value="themeStore.primary" :show-alpha="false" style="width: 140px" />
+        <n-color-picker v-model:value="primaryModel" :show-alpha="false" class="w-140px" />
+        <n-button text type="primary" @click="themeStore.primary = ''">恢复默认</n-button>
         <span class="text-13px">圆角</span>
-        <n-select v-model:value="themeStore.radius" style="width: 110px" :options="[{ label: '小', value: 'small' }, { label: '中', value: 'medium' }, { label: '大', value: 'large' }]" />
+        <n-select v-model:value="themeStore.radius" class="w-110px" :options="[{ label: '小', value: 'small' }, { label: '中', value: 'medium' }, { label: '大', value: 'large' }]" />
         <span class="text-13px">按钮尺寸</span>
-        <n-select v-model:value="themeStore.buttonSize" style="width: 110px" :options="[{ label: '紧凑', value: 'tiny' }, { label: '标准', value: 'small' }, { label: '宽大', value: 'medium' }]" />
+        <n-select v-model:value="themeStore.buttonSize" class="w-110px" :options="[{ label: '紧凑', value: 'tiny' }, { label: '标准', value: 'small' }, { label: '宽大', value: 'medium' }]" />
       </n-space>
     </n-card>
 

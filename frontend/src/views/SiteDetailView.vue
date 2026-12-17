@@ -35,10 +35,10 @@ watch(siteId, load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">{{ isGlobal ? '全局配置' : site?.name ?? `站点 #${siteId}` }}</h2>
-        <div class="page-subtitle">
+        <div class="page-sub">
           {{ isGlobal ? '这里的规则与 WAF 对所有站点生效；站点自己配了同类规则时站点优先' : '站点内的规则 / WAF / 证书；没配的继承全局' }}
         </div>
       </div>
@@ -95,6 +95,6 @@ watch(siteId, load)
 </template>
 
 <style scoped>
-.stat-label { font-size: 12px; color: #8a8f98; }
-.stat-value { font-size: 26px; font-weight: 600; line-height: 1.4; }
+.stat-label { font-size: var(--fs-sm); color: var(--muted); }
+.stat-value { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.4; color: var(--ink); font-variant-numeric: tabular-nums; }
 </style>

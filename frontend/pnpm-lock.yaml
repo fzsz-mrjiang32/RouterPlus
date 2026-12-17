@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      '@vicons/ionicons5':
-        specifier: ^0.12.0
-        version: 0.12.0
+      '@lucide/vue':
+        specifier: ^1.93.0
+        version: 1.93.0(vue@3.5.47(typescript@5.6.3))
       naive-ui:
         specifier: ^2.40.1
         version: 2.45.3(vue@3.5.47(typescript@5.6.3))
@@ -555,6 +555,11 @@ packages:
   '@juggle/resize-observer@3.4.0':
     resolution: {integrity: sha512-dfLbk+PwWvFzSxwk3n5ySL0hfBog779o8h68wK/7/APo/7cgyWp5jcXockbxdk5kFRkbeXWm4Fbi9FrdN381sA==}
 
+  '@lucide/vue@1.93.0':
+    resolution: {integrity: sha512-HAXDK6MXfZ7LZHb/+7U+ILW9u6fbupeJY+gjXE4welm8mJqSK5ahlmOok+9jmCxCLVchJc6ZnYlY8UcysAduUw==}
+    peerDependencies:
+      vue: '>=3.0.1'
+
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
@@ -808,9 +813,6 @@ packages:
     resolution: {integrity: sha512-gxK3gtvYQH5S/qtuvsY4M0S+KJPZnYrOQI/Gopufx+b2qgmwZ/TSAe66gWeKYfe3DfQsmA3PPh/GXpkK+/FnHg==}
     peerDependencies:
       vite: ^2.9.0 || ^3.0.0-0 || ^4.0.0 || ^5.0.0-0
-
-  '@vicons/ionicons5@0.12.0':
-    resolution: {integrity: sha512-Iy1EUVRpX0WWxeu1VIReR1zsZLMc4fqpt223czR+Rpnrwu7pt46nbnC2ycO7ItI/uqDLJxnbcMC7FujKs9IfFA==}
 
   '@vitejs/plugin-vue@5.2.4':
     resolution: {integrity: sha512-7Yx/SXSOcQq5HiiV3orevHUFn+pmMB4cgbEkDYgnkUWb0WfeQ/wa2yFv6D5ICiCQOVpjA7vYDXrC7AGO8yjDHA==}
@@ -1706,6 +1708,10 @@ snapshots:
 
   '@juggle/resize-observer@3.4.0': {}
 
+  '@lucide/vue@1.93.0(vue@3.5.47(typescript@5.6.3))':
+    dependencies:
+      vue: 3.5.47(typescript@5.6.3)
+
   '@polka/url@1.0.0-next.29': {}
 
   '@redocly/ajv@8.11.2':
@@ -1975,8 +1981,6 @@ snapshots:
       - rollup
       - supports-color
       - typescript
-
-  '@vicons/ionicons5@0.12.0': {}
 
   '@vitejs/plugin-vue@5.2.4(vite@5.4.21)(vue@3.5.47(typescript@5.6.3))':
     dependencies:

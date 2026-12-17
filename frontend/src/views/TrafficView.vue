@@ -176,7 +176,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">流量</h2>
         
@@ -187,24 +187,24 @@ onUnmounted(() => {
       <template #header>
         <n-space align="center" :size="8">
           <n-tag type="success" size="small" :bordered="false">进行中 {{ ws.length }}</n-tag>
-          <span class="text-12px op-60">每 2 秒刷新；时长按断开时间结算</span>
+          <span class="hint">每 2 秒刷新；时长按断开时间结算</span>
         </n-space>
       </template>
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
     </n-card>
 
     <div class="toolbar">
-      <n-select v-model:value="filter.minutes" :options="minutesOptions" size="small" style="width: 140px" @update:value="load" />
+      <n-select v-model:value="filter.minutes" :options="minutesOptions" size="small" class="w-140px" @update:value="load" />
       <n-button size="small" @click="syncDraft(); showFilter = true">筛选{{ activeCount ? ` · ${activeCount}` : '' }}</n-button>
       <span v-if="activeCount" class="active-hint">{{ activeSummary }}</span>
     </div>
 
-    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" style="max-width: 520px">
+    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" class="max-w-520px">
       <n-space vertical :size="12">
         <n-input v-model:value="draft.host" placeholder="Host 包含" clearable />
         <n-input v-model:value="draft.ip" placeholder="客户端 IP 包含" clearable />
         <n-input v-model:value="draft.path" placeholder="路径包含" clearable />
-        <n-input-number v-model:value="draft.status" placeholder="状态码" :min="100" :max="599" clearable style="width: 100%" />
+        <n-input-number v-model:value="draft.status" placeholder="状态码" :min="100" :max="599" clearable class="w-full" />
         <n-space justify="end">
           <n-button quaternary @click="resetFilter">重置</n-button>
           <n-button type="primary" @click="applyFilter">应用</n-button>
@@ -253,9 +253,9 @@ onUnmounted(() => {
 
             <n-card :bordered="false" size="small" class="mt-12px" title="封禁这个 IP">
               <n-space align="center" :wrap="true">
-                <n-select v-model:value="banForm.method" style="width: 170px" :options="[{ label: 'status403（返回 403）', value: 'status403' }, { label: 'drop（直接断开）', value: 'drop' }]" />
-                <n-input-number v-model:value="banForm.ttlSecs" :min="0" style="width: 130px" placeholder="秒，0=永久" />
-                <n-input v-model:value="banForm.reason" style="width: 180px" placeholder="原因" />
+                <n-select v-model:value="banForm.method" class="w-170px" :options="[{ label: 'status403（返回 403）', value: 'status403' }, { label: 'drop（直接断开）', value: 'drop' }]" />
+                <n-input-number v-model:value="banForm.ttlSecs" :min="0" class="w-130px" placeholder="秒，0=永久" />
+                <n-input v-model:value="banForm.reason" class="w-180px" placeholder="原因" />
                 <n-button type="error" :loading="banBusy" @click="banCurrentIp">封禁 {{ detail.ip }}</n-button>
               </n-space>
             </n-card>
@@ -271,7 +271,7 @@ onUnmounted(() => {
               :data="reqHeaders"
             />
             <div class="section-label mt-10px">请求体</div>
-            <div class="op-60 text-13px">请求体暂未采集（GET 无体；POST 体在下一版按 tap 采集）</div>
+            <div class="hint">请求体暂未采集（GET 无体；POST 体在下一版按 tap 采集）</div>
           </n-tab-pane>
 
           <n-tab-pane name="resp" tab="响应">
@@ -286,7 +286,7 @@ onUnmounted(() => {
             <div class="section-label mt-10px">响应体</div>
             <n-spin :show="evidenceLoading">
               <div v-if="evidence?.respBody" class="body-box">{{ evidence.respBody }}</div>
-              <div v-else class="op-60 text-13px">
+              <div v-else class="hint">
                 {{ evidenceError || '这条响应没有可展示的响应体（流式/二进制/超过采集上限）' }}
               </div>
             </n-spin>
@@ -304,29 +304,30 @@ onUnmounted(() => {
 <style scoped>
 .ticket { display: flex; flex-direction: column; gap: 4px; }
 .ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
-.ticket-top .code { font-size: 20px; font-weight: 700; line-height: 1.1; }
-.ticket-top .dur { font-size: 12px; opacity: 0.6; }
-.c-ok { color: var(--rp-primary, #18a058); }
-.c-warn { color: #f0a020; }
-.c-bad { color: #d03050; }
-.ticket-path { font-size: 14px; font-weight: 500; word-break: break-all; }
-.ticket-meta { display: flex; justify-content: space-between; font-size: 12px; opacity: 0.75; }
-.ticket-meta .dim { opacity: 0.8; }
-.ticket-rule { font-size: 12px; opacity: 0.6; border-top: 1px dashed rgba(127,127,127,.25); padding-top: 4px; }
+.ticket-top .code { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
+.ticket-top .dur { font-size: var(--fs-sm); color: var(--muted); }
+.c-ok { color: var(--ok); }
+.c-warn { color: var(--warn); }
+.c-bad { color: var(--bad); }
+.ticket-path { font-size: var(--fs-lg); font-weight: 500; word-break: break-all; }
+.ticket-meta { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--ink-2); }
+.ticket-meta .dim { color: var(--muted); }
+.ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
 .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.active-hint { font-size: 12px; opacity: 0.55; }
+.active-hint { font-size: var(--fs-sm); color: var(--muted); }
 .section-label {
-  font-size: 12px;
-  color: #8a8f98;
-  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  margin-bottom: var(--sp-1);
 }
 .body-box {
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(127, 127, 127, 0.08);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-ctl);
+  background: var(--field);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;

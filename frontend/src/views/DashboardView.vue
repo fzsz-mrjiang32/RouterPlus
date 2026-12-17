@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { NCard, NGi, NGrid, NSelect, NSpace, NSpin, NStatistic, NTag, useMessage } from 'naive-ui'
+import { NSelect, NSpin, useMessage } from 'naive-ui'
+import { Cpu, Database, Inbox, Layers, MemoryStick, ShieldX, Waypoints } from '@lucide/vue'
 import { api, type Overview } from '../api'
 import { formatBytes, formatTime } from '../utils/format'
 
@@ -20,6 +21,9 @@ const series = ref<Series | null>(null)
 const loading = ref(true)
 let timer: number | undefined
 
+const W = 720
+const H = 150
+
 async function load() {
   try {
     const [o, s] = await Promise.all([api.overview(rangeMinutes.value), api.statsSeries(rangeMinutes.value)])
@@ -33,27 +37,69 @@ async function load() {
 }
 
 /** 折线：把数值映射到 0..1，再映射到 SVG 坐标。 */
-function polyline(values: number[], w: number, h: number, maxOverride?: number) {
+function polyline(values: number[], maxOverride?: number) {
   if (!values.length) return ''
   const max = Math.max(1, maxOverride ?? Math.max(...values))
   return values
     .map((v, i) => {
-      const x = values.length === 1 ? w / 2 : (i / (values.length - 1)) * w
-      const y = h - (v / max) * (h - 6) - 3
+      const x = values.length === 1 ? W / 2 : (i / (values.length - 1)) * W
+      const y = H - (v / max) * (H - 14) - 7
       return `${x.toFixed(1)},${y.toFixed(1)}`
     })
     .join(' ')
 }
 
+/** 面积：折线两端落到基线，供渐变填充用。 */
+function area(values: number[], maxOverride?: number) {
+  const line = polyline(values, maxOverride)
+  if (!line) return ''
+  return `0,${H} ${line} ${W},${H}`
+}
+
 const buckets = computed(() => series.value?.buckets ?? [])
-const reqLine = computed(() => polyline(buckets.value.map((b) => b.requests), 720, 140))
-const blockedLine = computed(() => polyline(buckets.value.map((b) => b.blocked), 720, 140, Math.max(...buckets.value.map((b) => b.requests), 1)))
-const msLine = computed(() => polyline(buckets.value.map((b) => b.avgMs), 720, 120))
+const peakReq = computed(() => Math.max(1, ...buckets.value.map((b) => b.requests)))
+const reqLine = computed(() => polyline(buckets.value.map((b) => b.requests)))
+const reqArea = computed(() => area(buckets.value.map((b) => b.requests)))
+const blockedLine = computed(() => polyline(buckets.value.map((b) => b.blocked), peakReq.value))
+const msLine = computed(() => polyline(buckets.value.map((b) => b.avgMs)))
+const msArea = computed(() => area(buckets.value.map((b) => b.avgMs)))
+const peakMs = computed(() => Math.max(0, ...buckets.value.map((b) => b.avgMs)))
+const rangeLabel = computed(() => rangeOptions.find((o) => o.value === rangeMinutes.value)?.label ?? '')
 const range = computed(() => {
   const b = buckets.value
   if (!b.length) return ''
-  return `${formatTime(b[0].minute * 60)} → ${formatTime(b[b.length - 1].minute * 60)}`
+  return `${hhmm(b[0].minute * 60)} → ${hhmm(b[b.length - 1].minute * 60)}`
 })
+
+function hhmm(ts: number) {
+  return formatTime(ts).slice(11, 16)
+}
+
+const kpis = computed(() => [
+  {
+    label: 'CPU 使用率',
+    value: series.value ? series.value.cpuPercent.toFixed(1) : '—',
+    unit: '%',
+    icon: Cpu,
+    tone: 'brand',
+  },
+  {
+    label: '内存占用',
+    value: series.value ? formatBytes(series.value.memBytes) : '—',
+    icon: MemoryStick,
+    tone: 'brand',
+  },
+  {
+    label: '数据库忙等',
+    value: series.value ? String(series.value.dbBusy) : '—',
+    unit: '次',
+    icon: Database,
+    tone: 'warn',
+  },
+  { label: '请求数', value: String(ov.value?.requests ?? 0), icon: Waypoints, tone: 'ok' },
+  { label: '拦截数', value: String(ov.value?.blocked ?? 0), icon: ShieldX, tone: 'bad' },
+  { label: '缓存条目', value: String(ov.value?.cacheEntries ?? 0), icon: Layers, tone: 'muted' },
+])
 
 onMounted(() => {
   load()
@@ -64,55 +110,251 @@ onUnmounted(() => timer && window.clearInterval(timer))
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">概览</h2>
+        <div class="page-sub">{{ rangeLabel }}的请求、拦截与进程负载，每 5 秒刷新</div>
       </div>
-      <n-space align="center" :size="8">
-        <n-select v-model:value="rangeMinutes" :options="rangeOptions" size="small" style="width: 130px" @update:value="load" />
-        <n-tag v-if="range" size="small" :bordered="false">{{ range }}</n-tag>
-      </n-space>
+      <div class="row">
+        <span v-if="range" class="range mono">{{ range }}</span>
+        <n-select v-model:value="rangeMinutes" :options="rangeOptions" size="small" class="range-select" @update:value="load" />
+      </div>
     </div>
 
     <n-spin :show="loading">
-      <n-grid :cols="3" :x-gap="12" :y-gap="12" responsive="screen" item-responsive>
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="CPU 使用率" :value="series ? series.cpuPercent.toFixed(1) + ' %' : '—'" /></n-card></n-gi>
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="内存占用" :value="series ? formatBytes(series.memBytes) : '—'" /></n-card></n-gi>
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="数据库忙等（累计）" :value="series ? String(series.dbBusy) : '—'" /></n-card></n-gi>
+      <section class="kpis">
+        <article v-for="k in kpis" :key="k.label" class="kpi">
+          <span class="kpi-icon" :class="k.tone">
+            <component :is="k.icon" :size="16" :stroke-width="1.9" />
+          </span>
+          <div class="kpi-label">{{ k.label }}</div>
+          <div class="kpi-value num">
+            {{ k.value }}<span v-if="k.unit && k.value !== '—'" class="kpi-unit">{{ k.unit }}</span>
+          </div>
+        </article>
+      </section>
 
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="请求数" :value="ov?.requests ?? 0" /></n-card></n-gi>
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="拦截数" :value="ov?.blocked ?? 0" /></n-card></n-gi>
-        <n-gi span="3 m:1"><n-card :bordered="false" size="small"><n-statistic label="缓存条目" :value="ov?.cacheEntries ?? 0" /></n-card></n-gi>
-      </n-grid>
-
-      <n-card :bordered="false" size="small" class="mt-12px" title="请求数 / 拦截数（每分钟）">
-        <svg v-if="buckets.length" viewBox="0 0 720 140" class="chart" preserveAspectRatio="none">
-          <line x1="0" y1="137" x2="720" y2="137" stroke="rgba(127,127,127,.25)" />
-          <polyline :points="reqLine" fill="none" stroke="var(--rp-primary, #18a058)" stroke-width="2" />
-          <polyline :points="blockedLine" fill="none" stroke="var(--rp-danger, #d03050)" stroke-width="2" stroke-dasharray="5 4" />
-        </svg>
-        <div v-else class="empty">暂无数据（还没有流量，或还没到第一个分钟桶）</div>
-        <div class="legend">
-          <span><i class="dot" style="background:var(--rp-primary,#18a058)" />请求数</span>
-          <span><i class="dot" style="background:var(--rp-danger,#d03050)" />拦截数</span>
+      <section class="panel">
+        <header class="panel-head">
+          <div>
+            <div class="section-title">请求数 / 拦截数</div>
+            <div class="panel-sub">按分钟聚合，纵轴为该区间的峰值 {{ peakReq }}</div>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot brand" />请求数</span>
+            <span class="legend-item"><i class="dot bad" />拦截数</span>
+          </div>
+        </header>
+        <template v-if="buckets.length">
+          <svg class="chart" :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="fill-req" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="var(--brand)" stop-opacity="0.26" />
+                <stop offset="1" stop-color="var(--brand)" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <g stroke="var(--line-soft)" stroke-width="1">
+              <line x1="0" :y1="H * 0.25" :x2="W" :y2="H * 0.25" />
+              <line x1="0" :y1="H * 0.5" :x2="W" :y2="H * 0.5" />
+              <line x1="0" :y1="H * 0.75" :x2="W" :y2="H * 0.75" />
+            </g>
+            <polygon :points="reqArea" fill="url(#fill-req)" />
+            <polyline :points="reqLine" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+            <polyline :points="blockedLine" fill="none" stroke="var(--bad)" stroke-width="1.6" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />
+          </svg>
+          <div class="axis mono">
+            <span>{{ hhmm(buckets[0].minute * 60) }}</span>
+            <span>{{ hhmm(buckets[buckets.length - 1].minute * 60) }}</span>
+          </div>
+        </template>
+        <div v-else class="empty">
+          <Inbox :size="20" :stroke-width="1.6" />
+          <div>暂无数据：还没有流量，或还没到第一个分钟桶</div>
         </div>
-      </n-card>
+      </section>
 
-      <n-card :bordered="false" size="small" class="mt-12px" title="平均响应时间（毫秒，每分钟）">
-        <svg v-if="buckets.length" viewBox="0 0 720 120" class="chart" preserveAspectRatio="none">
-          <line x1="0" y1="117" x2="720" y2="117" stroke="rgba(127,127,127,.25)" />
-          <polyline :points="msLine" fill="none" stroke="var(--rp-primary, #18a058)" stroke-width="2" />
-        </svg>
-        <div v-else class="empty">暂无数据</div>
-        <div class="legend"><span><i class="dot" style="background:var(--rp-primary,#18a058)" />平均响应时间</span></div>
-      </n-card>
+      <section class="panel">
+        <header class="panel-head">
+          <div>
+            <div class="section-title">平均响应时间</div>
+            <div class="panel-sub">毫秒 / 每分钟，峰值 {{ Math.round(peakMs) }} ms</div>
+          </div>
+          <div class="legend"><span class="legend-item"><i class="dot brand" />平均响应时间</span></div>
+        </header>
+        <template v-if="buckets.length">
+          <svg class="chart" :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="fill-ms" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="var(--brand)" stop-opacity="0.2" />
+                <stop offset="1" stop-color="var(--brand)" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+            <g stroke="var(--line-soft)" stroke-width="1">
+              <line x1="0" :y1="H * 0.25" :x2="W" :y2="H * 0.25" />
+              <line x1="0" :y1="H * 0.5" :x2="W" :y2="H * 0.5" />
+              <line x1="0" :y1="H * 0.75" :x2="W" :y2="H * 0.75" />
+            </g>
+            <polygon :points="msArea" fill="url(#fill-ms)" />
+            <polyline :points="msLine" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+          </svg>
+          <div class="axis mono">
+            <span>{{ hhmm(buckets[0].minute * 60) }}</span>
+            <span>{{ hhmm(buckets[buckets.length - 1].minute * 60) }}</span>
+          </div>
+        </template>
+        <div v-else class="empty">
+          <Inbox :size="20" :stroke-width="1.6" />
+          <div>暂无数据</div>
+        </div>
+      </section>
     </n-spin>
   </div>
 </template>
 
 <style scoped>
-.chart { width: 100%; height: 140px; display: block; }
-.legend { display: flex; gap: 16px; font-size: 12px; opacity: 0.75; margin-top: 6px; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 5px; }
-.empty { padding: 28px 0; text-align: center; font-size: 13px; opacity: 0.55; }
+.range-select {
+  width: 132px;
+}
+
+.range {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.kpi {
+  position: relative;
+  padding: var(--sp-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.kpi-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: var(--sp-3);
+  border-radius: var(--r-ctl-sm);
+  background: var(--field);
+  color: var(--muted);
+}
+
+.kpi-icon.brand { background: var(--brand-soft); color: var(--brand); }
+.kpi-icon.ok { background: var(--ok-soft); color: var(--ok); }
+.kpi-icon.bad { background: var(--bad-soft); color: var(--bad); }
+.kpi-icon.warn { background: var(--warn-soft); color: var(--warn); }
+
+.kpi-label {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.kpi-value {
+  margin-top: 2px;
+  font-size: var(--fs-2xl);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.kpi-unit {
+  margin-left: 3px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+
+.panel {
+  padding: var(--sp-5);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.panel + .panel {
+  margin-top: var(--sp-3);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.panel-sub {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.legend {
+  display: flex;
+  gap: var(--sp-4);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dot.brand { background: var(--brand); }
+.dot.bad { background: var(--bad); }
+
+.chart {
+  display: block;
+  width: 100%;
+  height: 132px;
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-2xs);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 900px) {
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-2);
+  }
+  .kpi {
+    padding: var(--sp-3);
+  }
+  .kpi-value {
+    font-size: var(--fs-xl);
+  }
+  .panel {
+    padding: var(--sp-3);
+  }
+  .range {
+    display: none;
+  }
+}
 </style>

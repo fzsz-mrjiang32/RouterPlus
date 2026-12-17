@@ -52,11 +52,18 @@ function cell(col: any, row: any) {
 </template>
 
 <style scoped>
-.cards { display: flex; flex-direction: column; gap: 8px; }
-.card { background: rgba(127, 127, 127, 0.06); border-radius: 10px; padding: 10px 12px; }
-.line { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; padding: 2px 0; }
-.k { color: #8a8f98; flex: 0 0 auto; }
-.v { text-align: right; word-break: break-all; }
-.ops { margin-top: 6px; display: flex; justify-content: flex-end; }
-.empty { text-align: center; opacity: 0.55; padding: 24px 0; font-size: 13px; }
+.cards { display: flex; flex-direction: column; gap: var(--sp-2); }
+.card {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-tile);
+  background: var(--field);
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease);
+}
+.card:hover { border-color: var(--line); }
+.line { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-md); padding: 2px 0; }
+.k { color: var(--muted); flex: 0 0 auto; }
+.v { text-align: right; word-break: break-all; color: var(--ink-2); }
+.ops { margin-top: var(--sp-2); display: flex; justify-content: flex-end; }
 </style>

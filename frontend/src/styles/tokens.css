@@ -1,0 +1,128 @@
+/* ==========================================================================
+   RouterPlus 控制台 · 设计令牌（唯一允许写颜色/尺寸字面量的文件）
+   --------------------------------------------------------------------------
+   组件与页面只允许引用这里的语义变量。新增视觉需求时先加令牌，再改组件；
+   不要在 .vue 里出现 #hex / rgba() / 随手写的 px 间距——那是视觉债的开始。
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ── 品牌与强调色 ───────────────────────────────────────────── */
+  --brand: #2f5cf6;
+  --brand-ink: #ffffff; /* 主色按钮/徽标上的文字 */
+  /* 旧版本默认主色，只用于把历史设置迁移回品牌色，不参与任何样式 */
+  --brand-legacy: #18a058;
+  --brand-hover: color-mix(in srgb, var(--brand) 88%, #000);
+  --brand-pressed: color-mix(in srgb, var(--brand) 78%, #000);
+  --brand-soft: color-mix(in srgb, var(--brand) 9%, transparent);
+  --brand-line: color-mix(in srgb, var(--brand) 22%, transparent);
+  --focus-ring: color-mix(in srgb, var(--brand) 45%, transparent);
+
+  /* ── 中性色 ─────────────────────────────────────────────────── */
+  --ink: #0f172a; /* 标题 / 主正文 */
+  --ink-2: #334155; /* 次级正文 */
+  --muted: #66707e; /* 说明 / 表头 / 占位 */
+  --line: #e4e8f0; /* 分隔线（表格行、侧栏边） */
+  --line-soft: #edf0f6; /* 卡片描边（更浅一档） */
+  --field: #f7f9fc; /* 表头 / 输入底 / 内嵌面板 */
+  --bg: #f4f6fb;
+  --surface: #ffffff;
+  --hover: #f5f7fc;
+
+  /* ── 状态色：只用于表达结果，不做装饰 ───────────────────────── */
+  --ok: #0a7f58;
+  --ok-soft: color-mix(in srgb, var(--ok) 11%, transparent);
+  --bad: #cc372e;
+  --bad-soft: color-mix(in srgb, var(--bad) 11%, transparent);
+  --warn: #b45309;
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, transparent);
+
+  /* ── 圆角阶梯 ───────────────────────────────────────────────── */
+  --r-hero: 24px;
+  --r-card: 18px;
+  --r-tile: 14px;
+  --r-ctl: 10px;
+  --r-ctl-sm: 6px;
+  --r-ctl-lg: 14px;
+  --r-pill: 999px;
+
+  /* ── 间距标尺（4px 基准）───────────────────────────────────── */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+
+  /* ── 字号阶梯 ───────────────────────────────────────────────── */
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+  --fs-hero: 34px;
+
+  /* ── 阴影：一层贴边 + 一层扩散，避免「黑框感」──────────────── */
+  --shadow-1: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent);
+  --shadow-2:
+    0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent),
+    0 20px 44px -32px color-mix(in srgb, var(--ink) 35%, transparent);
+  --shadow-brand: 0 10px 24px -14px var(--brand);
+
+  /* ── 字体 ───────────────────────────────────────────────────── */
+  --font:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* ── 布局尺寸 ───────────────────────────────────────────────── */
+  --ctl-h: 34px;
+  --ctl-h-sm: 28px;
+  --ctl-h-lg: 40px;
+  --side-w: 236px;
+  --top-h: 58px;
+  --dock-h: 62px;
+  --page-max: 1280px;
+  --page-pad-x: 26px;
+  --page-pad-y: 22px;
+
+  /* ── 动效 ───────────────────────────────────────────────────── */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur: 150ms;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* 深色下主色提亮，保证在深底上的可读性；徽标文字随之转深 */
+  --brand: #6d8bff;
+  --brand-ink: #0a0f1c;
+  --brand-hover: color-mix(in srgb, var(--brand) 88%, #fff);
+  --brand-pressed: color-mix(in srgb, var(--brand) 78%, #fff);
+  --brand-soft: color-mix(in srgb, var(--brand) 16%, transparent);
+  --brand-line: color-mix(in srgb, var(--brand) 30%, transparent);
+
+  --ink: #e7ecf5;
+  --ink-2: #b3bdcd;
+  --muted: #7d889b;
+  --line: #232c3b;
+  --line-soft: #1b2230;
+  --field: #0f141d;
+  --bg: #0a0d13;
+  --surface: #111721;
+  --hover: #161d29;
+
+  --ok: #34d399;
+  --bad: #f87171;
+  --warn: #fbbf24;
+
+  --shadow-1: 0 1px 2px color-mix(in srgb, #000 45%, transparent);
+  --shadow-2:
+    0 1px 2px color-mix(in srgb, #000 50%, transparent),
+    0 24px 48px -34px color-mix(in srgb, #000 90%, transparent);
+  --shadow-brand: 0 10px 26px -16px var(--brand);
+}

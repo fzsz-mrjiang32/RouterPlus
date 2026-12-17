@@ -85,10 +85,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">设置</h2>
-        <div class="page-subtitle">全局作用域（site 0）；站点级设置在各站点内</div>
+        <div class="page-sub">全局作用域（site 0）；站点级设置在各站点内</div>
       </div>
     </div>
 
@@ -228,7 +228,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.section { margin-bottom: 12px; }
+.section { margin-bottom: var(--sp-3); }
 .row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
 .grow { flex: 1 1 auto; min-width: 0; }
 /* 手机：标签收窄，控件占满剩余宽度，任何一行都不折行 */

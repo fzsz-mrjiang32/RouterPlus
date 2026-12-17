@@ -1,0 +1,212 @@
+/* ==========================================================================
+   基础层：reset、页面骨架、少量工具类、Naive UI 的语义化对齐
+   --------------------------------------------------------------------------
+   约定：
+   - 颜色 / 间距 / 圆角 / 字号只引用 tokens.css 的变量；
+   - 页面级布局用 .page / .page-head 等骨架类，视图内只写「这个页面独有」的排布；
+   - 不用 !important，不覆盖 Naive 的行内变量，需要改外观时改 themeOverrides。
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  background:
+    radial-gradient(1100px 460px at 12% -12%, var(--brand-soft), transparent 62%),
+    var(--bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: var(--brand-line);
+}
+
+a {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: var(--r-pill);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ── 页面骨架 ───────────────────────────────────────────────── */
+.page {
+  max-width: var(--page-max);
+  margin: 0 auto;
+  padding: var(--page-pad-y) var(--page-pad-x) var(--sp-7);
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.page-title {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.page-sub {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.section-title {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+
+/* ── 工具类：只保留高频、无法用 Naive 组件表达的 ────────────── */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* 表单旁的一行说明：统一字号与颜色，不再用 opacity 压灰 */
+.hint {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: currentColor;
+}
+
+.empty {
+  padding: var(--sp-7) var(--sp-4);
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* ── Naive UI：只做统一，不逐组件重画 ───────────────────────── */
+.n-card {
+  border: 1px solid var(--line-soft);
+}
+
+.n-card .n-card-header .n-card-header__main {
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.n-data-table .n-data-table-td .mono {
+  color: var(--ink-2);
+}
+
+.n-tag {
+  font-weight: 500;
+}
+
+.n-statistic .n-statistic-label {
+  font-size: var(--fs-sm);
+  letter-spacing: 0.01em;
+}
+
+.n-statistic .n-statistic-value {
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.n-message {
+  border-radius: var(--r-ctl);
+}
+
+/* ── 手机 ───────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .page {
+    padding: var(--sp-3) var(--sp-3) calc(var(--dock-h) + var(--sp-7));
+  }
+  .page-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    margin-bottom: var(--sp-3);
+  }
+  .page-title {
+    font-size: var(--fs-xl);
+  }
+  .n-data-table .n-data-table-wrapper {
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.001ms;
+    scroll-behavior: auto;
+  }
+}

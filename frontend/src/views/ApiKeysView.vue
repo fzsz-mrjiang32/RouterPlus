@@ -109,7 +109,7 @@ async function copyKey() {
 
 const columns: DataTableColumns<ApiKey> = [
   { title: '名称', key: 'name', width: 160 },
-  { title: '前缀', key: 'prefix', width: 150 },
+  { title: '前缀', key: 'prefix', width: 150, render: (r) => h('span', { class: 'mono' }, r.prefix) },
   {
     title: '权限',
     key: 'scopes',
@@ -134,10 +134,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">API Key</h2>
-        <div class="page-subtitle">给外部系统的长期凭据：库里只存哈希，明文只显示一次</div>
+        <div class="page-sub">给外部系统的长期凭据：库里只存哈希，明文只显示一次</div>
       </div>
     </div>
 
@@ -152,7 +152,7 @@ onMounted(load)
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-form inline label-placement="left" :show-feedback="false">
         <n-form-item label="名称">
-          <n-input v-model:value="form.name" placeholder="例如 ci-deploy" style="width: 180px" />
+          <n-input v-model:value="form.name" placeholder="例如 ci-deploy" class="w-180px" />
         </n-form-item>
         <n-form-item label="权限">
           <n-space vertical :size="6">
@@ -161,7 +161,7 @@ onMounted(load)
               <n-button size="tiny" @click="setAll('read')">全部只读</n-button>
               <n-button size="tiny" quaternary @click="setAll('none')">清空</n-button>
             </n-space>
-            <div v-if="!unlocked()" class="text-12px op-60">
+            <div v-if="!unlocked()" class="hint">
               当前是粗粒度（{{ form.scopes.join(', ' ) || '未选择' }}）；勾选下面任意一项即切换为细粒度
             </div>
             <div class="matrix">
@@ -174,7 +174,7 @@ onMounted(load)
           </n-space>
         </n-form-item>
         <n-form-item label="有效天数（0=永久）">
-          <n-input-number v-model:value="form.expiresInDays" :min="0" style="width: 130px" />
+          <n-input-number v-model:value="form.expiresInDays" :min="0" class="w-130px" />
         </n-form-item>
         <n-form-item>
           <n-button type="primary" @click="create">生成密钥</n-button>
@@ -189,5 +189,5 @@ onMounted(load)
 <style scoped>
 .matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; }
 .matrix-row { display: flex; align-items: center; gap: 10px; }
-.matrix-name { width: 46px; font-size: 13px; opacity: 0.8; }
+.matrix-name { width: 46px; font-size: var(--fs-md); color: var(--ink-2); }
 </style>

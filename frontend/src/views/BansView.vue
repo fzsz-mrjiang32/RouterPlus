@@ -83,10 +83,10 @@ async function check() {
 }
 
 const columns: DataTableColumns<Ban> = [
-  { title: '目标', key: 'target', width: 170 },
-  { title: '方式', key: 'method', width: 100 },
+  { title: '目标', key: 'target', width: 170, render: (r) => h('span', { class: 'mono' }, r.target) },
+  { title: '方式', key: 'method', width: 110, render: (r) => (r.method === 'drop' ? 'drop（断开）' : '403（拦截）') },
   { title: '原因', key: 'reason', ellipsis: { tooltip: true } },
-  { title: '命中', key: 'hits', width: 70 },
+  { title: '命中', key: 'hits', width: 80, align: 'right' },
   { title: '封禁时间', key: 'createdAt', width: 160, render: (r) => formatTime(r.createdAt) },
   { title: '剩余', key: 'expiresAt', width: 90, render: (r) => formatRemain(r.expiresAt) },
   {
@@ -102,26 +102,26 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">封禁</h2>
-        <div class="page-subtitle">按单个 IP 或 CIDR 封禁；环回地址永远放行</div>
+        <div class="page-sub">按单个 IP 或 CIDR 封禁；环回地址永远放行</div>
       </div>
     </div>
 
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-form inline label-placement="left" :show-feedback="false">
         <n-form-item label="IP / CIDR">
-          <n-input v-model:value="form.target" placeholder="203.0.113.9 或 10.0.0.0/24" style="width: 220px" />
+          <n-input v-model:value="form.target" placeholder="203.0.113.9 或 10.0.0.0/24" class="w-220px" />
         </n-form-item>
         <n-form-item label="方式">
-          <n-select v-model:value="form.method" :options="methodOptions" style="width: 180px" />
+          <n-select v-model:value="form.method" :options="methodOptions" class="w-180px" />
         </n-form-item>
         <n-form-item label="时长（秒，0=永久）">
-          <n-input-number v-model:value="form.ttlSecs" :min="0" style="width: 140px" />
+          <n-input-number v-model:value="form.ttlSecs" :min="0" class="w-140px" />
         </n-form-item>
         <n-form-item label="原因">
-          <n-input v-model:value="form.reason" placeholder="可选" style="width: 160px" />
+          <n-input v-model:value="form.reason" placeholder="可选" class="w-160px" />
         </n-form-item>
         <n-form-item>
           <n-button type="primary" @click="addBan">封禁</n-button>
@@ -132,7 +132,7 @@ onMounted(load)
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-space align="center">
         <span class="muted text-13px">封禁查询</span>
-        <n-input v-model:value="checkIp" placeholder="输入 IP 检查是否被封" style="width: 200px" @keyup.enter="check" />
+        <n-input v-model:value="checkIp" placeholder="输入 IP 检查是否被封" class="w-200px" @keyup.enter="check" />
         <n-button size="small" @click="check">检查</n-button>
         <n-tag v-if="checkResult" size="small" :type="checkResult.banned ? 'error' : 'success'" :bordered="false">
           {{ checkResult.ip }} {{ checkResult.banned ? '已封禁' : '未封禁' }}

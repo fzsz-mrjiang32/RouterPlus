@@ -9,6 +9,7 @@
 
 **新增**
 
+- 控制台视觉重做：统一设计令牌（`frontend/src/styles/tokens.css`）、lucide 图标、236px 侧栏 + 手机底部导航、概览 KPI 磁贴与渐变曲线、登录页品牌化。功能与路由不变，主题（浅/深/跟随系统）与自定义主色继续可用。
 - `settings.runtime`（implemented）：采集上限、缓存容量、响应体上限、环回放行、登录限速从 `rp.toml` 迁到库里，设置页保存后**立即生效**，重启从 `runtime_cfg` 读回。字段范围与 422 语义见 [docs/settings.md](../settings.md)。
 - 设置页按 常规 / 观测 / 安全 / 账户 / 关于 分组，每组一个保存按钮；手机宽度下标签与控件不折行。
 - 非法的运行期参数返回 `422` 并带字段名（如 `runtime.loginLockMaxSecs`）；先整体校验、再落库、最后换快照，不会「一半生效」。

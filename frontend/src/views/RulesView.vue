@@ -152,10 +152,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">规则</h2>
-        <div class="page-subtitle">方法 + 路径前缀命中后执行动作；更长前缀优先，同长度按优先级升序</div>
+        <div class="page-sub">方法 + 路径前缀命中后执行动作；更长前缀优先，同长度按优先级升序</div>
       </div>
       <n-button type="primary" @click="openCreate">新建规则</n-button>
     </div>

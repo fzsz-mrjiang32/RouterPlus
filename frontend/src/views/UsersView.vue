@@ -114,7 +114,7 @@ function remove(row: User) {
 }
 
 const columns: DataTableColumns<User> = [
-  { title: '用户名', key: 'username', width: 180 },
+  { title: '用户名', key: 'username', width: 180, render: (r) => h('span', { class: 'mono' }, r.username) },
   {
     title: '角色',
     key: 'role',
@@ -125,7 +125,7 @@ const columns: DataTableColumns<User> = [
       type: r.role === 'admin' ? 'info' : 'default',
     }, () => (r.role === 'admin' ? '管理员' : '只读')),
   },
-  { title: '创建时间', key: 'createdAt', width: 180, render: (r) => formatTime(r.createdAt) },
+  { title: '创建时间', key: 'createdAt', width: 180, render: (r) => h('span', { class: 'mono' }, formatTime(r.createdAt)) },
   {
     title: '操作',
     key: 'actions',
@@ -142,23 +142,23 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">账号</h2>
-        <div class="page-subtitle">管理员可写，只读账号只能看；至少保留一个管理员</div>
+        <div class="page-sub">管理员可写，只读账号只能看；至少保留一个管理员</div>
       </div>
     </div>
 
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-form inline label-placement="left" :show-feedback="false">
         <n-form-item label="用户名">
-          <n-input v-model:value="form.username" placeholder="字母/数字/-_. " style="width: 180px" />
+          <n-input v-model:value="form.username" placeholder="字母/数字/-_. " class="w-180px" />
         </n-form-item>
         <n-form-item label="初始口令">
-          <n-input v-model:value="form.password" type="password" placeholder="至少 8 位" style="width: 180px" />
+          <n-input v-model:value="form.password" type="password" placeholder="至少 8 位" class="w-180px" />
         </n-form-item>
         <n-form-item label="角色">
-          <n-select v-model:value="form.role" :options="roleOptions" style="width: 170px" />
+          <n-select v-model:value="form.role" :options="roleOptions" class="w-170px" />
         </n-form-item>
         <n-form-item>
           <n-button type="primary" @click="add">添加账号</n-button>

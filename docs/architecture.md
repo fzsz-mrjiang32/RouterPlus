@@ -40,7 +40,9 @@ frontend/                      Vue 3 + Vite + TS + Pinia + Naive UI + UnoCSS
    ├─ stores/auth.ts           Pinia 登录态
    ├─ router/                  路由 + 登录守卫
    ├─ layouts/                 侧栏布局
-   ├─ views/                   每个页面一个文件（都在 250 行内）
+   ├─ views/                   每个页面一个文件（都在 600 行内）
+   ├─ styles/tokens.css        设计令牌：颜色 / 间距 / 圆角 / 字号 / 阴影的唯一来源
+   ├─ styles/base.css          基础层：页面骨架、工具类、Naive UI 对齐
    └─ utils/format.ts          字节 / 时间 / 状态码格式化
 
 schema/rp.model.yaml           领域模型唯一来源（xtask 生成 models_gen.rs）
@@ -60,6 +62,7 @@ capabilities.yaml              能力登记表（界面 ↔ 接口 ↔ e2e）
 - **回源头处理**：`Connection` 点名的头按逐跳头剥掉；对端不在 `trusted_proxies` 时 `X-Forwarded-For` 一律由引擎覆盖成真实对端 IP，在可信反代之后则按链从右往左取第一个不可信地址作为客户端 IP；`X-Forwarded-Host` / `X-Forwarded-Proto` 一并补上。
 - **WebSocket 透传**：升级请求照样过封禁 / 站点 / 规则 / WAF，命中后与上游做 101 握手并双向对拷字节；`http` 与 `https` 上游都支持，首帧随 101 一起到达的情况也做了补发。
 - **边缘压缩**：按 `Accept-Encoding` 协商 br / gzip，只压完整可缓冲、未压缩的文本类响应；缓存里存原文、出站再压，因此同一份缓存能服务不同编码的客户端。
+- **样式只有一层令牌**：颜色 / 间距 / 字号 / 圆角全部来自 `styles/tokens.css`，组件与页面只引用语义变量，不写色值；用户改主色时只覆盖 `--brand`，hover / 按下 / 浅底色由 `color-mix` 自动派生，Naive UI 的色值在运行时从计算样式读回，避免 JS 与 CSS 各存一份。
 - **鉴权分两层**：控制台账号有 `admin` / `viewer` 两种角色（viewer 只读）；外部系统用 `npk_` 前缀的 API Key，库里只存 sha256，`admin` scope 可写、`read` scope 只读，支持有效期。会话令牌同样只存哈希。
 
 ## 运行

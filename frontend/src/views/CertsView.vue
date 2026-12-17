@@ -112,10 +112,10 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
+    <div class="page-head">
       <div>
         <h2 class="page-title">证书</h2>
-        <div class="page-subtitle">TLS 终止用证书，按 SNI 匹配域名；保存后热加载，无需重启</div>
+        <div class="page-sub">TLS 终止用证书，按 SNI 匹配域名；保存后热加载，无需重启</div>
       </div>
       <n-space>
         <n-button @click="showUpload = true">上传 PEM</n-button>
@@ -125,7 +125,7 @@ onMounted(load)
 
     <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
 
-    <n-modal v-model:show="showSelfSigned" preset="card" title="生成自签证书" style="width: 460px">
+    <n-modal v-model:show="showSelfSigned" preset="card" title="生成自签证书" class="w-460px">
       <n-form label-placement="top">
         <n-form-item label="主域名">
           <n-input v-model:value="selfForm.domain" placeholder="test.local" />
@@ -145,7 +145,7 @@ onMounted(load)
       </template>
     </n-modal>
 
-    <n-modal v-model:show="showUpload" preset="card" title="上传证书（PEM）" style="width: 560px">
+    <n-modal v-model:show="showUpload" preset="card" title="上传证书（PEM）" class="w-560px">
       <n-form label-placement="top">
         <n-form-item label="主域名">
           <n-input v-model:value="uploadForm.domain" placeholder="example.com" />
