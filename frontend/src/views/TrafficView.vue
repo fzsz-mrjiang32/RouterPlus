@@ -114,31 +114,31 @@ const timings = computed(() => {
   }
 })
 
-const wsColumns: DataTableColumns<WsSessionInfo> = [
-  { title: '开始', key: 'startedAt', width: 100, render: (r) => formatTime(r.startedAt).slice(11) },
-  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true } },
+const wsColumns: any[] = [
+  { title: '开始', key: 'startedAt', width: 100, render: (r: any) => formatTime(r.startedAt).slice(11) },
+  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true }, mobile: false },
   { title: '路径', key: 'path', ellipsis: { tooltip: true } },
-  { title: '持续时间', key: 'elapsedMs', width: 100, render: (r) => `${Math.round(r.elapsedMs / 1000)} s` },
-  { title: '上行', key: 'bytesIn', width: 90, render: (r) => formatBytes(r.bytesIn) },
-  { title: '下行', key: 'bytesOut', width: 90, render: (r) => formatBytes(r.bytesOut) },
+  { title: '持续时间', key: 'elapsedMs', width: 100, render: (r: any) => `${Math.round(r.elapsedMs / 1000)} s` },
+  { title: '上行', key: 'bytesIn', width: 90, render: (r: any) => formatBytes(r.bytesIn) },
+  { title: '下行', key: 'bytesOut', width: 90, render: (r: any) => formatBytes(r.bytesOut) },
   { title: '状态', key: 'live', width: 80, render: () => h(NTag, { size: 'small', type: 'success', bordered: false }, () => '进行中') },
 ]
 
-const columns: DataTableColumns<TrafficLog> = [
-  { title: '时间', key: 'ts', width: 158, render: (r) => formatTime(r.ts) },
-  { title: 'IP', key: 'ip', width: 130 },
+const columns: any[] = [
+  { title: '时间', key: 'ts', width: 158, render: (r: any) => formatTime(r.ts) },
+  { title: 'IP', key: 'ip', width: 130, mobile: false },
   { title: '方法', key: 'method', width: 66 },
-  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true } },
+  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true }, mobile: false },
   { title: '路径', key: 'path', ellipsis: { tooltip: true } },
   {
     title: '状态',
     key: 'status',
     width: 82,
-    render: (r) => h(NTag, { size: 'small', bordered: false, type: statusType(r.status) }, () => String(r.status)),
+    render: (r: any) => h(NTag, { size: 'small', bordered: false, type: statusType(r.status) }, () => String(r.status)),
   },
-  { title: '规则', key: 'ruleId', width: 70, render: (r) => (r.ruleId ? `#${r.ruleId}` : '—') },
-  { title: '耗时', key: 'durationMs', width: 76, render: (r) => `${r.durationMs} ms` },
-  { title: '出站', key: 'bytesOut', width: 86, render: (r) => formatBytes(r.bytesOut) },
+  { title: '规则', key: 'ruleId', width: 70, mobile: false, render: (r: any) => (r.ruleId ? `#${r.ruleId}` : '—') },
+  { title: '耗时', key: 'durationMs', width: 76, render: (r: any) => `${r.durationMs} ms` },
+  { title: '出站', key: 'bytesOut', width: 86, mobile: false, render: (r: any) => formatBytes(r.bytesOut) },
 ]
 
 onMounted(() => {
@@ -157,7 +157,7 @@ onUnmounted(() => {
     <div class="page-header">
       <div>
         <h2 class="page-title">流量</h2>
-        <div class="page-subtitle">进行中的 WebSocket 置顶；点行看请求内容（证据层）</div>
+        
       </div>
     </div>
 
@@ -172,15 +172,7 @@ onUnmounted(() => {
     </n-card>
 
     <n-card :bordered="false" size="small" class="mb-12px">
-      <template #header>
-        <n-space align="center" :size="8">
-          <span>筛选</span>
-          <n-button size="tiny" quaternary @click="showFilters = !showFilters">
-            {{ showFilters ? '收起' : '展开' }}
-          </n-button>
-        </n-space>
-      </template>
-      <n-space v-show="showFilters" align="center" :wrap="true">
+      <n-space align="center" :wrap="true">
         <n-select v-model:value="filter.minutes" :options="minutesOptions" style="width: 150px" @update:value="load" />
         <n-input v-model:value="filter.host" placeholder="Host 包含" style="width: 150px" @keyup.enter="load" />
         <n-input v-model:value="filter.ip" placeholder="IP 包含" style="width: 140px" @keyup.enter="load" />

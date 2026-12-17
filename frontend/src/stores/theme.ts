@@ -30,7 +30,10 @@ export const useThemeStore = defineStore('theme', () => {
     Button: { heightMedium: buttonSize.value === 'large' ? '42px' : buttonSize.value === 'tiny' ? '22px' : undefined },
   }))
 
-  watch(primary, (v) => localStorage.setItem('rp_primary', v))
+  watch(primary, (v) => {
+    localStorage.setItem('rp_primary', v)
+    document.documentElement.style.setProperty('--rp-primary', v)
+  }, { immediate: true })
   watch(radius, (v) => localStorage.setItem('rp_radius', v))
   watch(buttonSize, (v) => localStorage.setItem('rp_button_size', v))
 

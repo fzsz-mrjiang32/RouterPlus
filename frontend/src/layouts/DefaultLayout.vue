@@ -110,7 +110,8 @@ async function onUser(key: string) {
   <n-layout has-sider class="h-full">
     <n-layout-sider v-if="!isMobile" bordered :width="208" content-style="display:flex;flex-direction:column;">
       <div class="px-4 py-4 flex items-center gap-2">
-        <div class="w-7 h-7 rounded bg-emerald-500 text-white flex items-center justify-center font-bold">R</div>
+        <div class="w-7 h-7 rounded text-white flex items-center justify-center font-bold"
+             style="background: var(--rp-primary, #18a058)">R</div>
         <div class="font-semibold text-15px truncate">{{ inSite ? (isGlobalScope ? '全局' : site?.name ?? '站点') : 'RouterPlus++' }}</div>
       </div>
 

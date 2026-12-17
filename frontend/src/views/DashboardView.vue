@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { NCard, NGi, NGrid, NSpin, NStatistic, NTag, useMessage } from 'naive-ui'
+import { NCard, NGi, NGrid, NSelect, NSpace, NSpin, NStatistic, NTag, useMessage } from 'naive-ui'
 import { api, type Overview } from '../api'
 import { formatBytes, formatTime } from '../utils/format'
 
@@ -8,6 +8,13 @@ interface Point { minute: number; requests: number; blocked: number; avgMs: numb
 interface Series { minutes: number; buckets: Point[]; cpuPercent: number; memBytes: number; dbBusy: number }
 
 const message = useMessage()
+const rangeMinutes = ref(1440)
+const rangeOptions = [
+  { label: '最近 1 小时', value: 60 },
+  { label: '最近 6 小时', value: 360 },
+  { label: '最近 24 小时', value: 1440 },
+  { label: '最近 7 天', value: 10080 },
+]
 const ov = ref<Overview | null>(null)
 const series = ref<Series | null>(null)
 const loading = ref(true)
@@ -15,7 +22,7 @@ let timer: number | undefined
 
 async function load() {
   try {
-    const [o, s] = await Promise.all([api.overview(60), api.statsSeries(60)])
+    const [o, s] = await Promise.all([api.overview(rangeMinutes.value), api.statsSeries(rangeMinutes.value)])
     ov.value = o
     series.value = s
   } catch (e) {
@@ -60,9 +67,11 @@ onUnmounted(() => timer && window.clearInterval(timer))
     <div class="page-header">
       <div>
         <h2 class="page-title">概览</h2>
-        <div class="page-subtitle">最近 60 分钟；进程资源每 5 秒刷新</div>
       </div>
-      <n-tag v-if="range" size="small" :bordered="false">{{ range }}</n-tag>
+      <n-space align="center" :size="8">
+        <n-select v-model:value="rangeMinutes" :options="rangeOptions" size="small" style="width: 130px" @update:value="load" />
+        <n-tag v-if="range" size="small" :bordered="false">{{ range }}</n-tag>
+      </n-space>
     </div>
 
     <n-spin :show="loading">
@@ -79,23 +88,23 @@ onUnmounted(() => timer && window.clearInterval(timer))
       <n-card :bordered="false" size="small" class="mt-12px" title="请求数 / 拦截数（每分钟）">
         <svg v-if="buckets.length" viewBox="0 0 720 140" class="chart" preserveAspectRatio="none">
           <line x1="0" y1="137" x2="720" y2="137" stroke="rgba(127,127,127,.25)" />
-          <polyline :points="reqLine" fill="none" stroke="#18a058" stroke-width="2" />
-          <polyline :points="blockedLine" fill="none" stroke="#d03050" stroke-width="2" stroke-dasharray="5 4" />
+          <polyline :points="reqLine" fill="none" stroke="var(--rp-primary, #18a058)" stroke-width="2" />
+          <polyline :points="blockedLine" fill="none" stroke="var(--rp-danger, #d03050)" stroke-width="2" stroke-dasharray="5 4" />
         </svg>
         <div v-else class="empty">暂无数据（还没有流量，或还没到第一个分钟桶）</div>
         <div class="legend">
-          <span><i class="dot" style="background:#18a058" />请求数</span>
-          <span><i class="dot" style="background:#d03050" />拦截数</span>
+          <span><i class="dot" style="background:var(--rp-primary,#18a058)" />请求数</span>
+          <span><i class="dot" style="background:var(--rp-danger,#d03050)" />拦截数</span>
         </div>
       </n-card>
 
       <n-card :bordered="false" size="small" class="mt-12px" title="平均响应时间（毫秒，每分钟）">
         <svg v-if="buckets.length" viewBox="0 0 720 120" class="chart" preserveAspectRatio="none">
           <line x1="0" y1="117" x2="720" y2="117" stroke="rgba(127,127,127,.25)" />
-          <polyline :points="msLine" fill="none" stroke="#2080f0" stroke-width="2" />
+          <polyline :points="msLine" fill="none" stroke="var(--rp-primary, #18a058)" stroke-width="2" />
         </svg>
         <div v-else class="empty">暂无数据</div>
-        <div class="legend"><span><i class="dot" style="background:#2080f0" />平均响应时间</span></div>
+        <div class="legend"><span><i class="dot" style="background:var(--rp-primary,#18a058)" />平均响应时间</span></div>
       </n-card>
     </n-spin>
   </div>

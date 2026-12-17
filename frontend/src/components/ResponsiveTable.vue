@@ -14,7 +14,9 @@ const sync = () => (isMobile.value = window.innerWidth < 900)
 onMounted(() => { sync(); window.addEventListener('resize', sync) })
 onUnmounted(() => window.removeEventListener('resize', sync))
 
-const bodyColumns = computed(() => props.columns.filter((c) => c.key !== 'ops' && c.key !== 'actions'))
+const bodyColumns = computed(() =>
+  props.columns.filter((c) => c.key !== 'ops' && c.key !== 'actions' && c.mobile !== false),
+)
 const opsColumn = computed(() => props.columns.find((c) => c.key === 'ops' || c.key === 'actions'))
 
 function cell(col: any, row: any) {
