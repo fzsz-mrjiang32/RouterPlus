@@ -1919,7 +1919,10 @@ async fn traffic_detail_captures_headers_and_body() {
         if let Some(l) = logs.iter().find(|l| l["host"] == "detail.local") {
             assert_eq!(l["ws"], false);
             assert!(
-                l["upstreamAddr"].as_str().unwrap_or("").contains("127.0.0.1"),
+                l["upstreamAddr"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("127.0.0.1"),
                 "要记录真实回源地址：{}",
                 l["upstreamAddr"]
             );

@@ -133,7 +133,11 @@ pub async fn put_settings(
             }
             "ui" => {
                 if !v.is_object() {
-                    return Err(AppError::invalid("ui", "invalid_value", "ui 必须是 JSON 对象"));
+                    return Err(AppError::invalid(
+                        "ui",
+                        "invalid_value",
+                        "ui 必须是 JSON 对象",
+                    ));
                 }
                 saved.insert(k.clone(), v.clone());
             }
