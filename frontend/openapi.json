@@ -838,6 +838,42 @@
         }
       }
     },
+    "/api/traffic/{id}/detail": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "一条流量的证据内容（请求头 / 响应头 / 响应体片段 / 分阶段耗时）。\n没有采到证据（按采样率丢弃、或响应体不适合缓存）时返回 404 + 明确说明。",
+        "operationId": "traffic_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "流量 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "没有采集到证据"
+          }
+        }
+      }
+    },
     "/api/users": {
       "get": {
         "tags": [
@@ -1096,6 +1132,30 @@
         "responses": {
           "204": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/ws/sessions": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "进行中的 WebSocket / Upgrade 会话：前端置顶展示，轮询拿实时字节数与存活时长。",
+        "operationId": "list_ws_sessions",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WsSessionInfo"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1786,6 +1846,43 @@
           }
         }
       },
+      "TrafficDetail": {
+        "type": "object",
+        "description": "证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。",
+        "required": [
+          "trafficId",
+          "reqHeaders",
+          "respHeaders",
+          "respBody",
+          "timings",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reqHeaders": {
+            "type": "string",
+            "description": "JSON：[[name, value], ...]，敏感头已打码"
+          },
+          "respBody": {
+            "type": "string",
+            "description": "截断到 capture_max_bytes 的文本；二进制不存"
+          },
+          "respHeaders": {
+            "type": "string"
+          },
+          "timings": {
+            "type": "string",
+            "description": "JSON：{totalMs, upstreamMs}"
+          },
+          "trafficId": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "TrafficLog": {
         "type": "object",
         "description": "流量摘要一条：每条都必须能定位到一次匹配（C6.2）。",
@@ -1802,7 +1899,8 @@
           "bytesOut",
           "durationMs",
           "blocked",
-          "ua"
+          "ua",
+          "ws"
         ],
         "properties": {
           "blocked": {
@@ -1839,6 +1937,14 @@
           "query": {
             "type": "string"
           },
+          "ruleId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "命中的规则；NULL = 没命中"
+          },
           "siteId": {
             "type": [
               "integer",
@@ -1857,6 +1963,10 @@
           },
           "ua": {
             "type": "string"
+          },
+          "ws": {
+            "type": "boolean",
+            "description": "WebSocket/Upgrade 会话；时长按断开时间算"
           }
         }
       },
@@ -1924,7 +2034,7 @@
       },
       "WafRule": {
         "type": "object",
-        "description": "WAF 规则：按 IP / 路径 / UA / 查询串匹配。",
+        "description": "WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。",
         "required": [
           "id",
           "name",
@@ -1936,7 +2046,8 @@
         ],
         "properties": {
           "action": {
-            "type": "string"
+            "type": "string",
+            "description": "block（其余动作未实现）"
           },
           "createdAt": {
             "type": "integer",
@@ -1950,13 +2061,22 @@
             "format": "int64"
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "ip | path | ua | query"
           },
           "name": {
             "type": "string"
           },
           "pattern": {
             "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 全局，所有站点继承"
           }
         }
       },
@@ -1980,6 +2100,71 @@
             "type": "string"
           },
           "pattern": {
+            "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "作用域：null/缺省 = 全局（所有站点继承）"
+          }
+        }
+      },
+      "WsSessionInfo": {
+        "type": "object",
+        "description": "进行中的 WebSocket 会话快照（只在内存里；断开后转成一条 traffic_logs）。",
+        "required": [
+          "id",
+          "host",
+          "path",
+          "ip",
+          "ua",
+          "startedAt",
+          "elapsedMs",
+          "bytesIn",
+          "bytesOut"
+        ],
+        "properties": {
+          "bytesIn": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒"
+          },
+          "ua": {
             "type": "string"
           }
         }

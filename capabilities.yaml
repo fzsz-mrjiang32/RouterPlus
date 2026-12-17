@@ -68,7 +68,7 @@ capabilities:
   - id: site.crud
     title: 站点增删改查
     status: implemented
-    surface: ["console:sites", "rest:/api/sites", "rest:/api/sites/{id}"]
+    surface: ["console:sites", "console:site-detail", "rest:/api/sites", "rest:/api/sites/{id}"]
     plane: backend/src/admin/sites.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
@@ -132,6 +132,14 @@ capabilities:
     since: "neo-2.0.0-a1"
 
   # ── 封禁 ────────────────────────────────────────────────────
+  - id: waf.site_scope
+    title: WAF 站点作用域（空 = 全局继承）
+    status: implemented
+    surface: ["rest:/api/waf-rules", "data-plane:waf.scope"]
+    plane: backend/src/waf.rs:pub fn check
+    e2e: waf_rule_can_be_site_scoped
+    since: "neo-2.0.0-a2"
+
   - id: ban.crud
     title: 封禁条目增删查 + 命中查询
     status: implemented
@@ -158,6 +166,14 @@ capabilities:
     note: untrusted_peer_cannot_spoof_client_ip 覆盖伪造场景
 
   # ── 观测 ────────────────────────────────────────────────────
+  - id: traffic.detail
+    title: 流量内容（请求头 / 响应头 / 响应体 / 耗时）
+    status: implemented
+    surface: ["rest:/api/traffic/{id}/detail", "console:traffic"]
+    plane: backend/src/admin/traffic.rs:detail
+    e2e: traffic_detail_captures_headers_and_body
+    since: "neo-2.0.0-a2"
+
   - id: traffic.logs
     title: 流量明细（采样落库 + 条件筛选）
     status: implemented
@@ -215,6 +231,14 @@ capabilities:
     plane: backend/src/compress.rs:pub async fn maybe_compress
     e2e: edge_compresses_by_accept_encoding
     since: "neo-2.0.0-a1"
+
+  - id: ws.live
+    title: 进行中的 WebSocket 会话（置顶 / 实时字节 / 断开结算）
+    status: implemented
+    surface: ["rest:/api/ws/sessions", "console:traffic"]
+    plane: backend/src/ws.rs:pub fn snapshot
+    e2e: websocket_session_is_visible_while_open
+    since: "neo-2.0.0-a2"
 
   - id: ws.upgrade
     title: WebSocket / HTTP Upgrade 透传

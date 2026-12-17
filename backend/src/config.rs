@@ -42,6 +42,9 @@ pub struct Config {
     pub login_window_secs: u64,
     pub login_lock_secs: u64,
     pub login_lock_max_secs: u64,
+    /// 证据层：单条响应体最多采集多少字节（超过就只存摘要）
+    #[serde(default = "default_capture_bytes")]
+    pub capture_max_bytes: usize,
 }
 
 impl Default for Config {
@@ -66,6 +69,7 @@ impl Default for Config {
             login_window_secs: 300,
             login_lock_secs: 60,
             login_lock_max_secs: 1800,
+            capture_max_bytes: 4096,
         }
     }
 }
@@ -205,6 +209,10 @@ pub fn validate_console_path(raw: &str) -> Result<String, String> {
         return Err("控制台路径只能包含字母、数字与 - _ . ~，且不能有空段或 . / ..".into());
     }
     Ok(path)
+}
+
+fn default_capture_bytes() -> usize {
+    4096
 }
 
 #[cfg(test)]

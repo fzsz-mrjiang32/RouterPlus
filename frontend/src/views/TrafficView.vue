@@ -1,17 +1,23 @@
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
-  NInput, NInputNumber, NSelect, NSpace, NTag, useMessage,
+  NInput, NInputNumber, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
-import { api, type TrafficLog } from '../api'
+import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
 import { formatBytes, formatTime, statusType } from '../utils/format'
 
 const message = useMessage()
 const rows = ref<TrafficLog[]>([])
 const loading = ref(false)
 const detail = ref<TrafficLog | null>(null)
+const evidence = ref<TrafficDetail | null>(null)
+const evidenceError = ref('')
+const evidenceLoading = ref(false)
+
+const ws = ref<WsSessionInfo[]>([])
+let wsTimer: number | undefined
 
 const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
 
@@ -40,23 +46,84 @@ async function load() {
   }
 }
 
+async function loadWs() {
+  try {
+    ws.value = await api.wsSessions()
+  } catch {
+    // 进行中会话是辅助信息，拉不到不打扰用户
+  }
+}
+
+async function open(row: TrafficLog) {
+  detail.value = row
+  evidence.value = null
+  evidenceError.value = ''
+  evidenceLoading.value = true
+  try {
+    evidence.value = await api.trafficDetail(row.id)
+  } catch (e) {
+    // 采样未命中或响应体不可缓冲：明确告诉用户「没采集」，而不是空白
+    evidenceError.value = e instanceof Error ? e.message : '没有采集到证据内容'
+  } finally {
+    evidenceLoading.value = false
+  }
+}
+
+/** 头是 JSON 字符串：[[name, value], ...] */
+function headerRows(raw?: string): Array<{ name: string; value: string }> {
+  if (!raw) return []
+  try {
+    const list = JSON.parse(raw) as Array<[string, string]>
+    return list.map(([name, value]) => ({ name, value }))
+  } catch {
+    return []
+  }
+}
+const reqHeaders = computed(() => headerRows(evidence.value?.reqHeaders))
+const respHeaders = computed(() => headerRows(evidence.value?.respHeaders))
+const timings = computed(() => {
+  try {
+    return JSON.stringify(JSON.parse(evidence.value?.timings ?? '{}'), null, 2)
+  } catch {
+    return evidence.value?.timings ?? ''
+  }
+})
+
+const wsColumns: DataTableColumns<WsSessionInfo> = [
+  { title: '开始', key: 'startedAt', width: 100, render: (r) => formatTime(r.startedAt).slice(11) },
+  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true } },
+  { title: '路径', key: 'path', ellipsis: { tooltip: true } },
+  { title: '持续时间', key: 'elapsedMs', width: 100, render: (r) => `${Math.round(r.elapsedMs / 1000)} s` },
+  { title: '上行', key: 'bytesIn', width: 90, render: (r) => formatBytes(r.bytesIn) },
+  { title: '下行', key: 'bytesOut', width: 90, render: (r) => formatBytes(r.bytesOut) },
+  { title: '状态', key: 'live', width: 80, render: () => h(NTag, { size: 'small', type: 'success', bordered: false }, () => '进行中') },
+]
+
 const columns: DataTableColumns<TrafficLog> = [
   { title: '时间', key: 'ts', width: 158, render: (r) => formatTime(r.ts) },
   { title: 'IP', key: 'ip', width: 130 },
   { title: '方法', key: 'method', width: 66 },
-  { title: 'Host', key: 'host', width: 170, ellipsis: { tooltip: true } },
+  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true } },
   { title: '路径', key: 'path', ellipsis: { tooltip: true } },
   {
     title: '状态',
     key: 'status',
-    width: 76,
+    width: 82,
     render: (r) => h(NTag, { size: 'small', bordered: false, type: statusType(r.status) }, () => String(r.status)),
   },
+  { title: '规则', key: 'ruleId', width: 70, render: (r) => (r.ruleId ? `#${r.ruleId}` : '—') },
   { title: '耗时', key: 'durationMs', width: 76, render: (r) => `${r.durationMs} ms` },
   { title: '出站', key: 'bytesOut', width: 86, render: (r) => formatBytes(r.bytesOut) },
 ]
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadWs()
+  wsTimer = window.setInterval(loadWs, 2000)
+})
+onUnmounted(() => {
+  if (wsTimer) window.clearInterval(wsTimer)
+})
 </script>
 
 <template>
@@ -64,9 +131,19 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">流量</h2>
-        <div class="page-subtitle">按采样率落库的请求明细；点行看详情</div>
+        <div class="page-subtitle">进行中的 WebSocket 置顶；点行看请求内容（证据层）</div>
       </div>
     </div>
+
+    <n-card v-if="ws.length" :bordered="false" size="small" class="mb-12px">
+      <template #header>
+        <n-space align="center" :size="8">
+          <n-tag type="success" size="small" :bordered="false">进行中 {{ ws.length }}</n-tag>
+          <span class="text-12px op-60">每 2 秒刷新；时长按断开时间结算</span>
+        </n-space>
+      </template>
+      <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
+    </n-card>
 
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-space align="center" :wrap="true">
@@ -85,25 +162,82 @@ onMounted(load)
       :loading="loading"
       :bordered="false"
       :max-height="560"
-      :row-props="(row: TrafficLog) => ({ style: 'cursor:pointer', onClick: () => (detail = row) })"
+      :row-props="(row: TrafficLog) => ({ style: 'cursor:pointer', onClick: () => open(row) })"
     />
 
-    <n-drawer :show="!!detail" :width="480" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
-      <n-drawer-content title="请求详情">
-        <n-descriptions v-if="detail" :column="1" label-placement="left" bordered size="small">
-          <n-descriptions-item label="时间">{{ formatTime(detail.ts) }}</n-descriptions-item>
-          <n-descriptions-item label="IP">{{ detail.ip }}</n-descriptions-item>
-          <n-descriptions-item label="方法 / 状态">{{ detail.method }} · {{ detail.status }}</n-descriptions-item>
-          <n-descriptions-item label="Host">{{ detail.host }}</n-descriptions-item>
-          <n-descriptions-item label="路径">{{ detail.path }}</n-descriptions-item>
-          <n-descriptions-item label="查询串">{{ detail.query || '-' }}</n-descriptions-item>
-          <n-descriptions-item label="站点 ID">{{ detail.siteId ?? '-' }}</n-descriptions-item>
-          <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
-          <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>
-          <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
-          <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
-        </n-descriptions>
+    <n-drawer :show="!!detail" :width="640" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
+      <n-drawer-content :title="detail ? `请求详情 #${detail.id}` : '请求详情'" closable>
+        <n-tabs v-if="detail" type="line" animated>
+          <n-tab-pane name="summary" tab="概要">
+            <n-descriptions :column="1" label-placement="left" bordered size="small">
+              <n-descriptions-item label="时间">{{ formatTime(detail.ts) }}</n-descriptions-item>
+              <n-descriptions-item label="IP">{{ detail.ip }}</n-descriptions-item>
+              <n-descriptions-item label="方法 / 状态">{{ detail.method }} · {{ detail.status }}</n-descriptions-item>
+              <n-descriptions-item label="Host">{{ detail.host }}</n-descriptions-item>
+              <n-descriptions-item label="路径">{{ detail.path }}</n-descriptions-item>
+              <n-descriptions-item label="查询串">{{ detail.query || '-' }}</n-descriptions-item>
+              <n-descriptions-item label="站点 ID">{{ detail.siteId ?? '-' }}</n-descriptions-item>
+              <n-descriptions-item label="命中规则">{{ detail.ruleId ? `#${detail.ruleId}` : '未命中' }}</n-descriptions-item>
+              <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket / Upgrade' : 'HTTP' }}</n-descriptions-item>
+              <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
+              <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>
+              <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
+              <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
+            </n-descriptions>
+          </n-tab-pane>
+
+          <n-tab-pane name="req" tab="请求头">
+            <n-spin :show="evidenceLoading">
+              <div v-if="evidenceError" class="op-60 text-13px">{{ evidenceError }}</div>
+              <n-data-table
+                v-else
+                size="small"
+                :bordered="false"
+                :pagination="false"
+                :columns="[{ title: '头', key: 'name', width: 200 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
+                :data="reqHeaders"
+              />
+            </n-spin>
+          </n-tab-pane>
+
+          <n-tab-pane name="resp" tab="响应头">
+            <n-data-table
+              size="small"
+              :bordered="false"
+              :pagination="false"
+              :columns="[{ title: '头', key: 'name', width: 200 }, { title: '值', key: 'value', ellipsis: { tooltip: true } }]"
+              :data="respHeaders"
+            />
+          </n-tab-pane>
+
+          <n-tab-pane name="body" tab="响应体">
+            <div v-if="evidence?.respBody" class="body-box">{{ evidence.respBody }}</div>
+            <div v-else class="op-60 text-13px">
+              {{ evidenceError || '这条响应没有可展示的响应体（流式/二进制/超过采集上限）' }}
+            </div>
+          </n-tab-pane>
+
+          <n-tab-pane name="timing" tab="耗时">
+            <pre class="body-box">{{ timings }}</pre>
+          </n-tab-pane>
+        </n-tabs>
       </n-drawer-content>
     </n-drawer>
   </div>
 </template>
+
+<style scoped>
+.body-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 460px;
+  overflow: auto;
+}
+</style>

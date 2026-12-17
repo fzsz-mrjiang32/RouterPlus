@@ -1872,3 +1872,259 @@ async fn openapi_document_matches_routes() {
     }
     assert!(doc["info"]["title"].is_string());
 }
+
+/// 证据层（C6.1）：点开一条流量能看到请求头/响应头/响应体/耗时，敏感头已打码。
+#[tokio::test]
+async fn traffic_detail_captures_headers_and_body() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "detail-site",
+            "serverNames": ["detail.local"],
+            "upstreamScheme": "http",
+            "upstreamHost": "127.0.0.1",
+            "upstreamPort": h.upstream_port,
+        }),
+    )
+    .await;
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "detail.local")
+        .header("authorization", "Bearer super-secret")
+        .header("x-custom", "keep-me")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.text().await.unwrap(), "hello-upstream");
+
+    // 等后台批量落库
+    let mut id = None;
+    for _ in 0..30 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let logs: Vec<Value> = client
+            .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(l) = logs.iter().find(|l| l["host"] == "detail.local") {
+            assert_eq!(l["ws"], false);
+            id = l["id"].as_i64();
+            break;
+        }
+    }
+    let id = id.expect("应有这条流量的摘要");
+
+    let detail: Value = client
+        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let req_headers: Vec<(String, String)> = serde_json::from_str(req_headers_of(&detail)).unwrap();
+    let find = |name: &str| {
+        req_headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(find("x-custom").as_deref(), Some("keep-me"));
+    assert_eq!(
+        find("authorization").as_deref(),
+        Some("***"),
+        "凭据不能进证据层（C7.2）"
+    );
+    assert_eq!(detail["respBody"], "hello-upstream", "响应体应可查看");
+    let timings: Value = serde_json::from_str(detail["timings"].as_str().unwrap()).unwrap();
+    assert!(timings["totalMs"].is_number());
+}
+
+fn req_headers_of(detail: &Value) -> &str {
+    detail["reqHeaders"].as_str().unwrap_or("[]")
+}
+
+/// WAF 支持站点范围：站点 A 的规则不能拦到站点 B（全局规则才继承）。
+#[tokio::test]
+async fn waf_rule_can_be_site_scoped() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let a: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "site-a", "serverNames": ["a.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let a_id = a["id"].as_i64().unwrap();
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "site-b", "serverNames": ["b.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let resp = client
+        .post(format!("{}/api/waf-rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"name": "only-a", "kind": "path", "pattern": "/ok", "action": "block", "siteId": a_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let blocked = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "a.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403, "A 站点应命中自己的 WAF");
+
+    let passed = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "b.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(passed.status(), 200, "B 站点不应被 A 的规则拦住");
+}
+
+/// 进行中的 WebSocket：置顶可查、实时字节数增长、断开展示为一条 ws 流量。
+#[tokio::test]
+async fn websocket_session_is_visible_while_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let upstream_port = start_upgrade_upstream().await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "ws-live", "serverNames": ["wslive.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": upstream_port
+        }),
+    )
+    .await;
+
+    let addr = h.base.trim_start_matches("http://").to_string();
+    let mut sock = TcpStream::connect(&addr).await.unwrap();
+    let req = "GET /ws HTTP/1.1\r\nHost: wslive.local\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    sock.write_all(req.as_bytes()).await.unwrap();
+    let head = read_head(&mut sock).await;
+    assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+
+    // 连接还开着：必须出现在「进行中」列表里
+    let mut live = None;
+    for _ in 0..30 {
+        let list: Vec<Value> = client
+            .get(format!("{}/api/ws/sessions", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(s) = list.iter().find(|s| s["host"] == "wslive.local") {
+            live = Some(s.clone());
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let live = live.expect("进行中的 socket 要能被前端看到");
+    assert!(live["elapsedMs"].is_number());
+
+    // 数据流动后，实时字节数应大于 0
+    sock.write_all(b"echo-me").await.unwrap();
+    let mut got = [0u8; 64];
+    let n = sock.read(&mut got).await.unwrap();
+    assert_eq!(&got[..n], b"echo-me");
+    let mut bytes = 0i64;
+    for _ in 0..20 {
+        let list: Vec<Value> = client
+            .get(format!("{}/api/ws/sessions", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(s) = list.iter().find(|s| s["host"] == "wslive.local") {
+            bytes = s["bytesIn"].as_i64().unwrap_or(0);
+            if bytes > 0 {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(bytes > 0, "进行中的会话要显示实时字节数");
+
+    // 断开：会话消失，并折算成一条 ws 流量（时长按断开时间算）
+    drop(sock);
+    let mut ws_log = None;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let logs: Vec<Value> = client
+            .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if let Some(l) = logs
+            .iter()
+            .find(|l| l["host"] == "wslive.local" && l["ws"] == true)
+        {
+            ws_log = Some(l.clone());
+            break;
+        }
+    }
+    let log = ws_log.expect("断开后应写一条 ws 流量");
+    assert_eq!(log["status"], 101);
+    assert!(log["durationMs"].as_i64().unwrap() >= 0);
+
+    let list: Vec<Value> = client
+        .get(format!("{}/api/ws/sessions", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !list.iter().any(|s| s["host"] == "wslive.local"),
+        "断开后不应再出现在进行中列表"
+    );
+}

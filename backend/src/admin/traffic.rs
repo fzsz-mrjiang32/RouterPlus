@@ -19,6 +19,8 @@ pub struct LogsQuery {
     pub host: Option<String>,
     pub ip: Option<String>,
     pub path: Option<String>,
+    /// 只看某个站点的流量（站点详情页用）
+    pub site_id: Option<i64>,
 }
 
 #[utoipa::path(operation_id = "list_traffic_logs", get, path = "/api/traffic/logs", tag = "traffic",
@@ -36,6 +38,7 @@ pub async fn logs(
         host: q.host.filter(|s| !s.trim().is_empty()),
         ip: q.ip.filter(|s| !s.trim().is_empty()),
         path: q.path.filter(|s| !s.trim().is_empty()),
+        site_id: q.site_id,
     };
     Ok(Json(store::list_traffic_logs(&st.db, &filter).await?))
 }
@@ -55,4 +58,21 @@ pub async fn overview(
     ov.cache_entries = st.cache.len() as i64;
     ov.uptime_secs = st.uptime_secs();
     Ok(Json(ov))
+}
+
+/// 一条流量的证据内容（请求头 / 响应头 / 响应体片段 / 分阶段耗时）。
+/// 没有采到证据（按采样率丢弃、或响应体不适合缓存）时返回 404 + 明确说明。
+#[utoipa::path(operation_id = "traffic_detail", get, path = "/api/traffic/{id}/detail", tag = "traffic",
+    params(("id" = i64, Path, description = "流量 ID")),
+    responses((status = 200, body = crate::models::TrafficDetail), (status = 404, description = "没有采集到证据")))]
+pub async fn detail(
+    State(st): State<std::sync::Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> AppResult<axum::Json<crate::models::TrafficDetail>> {
+    let row = store::get_traffic_detail(&st.db, id).await?;
+    row.map(axum::Json).ok_or_else(|| {
+        crate::error::AppError::NotFound(
+            "这条流量没有证据内容（按采样率未采集，或响应体不是可缓冲的文本）".into(),
+        )
+    })
 }

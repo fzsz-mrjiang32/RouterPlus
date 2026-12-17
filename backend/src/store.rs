@@ -267,10 +267,11 @@ fn map_waf(r: &SqliteRow) -> WafRule {
         pattern: r.get("pattern"),
         action: r.get("action"),
         created_at: r.get("created_at"),
+        site_id: r.get("site_id"),
     }
 }
 
-const WAF_COLS: &str = "id, name, enabled, kind, pattern, action, created_at";
+const WAF_COLS: &str = "id, name, enabled, kind, pattern, action, created_at, site_id";
 
 pub async fn list_waf_rules(pool: &SqlitePool) -> AppResult<Vec<WafRule>> {
     let rows = sqlx::query(&format!(
@@ -291,13 +292,14 @@ pub async fn get_waf_rule(pool: &SqlitePool, id: i64) -> AppResult<Option<WafRul
 
 pub async fn create_waf_rule(pool: &SqlitePool, input: &WafRuleInput) -> AppResult<WafRule> {
     validate_waf(input)?;
-    let res = sqlx::query("INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at) VALUES(?, ?, ?, ?, ?, ?)")
+    let res = sqlx::query("INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at, site_id) VALUES(?, ?, ?, ?, ?, ?, ?)")
         .bind(input.name.trim())
         .bind(input.enabled as i64)
         .bind(&input.kind)
         .bind(&input.pattern)
         .bind(&input.action)
         .bind(now())
+        .bind(input.site_id)
         .execute(pool)
         .await?;
     let id = res.last_insert_rowid();
@@ -313,13 +315,14 @@ pub async fn update_waf_rule(
 ) -> AppResult<WafRule> {
     validate_waf(input)?;
     let res = sqlx::query(
-        "UPDATE waf_rules SET name=?, enabled=?, kind=?, pattern=?, action=? WHERE id=?",
+        "UPDATE waf_rules SET name=?, enabled=?, kind=?, pattern=?, action=?, site_id=? WHERE id=?",
     )
     .bind(input.name.trim())
     .bind(input.enabled as i64)
     .bind(&input.kind)
     .bind(&input.pattern)
     .bind(&input.action)
+    .bind(input.site_id)
     .bind(id)
     .execute(pool)
     .await?;
@@ -527,12 +530,14 @@ pub struct TrafficInsert {
     pub site_id: Option<i64>,
     pub blocked: bool,
     pub ua: String,
+    pub rule_id: Option<i64>,
+    pub ws: bool,
 }
 
-pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<()> {
-    sqlx::query(
-        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<i64> {
+    let res = sqlx::query(
+        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(e.ts)
     .bind(&e.ip)
@@ -547,9 +552,53 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
     .bind(e.site_id)
     .bind(e.blocked as i64)
     .bind(&e.ua)
+    .bind(e.rule_id)
+    .bind(e.ws as i64)
+    .execute(pool)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// 证据层写入（只在采样命中时调用；`traffic_detail` 与摘要一一对应）。
+pub async fn insert_traffic_detail(
+    pool: &SqlitePool,
+    traffic_id: i64,
+    req_headers: &str,
+    resp_headers: &str,
+    resp_body: &str,
+    timings: &str,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO traffic_detail(traffic_id, req_headers, resp_headers, resp_body, timings, created_at)
+         VALUES(?, ?, ?, ?, ?, ?)",
+    )
+    .bind(traffic_id)
+    .bind(req_headers)
+    .bind(resp_headers)
+    .bind(resp_body)
+    .bind(timings)
+    .bind(now())
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn get_traffic_detail(pool: &SqlitePool, id: i64) -> AppResult<Option<TrafficDetail>> {
+    let row = sqlx::query(
+        "SELECT traffic_id, req_headers, resp_headers, resp_body, timings, created_at
+         FROM traffic_detail WHERE traffic_id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(|r| TrafficDetail {
+        traffic_id: r.get("traffic_id"),
+        req_headers: r.get("req_headers"),
+        resp_headers: r.get("resp_headers"),
+        resp_body: r.get("resp_body"),
+        timings: r.get("timings"),
+        created_at: r.get("created_at"),
+    }))
 }
 
 pub async fn add_traffic_agg(
@@ -582,11 +631,12 @@ pub struct TrafficFilter {
     pub host: Option<String>,
     pub ip: Option<String>,
     pub path: Option<String>,
+    pub site_id: Option<i64>,
 }
 
 pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResult<Vec<TrafficLog>> {
     let mut sql = String::from(
-        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua FROM traffic_logs WHERE ts >= ?",
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws FROM traffic_logs WHERE ts >= ?",
     );
     if f.status.is_some() {
         sql.push_str(" AND status = ?");
@@ -599,6 +649,9 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
     }
     if f.path.is_some() {
         sql.push_str(" AND path LIKE ?");
+    }
+    if f.site_id.is_some() {
+        sql.push_str(" AND site_id = ?");
     }
     sql.push_str(" ORDER BY id DESC LIMIT ?");
 
@@ -614,6 +667,9 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
     }
     if let Some(p) = &f.path {
         q = q.bind(format!("%{p}%"));
+    }
+    if let Some(site) = f.site_id {
+        q = q.bind(site);
     }
     q = q.bind(f.limit.clamp(1, 500));
     let rows = q.fetch_all(pool).await?;
@@ -634,6 +690,8 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
             site_id: r.get("site_id"),
             blocked: r.get::<i64, _>("blocked") != 0,
             ua: r.get("ua"),
+            rule_id: r.get("rule_id"),
+            ws: r.get::<i64, _>("ws") != 0,
         })
         .collect())
 }

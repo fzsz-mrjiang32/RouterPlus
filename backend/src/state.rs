@@ -20,6 +20,7 @@ use crate::rules::RuleSet;
 use crate::tls::TlsStore;
 use crate::traffic::TrafficEvent;
 use crate::waf::WafSet;
+use crate::ws::WsRegistry;
 use crate::{store, tls};
 
 pub type HttpClient = Client<HttpsConnector<HttpConnector>, axum::body::Body>;
@@ -96,6 +97,8 @@ pub struct AppState {
     pub trusted_proxies: Vec<ipnet::IpNet>,
     /// 进程内指标计数
     pub metrics: crate::metrics::Metrics,
+    /// 进行中的 WebSocket 会话（内存；断开后折算成一条流量日志）
+    pub ws: WsRegistry,
 }
 
 impl AppState {
@@ -159,6 +162,7 @@ impl AppState {
             login_limiter,
             trusted_proxies,
             metrics: crate::metrics::Metrics::default(),
+            ws: WsRegistry::default(),
         });
         state.reload_all().await?;
         Ok(state)

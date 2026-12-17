@@ -19,6 +19,7 @@ pub mod tls;
 pub mod traffic;
 pub mod upgrade;
 pub mod waf;
+pub mod ws;
 
 use std::sync::Arc;
 

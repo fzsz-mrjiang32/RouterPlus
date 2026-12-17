@@ -62,6 +62,8 @@ pub struct CompiledWaf {
     /// ip 规则的网段（解析失败则跳过该规则）
     pub net: Option<IpNet>,
     pub action: String,
+    /// NULL = 全局；否则只作用于该站点
+    pub site_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,6 +96,7 @@ impl WafSet {
                     pattern: r.pattern.clone(),
                     net,
                     action: r.action.clone(),
+                    site_id: r.site_id,
                 })
             })
             .collect();
@@ -109,17 +112,27 @@ impl WafSet {
     }
 
     /// 返回第一条命中的 WAF 规则。
-    pub fn check(&self, ip: IpAddr, path: &str, query: &str, ua: &str) -> Option<&CompiledWaf> {
-        self.rules.iter().find(|r| match r.kind {
-            Kind::Ip => r.net.map(|n| n.contains(&ip)).unwrap_or(false),
-            Kind::Path => path.contains(r.pattern.as_str()),
-            Kind::Ua => ua
-                .to_ascii_lowercase()
-                .contains(&r.pattern.to_ascii_lowercase()),
-            Kind::Query => query
-                .to_ascii_lowercase()
-                .contains(&r.pattern.to_ascii_lowercase()),
-        })
+    pub fn check(
+        &self,
+        ip: IpAddr,
+        path: &str,
+        query: &str,
+        ua: &str,
+        site_id: Option<i64>,
+    ) -> Option<&CompiledWaf> {
+        self.rules
+            .iter()
+            .filter(|r| r.site_id.is_none() || r.site_id == site_id)
+            .find(|r| match r.kind {
+                Kind::Ip => r.net.map(|n| n.contains(&ip)).unwrap_or(false),
+                Kind::Path => path.contains(r.pattern.as_str()),
+                Kind::Ua => ua
+                    .to_ascii_lowercase()
+                    .contains(&r.pattern.to_ascii_lowercase()),
+                Kind::Query => query
+                    .to_ascii_lowercase()
+                    .contains(&r.pattern.to_ascii_lowercase()),
+            })
     }
 }
 
@@ -144,6 +157,7 @@ mod tests {
             pattern: pattern.into(),
             action: "block".into(),
             created_at: 0,
+            site_id: None,
         }
     }
 
@@ -155,23 +169,25 @@ mod tests {
             rule(3, "query", "union select"),
         ]);
         let ip: IpAddr = "1.2.3.4".parse().unwrap();
-        assert!(set.check(ip, "/app/.env", "", "curl").is_some());
-        assert!(set.check(ip, "/", "", "SQLMap/1.7").is_some());
-        assert!(set.check(ip, "/", "id=1 UNION SELECT 1", "curl").is_some());
-        assert!(set.check(ip, "/ok", "a=1", "Mozilla").is_none());
+        assert!(set.check(ip, "/app/.env", "", "curl", None).is_some());
+        assert!(set.check(ip, "/", "", "SQLMap/1.7", None).is_some());
+        assert!(set
+            .check(ip, "/", "id=1 UNION SELECT 1", "curl", None)
+            .is_some());
+        assert!(set.check(ip, "/ok", "a=1", "Mozilla", None).is_none());
     }
 
     #[test]
     fn matches_cidr_and_single_ip() {
         let set = WafSet::compile(&[rule(1, "ip", "10.0.0.0/8"), rule(2, "ip", "192.168.1.9")]);
         assert!(set
-            .check("10.1.2.3".parse().unwrap(), "/", "", "")
+            .check("10.1.2.3".parse().unwrap(), "/", "", "", None)
             .is_some());
         assert!(set
-            .check("192.168.1.9".parse().unwrap(), "/", "", "")
+            .check("192.168.1.9".parse().unwrap(), "/", "", "", None)
             .is_some());
         assert!(set
-            .check("192.168.1.10".parse().unwrap(), "/", "", "")
+            .check("192.168.1.10".parse().unwrap(), "/", "", "", None)
             .is_none());
     }
 
@@ -188,6 +204,7 @@ mod tests {
             kind: kind.into(),
             pattern: pattern.into(),
             action: action.into(),
+            site_id: None,
         }
     }
 

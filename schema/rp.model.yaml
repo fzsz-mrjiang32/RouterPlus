@@ -55,6 +55,19 @@ entities:
       - { name: created_at, type: int }
       - { name: updated_at, type: int }
 
+  - name: WafRule
+    table: waf_rules
+    doc: "WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。"
+    fields:
+      - { name: id, type: int }
+      - { name: name, type: string }
+      - { name: enabled, type: bool }
+      - { name: kind, type: string, doc: "ip | path | ua | query" }
+      - { name: pattern, type: string }
+      - { name: action, type: string, doc: "block（其余动作未实现）" }
+      - { name: created_at, type: int }
+      - { name: site_id, type: "int?", doc: "NULL = 全局，所有站点继承" }
+
   - name: TrafficLog
     table: traffic_logs
     doc: "流量摘要一条：每条都必须能定位到一次匹配（C6.2）。"
@@ -73,3 +86,16 @@ entities:
       - { name: site_id, type: "int?" }
       - { name: blocked, type: bool }
       - { name: ua, type: string }
+      - { name: rule_id, type: "int?", doc: "命中的规则；NULL = 没命中" }
+      - { name: ws, type: bool, doc: "WebSocket/Upgrade 会话；时长按断开时间算" }
+
+  - name: TrafficDetail
+    table: traffic_detail
+    doc: "证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。"
+    fields:
+      - { name: traffic_id, type: int }
+      - { name: req_headers, type: string, doc: "JSON：[[name, value], ...]，敏感头已打码" }
+      - { name: resp_headers, type: string }
+      - { name: resp_body, type: string, doc: "截断到 capture_max_bytes 的文本；二进制不存" }
+      - { name: timings, type: string, doc: "JSON：{totalMs, upstreamMs}" }
+      - { name: created_at, type: int }

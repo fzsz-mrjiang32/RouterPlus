@@ -52,6 +52,23 @@ pub struct Rule {
     pub updated_at: i64,
 }
 
+/// WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WafRule {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    /// ip | path | ua | query
+    pub kind: String,
+    pub pattern: String,
+    /// block（其余动作未实现）
+    pub action: String,
+    pub created_at: i64,
+    /// NULL = 全局，所有站点继承
+    pub site_id: Option<i64>,
+}
+
 /// 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -71,4 +88,23 @@ pub struct TrafficLog {
     pub site_id: Option<i64>,
     pub blocked: bool,
     pub ua: String,
+    /// 命中的规则；NULL = 没命中
+    pub rule_id: Option<i64>,
+    /// WebSocket/Upgrade 会话；时长按断开时间算
+    pub ws: bool,
+}
+
+/// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficDetail {
+    pub traffic_id: i64,
+    /// JSON：[[name, value], ...]，敏感头已打码
+    pub req_headers: String,
+    pub resp_headers: String,
+    /// 截断到 capture_max_bytes 的文本；二进制不存
+    pub resp_body: String,
+    /// JSON：{totalMs, upstreamMs}
+    pub timings: String,
+    pub created_at: i64,
 }

@@ -53,6 +53,12 @@ struct Ctx {
     query: String,
     ua: String,
     req_bytes: u64,
+    /// 请求头快照（敏感头已打码，C7.2）
+    req_headers: String,
+    /// 命中的规则 id
+    rule_id: Option<i64>,
+    /// 是否是协议升级请求（101 的观测由隧道在断开时统一记账）
+    ws: bool,
 }
 
 /// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
@@ -90,7 +96,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
 
-    let ctx = Ctx {
+    let mut ctx = Ctx {
         ip,
         method: method.to_string(),
         host: host.clone(),
@@ -98,6 +104,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         query: query.clone(),
         ua,
         req_bytes,
+        req_headers: headers_json(&parts.headers),
+        rule_id: None,
+        ws: client_upgrade.is_some(),
     };
 
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
@@ -118,7 +127,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
                 resp.headers_mut()
                     .insert(header::CONNECTION, HeaderValue::from_static("close"));
             }
-            return finish(&st, &ctx, resp, None, true, started);
+            return finish(&st, &ctx, resp, None, true, started, None).await;
         }
     }
 
@@ -134,10 +143,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         .find(site_id, method.as_str(), &path)
         .cloned()
     {
+        ctx.rule_id = Some(rule.id);
         match rule.action {
             Action::Block => {
                 let resp = text_response(StatusCode::FORBIDDEN, "请求被规则拦截");
-                return finish(&st, &ctx, resp, site_id, true, started);
+                return finish(&st, &ctx, resp, site_id, true, started, None).await;
             }
             Action::Redirect => {
                 let code = if (300..400).contains(&rule.status) {
@@ -155,7 +165,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
                     .header(header::LOCATION, location)
                     .body(Body::empty())
                     .unwrap_or_else(|_| Response::new(Body::empty()));
-                return finish(&st, &ctx, resp, site_id, false, started);
+                return finish(&st, &ctx, resp, site_id, false, started, None).await;
             }
             Action::Mock => {
                 let code = if (200..600).contains(&rule.status) {
@@ -168,7 +178,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
                     .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
                     .body(Body::from(rule.target.clone()))
                     .unwrap_or_else(|_| Response::new(Body::empty()));
-                return finish(&st, &ctx, resp, site_id, false, started);
+                return finish(&st, &ctx, resp, site_id, false, started, None).await;
             }
             Action::Proxy if rule.target.starts_with("http") => {
                 upstream_override = Some(rule.target.clone());
@@ -178,24 +188,24 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     }
 
     // 4) WAF
-    if let Some(hit) = st.waf.load().check(ip, &path, &query, &ctx.ua) {
+    if let Some(hit) = st.waf.load().check(ip, &path, &query, &ctx.ua, site_id) {
         if hit.action == "block" {
             let resp = text_response(StatusCode::FORBIDDEN, "请求被 WAF 拦截");
-            return finish(&st, &ctx, resp, site_id, true, started);
+            return finish(&st, &ctx, resp, site_id, true, started, None).await;
         }
     }
 
     // 5) 需要站点才能继续
     let Some(site) = site else {
         let resp = text_response(StatusCode::NOT_FOUND, "未匹配到站点");
-        return finish(&st, &ctx, resp, None, false, started);
+        return finish(&st, &ctx, resp, None, false, started, None).await;
     };
 
     // 6) 协议升级：交给隧道模块，缓存/压缩都不参与
     if let Some(up) = client_upgrade {
         st.metrics.inc(&st.metrics.upgrades);
-        let resp = crate::upgrade::tunnel(&parts, &site, up).await;
-        return finish(&st, &ctx, resp, Some(site.id), false, started);
+        let resp = crate::upgrade::tunnel(&st, &parts, &site, up, ip, &ctx.ua).await;
+        return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
     }
 
     // 7) 响应缓存（仅匿名 GET、站点开启缓存）
@@ -213,13 +223,14 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
             if resp.headers().get("x-compressed").is_some() {
                 st.metrics.inc(&st.metrics.compressed);
             }
-            return finish(&st, &ctx, resp, Some(site.id), false, started);
+            return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
         }
     }
 
     // 8) 回源
     let base = upstream_override.unwrap_or_else(|| site_base(&site));
     let upstream_url = join_upstream(&base, &path, &query);
+    let upstream_started = Instant::now();
     let resp = match forward(
         &st,
         &parts.method,
@@ -236,10 +247,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
             st.metrics.inc(&st.metrics.upstream_errors);
             tracing::warn!("回源失败 {upstream_url}：{e}");
             let resp = text_response(StatusCode::BAD_GATEWAY, "upstream_error");
-            return finish(&st, &ctx, resp, Some(site.id), false, started);
+            return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
         }
     };
 
+    let upstream_ms = upstream_started.elapsed().as_millis() as u64;
     // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
@@ -255,7 +267,16 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     resp.headers_mut()
         .insert("x-cache", HeaderValue::from_static("MISS"));
     let _ = bytes_out;
-    finish(&st, &ctx, resp, Some(site.id), false, started)
+    finish(
+        &st,
+        &ctx,
+        resp,
+        Some(site.id),
+        false,
+        started,
+        Some(upstream_ms),
+    )
+    .await
 }
 
 async fn forward(
@@ -449,13 +470,19 @@ fn cached_response(entry: &CacheEntry) -> Response<Body> {
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
-fn finish(
+/// 统一收尾：指标 → 证据采集（头 + 可缓冲的响应体）→ 发流量事件。
+///
+/// 证据只对「文本类 + 长度已知 + 不超过 capture_max_bytes」的响应缓冲，
+/// 其余保持流式转发，避免为了观测把大文件读进内存（C6.3）。
+#[allow(clippy::too_many_arguments)]
+async fn finish(
     st: &Arc<AppState>,
     ctx: &Ctx,
     resp: Response<Body>,
     site_id: Option<i64>,
     blocked: bool,
     started: Instant,
+    upstream_ms: Option<u64>,
 ) -> Response<Body> {
     let status = resp.status().as_u16();
     let bytes_out = resp
@@ -471,6 +498,28 @@ fn finish(
     st.metrics.add(&st.metrics.bytes_in, ctx.req_bytes);
     st.metrics.add(&st.metrics.bytes_out, bytes_out);
 
+    // 101 只代表「隧道已建立」；真正的流量与时长由 upgrade::trace_tunnel 在断开时写，
+    // 这里再写一条 ws=false 的记录会变成重复且时长为 0 的噪音。
+    if ctx.ws {
+        return resp;
+    }
+
+    let resp_headers = headers_json(resp.headers());
+    let (resp, resp_body) = capture_body(st, resp).await;
+
+    let total_ms = started.elapsed().as_millis() as u64;
+    let timings = serde_json::json!({
+        "totalMs": total_ms,
+        "upstreamMs": upstream_ms,
+    })
+    .to_string();
+    let detail = crate::traffic::DetailPayload {
+        req_headers: ctx.req_headers.clone(),
+        resp_headers,
+        resp_body: resp_body.unwrap_or_default(),
+        timings,
+    };
+
     let event = TrafficEvent {
         ts: store::now(),
         ip: ctx.ip,
@@ -481,13 +530,97 @@ fn finish(
         status,
         bytes_in: ctx.req_bytes,
         bytes_out,
-        duration_ms: started.elapsed().as_millis() as u64,
+        duration_ms: total_ms,
         site_id,
         blocked,
         ua: ctx.ua.clone(),
+        rule_id: ctx.rule_id,
+        ws: false,
+        detail: Some(detail),
     };
     let _ = st.traffic_tx.try_send(event);
     resp
+}
+
+/// 敏感头一律打码：证据层不能变成凭据泄漏源（C7.2）。
+fn headers_json(headers: &HeaderMap) -> String {
+    const SECRET: [&str; 6] = [
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+    ];
+    let list: Vec<(String, String)> = headers
+        .iter()
+        .map(|(k, v)| {
+            let name = k.as_str().to_ascii_lowercase();
+            let value = if SECRET.contains(&name.as_str()) {
+                "***".to_string()
+            } else {
+                v.to_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|_| format!("<{} bytes>", v.as_bytes().len()))
+            };
+            (name, value)
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// 只有文本类、长度已知且不超过上限的响应才缓冲成证据；返回原响应（重建）。
+async fn capture_body(
+    st: &Arc<AppState>,
+    resp: Response<Body>,
+) -> (Response<Body>, Option<String>) {
+    let limit = st.cfg.capture_max_bytes;
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let textish = ct.starts_with("text/")
+        || ct.contains("json")
+        || ct.contains("xml")
+        || ct.contains("javascript");
+    let len = resp
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    let Some(len) = len else {
+        return (resp, None);
+    };
+    if !textish || len == 0 || len > limit {
+        return (resp, None);
+    }
+    let (parts, body) = resp.into_parts();
+    match axum::body::to_bytes(body, limit).await {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let mut out = Response::builder().status(parts.status);
+            {
+                let h = out.headers_mut().unwrap();
+                for (k, v) in parts.headers.iter() {
+                    h.append(k.clone(), v.clone());
+                }
+            }
+            (
+                out.body(Body::from(bytes))
+                    .unwrap_or_else(|_| Response::new(Body::empty())),
+                Some(text),
+            )
+        }
+        Err(e) => {
+            tracing::warn!("证据采集失败（响应体超限）：{e}");
+            (
+                text_response(StatusCode::BAD_GATEWAY, "upstream_error"),
+                None,
+            )
+        }
+    }
 }
 
 fn site_base(site: &Site) -> String {

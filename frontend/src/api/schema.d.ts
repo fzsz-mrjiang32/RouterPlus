@@ -363,6 +363,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/traffic/{id}/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 一条流量的证据内容（请求头 / 响应头 / 响应体片段 / 分阶段耗时）。
+         *     没有采到证据（按采样率丢弃、或响应体不适合缓存）时返回 404 + 明确说明。
+         */
+        get: operations["traffic_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -422,6 +442,23 @@ export interface paths {
         put: operations["update_waf_rule"];
         post?: never;
         delete: operations["delete_waf_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ws/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 进行中的 WebSocket / Upgrade 会话：前端置顶展示，轮询拿实时字节数与存活时长。 */
+        get: operations["list_ws_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -663,6 +700,20 @@ export interface components {
             /** Format: int64 */
             versionCode: number;
         };
+        /** @description 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。 */
+        TrafficDetail: {
+            /** Format: int64 */
+            createdAt: number;
+            /** @description JSON：[[name, value], ...]，敏感头已打码 */
+            reqHeaders: string;
+            /** @description 截断到 capture_max_bytes 的文本；二进制不存 */
+            respBody: string;
+            respHeaders: string;
+            /** @description JSON：{totalMs, upstreamMs} */
+            timings: string;
+            /** Format: int64 */
+            trafficId: number;
+        };
         /** @description 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。 */
         TrafficLog: {
             blocked: boolean;
@@ -679,6 +730,11 @@ export interface components {
             method: string;
             path: string;
             query: string;
+            /**
+             * Format: int64
+             * @description 命中的规则；NULL = 没命中
+             */
+            ruleId?: number | null;
             /** Format: int64 */
             siteId?: number | null;
             /** Format: int64 */
@@ -689,6 +745,8 @@ export interface components {
              */
             ts: number;
             ua: string;
+            /** @description WebSocket/Upgrade 会话；时长按断开时间算 */
+            ws: boolean;
         };
         /** @description 控制台账号 */
         User: {
@@ -709,17 +767,24 @@ export interface components {
             password?: string | null;
             role?: string | null;
         };
-        /** @description WAF 规则：按 IP / 路径 / UA / 查询串匹配。 */
+        /** @description WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。 */
         WafRule: {
+            /** @description block（其余动作未实现） */
             action: string;
             /** Format: int64 */
             createdAt: number;
             enabled: boolean;
             /** Format: int64 */
             id: number;
+            /** @description ip | path | ua | query */
             kind: string;
             name: string;
             pattern: string;
+            /**
+             * Format: int64
+             * @description NULL = 全局，所有站点继承
+             */
+            siteId?: number | null;
         };
         WafRuleInput: {
             action?: string;
@@ -727,6 +792,33 @@ export interface components {
             kind?: string;
             name: string;
             pattern: string;
+            /**
+             * Format: int64
+             * @description 作用域：null/缺省 = 全局（所有站点继承）
+             */
+            siteId?: number | null;
+        };
+        /** @description 进行中的 WebSocket 会话快照（只在内存里；断开后转成一条 traffic_logs）。 */
+        WsSessionInfo: {
+            /** Format: int64 */
+            bytesIn: number;
+            /** Format: int64 */
+            bytesOut: number;
+            /** Format: int64 */
+            elapsedMs: number;
+            host: string;
+            /** Format: int64 */
+            id: number;
+            ip: string;
+            path: string;
+            /** Format: int64 */
+            siteId?: number | null;
+            /**
+             * Format: int64
+             * @description Unix 秒
+             */
+            startedAt: number;
+            ua: string;
         };
     };
     responses: never;
@@ -1406,6 +1498,35 @@ export interface operations {
             };
         };
     };
+    traffic_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 流量 ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficDetail"];
+                };
+            };
+            /** @description 没有采集到证据 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_users: {
         parameters: {
             query?: never;
@@ -1601,6 +1722,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    list_ws_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsSessionInfo"][];
+                };
             };
         };
     };

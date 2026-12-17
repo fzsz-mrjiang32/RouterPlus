@@ -11,6 +11,8 @@ export type Ban = components['schemas']['Ban']
 export type BanInput = components['schemas']['BanInput']
 export type Cert = components['schemas']['Cert']
 export type TrafficLog = components['schemas']['TrafficLog']
+export type TrafficDetail = components['schemas']['TrafficDetail']
+export type WsSessionInfo = components['schemas']['WsSessionInfo']
 export type Overview = components['schemas']['Overview']
 export type SystemInfo = components['schemas']['SystemInfo']
 export type LoginRequest = components['schemas']['LoginRequest']
@@ -65,6 +67,7 @@ export const api = {
 
   // 站点
   listSites: () => unwrap(client.GET('/api/sites')),
+  getSite: (id: number) => unwrap(client.GET('/api/sites/{id}', { params: { path: { id } } })),
   createSite: (body: SiteInput) => unwrap(client.POST('/api/sites', { body })),
   updateSite: (id: number, body: SiteInput) =>
     unwrap(client.PUT('/api/sites/{id}', { params: { path: { id } }, body })),
@@ -98,7 +101,11 @@ export const api = {
     host?: string
     ip?: string
     path?: string
+    siteId?: number
   }) => unwrap(client.GET('/api/traffic/logs', { params: { query } })),
+  trafficDetail: (id: number) =>
+    unwrap(client.GET('/api/traffic/{id}/detail', { params: { path: { id } } })),
+  wsSessions: () => unwrap(client.GET('/api/ws/sessions')),
   overview: (minutes = 60) =>
     unwrap(client.GET('/api/stats/overview', { params: { query: { minutes } } })),
 

@@ -4,6 +4,8 @@
 //! 旧实现（`rust/` 五进程）只把 `upgrade` 当逐跳头剥掉，WebSocket 必然握手失败；
 //! 这里补上真正的隧道。
 
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -16,6 +18,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::models::Site;
 use crate::proxy::is_hop_by_hop;
+use crate::state::AppState;
+use crate::store;
+use crate::traffic::TrafficEvent;
 
 /// 上游连接：明文 TCP 与 TLS 统一成一种类型交给 hyper。
 trait UpstreamIo: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -41,11 +46,14 @@ fn keep_for_upgrade(name: &str) -> bool {
 
 /// 建立到上游的隧道，返回给客户端的 101 响应；失败时返回 502。
 pub async fn tunnel(
+    st: &Arc<AppState>,
     parts: &axum::http::request::Parts,
     site: &Site,
     client_upgrade: OnUpgrade,
+    ip: IpAddr,
+    ua: &str,
 ) -> Response<Body> {
-    match tunnel_inner(parts, site, client_upgrade).await {
+    match tunnel_inner(st, parts, site, client_upgrade, ip, ua).await {
         Ok(resp) => resp,
         Err(e) => {
             tracing::warn!("升级透传失败（{}）：{e}", site.name);
@@ -60,9 +68,12 @@ pub async fn tunnel(
 }
 
 async fn tunnel_inner(
+    st: &Arc<AppState>,
     parts: &axum::http::request::Parts,
     site: &Site,
     client_upgrade: OnUpgrade,
+    ip: IpAddr,
+    ua: &str,
 ) -> anyhow::Result<Response<Body>> {
     let tcp = TcpStream::connect((site.upstream_host.as_str(), site.upstream_port as u16)).await?;
     tcp.set_nodelay(true).ok();
@@ -147,11 +158,11 @@ async fn tunnel_inner(
         return Ok(out.body(Body::new(incoming))?);
     }
 
-    let (parts, _) = resp.into_parts();
+    let (resp_parts, _) = resp.into_parts();
     let mut out = Response::builder().status(StatusCode::SWITCHING_PROTOCOLS);
     {
         let h = out.headers_mut().unwrap();
-        for (k, v) in parts.headers.iter() {
+        for (k, v) in resp_parts.headers.iter() {
             if is_hop_by_hop(k.as_str()) && !keep_for_upgrade(k.as_str()) {
                 continue;
             }
@@ -160,12 +171,36 @@ async fn tunnel_inner(
     }
     let out = out.body(Body::empty())?;
 
+    // 登记「进行中」的会话：前端据此把活着的连接置顶，并看实时字节数
+    let session = st.ws.open(
+        parts
+            .headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default(),
+        parts.uri.path(),
+        &ip.to_string(),
+        ua,
+        Some(site.id),
+    );
+    let st2 = st.clone();
+    let site_id = site.id;
+    let session_id = session.id;
+    let host = session.host.clone();
+    let path = session.path.clone();
+    let ua2 = ua.to_string();
+    let session_for_copy = session.clone();
+    let up_ctr2 = session.up.clone();
+    let down_ctr2 = session.down.clone();
+    let registry = st.ws.clone();
+
     // 101 回到客户端后两端才算升级完成，随后纯字节对拷直到任一端关闭
     tokio::spawn(async move {
         let client = match client_upgrade.await {
             Ok(c) => c,
             Err(e) => {
                 tracing::debug!("客户端升级未完成：{e}");
+                registry.close(session_id);
                 return;
             }
         };
@@ -173,6 +208,7 @@ async fn tunnel_inner(
             Ok(parts) => parts,
             Err(e) => {
                 tracing::debug!("上游升级未完成：{e}");
+                registry.close(session_id);
                 return;
             }
         };
@@ -180,13 +216,81 @@ async fn tunnel_inner(
         // 上游可能已经把第一帧和 101 一起发出来了，先补发给客户端
         if !upstream.read_buf.is_empty() {
             let _ = tokio::io::AsyncWriteExt::write_all(&mut client, &upstream.read_buf).await;
+            down_ctr2.fetch_add(upstream.read_buf.len() as u64, Ordering::Relaxed);
         }
-        let mut upstream = upstream.io.into_inner();
-        match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-            Ok((up, down)) => tracing::debug!("升级隧道关闭：上行 {up}B 下行 {down}B"),
-            Err(e) => tracing::debug!("升级隧道中断：{e}"),
-        }
+        let upstream = upstream.io.into_inner();
+        let (cr, cw) = tokio::io::split(client);
+        let (ur, uw) = tokio::io::split(upstream);
+        let a = pump(cr, uw, up_ctr2);
+        let b = pump(ur, cw, down_ctr2);
+        let _ = tokio::join!(a, b);
+
+        // 会话结束：时长按断开时间算，折算成一条 ws 流量日志
+        let elapsed = session_for_copy.started.elapsed().as_millis() as u64;
+        let up = session_for_copy.up.load(Ordering::Relaxed);
+        let down = session_for_copy.down.load(Ordering::Relaxed);
+        trace_tunnel(
+            &st2, session_id, &host, &path, &ip, &ua2, site_id, elapsed, up, down,
+        );
     });
 
     Ok(out)
+}
+
+/// 把会话登记表的计数器接到实际拷贝上：每读一段就累加，前端轮询能看到实时值。
+async fn pump<R, W>(mut reader: R, mut writer: W, ctr: Arc<AtomicU64>) -> std::io::Result<u64>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buf[..n]).await?;
+        writer.flush().await?;
+        total += n as u64;
+        ctr.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    let _ = writer.shutdown().await;
+    Ok(total)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn trace_tunnel(
+    st: &Arc<AppState>,
+    id: u64,
+    host: &str,
+    path: &str,
+    ip: &IpAddr,
+    ua: &str,
+    site_id: i64,
+    duration_ms: u64,
+    up: u64,
+    down: u64,
+) {
+    st.ws.close(id);
+    let event = TrafficEvent {
+        ts: store::now(),
+        ip: *ip,
+        method: "GET".into(),
+        host: host.to_string(),
+        path: path.to_string(),
+        query: String::new(),
+        status: 101,
+        bytes_in: up,
+        bytes_out: down,
+        duration_ms,
+        site_id: Some(site_id),
+        blocked: false,
+        ua: ua.to_string(),
+        rule_id: None,
+        ws: true,
+        detail: None,
+    };
+    let _ = st.traffic_tx.try_send(event);
 }

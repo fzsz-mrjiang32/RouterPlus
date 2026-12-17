@@ -5,8 +5,10 @@ import {
   NSpace, NSwitch, NSelect, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { useRouter } from 'vue-router'
 import { api, type Site, type SiteInput } from '../api'
 
+const router = useRouter()
 const message = useMessage()
 const dialog = useDialog()
 const rows = ref<Site[]>([])
@@ -146,11 +148,12 @@ const columns: DataTableColumns<Site> = [
   {
     title: '操作',
     key: 'actions',
-    width: 130,
+    width: 210,
     render: (r) =>
       r.system
         ? h(NTag, { size: 'small', bordered: false }, () => '只读 · 不可删除')
         : h(NSpace, { size: 'small' }, () => [
+            h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => router.push(`/sites/${r.id}`) }, () => '规则 / WAF'),
             h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => '编辑'),
             h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
           ]),
@@ -165,9 +168,12 @@ onMounted(load)
     <div class="page-header">
       <div>
         <h2 class="page-title">站点</h2>
-        <div class="page-subtitle">按 Host 把请求转发到上游；Host 留空表示兜底站点</div>
+        <div class="page-subtitle">按 Host 把请求转发到上游；规则 / WAF / 证书在站点内配置，未配置的继承全局</div>
       </div>
-      <n-button type="primary" @click="openCreate">新建站点</n-button>
+      <n-space>
+        <n-button tertiary @click="router.push('/sites/0')">全局规则 / WAF</n-button>
+        <n-button type="primary" @click="openCreate">新建站点</n-button>
+      </n-space>
     </div>
 
     <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />

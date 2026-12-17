@@ -13,6 +13,7 @@ export const router = createRouter({
         { path: '', redirect: '/dashboard' },
         { path: 'dashboard', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { title: '概览' } },
         { path: 'sites', name: 'sites', component: () => import('../views/SitesView.vue'), meta: { title: '站点' } },
+        { path: 'sites/:id', name: 'site-detail', component: () => import('../views/SiteDetailView.vue'), meta: { title: '站点配置' } },
         { path: 'rules', name: 'rules', component: () => import('../views/RulesView.vue'), meta: { title: '规则' } },
         { path: 'waf', name: 'waf', component: () => import('../views/WafView.vue'), meta: { title: 'WAF' } },
         { path: 'bans', name: 'bans', component: () => import('../views/BansView.vue'), meta: { title: '封禁' } },

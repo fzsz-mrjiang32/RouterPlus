@@ -3,7 +3,7 @@ use utoipa::ToSchema;
 
 // 领域类型（Site / Rule / TrafficLog）由 schema/rp.model.yaml 生成，
 // 唯一来源是 yaml；这里只做转发，不允许再手写一份（C2.1）。
-pub use crate::models_gen::{Rule, Site, TrafficLog};
+pub use crate::models_gen::{Rule, Site, TrafficDetail, TrafficLog, WafRule};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -48,19 +48,6 @@ pub struct RuleInput {
     pub status: i64,
 }
 
-/// WAF 规则：按 IP / 路径 / UA / 查询串匹配。
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WafRule {
-    pub id: i64,
-    pub name: String,
-    pub enabled: bool,
-    pub kind: String,
-    pub pattern: String,
-    pub action: String,
-    pub created_at: i64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WafRuleInput {
@@ -72,6 +59,9 @@ pub struct WafRuleInput {
     pub pattern: String,
     #[serde(default = "default_block")]
     pub action: String,
+    /// 作用域：null/缺省 = 全局（所有站点继承）
+    #[serde(default)]
+    pub site_id: Option<i64>,
 }
 
 /// 封禁条目：`target` 是单个 IP 或 CIDR。
@@ -292,4 +282,21 @@ pub struct ApiKeyCreated {
     /// 完整密钥，只在这里返回一次
     pub key: String,
     pub meta: ApiKey,
+}
+
+/// 进行中的 WebSocket 会话快照（只在内存里；断开后转成一条 traffic_logs）。
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WsSessionInfo {
+    pub id: i64,
+    pub host: String,
+    pub path: String,
+    pub ip: String,
+    pub ua: String,
+    pub site_id: Option<i64>,
+    /// Unix 秒
+    pub started_at: i64,
+    pub elapsed_ms: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
 }

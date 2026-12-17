@@ -9,6 +9,7 @@ pub mod system;
 pub mod traffic;
 pub mod users;
 pub mod waf;
+pub mod ws;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -270,6 +271,8 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/api-keys", get(apikeys::list).post(apikeys::create))
         .route("/api/api-keys/{id}", axum::routing::delete(apikeys::delete))
         .route("/api/traffic/logs", get(traffic::logs))
+        .route("/api/traffic/{id}/detail", get(traffic::detail))
+        .route("/api/ws/sessions", get(ws::sessions))
         .route("/api/stats/overview", get(traffic::overview))
         .route("/api/certs", get(certs::list).post(certs::upload))
         .route("/api/certs/self-signed", post(certs::self_signed))

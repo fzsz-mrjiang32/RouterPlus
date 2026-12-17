@@ -24,6 +24,22 @@ pub struct TrafficEvent {
     pub site_id: Option<i64>,
     pub blocked: bool,
     pub ua: String,
+    /// 命中的规则 id（NULL = 没命中）
+    pub rule_id: Option<i64>,
+    /// WebSocket/Upgrade 会话（时长按断开时间算）
+    pub ws: bool,
+    /// 证据层内容（只在采样命中时落库）
+    pub detail: Option<DetailPayload>,
+}
+
+/// 证据层：请求头 / 响应头 / 响应体片段 / 分阶段耗时。
+/// 头与耗时是 JSON 字符串，body 已截断；敏感头在采集时就打码（C7.2）。
+#[derive(Clone, Debug, Default)]
+pub struct DetailPayload {
+    pub req_headers: String,
+    pub resp_headers: String,
+    pub resp_body: String,
+    pub timings: String,
 }
 
 pub fn channel(capacity: usize) -> (mpsc::Sender<TrafficEvent>, mpsc::Receiver<TrafficEvent>) {
@@ -105,9 +121,27 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 site_id: e.site_id,
                 blocked: e.blocked,
                 ua: e.ua.clone(),
+                rule_id: e.rule_id,
+                ws: e.ws,
             };
-            if let Err(err) = store::insert_traffic_log(pool, &insert).await {
-                tracing::warn!("明细写入失败：{err}");
+            match store::insert_traffic_log(pool, &insert).await {
+                Ok(id) => {
+                    if let Some(d) = &e.detail {
+                        if let Err(err) = store::insert_traffic_detail(
+                            pool,
+                            id,
+                            &d.req_headers,
+                            &d.resp_headers,
+                            &d.resp_body,
+                            &d.timings,
+                        )
+                        .await
+                        {
+                            tracing::warn!("证据写入失败：{err}");
+                        }
+                    }
+                }
+                Err(err) => tracing::warn!("明细写入失败：{err}"),
             }
         }
     }
