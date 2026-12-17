@@ -77,6 +77,12 @@ pub async fn get_settings(State(st): State<Arc<AppState>>) -> AppResult<Json<Val
         "consolePath".into(),
         json!(st.console_path.load().as_str().to_string()),
     );
+    map.insert(
+        "captureMaxBytes".into(),
+        json!(st
+            .capture_max_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)),
+    );
     Ok(Json(Value::Object(map)))
 }
 
@@ -91,7 +97,10 @@ pub async fn put_settings(
         .ok_or_else(|| AppError::BadRequest("设置必须是 JSON 对象".into()))?;
     // 未知键一律拒绝：静默忽略会让「保存成功但没生效」变成常态（C3.3 / M1）。
     for key in obj.keys() {
-        if !matches!(key.as_str(), "trafficSampleRate" | "consolePath" | "ui") {
+        if !matches!(
+            key.as_str(),
+            "trafficSampleRate" | "consolePath" | "ui" | "captureMaxBytes"
+        ) {
             return Err(AppError::BadRequest(format!(
                 "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui"
             )));
@@ -109,6 +118,20 @@ pub async fn put_settings(
             ));
         }
         st.sample_rate.store(rate.to_bits(), Ordering::Relaxed);
+    }
+    if let Some(v) = obj.get("captureMaxBytes") {
+        let n = v.as_i64().ok_or_else(|| {
+            AppError::invalid("captureMaxBytes", "invalid_value", "必须是整数（字节）")
+        })?;
+        if !(0..=1_048_576).contains(&n) {
+            return Err(AppError::invalid(
+                "captureMaxBytes",
+                "invalid_value",
+                "范围 0–1048576 字节",
+            ));
+        }
+        st.capture_max_bytes
+            .store(n as usize, std::sync::atomic::Ordering::Relaxed);
     }
     let mut normalized_console: Option<String> = None;
     if let Some(v) = obj.get("consolePath") {
@@ -129,6 +152,9 @@ pub async fn put_settings(
     for (k, v) in obj {
         match k.as_str() {
             "trafficSampleRate" => {
+                saved.insert(k.clone(), v.clone());
+            }
+            "captureMaxBytes" => {
                 saved.insert(k.clone(), v.clone());
             }
             "ui" => {

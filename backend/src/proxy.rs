@@ -594,7 +594,9 @@ async fn capture_body(
     st: &Arc<AppState>,
     resp: Response<Body>,
 ) -> (Response<Body>, Option<String>) {
-    let limit = st.cfg.capture_max_bytes;
+    let limit = st
+        .capture_max_bytes
+        .load(std::sync::atomic::Ordering::Relaxed);
     let ct = resp
         .headers()
         .get(header::CONTENT_TYPE)

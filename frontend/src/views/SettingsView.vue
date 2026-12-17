@@ -7,6 +7,7 @@ const message = useMessage()
 const info = ref<SystemInfo | null>(null)
 const sampleRate = ref(0.05)
 const consolePath = ref('/_console')
+const captureMaxBytes = ref(4096)
 const pwd = reactive({ current: '', next: '', confirm: '' })
 const saving = ref(false)
 
@@ -15,6 +16,7 @@ async function load() {
     const [settings, sys] = await Promise.all([api.getSettings(), api.systemInfo()])
     sampleRate.value = Number(settings.trafficSampleRate ?? 0.05)
     consolePath.value = String(settings.consolePath ?? '/_console')
+    captureMaxBytes.value = Number(settings.captureMaxBytes ?? 4096)
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
@@ -79,8 +81,12 @@ onMounted(load)
             <n-button size="small" :loading="saving" @click="save({ trafficSampleRate: sampleRate }, '采样率已保存')">保存</n-button>
           </n-space>
         </n-form-item>
-        <n-form-item label="证据采集">
-          <span class="hint">响应体上限 {{ info ? '按进程配置 capture_max_bytes' : '-' }}；只有文本类且长度已知的响应会采集。</span>
+        <n-form-item label="证据响应体上限">
+          <n-space align="center" :size="10">
+            <n-input-number v-model:value="captureMaxBytes" :min="0" :max="1048576" :step="512" style="width: 160px" />
+            <span class="hint">字节</span>
+            <n-button size="small" :loading="saving" @click="save({ captureMaxBytes }, '采集上限已保存')">保存</n-button>
+          </n-space>
         </n-form-item>
       </n-form>
     </n-card>

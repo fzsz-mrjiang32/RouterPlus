@@ -1,5 +1,5 @@
 use std::net::IpAddr;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -99,6 +99,8 @@ pub struct AppState {
     pub metrics: crate::metrics::Metrics,
     /// 进行中的 WebSocket 会话（内存；断开后折算成一条流量日志）
     pub ws: WsRegistry,
+    /// 证据层单条响应体采集上限（设置页可热改）
+    pub capture_max_bytes: Arc<AtomicUsize>,
 }
 
 impl AppState {
@@ -163,6 +165,7 @@ impl AppState {
             trusted_proxies,
             metrics: crate::metrics::Metrics::default(),
             ws: WsRegistry::default(),
+            capture_max_bytes: Arc::new(AtomicUsize::new(cfg.capture_max_bytes)),
         });
         state.reload_all().await?;
         Ok(state)
