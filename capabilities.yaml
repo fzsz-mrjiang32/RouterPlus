@@ -207,6 +207,7 @@ capabilities:
     plane: backend/src/admin/traffic.rs:logs
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"
+    note: site_id 过滤由 traffic_logs_and_series_filter_by_site 覆盖
 
   - id: stats.overview
     title: 概览统计（最近 N 分钟）
@@ -223,6 +224,7 @@ capabilities:
     plane: backend/src/admin/traffic.rs:series
     e2e: stats_series_reports_buckets
     since: "neo-2.0.0-a2"
+    note: 支持 site_id 过滤（站点概览曲线），traffic_logs_and_series_filter_by_site 覆盖
 
   - id: metrics.prometheus
     title: Prometheus 文本指标

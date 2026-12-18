@@ -79,6 +79,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 - [docs/rule-semantics.md](docs/rule-semantics.md) —— 匹配顺序、四种动作、保存期校验（行为变更以此为准）
 - [docs/capability-model.md](docs/capability-model.md) —— 四种能力状态，以及怎么新增 / 下线一个能力
 - [docs/settings.md](docs/settings.md) —— 设置分组、运行期参数范围、热生效与 422 语义
+- [docs/waf.md](docs/waf.md) —— WAF 四种匹配类型、作用域与常用模板
 - [docs/deployment.md](docs/deployment.md) —— 部署、升级、回滚、systemd 与目录约定
 - [docs/release-process.md](docs/release-process.md) —— 版本号、预发布、release note 四段式
 - [docs/main-port-plan.md](docs/main-port-plan.md) —— 从 main 逐步搬特性的计划（UI → Under Attack → 内核封禁 → 编辑器/回放）
