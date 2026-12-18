@@ -14,6 +14,10 @@ pub struct Metrics {
     pub compressed: AtomicU64,
     pub bytes_in: AtomicU64,
     pub bytes_out: AtomicU64,
+    /// 成功同步进 nftables set 的 IP 数（每次 reconcile 累加）
+    pub nft_synced: AtomicU64,
+    /// 内核态封禁降级次数（未编译 / 无 root / 命令失败）
+    pub nft_degraded: AtomicU64,
 }
 
 impl Metrics {
@@ -54,6 +58,16 @@ impl Metrics {
             ("rp_compressed_total", "出站压缩的响应数", &self.compressed),
             ("rp_bytes_in_total", "请求字节数", &self.bytes_in),
             ("rp_bytes_out_total", "响应字节数", &self.bytes_out),
+            (
+                "rp_nft_synced_total",
+                "同步进 nftables set 的 IP 数",
+                &self.nft_synced,
+            ),
+            (
+                "rp_nft_degraded_total",
+                "内核态封禁降级次数（仅用户态生效）",
+                &self.nft_degraded,
+            ),
         ];
         for (name, help, counter) in metrics {
             out.push_str(&format!(

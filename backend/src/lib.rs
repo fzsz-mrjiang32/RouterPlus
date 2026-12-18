@@ -11,6 +11,7 @@ pub mod metrics;
 pub mod models;
 #[allow(clippy::all)]
 pub mod models_gen;
+pub mod nft;
 pub mod procstat;
 pub mod proxy;
 pub mod ratelimit;

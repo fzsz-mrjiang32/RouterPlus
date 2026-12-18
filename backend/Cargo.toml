@@ -1,9 +1,14 @@
 [package]
 name = "rp"
-version = "2.0.0-a5"
+version = "2.0.0-a6"
 edition = "2021"
 description = "RouterPlus++ backend: single binary, modular data plane + admin API"
 license = "GPL-3.0-or-later"
+
+[features]
+default = []
+# 内核态封禁（nftables）；需要 root 与 nft 命令，失败只降级
+nft = []
 
 [dependencies]
 anyhow = "1"

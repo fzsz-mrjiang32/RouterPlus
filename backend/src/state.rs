@@ -47,10 +47,22 @@ impl SiteTable {
         self.sites.is_empty()
     }
 
+    /// 按 Host 名称匹配，忽略 listen_port（回放时不知道原连接端口）。
+    pub fn match_host_name(&self, host: &str) -> Option<&Site> {
+        self.find_host(host, None)
+    }
+
     /// 匹配顺序：精确 serverName → 通配 `*.x` → 兜底（server_names 为空）。
     pub fn match_host(&self, host: &str, port: u16) -> Option<&Site> {
+        self.find_host(host, Some(port))
+    }
+
+    fn find_host(&self, host: &str, port: Option<u16>) -> Option<&Site> {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        let port_ok = |s: &Site| s.listen_port.is_none() || s.listen_port == Some(port as i64);
+        let port_ok = |s: &Site| match port {
+            None => true,
+            Some(p) => s.listen_port.is_none() || s.listen_port == Some(p as i64),
+        };
         let has_name =
             |s: &Site, want: &str| s.server_names.iter().any(|n| n.eq_ignore_ascii_case(want));
 
@@ -88,6 +100,8 @@ pub struct AppState {
     pub challenges: ChallengeStore,
     /// 每 IP 的限速令牌桶
     pub buckets: BucketTable,
+    /// 内核态封禁同步器（nft feature；失败只降级）
+    pub kernel_bans: crate::nft::KernelBans,
     pub bans: ArcSwap<BanTable>,
     pub tls: ArcSwap<TlsStore>,
     pub cache: Cache,
@@ -169,6 +183,7 @@ impl AppState {
             attack: ArcSwap::from_pointee(attack),
             challenges: ChallengeStore::default(),
             buckets: BucketTable::default(),
+            kernel_bans: crate::nft::KernelBans::new(),
             bans: ArcSwap::from_pointee(BanTable::default()),
             tls: ArcSwap::from_pointee(TlsStore::default()),
             cache,
@@ -217,6 +232,8 @@ impl AppState {
     pub async fn reload_bans(&self) -> AppResult<()> {
         let bans = store::list_active_bans(&self.db).await?;
         self.bans.store(Arc::new(BanTable::build(&bans)));
+        // 用户态是权威；内核同步失败只降级 + 指标，不放行
+        self.kernel_bans.sync(&bans, &self.metrics);
         Ok(())
     }
 
