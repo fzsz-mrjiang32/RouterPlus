@@ -2,7 +2,8 @@
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
-  NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
+  NForm, NFormItem, NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag,
+  useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
@@ -29,26 +30,65 @@ const filter = reactive({ minutes: 60, status: null as number | null, host: '', 
 const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
 /** 手机上默认收起筛选面板（表格已经很窄了） */
 const showFilter = ref(false)
-const draft = reactive({ host: '', ip: '', path: '', status: null as number | null })
-const activeCount = computed(() => [filter.host, filter.ip, filter.path, filter.status].filter((v) => v !== '' && v !== null && v !== undefined).length)
-const activeSummary = computed(() => [filter.host && `Host~${filter.host}`, filter.ip && `IP~${filter.ip}`, filter.path && `路径~${filter.path}`, filter.status && `状态 ${filter.status}`].filter(Boolean).join(' · '))
+const draft = reactive({
+  host: '',
+  ip: '',
+  path: '',
+  status: null as number | null,
+  minutes: 60,
+})
+const minutesOptions = [
+  { label: '最近 15 分钟', value: 15 },
+  { label: '最近 1 小时', value: 60 },
+  { label: '最近 6 小时', value: 360 },
+  { label: '最近 24 小时', value: 1440 },
+]
+type FilterKey = 'host' | 'ip' | 'path' | 'status'
+const activeCount = computed(
+  () => [filter.host, filter.ip, filter.path, filter.status].filter((v) => v !== '' && v !== null && v !== undefined).length,
+)
+const rangeLabel = computed(
+  () => minutesOptions.find((o) => o.value === filter.minutes)?.label ?? '最近 1 小时',
+)
+/** 已生效条件做成可删除的胶囊：手机上不再挤一行说明文字 */
+const chips = computed(() => {
+  const out: { key: FilterKey; text: string }[] = []
+  if (filter.host) out.push({ key: 'host', text: `Host~${filter.host}` })
+  if (filter.ip) out.push({ key: 'ip', text: `IP~${filter.ip}` })
+  if (filter.path) out.push({ key: 'path', text: `路径~${filter.path}` })
+  if (filter.status) out.push({ key: 'status', text: `状态 ${filter.status}` })
+  return out
+})
 function applyFilter() {
   filter.host = draft.host
   filter.ip = draft.ip
   filter.path = draft.path
   filter.status = draft.status
+  filter.minutes = draft.minutes
   showFilter.value = false
   load()
 }
 function resetFilter() {
   draft.host = draft.ip = draft.path = ''
   draft.status = null
+  draft.minutes = 60
 }
-function syncDraft() {
+function openFilter() {
   draft.host = filter.host
   draft.ip = filter.ip
   draft.path = filter.path
   draft.status = filter.status
+  draft.minutes = filter.minutes
+  showFilter.value = true
+}
+function clearChip(key: FilterKey) {
+  filter[key] = key === 'status' ? (null as never) : ('' as never)
+  load()
+}
+function clearAll() {
+  filter.host = filter.ip = filter.path = ''
+  filter.status = null
+  load()
 }
 const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
 const banBusy = ref(false)
@@ -83,13 +123,6 @@ async function banCurrentIp() {
     banBusy.value = false
   }
 }
-
-const minutesOptions = [
-  { label: '最近 15 分钟', value: 15 },
-  { label: '最近 1 小时', value: 60 },
-  { label: '最近 6 小时', value: 360 },
-  { label: '最近 24 小时', value: 1440 },
-]
 
 async function load() {
   loading.value = true
@@ -253,22 +286,43 @@ onUnmounted(() => {
     </n-card>
 
     <div class="toolbar">
-      <n-select v-model:value="filter.minutes" :options="minutesOptions" size="small" class="w-140px" @update:value="load" />
-      <n-button size="small" @click="syncDraft(); showFilter = true">筛选{{ activeCount ? ` · ${activeCount}` : '' }}</n-button>
-      <span v-if="activeCount" class="active-hint">{{ activeSummary }}</span>
+      <n-button size="small" type="primary" secondary @click="openFilter">
+        筛选{{ activeCount ? ` · ${activeCount}` : '' }}
+      </n-button>
+      <span class="range-chip" role="button" tabindex="0" @click="openFilter" @keyup.enter="openFilter">
+        {{ rangeLabel }}
+      </span>
+      <span v-for="chip in chips" :key="chip.key" class="filter-chip">
+        {{ chip.text }}
+        <button type="button" :aria-label="`移除 ${chip.text}`" @click="clearChip(chip.key)">×</button>
+      </span>
+      <button v-if="chips.length" type="button" class="clear-all" @click="clearAll">清除</button>
     </div>
 
-    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" class="max-w-520px">
-      <n-space vertical :size="12">
-        <n-input v-model:value="draft.host" placeholder="Host 包含" clearable />
-        <n-input v-model:value="draft.ip" placeholder="客户端 IP 包含" clearable />
-        <n-input v-model:value="draft.path" placeholder="路径包含" clearable />
-        <n-input-number v-model:value="draft.status" placeholder="状态码" :min="100" :max="599" clearable class="w-full" />
-        <n-space justify="end">
+    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" class="filter-modal">
+      <n-form label-placement="top" :show-feedback="false">
+        <n-form-item label="时间范围">
+          <n-select v-model:value="draft.minutes" :options="minutesOptions" />
+        </n-form-item>
+        <n-form-item label="Host">
+          <n-input v-model:value="draft.host" placeholder="包含，例如 demo.local" clearable />
+        </n-form-item>
+        <n-form-item label="客户端 IP">
+          <n-input v-model:value="draft.ip" placeholder="包含，例如 203.0.113." clearable />
+        </n-form-item>
+        <n-form-item label="路径">
+          <n-input v-model:value="draft.path" placeholder="包含，例如 /api" clearable />
+        </n-form-item>
+        <n-form-item label="状态码">
+          <n-input-number v-model:value="draft.status" placeholder="精确匹配" :min="100" :max="599" clearable class="w-full" />
+        </n-form-item>
+      </n-form>
+      <template #footer>
+        <div class="modal-actions">
           <n-button quaternary @click="resetFilter">重置</n-button>
-          <n-button type="primary" @click="applyFilter">应用</n-button>
-        </n-space>
-      </n-space>
+          <n-button type="primary" @click="applyFilter">应用筛选</n-button>
+        </div>
+      </template>
     </n-modal>
 
     <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open">
@@ -420,8 +474,47 @@ onUnmounted(() => {
 .chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
 .trace { margin-left: auto; color: var(--muted); }
 .ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
-.toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.active-hint { font-size: var(--fs-sm); color: var(--muted); }
+.toolbar { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+.range-chip {
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--fs-sm);
+}
+.filter-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-md);
+  line-height: 1;
+  cursor: pointer;
+}
+.clear-all {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+@media (max-width: 640px) {
+  .modal-actions { flex-direction: column-reverse; }
+  .modal-actions > * { width: 100%; }
+}
 .section-label {
   font-size: var(--fs-sm);
   color: var(--muted);

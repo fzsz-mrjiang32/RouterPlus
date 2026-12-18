@@ -27,10 +27,10 @@ describe('流量筛选', () => {
 
     buttonWithText('筛选')!.click()
     await flushPromises()
-    const host = document.querySelector('input[placeholder="Host 包含"]') as HTMLInputElement
+    const host = document.querySelector('input[placeholder="包含，例如 demo.local"]') as HTMLInputElement
     host.value = 'demo.local'
     host.dispatchEvent(new Event('input'))
-    buttonWithText('应用')!.click()
+    buttonWithText('应用筛选')!.click()
     await flushPromises()
 
     expect(mocks.listLogs).toHaveBeenLastCalledWith(

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
-  NButton, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NSelect,
+  NButton, NForm, NFormItem, NInput, NModal, NSelect,
   NSpace, NSwitch, NTag, useDialog, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
@@ -273,8 +273,8 @@ onMounted(load)
       <div>还没有 WAF 规则。可以从上面的模板开始，或新建一条。</div>
     </div>
 
-    <n-drawer v-model:show="showForm" :width="460" placement="right">
-      <n-drawer-content :title="editingId == null ? '新建 WAF 规则' : '编辑 WAF 规则'">
+    <n-modal v-model:show="showForm" preset="card" class="form-modal" :title="editingId == null ? '新建WAF 规则' : '编辑WAF 规则'">
+      
         <n-form label-placement="top">
           <n-form-item label="名称">
             <n-input v-model:value="form.name" placeholder="例如 敏感文件 .env" />
@@ -305,8 +305,7 @@ onMounted(load)
             <n-button @click="showForm = false">取消</n-button>
           </n-space>
         </template>
-      </n-drawer-content>
-    </n-drawer>
+      </n-modal>
   </div>
 </template>
 
@@ -321,6 +320,16 @@ onMounted(load)
 .presets-label {
   font-size: var(--fs-xs);
   color: var(--muted);
+}
+@media (max-width: 900px) {
+  .presets {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: var(--sp-1);
+  }
+  .preset {
+    flex: none;
+  }
 }
 .preset {
   padding: var(--sp-1) var(--sp-2);

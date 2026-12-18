@@ -198,6 +198,10 @@ a {
 .list-name { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
 .list-ops { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
 
+/* 弹窗表单：桌面居中卡片，手机铺满可视宽度 */
+.n-modal.form-modal { width: 560px; }
+.n-modal.filter-modal { width: 520px; }
+
 /* ── Naive UI：只做统一，不逐组件重画 ───────────────────────── */
 .n-card {
   border: 1px solid var(--line-soft);
@@ -247,6 +251,23 @@ a {
   }
   .n-data-table .n-data-table-wrapper {
     overflow-x: auto;
+  }
+  .page-head .n-space {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .n-modal.form-modal,
+  .n-modal.filter-modal {
+    width: calc(100vw - var(--sp-4));
+  }
+  .form-modal .n-card__footer .n-space {
+    display: flex;
+    width: 100%;
+    gap: var(--sp-2);
+  }
+  .form-modal .n-card__footer .n-button {
+    flex: 1;
   }
   /* 行内表单在手机上改为纵向，否则固定宽度的输入框会把页面撑出横向滚动 */
   .n-form--inline {

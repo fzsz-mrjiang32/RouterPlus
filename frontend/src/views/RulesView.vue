@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue'
 import {
-  NButton, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
+  NButton, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal,
   NSelect, NSpace, NSwitch, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
@@ -283,8 +283,8 @@ onMounted(load)
     </ResponsiveTable>
     <div class="hint mt-10px">桌面拖动左侧手柄、手机用上移/下移调整顺序：越靠前优先级越高。</div>
 
-    <n-drawer v-model:show="showForm" :width="480" placement="right">
-      <n-drawer-content :title="editingId == null ? '新建规则' : '编辑规则'">
+    <n-modal v-model:show="showForm" preset="card" class="form-modal" :title="editingId == null ? '新建规则' : '编辑规则'">
+      
         <n-form label-placement="top">
           <n-form-item label="名称">
             <n-input v-model:value="form.name" placeholder="例如 block-admin" />
@@ -342,8 +342,7 @@ onMounted(load)
             <n-button @click="showForm = false">取消</n-button>
           </n-space>
         </template>
-      </n-drawer-content>
-    </n-drawer>
+      </n-modal>
   </div>
 </template>
 

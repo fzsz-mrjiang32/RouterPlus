@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, onMounted, reactive, ref } from 'vue'
 import {
-  NButton, NDataTable, NDrawer, NDrawerContent, NForm, NFormItem, NInput, NInputNumber,
+  NButton, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal,
   NSpace, NSwitch, NSelect, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
@@ -186,8 +186,8 @@ onMounted(load)
 
     <ResponsiveTable :columns="columns" :data="rows" :loading="loading" />
 
-    <n-drawer v-model:show="showForm" :width="480" placement="right">
-      <n-drawer-content :title="editingId == null ? '新建站点' : '编辑站点'">
+    <n-modal v-model:show="showForm" preset="card" class="form-modal" :title="editingId == null ? '新建站点' : '编辑站点'">
+      
         <n-form label-placement="top">
           <n-form-item label="名称">
             <n-input v-model:value="form.name" placeholder="例如 demo" />
@@ -226,7 +226,6 @@ onMounted(load)
             <n-button @click="showForm = false">取消</n-button>
           </n-space>
         </template>
-      </n-drawer-content>
-    </n-drawer>
+      </n-modal>
   </div>
 </template>
