@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { ShieldAlert } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppDock from './AppDock.vue'
 import AppSidebar from './AppSidebar.vue'
 import AppTopbar from './AppTopbar.vue'
 import { dockKeys, GLOBAL_GROUPS, siteGroups } from './nav'
+import { useSecurityStore } from '../stores/security'
 import { useThemeStore } from '../stores/theme'
 import { api, type Site } from '../api'
 
 const route = useRoute()
 const router = useRouter()
 const theme = useThemeStore()
+const security = useSecurityStore()
 
 const version = ref('')
 
@@ -73,8 +76,13 @@ function go(key: string) {
   else router.push({ name: key })
 }
 
+const attackLabel = computed(() =>
+  security.mode === 'challenge' ? '挑战模式' : security.mode === 'ratelimit' ? '限速模式' : '',
+)
+
 onMounted(() => {
   theme.loadRemote()
+  security.load()
   loadVersion()
   loadSite()
 })
@@ -97,6 +105,11 @@ watch(siteId, loadSite)
     />
 
     <div class="main">
+      <div v-if="security.mode !== 'off'" class="attack-banner">
+        <ShieldAlert :size="14" :stroke-width="2" />
+        <span>Under Attack 已开启 · {{ attackLabel }}</span>
+        <button type="button" @click="router.push({ name: 'site-settings', params: { id: '0' } })">调整</button>
+      </div>
       <AppTopbar :in-site="inSite" :scope-name="scopeName" :page-title="pageTitle" />
       <main class="content">
         <router-view />
@@ -123,6 +136,30 @@ watch(siteId, loadSite)
 .content {
   flex: 1;
   min-width: 0;
+}
+
+/* 全站横幅：状态一直在，提醒「现在处于攻击模式」 */
+.attack-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--page-pad-x);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.attack-banner button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (max-width: 900px) {

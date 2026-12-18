@@ -11,10 +11,12 @@ import {
   NGridItem,
   NInput,
   NInputNumber,
+  NSelect,
   NSwitch,
   useMessage,
 } from 'naive-ui'
 import { api, type RuntimeSettings, type SystemInfo } from '../api'
+import { useSecurityStore, type AttackMode } from '../stores/security'
 
 const message = useMessage()
 const info = ref<SystemInfo | null>(null)
@@ -22,6 +24,9 @@ const sampleRate = ref(0.05)
 const consolePath = ref('/_console')
 const saving = ref('')
 const pwd = reactive({ current: '', next: '', confirm: '' })
+const security = useSecurityStore()
+/** Under Attack：模式与 RPS 走 runtime，白名单整组提交 */
+const attack = reactive({ mode: 'off' as AttackMode, rps: 5, whitelist: '' })
 
 /** 运行期参数：保存后立即生效，重启后从库里读回 */
 const runtime = reactive<RuntimeSettings>({
@@ -43,6 +48,10 @@ async function load() {
     sampleRate.value = Number(settings.trafficSampleRate ?? 0.05)
     consolePath.value = String(settings.consolePath ?? '/_console')
     Object.assign(runtime, (settings.runtime ?? {}) as Partial<RuntimeSettings>)
+    const runtimeRaw = (settings.runtime ?? {}) as Record<string, unknown>
+    attack.mode = (runtimeRaw.underAttack as AttackMode) ?? 'off'
+    attack.rps = Number(runtimeRaw.underAttackRps ?? 5)
+    attack.whitelist = ((settings.attackWhitelist as string[] | undefined) ?? []).join('\n')
     info.value = sys
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
@@ -66,6 +75,22 @@ function saveRuntime(keys: (keyof RuntimeSettings)[], tip: string, key: string) 
   const patch: Record<string, unknown> = {}
   for (const k of keys) patch[k] = runtime[k]
   return save({ runtime: patch }, tip, key)
+}
+
+async function saveAttack() {
+  const lines = attack.whitelist
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  await save(
+    {
+      runtime: { underAttack: attack.mode, underAttackRps: attack.rps },
+      attackWhitelist: lines,
+    },
+    attack.mode === 'off' ? 'Under Attack 已关闭' : 'Under Attack 设置已生效',
+    'attack',
+  )
+  security.set(attack.mode)
 }
 
 async function changePwd() {
@@ -204,6 +229,42 @@ onMounted(load)
           >保存登录限速</n-button>
         </n-form-item>
       </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="Under Attack" class="section">
+      <n-form label-placement="left" label-width="104" :show-feedback="false">
+        <n-form-item label="模式">
+          <n-select
+            v-model:value="attack.mode"
+            class="grow"
+            :options="[
+              { label: '关闭', value: 'off' },
+              { label: '挑战：503 + 校验页', value: 'challenge' },
+              { label: '限速：按 IP 令牌桶', value: 'ratelimit' },
+            ]"
+          />
+        </n-form-item>
+        <n-form-item v-if="attack.mode === 'ratelimit'" label="限速 RPS">
+          <n-input-number v-model:value="attack.rps" :min="1" :max="10000" class="grow">
+            <template #suffix>次/秒/IP</template>
+          </n-input-number>
+        </n-form-item>
+        <n-form-item label="白名单">
+          <n-input
+            v-model:value="attack.whitelist"
+            type="textarea"
+            class="grow"
+            :autosize="{ minRows: 3, maxRows: 6 }"
+            placeholder="每行一条：ip:10.0.0.0/8 或 path:/assets"
+          />
+        </n-form-item>
+        <n-form-item label=" ">
+          <n-button size="small" type="primary" :loading="saving === 'attack'" @click="saveAttack">
+            保存 Under Attack
+          </n-button>
+        </n-form-item>
+      </n-form>
+      <div class="hint">只作用于站点流量；控制台与 API 不受影响。白名单优先于挑战与限速。</div>
     </n-card>
 
     <n-card :bordered="false" size="small" title="账户" class="section">
