@@ -159,7 +159,25 @@ const columns: any[] = [
     render: (r: any) => h(NTag, { size: 'small', bordered: false, type: statusType(r.status) }, () => String(r.status)),
   },
   { title: '规则', key: 'ruleId', width: 70, mobile: false, render: (r: any) => (r.ruleId ? `#${r.ruleId}` : '—') },
-  { title: '耗时', key: 'durationMs', width: 76, render: (r: any) => `${r.durationMs} ms` },
+  {
+    title: '缓存',
+    key: 'cacheStatus',
+    width: 84,
+    mobile: false,
+    render: (r: any) =>
+      r.cacheStatus === 'hit'
+        ? h(NTag, { size: 'small', bordered: false, type: 'success' }, () => 'HIT')
+        : r.cacheStatus === 'miss'
+          ? h(NTag, { size: 'small', bordered: false }, () => 'MISS')
+          : h('span', { class: 'muted' }, '—'),
+  },
+  {
+    title: '耗时',
+    key: 'durationMs',
+    width: 96,
+    render: (r: any) =>
+      h('span', { class: 'mono', title: `总耗时 ${r.durationMs} ms · 回源 ${r.upstreamMs ?? 0} ms` }, `${r.durationMs} ms`),
+  },
   { title: '出站', key: 'bytesOut', width: 86, mobile: false, render: (r: any) => formatBytes(r.bytesOut) },
 ]
 
@@ -224,6 +242,13 @@ onUnmounted(() => {
             <span>{{ row.ip }}</span>
             <span class="dim">站点 {{ row.siteId ?? '—' }}</span>
           </div>
+          <div class="ticket-trace">
+            <span v-if="row.cacheStatus === 'hit'" class="chip ok">HIT</span>
+            <span v-else-if="row.cacheStatus === 'miss'" class="chip">MISS</span>
+            <span v-if="row.compressed" class="chip">{{ row.compressed }}</span>
+            <span class="dim">回源 {{ row.upstreamMs ?? 0 }} ms</span>
+            <span class="trace mono">{{ row.traceId }}</span>
+          </div>
           <div class="ticket-rule">
             {{ row.ruleId ? `命中规则 #${row.ruleId}` : '未命中规则' }}
           </div>
@@ -247,6 +272,13 @@ onUnmounted(() => {
               <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket / Upgrade' : 'HTTP' }}</n-descriptions-item>
               <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
               <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>
+              <n-descriptions-item label="入口地址">{{ detail.proxyAddr || '-' }}</n-descriptions-item>
+              <n-descriptions-item label="TLS">{{ detail.tlsVersion || '明文 HTTP' }}</n-descriptions-item>
+              <n-descriptions-item label="缓存 / 压缩">
+                {{ detail.cacheStatus || 'bypass' }}<span v-if="detail.compressed"> · {{ detail.compressed }}</span>
+              </n-descriptions-item>
+              <n-descriptions-item label="回源耗时">{{ detail.upstreamMs ?? 0 }} ms</n-descriptions-item>
+              <n-descriptions-item label="追踪号"><span class="mono">{{ detail.traceId || '-' }}</span></n-descriptions-item>
               <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
               <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
             </n-descriptions>
@@ -312,6 +344,10 @@ onUnmounted(() => {
 .ticket-path { font-size: var(--fs-lg); font-weight: 500; word-break: break-all; }
 .ticket-meta { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--ink-2); }
 .ticket-meta .dim { color: var(--muted); }
+.ticket-trace { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap; }
+.chip { padding: 1px var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-ctl-sm); font-size: var(--fs-2xs); letter-spacing: 0.02em; }
+.chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
+.trace { margin-left: auto; color: var(--muted); }
 .ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
 .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .active-hint { font-size: var(--fs-sm); color: var(--muted); }
