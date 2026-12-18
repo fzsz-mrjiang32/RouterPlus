@@ -104,7 +104,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 ```bash
 cargo xtask check                 # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI（仓库根目录）
-cd backend && cargo test          # 32 项单测 + 41 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
+cd backend && cargo test          # 43 项单测 + 51 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 
