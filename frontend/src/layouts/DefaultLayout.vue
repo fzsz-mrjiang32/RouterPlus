@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ShieldAlert } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppDock from './AppDock.vue'
@@ -80,11 +80,18 @@ const attackLabel = computed(() =>
   security.mode === 'challenge' ? '挑战模式' : security.mode === 'ratelimit' ? '限速模式' : '',
 )
 
+let securityTimer: number | undefined
+
 onMounted(() => {
   theme.loadRemote()
   security.load()
+  // 别的管理员可能刚开了攻击模式：半分钟同步一次状态，横幅不至于滞后太久
+  securityTimer = window.setInterval(() => security.load(), 30_000)
   loadVersion()
   loadSite()
+})
+onUnmounted(() => {
+  if (securityTimer) window.clearInterval(securityTimer)
 })
 watch(siteId, loadSite)
 </script>
