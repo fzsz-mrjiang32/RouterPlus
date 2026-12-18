@@ -851,6 +851,41 @@ pub async fn save_runtime_cfg(pool: &SqlitePool, entries: &[(String, Value)]) ->
     Ok(())
 }
 
+/// Under Attack 白名单（kind, value）：ip 存网段，path 存路径前缀。
+pub async fn list_attack_whitelist(pool: &SqlitePool) -> AppResult<Vec<(String, String)>> {
+    let rows = sqlx::query("SELECT kind, value FROM attack_whitelist ORDER BY id")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|r| (r.get::<String, _>("kind"), r.get::<String, _>("value")))
+        .collect())
+}
+
+/// 整表替换：白名单是「一组」而不是增量，逐条 diff 只会制造中间态。
+pub async fn replace_attack_whitelist(
+    pool: &SqlitePool,
+    entries: &[(String, String)],
+) -> AppResult<()> {
+    let ts = now();
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM attack_whitelist")
+        .execute(&mut *tx)
+        .await?;
+    for (kind, value) in entries {
+        sqlx::query(
+            "INSERT OR IGNORE INTO attack_whitelist(kind, value, created_at) VALUES(?, ?, ?)",
+        )
+        .bind(kind)
+        .bind(value)
+        .bind(ts)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 // ── 账号 ──────────────────────────────────────────────────────
 
 fn map_user(r: &SqliteRow) -> User {

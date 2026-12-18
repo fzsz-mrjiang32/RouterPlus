@@ -165,6 +165,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         }
     }
 
+    // 1.5) Under Attack 闸门：封禁之后、站点之前；白名单先放行
+    if let Some(resp) =
+        crate::attack::gate(&st, ip, &path, &parts.headers, !ctx.tls_version.is_empty())
+    {
+        return finish(&st, &ctx, resp, None, true, started, None).await;
+    }
+
     // 2) 站点匹配
     let site = st.sites.load().match_host(&host, port).cloned();
     let site_id = site.as_ref().map(|s| s.id);

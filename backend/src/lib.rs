@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod attack;
 pub mod auth;
 pub mod bans;
 pub mod cache;

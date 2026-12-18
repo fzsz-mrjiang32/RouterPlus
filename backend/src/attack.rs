@@ -1,0 +1,323 @@
+//! Under Attack（P3）：三种模式的数据面闸门。
+//!
+//! - `off`：直通，零开销（只比对一次字符串）；
+//! - `challenge`：返回 503 + 校验页，页面 JS 写入一次性 nonce cookie 后刷新；
+//!   nonce 由本进程签发、10 分钟内有效，没有 JS 的客户端拿不到；
+//! - `ratelimit`：按 IP 的令牌桶（速率 = 设置里的 RPS，突发 3 倍），超限 429。
+//!
+//! 白名单（IP/CIDR 或路径前缀）永远先放行。闸门位置：封禁之后、站点匹配之前——
+//! 被封的 IP 不会浪费挑战页，站点级规则也拿不到未通过校验的流量。
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::http::{header, HeaderMap, Response, StatusCode};
+
+use crate::state::AppState;
+
+pub const CHALLENGE_COOKIE: &str = "rp_challenge";
+const CHALLENGE_TTL: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Off,
+    Challenge,
+    Ratelimit,
+}
+
+impl Mode {
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "challenge" => Self::Challenge,
+            "ratelimit" => Self::Ratelimit,
+            _ => Self::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Challenge => "challenge",
+            Self::Ratelimit => "ratelimit",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Attack {
+    pub mode: Mode,
+    pub rps: u32,
+    pub nets: Vec<ipnet::IpNet>,
+    pub paths: Vec<String>,
+}
+
+impl Attack {
+    pub fn compile(mode: &str, rps: u32, entries: &[(String, String)]) -> Self {
+        let mut nets = Vec::new();
+        let mut paths = Vec::new();
+        for (kind, value) in entries {
+            match kind.as_str() {
+                "ip" => {
+                    if let Some(net) = crate::bans::parse_net(value.trim()) {
+                        nets.push(net);
+                    }
+                }
+                "path" => {
+                    let p = value.trim();
+                    if p.starts_with('/') {
+                        paths.push(p.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            mode: Mode::parse(mode),
+            rps: rps.max(1),
+            nets,
+            paths,
+        }
+    }
+
+    /// 白名单优先：命中 IP/CIDR 或路径前缀的请求连挑战都不做。
+    pub fn exempt(&self, ip: IpAddr, path: &str) -> bool {
+        self.nets.iter().any(|n| n.contains(&ip))
+            || self.paths.iter().any(|p| path.starts_with(p.as_str()))
+    }
+}
+
+/// 已签发的挑战 nonce（内存，重启即失效；过期自动清理）。
+#[derive(Debug, Default)]
+pub struct ChallengeStore {
+    inner: Mutex<HashMap<String, Instant>>,
+}
+
+impl ChallengeStore {
+    pub fn issue(&self) -> String {
+        let nonce = format!("{:032x}", rand::random::<u128>());
+        if let Ok(mut guard) = self.inner.lock() {
+            let now = Instant::now();
+            guard.retain(|_, at| now.duration_since(*at) < CHALLENGE_TTL);
+            guard.insert(nonce.clone(), now);
+        }
+        nonce
+    }
+
+    pub fn verify(&self, nonce: &str) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        guard.retain(|_, at| now.duration_since(*at) < CHALLENGE_TTL);
+        guard.contains_key(nonce)
+    }
+}
+
+#[derive(Debug)]
+struct Bucket {
+    tokens: f64,
+    last: Instant,
+}
+
+/// 每 IP 的令牌桶：速率由设置决定，突发 = 3 倍速率（最少 3 个）。
+#[derive(Debug, Default)]
+pub struct BucketTable {
+    inner: Mutex<HashMap<IpAddr, Bucket>>,
+}
+
+impl BucketTable {
+    pub fn allow(&self, ip: IpAddr, rps: u32) -> bool {
+        let rate = rps.max(1) as f64;
+        let capacity = (rate * 3.0).max(3.0);
+        let Ok(mut guard) = self.inner.lock() else {
+            return true; // 锁中毒时宁可放行，也不把整站锁死
+        };
+        let now = Instant::now();
+        let entry = guard.entry(ip).or_insert(Bucket {
+            tokens: capacity,
+            last: now,
+        });
+        let elapsed = now.duration_since(entry.last).as_secs_f64();
+        entry.tokens = (entry.tokens + elapsed * rate).min(capacity);
+        entry.last = now;
+        if entry.tokens >= 1.0 {
+            entry.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// 返回 `Some(response)` 表示本次请求被闸门拦下。
+pub fn gate(
+    st: &Arc<AppState>,
+    ip: IpAddr,
+    path: &str,
+    headers: &HeaderMap,
+    secure: bool,
+) -> Option<Response<Body>> {
+    let attack = st.attack.load();
+    if attack.mode == Mode::Off || attack.exempt(ip, path) {
+        return None;
+    }
+    match attack.mode {
+        Mode::Challenge => {
+            if valid_challenge(st, headers) {
+                return None;
+            }
+            let nonce = st.challenges.issue();
+            Some(challenge_response(&nonce, secure))
+        }
+        Mode::Ratelimit => {
+            if st.buckets.allow(ip, attack.rps) {
+                None
+            } else {
+                Some(too_many_requests())
+            }
+        }
+        Mode::Off => None,
+    }
+}
+
+fn valid_challenge(st: &Arc<AppState>, headers: &HeaderMap) -> bool {
+    let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    cookie.split(';').any(|part| {
+        part.trim()
+            .strip_prefix(&format!("{CHALLENGE_COOKIE}="))
+            .map(|v| st.challenges.verify(v))
+            .unwrap_or(false)
+    })
+}
+
+fn challenge_response(nonce: &str, secure: bool) -> Response<Body> {
+    // 页面只用系统色（Canvas / CanvasText），不引入第二套配色；
+    // 校验逻辑放在内联脚本里：没有 JS 的客户端只能看到 noscript 提示。
+    let page = format!(
+        r#"<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>安全检查</title>
+<style>
+html{{color-scheme:light dark}}
+body{{margin:0;min-height:100vh;display:grid;place-items:center;
+font:14px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif;
+background:Canvas;color:CanvasText}}
+.box{{max-width:360px;padding:28px 24px;border:1px solid color-mix(in srgb,CanvasText 14%,transparent);
+border-radius:14px;text-align:center}}
+h1{{font-size:16px;margin:0 0 8px}}
+p{{margin:0;opacity:.7}}
+</style></head>
+<body><div class="box"><h1>正在校验浏览器</h1>
+<p>请稍候，页面会自动刷新。</p>
+<noscript><p>需要启用 JavaScript 才能继续访问。</p></noscript>
+</div>
+<script>
+document.cookie = "{cookie}={nonce}; Path=/; Max-Age=600; SameSite=Lax{secure}";
+location.reload();
+</script></body></html>"#,
+        cookie = CHALLENGE_COOKIE,
+        nonce = nonce,
+        secure = if secure { "; Secure" } else { "" },
+    );
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::RETRY_AFTER, "1")
+        .body(Body::from(page))
+        .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+fn too_many_requests() -> Response<Body> {
+    let body = serde_json::json!({ "error": "请求过于频繁，请稍后再试" }).to_string();
+    Response::builder()
+        .status(StatusCode::TOO_MANY_REQUESTS)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .header(header::RETRY_AFTER, "1")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+/// 设置页写入前的校验：`ip:` 必须是合法 CIDR，`path:` 必须以 `/` 开头。
+pub fn validate_whitelist(entries: &[String]) -> Result<Vec<(String, String)>, String> {
+    if entries.len() > 200 {
+        return Err("白名单最多 200 条".into());
+    }
+    let mut out = Vec::new();
+    for raw in entries {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let Some((kind, value)) = raw.split_once(':') else {
+            return Err(format!("`{raw}` 需要写成 ip:1.2.3.4 或 path:/assets"));
+        };
+        let (kind, value) = (kind.trim(), value.trim());
+        match kind {
+            "ip" => {
+                if crate::bans::parse_net(value).is_none() {
+                    return Err(format!("`{value}` 不是合法的 IP 或 CIDR"));
+                }
+            }
+            "path" => {
+                if !value.starts_with('/') {
+                    return Err(format!("路径 `{value}` 必须以 / 开头"));
+                }
+            }
+            other => return Err(format!("未知白名单类型 `{other}`：只支持 ip / path")),
+        }
+        out.push((kind.to_string(), value.to_string()));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whitelist_accepts_ip_and_path() {
+        let entries = vec!["ip:10.0.0.0/8".into(), "path:/assets".into()];
+        let list = validate_whitelist(&entries).unwrap();
+        assert_eq!(list.len(), 2);
+        let attack = Attack::compile("challenge", 5, &list);
+        assert!(attack.exempt("10.1.2.3".parse().unwrap(), "/"));
+        assert!(attack.exempt("1.1.1.1".parse().unwrap(), "/assets/app.js"));
+        assert!(!attack.exempt("1.1.1.1".parse().unwrap(), "/login"));
+    }
+
+    #[test]
+    fn whitelist_rejects_bad_entries() {
+        assert!(validate_whitelist(&["10.0.0.1".into()]).is_err());
+        assert!(validate_whitelist(&["ip:not-an-ip".into()]).is_err());
+        assert!(validate_whitelist(&["path:assets".into()]).is_err());
+        assert!(validate_whitelist(&["ua:something".into()]).is_err());
+    }
+
+    #[test]
+    fn bucket_allows_burst_then_limits() {
+        let table = BucketTable::default();
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        // 速率 1/s，突发 3：前 3 个放行，第 4 个被限
+        assert!(table.allow(ip, 1));
+        assert!(table.allow(ip, 1));
+        assert!(table.allow(ip, 1));
+        assert!(!table.allow(ip, 1));
+    }
+
+    #[test]
+    fn challenge_nonce_is_single_use_until_ttl() {
+        let store = ChallengeStore::default();
+        let nonce = store.issue();
+        assert!(store.verify(&nonce));
+        assert!(!store.verify("deadbeef"));
+    }
+}

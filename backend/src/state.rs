@@ -11,6 +11,7 @@ use hyper_util::rt::TokioExecutor;
 use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 
+use crate::attack::{Attack, BucketTable, ChallengeStore};
 use crate::bans::BanTable;
 use crate::cache::Cache;
 use crate::config::{Config, RuntimeCfg};
@@ -81,6 +82,12 @@ pub struct AppState {
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleSet>,
     pub waf: ArcSwap<WafSet>,
+    /// Under Attack 快照（模式 + 白名单），设置页保存后整块替换
+    pub attack: ArcSwap<Attack>,
+    /// 已签发的挑战 nonce
+    pub challenges: ChallengeStore,
+    /// 每 IP 的限速令牌桶
+    pub buckets: BucketTable,
     pub bans: ArcSwap<BanTable>,
     pub tls: ArcSwap<TlsStore>,
     pub cache: Cache,
@@ -146,6 +153,11 @@ impl AppState {
             .filter_map(|s| crate::bans::parse_net(s.trim()))
             .collect::<Vec<_>>();
         let login_limiter = crate::ratelimit::LoginLimiter::new(runtime.login_limits());
+        let whitelist = store::list_attack_whitelist(&db).await.unwrap_or_else(|e| {
+            tracing::warn!("读取 Under Attack 白名单失败：{e}");
+            Vec::new()
+        });
+        let attack = Attack::compile(&runtime.under_attack, runtime.under_attack_rps, &whitelist);
 
         let state = Arc::new(Self {
             cfg,
@@ -154,6 +166,9 @@ impl AppState {
             sites: ArcSwap::from_pointee(SiteTable::default()),
             rules: ArcSwap::from_pointee(RuleSet::default()),
             waf: ArcSwap::from_pointee(WafSet::default()),
+            attack: ArcSwap::from_pointee(attack),
+            challenges: ChallengeStore::default(),
+            buckets: BucketTable::default(),
             bans: ArcSwap::from_pointee(BanTable::default()),
             tls: ArcSwap::from_pointee(TlsStore::default()),
             cache,
@@ -202,6 +217,18 @@ impl AppState {
     pub async fn reload_bans(&self) -> AppResult<()> {
         let bans = store::list_active_bans(&self.db).await?;
         self.bans.store(Arc::new(BanTable::build(&bans)));
+        Ok(())
+    }
+
+    /// 重新编译 Under Attack 快照（模式/速率取运行期参数，白名单读库）。
+    pub async fn reload_attack(&self) -> AppResult<()> {
+        let rt = self.rt();
+        let whitelist = store::list_attack_whitelist(&self.db).await?;
+        self.attack.store(Arc::new(Attack::compile(
+            &rt.under_attack,
+            rt.under_attack_rps,
+            &whitelist,
+        )));
         Ok(())
     }
 

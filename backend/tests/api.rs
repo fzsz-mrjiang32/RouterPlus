@@ -2532,3 +2532,164 @@ async fn traffic_trace_explains_route() {
     assert!(timings["upstreamMs"].is_number(), "证据层要带 upstreamMs");
     assert!(timings["totalMs"].as_u64().unwrap() >= timings["upstreamMs"].as_u64().unwrap());
 }
+
+/// P3：Under Attack 挑战模式——无 JS/无 cookie 的客户端拿不到内容，白名单直通。
+#[tokio::test]
+async fn under_attack_challenges_unknown_clients() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "attack", "serverNames": ["attack.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let put = |body: Value| {
+        let client = client.clone();
+        let base = h.base.clone();
+        let token = token.clone();
+        async move {
+            client
+                .put(format!("{base}/api/settings"))
+                .bearer_auth(&token)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    let resp = put(json!({"runtime": {"underAttack": "challenge"}})).await;
+    assert_eq!(resp.status(), 200, "开启挑战模式应当成功");
+
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "attack.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 503);
+    assert_eq!(resp.headers().get("retry-after").unwrap(), "1");
+    let page = resp.text().await.unwrap();
+    assert!(page.contains("rp_challenge"), "挑战页要给出校验 cookie");
+    let nonce = page
+        .split("rp_challenge=")
+        .nth(1)
+        .and_then(|s| s.split(';').next())
+        .map(str::to_string)
+        .expect("挑战页里应有 nonce");
+
+    // 带上 nonce 再请求：放行到上游
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "attack.local")
+        .header("cookie", format!("rp_challenge={nonce}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "hello-upstream");
+
+    // 白名单 IP 不需要挑战
+    let resp = put(json!({"attackWhitelist": ["ip:127.0.0.1/32"]})).await;
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "attack.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "白名单 IP 应当直通");
+
+    // 非法白名单条目：422 + 字段名
+    let resp = put(json!({"attackWhitelist": ["127.0.0.1"]})).await;
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "attackWhitelist");
+
+    // 关掉后恢复直通
+    let resp = put(json!({"runtime": {"underAttack": "off"}, "attackWhitelist": []})).await;
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "attack.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+}
+
+/// P3：限速模式按 IP 令牌桶拦截，白名单路径不受限。
+#[tokio::test]
+async fn under_attack_ratelimits_bursts() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "burst", "serverNames": ["burst.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"runtime": {"underAttack": "ratelimit", "underAttackRps": 1}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let mut ok = 0;
+    let mut limited = 0;
+    let mut retry_after = false;
+    for _ in 0..8 {
+        let resp = client
+            .get(format!("{}/ok", h.base))
+            .header("host", "burst.local")
+            .send()
+            .await
+            .unwrap();
+        match resp.status().as_u16() {
+            200 => ok += 1,
+            429 => {
+                limited += 1;
+                retry_after |= resp.headers().get("retry-after").is_some();
+            }
+            other => panic!("意外状态码 {other}"),
+        }
+    }
+    assert!(ok >= 1, "突发额度内应当有请求通过");
+    assert!(limited >= 1, "超过突发额度后应当被限速");
+    assert!(retry_after, "429 要带 Retry-After");
+
+    // 白名单路径直接放行：即使桶已空
+    let resp = client
+        .put(format!("{}/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"attackWhitelist": ["path:/ok"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    for _ in 0..3 {
+        let resp = client
+            .get(format!("{}/ok", h.base))
+            .header("host", "burst.local")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200, "白名单路径不应被限速");
+    }
+}

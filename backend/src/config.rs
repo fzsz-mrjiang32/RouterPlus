@@ -237,6 +237,10 @@ pub struct RuntimeCfg {
     pub login_window_secs: u64,
     pub login_lock_secs: u64,
     pub login_lock_max_secs: u64,
+    /// Under Attack 模式：off | challenge | ratelimit
+    pub under_attack: String,
+    /// ratelimit 模式下每 IP 每秒补充的令牌数（突发为 3 倍）
+    pub under_attack_rps: u32,
 }
 
 /// 字段上限：证据采集 1 MiB、单条响应体 16 MiB、缓存 65536 个变体，足够覆盖单机场景，
@@ -259,6 +263,8 @@ impl RuntimeCfg {
             login_window_secs: cfg.login_window_secs,
             login_lock_secs: cfg.login_lock_secs,
             login_lock_max_secs: cfg.login_lock_max_secs,
+            under_attack: "off".into(),
+            under_attack_rps: 5,
         }
     }
 
@@ -272,6 +278,8 @@ impl RuntimeCfg {
             "loginWindowSecs": self.login_window_secs,
             "loginLockSecs": self.login_lock_secs,
             "loginLockMaxSecs": self.login_lock_max_secs,
+            "underAttack": self.under_attack,
+            "underAttackRps": self.under_attack_rps,
         })
     }
 
@@ -320,9 +328,26 @@ impl RuntimeCfg {
                     next.login_lock_max_secs =
                         int_field("runtime.loginLockMaxSecs", value, 1, MAX_LOCK_SECS)?;
                 }
+                "underAttack" => {
+                    let mode = value.as_str().ok_or_else(|| {
+                        AppError::invalid("runtime.underAttack", "invalid_value", "必须是字符串")
+                    })?;
+                    if !matches!(mode, "off" | "challenge" | "ratelimit") {
+                        return Err(AppError::invalid(
+                            "runtime.underAttack",
+                            "invalid_value",
+                            "只能是 off / challenge / ratelimit",
+                        ));
+                    }
+                    next.under_attack = mode.to_string();
+                }
+                "underAttackRps" => {
+                    next.under_attack_rps =
+                        int_field("runtime.underAttackRps", value, 1, 10_000)? as u32;
+                }
                 other => {
                     return Err(AppError::BadRequest(format!(
-                        "未知运行参数 `{other}`：可用键：captureMaxBytes、cacheMaxEntries、cacheMaxBodyBytes、banAllowLoopback、loginMaxAttempts、loginWindowSecs、loginLockSecs、loginLockMaxSecs"
+                        "未知运行参数 `{other}`：可用键：captureMaxBytes、cacheMaxEntries、cacheMaxBodyBytes、banAllowLoopback、loginMaxAttempts、loginWindowSecs、loginLockSecs、loginLockMaxSecs、underAttack、underAttackRps"
                     )))
                 }
             }

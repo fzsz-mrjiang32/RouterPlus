@@ -78,6 +78,15 @@ pub async fn get_settings(State(st): State<Arc<AppState>>) -> AppResult<Json<Val
         json!(st.console_path.load().as_str().to_string()),
     );
     map.insert("runtime".into(), st.rt().to_json());
+    let attack = st.attack.load();
+    let mut whitelist = Vec::new();
+    for net in &attack.nets {
+        whitelist.push(json!(format!("ip:{net}")));
+    }
+    for path in &attack.paths {
+        whitelist.push(json!(format!("path:{path}")));
+    }
+    map.insert("attackWhitelist".into(), Value::Array(whitelist));
     Ok(Json(Value::Object(map)))
 }
 
@@ -94,10 +103,10 @@ pub async fn put_settings(
     for key in obj.keys() {
         if !matches!(
             key.as_str(),
-            "trafficSampleRate" | "consolePath" | "ui" | "runtime"
+            "trafficSampleRate" | "consolePath" | "ui" | "runtime" | "attackWhitelist"
         ) {
             return Err(AppError::BadRequest(format!(
-                "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui、runtime"
+                "未知设置项 `{key}`：可用键：trafficSampleRate、consolePath、ui、runtime、attackWhitelist"
             )));
         }
     }
@@ -145,6 +154,35 @@ pub async fn put_settings(
         Some(v) => Some((v, st.rt().merge_json(v)?)),
         None => None,
     };
+    // Under Attack 白名单：整组校验（ip: / path:），非法条目不落库。
+    let whitelist_next: Option<Vec<(String, String)>> = match obj.get("attackWhitelist") {
+        Some(Value::Array(items)) => {
+            let raw: Vec<String> = items
+                .iter()
+                .map(|v| {
+                    v.as_str().map(str::to_string).ok_or_else(|| {
+                        AppError::invalid(
+                            "attackWhitelist",
+                            "invalid_value",
+                            "白名单每项必须是字符串，例如 ip:10.0.0.0/8 或 path:/assets",
+                        )
+                    })
+                })
+                .collect::<AppResult<_>>()?;
+            Some(
+                crate::attack::validate_whitelist(&raw)
+                    .map_err(|e| AppError::invalid("attackWhitelist", "invalid_value", e))?,
+            )
+        }
+        Some(_) => {
+            return Err(AppError::invalid(
+                "attackWhitelist",
+                "invalid_value",
+                "必须是字符串数组",
+            ))
+        }
+        None => None,
+    };
 
     // 2) 落库：运行参数按字段 upsert，界面偏好照旧整块写 settings。
     if let Some((patch, next)) = &runtime_next {
@@ -158,6 +196,9 @@ pub async fn put_settings(
             .filter_map(|k| canonical.get(&k).map(|v| (k, v.clone())))
             .collect();
         store::save_runtime_cfg(&st.db, &entries).await?;
+    }
+    if let Some(entries) = &whitelist_next {
+        store::replace_attack_whitelist(&st.db, entries).await?;
     }
     let mut saved = match store::get_setting(&st.db, "all").await? {
         Some(Value::Object(m)) => m,
@@ -189,8 +230,12 @@ pub async fn put_settings(
             st.console_path.store(Arc::new(path));
         }
     }
+    let runtime_changed = runtime_next.is_some();
     if let Some((_, next)) = runtime_next {
         st.set_runtime(next);
+    }
+    if runtime_changed || whitelist_next.is_some() {
+        st.reload_attack().await?;
     }
     get_settings(State(st)).await
 }
