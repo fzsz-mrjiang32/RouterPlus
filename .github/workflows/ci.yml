@@ -90,3 +90,6 @@ jobs:
 
       - name: 6) typecheck + build
         run: pnpm build
+
+      - name: 7) 关键交互测试（登录 / 规则 / 流量筛选 / 封禁）
+        run: pnpm test
