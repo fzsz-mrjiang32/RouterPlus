@@ -65,7 +65,11 @@ async fn main() -> anyhow::Result<()> {
 
 /// TLS 监听：自己接连接，是因为要把「本连接是 HTTPS」与协商出的 TLS 版本
 /// 一起塞进请求扩展（axum-server 封装了握手，拿不到版本）。
-async fn serve_tls(state: std::sync::Arc<AppState>, addr: SocketAddr) -> anyhow::Result<()> {
+async fn serve_tls(
+    state: std::sync::Arc<AppState>,
+    addr: SocketAddr,
+    mut shutdown: tokio::sync::broadcast::Receiver<()>,
+) -> anyhow::Result<()> {
     use hyper_util::rt::{TokioExecutor, TokioIo};
     use hyper_util::server::conn::auto::Builder as ConnBuilder;
     use hyper_util::service::TowerToHyperService;
@@ -74,8 +78,11 @@ async fn serve_tls(state: std::sync::Arc<AppState>, addr: SocketAddr) -> anyhow:
     let acceptor = tokio_rustls::TlsAcceptor::from(rp::state::tls_server_config(&state));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("TLS 监听 https://{addr}");
-    loop {
-        let (tcp, peer) = listener.accept().await?;
+    'accept: loop {
+        let (tcp, peer) = tokio::select! {
+            _ = shutdown.recv() => break 'accept,
+            conn = listener.accept() => conn?,
+        };
         let acceptor = acceptor.clone();
         let app = rp::app(state.clone());
         tokio::spawn(async move {
@@ -96,6 +103,7 @@ async fn serve_tls(state: std::sync::Arc<AppState>, addr: SocketAddr) -> anyhow:
                 .await;
         });
     }
+    Ok(())
 }
 
 fn load_config(path: Option<String>) -> anyhow::Result<Config> {
@@ -115,13 +123,15 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let pool = db::connect(&cfg.db_path()).await?;
     db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password)).await?;
 
-    let (tx, rx) = rp::traffic::channel(4096);
+    const TRAFFIC_QUEUE: usize = 4096;
+    let (tx, rx) = rp::traffic::channel(TRAFFIC_QUEUE);
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await?;
 
     // 后台任务：流量落库 / 过期清理 / 封禁表定时刷新
-    rp::traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+    let writer = rp::traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
     rp::traffic::spawn_maintenance(pool.clone());
     rp::traffic::spawn_ban_reload(state.clone());
+    rp::traffic::spawn_housekeeping(state.clone());
 
     let (version, code) = {
         #[derive(serde::Deserialize)]
@@ -137,9 +147,13 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     };
     tracing::info!("RouterPlus++ {version} ({code}) 启动中");
 
+    // 退出信号：SIGTERM / SIGINT 都走同一条优雅退出路径
+    let (shutdown_tx, _) = tokio::sync::broadcast::channel::<()>(2);
+
     // 对外端口：管理面 + 静态资源 + 数据面 fallback
     let listen: SocketAddr = cfg.listen_addr()?;
     let app = rp::app(state.clone());
+    let http_shutdown = shutdown_tx.subscribe();
     let http = tokio::spawn(async move {
         let listener = tokio::net::TcpListener::bind(listen).await?;
         tracing::info!("数据面监听 http://{listen}");
@@ -147,6 +161,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
+        .with_graceful_shutdown(wait_shutdown(http_shutdown))
         .await?;
         Ok::<(), anyhow::Error>(())
     });
@@ -154,6 +169,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     // 本地管理端口：只有管理面，不代理流量
     let admin_addr: SocketAddr = cfg.admin_addr()?;
     let admin_app = admin::admin_routes(state.clone());
+    let admin_shutdown = shutdown_tx.subscribe();
     let admin_task = tokio::spawn(async move {
         let listener = tokio::net::TcpListener::bind(admin_addr).await?;
         tracing::info!("管理面监听 http://{admin_addr}（仅本机）");
@@ -161,6 +177,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             listener,
             admin_app.into_make_service_with_connect_info::<SocketAddr>(),
         )
+        .with_graceful_shutdown(wait_shutdown(admin_shutdown))
         .await?;
         Ok::<(), anyhow::Error>(())
     });
@@ -169,14 +186,70 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let tls_task = match cfg.tls_addr() {
         Some(addr) => {
             let tls_state = state.clone();
-            Some(tokio::spawn(
-                async move { serve_tls(tls_state, addr).await },
-            ))
+            let tls_shutdown = shutdown_tx.subscribe();
+            Some(tokio::spawn(async move {
+                serve_tls(tls_state, addr, tls_shutdown).await
+            }))
         }
         None => None,
     };
 
-    let http = (http, admin_task, tls_task).0;
-    http.await??;
+    // 等到退出信号：停止 accept → 等在途请求 → 排空流量队列
+    wait_for_signal().await;
+    tracing::info!("收到退出信号：停止接受新连接，等待在途请求");
+    let _ = shutdown_tx.send(());
+
+    let graceful = async {
+        let _ = http.await;
+        let _ = admin_task.await;
+        if let Some(task) = tls_task {
+            let _ = task.await;
+        }
+    };
+    if tokio::time::timeout(std::time::Duration::from_secs(10), graceful)
+        .await
+        .is_err()
+    {
+        tracing::warn!("优雅退出超时：仍有连接未结束");
+    }
+
+    // 排空写队列：等 writer 把已接收的事件全部落库（最多 5 秒）
+    let pending = writer.wait_idle(std::time::Duration::from_secs(5)).await;
+    if pending > 0 {
+        state
+            .metrics
+            .add(&state.metrics.traffic_dropped, pending as u64);
+        tracing::warn!("退出时仍有 {pending} 条流量未落库，已计入 rp_traffic_dropped_total");
+    }
+    tracing::info!("已退出");
     Ok(())
+}
+
+/// 等待进程退出信号（SIGTERM / SIGINT）。
+async fn wait_for_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = match signal(SignalKind::terminate()) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("无法监听 SIGTERM：{e}");
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        }
+    };
+    let mut int = match signal(SignalKind::interrupt()) {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = term.recv().await;
+            return;
+        }
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
+    }
+}
+
+/// axum 的 graceful shutdown future：收到广播返回。
+async fn wait_shutdown(mut rx: tokio::sync::broadcast::Receiver<()>) {
+    let _ = rx.recv().await;
 }

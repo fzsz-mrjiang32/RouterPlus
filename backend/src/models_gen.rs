@@ -121,4 +121,10 @@ pub struct TrafficDetail {
     /// JSON：{totalMs, upstreamMs}
     pub timings: String,
     pub created_at: i64,
+    /// JSON：每条被评估规则的 matched / skippedReason / executed / durationUs
+    pub rule_trace: String,
+    /// 可回放的文本请求体（截断到 capture_max_bytes；二进制为空）
+    pub req_body: String,
+    /// 请求体是否被采集（区分空体与没采到）
+    pub req_body_captured: bool,
 }

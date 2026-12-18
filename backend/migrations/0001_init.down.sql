@@ -1,0 +1,14 @@
+-- 0001 的回滚：按外键依赖倒序删表（只用于整库回滚，数据不保留）。
+DROP TABLE IF EXISTS meta;
+DROP TABLE IF EXISTS settings;
+DROP TABLE IF EXISTS traffic_agg;
+DROP INDEX IF EXISTS idx_traffic_ts;
+DROP TABLE IF EXISTS traffic_logs;
+DROP TABLE IF EXISTS certs;
+DROP TABLE IF EXISTS bans;
+DROP TABLE IF EXISTS waf_rules;
+DROP TABLE IF EXISTS rules;
+DROP TABLE IF EXISTS sites;
+DROP INDEX IF EXISTS idx_sessions_expires;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS users;

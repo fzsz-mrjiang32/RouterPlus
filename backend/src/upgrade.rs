@@ -331,5 +331,5 @@ fn trace_tunnel(
         replayed_from: None,
         detail: None,
     };
-    let _ = st.traffic_tx.try_send(event);
+    crate::traffic::emit(&st.traffic_tx, &st.metrics, event);
 }

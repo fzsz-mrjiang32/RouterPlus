@@ -30,6 +30,7 @@ pub async fn upload(
     })?;
     let cert = store::insert_cert(
         &st.db,
+        &st.keyring,
         &domain,
         &input.alt_names,
         &input.cert_pem,
@@ -57,6 +58,7 @@ pub async fn self_signed(
     let expires_at = store::now() + days * 86400;
     let cert = store::insert_cert(
         &st.db,
+        &st.keyring,
         &domain,
         &input.alt_names,
         &cert_pem,

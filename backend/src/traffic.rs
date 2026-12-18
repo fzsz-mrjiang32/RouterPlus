@@ -59,18 +59,65 @@ pub struct DetailPayload {
     pub resp_headers: String,
     pub resp_body: String,
     pub timings: String,
+    /// 规则匹配链（JSON）
+    pub rule_trace: String,
+    /// 可回放的文本请求体
+    pub req_body: String,
+    /// 请求体是否被采集（用于回放时区分「空体」与「没采到」）
+    pub req_body_captured: bool,
 }
 
 pub fn channel(capacity: usize) -> (mpsc::Sender<TrafficEvent>, mpsc::Receiver<TrafficEvent>) {
     mpsc::channel(capacity)
 }
 
+/// 统一的投递入口：队列满或通道关闭都计数，绝不静默丢。
+/// 背压会拖慢数据面，所以这里选择「丢弃 + 指标」，让运维能从
+/// `rp_traffic_dropped_total` 看到掉了多少。
+pub fn emit(
+    tx: &mpsc::Sender<TrafficEvent>,
+    metrics: &crate::metrics::Metrics,
+    event: TrafficEvent,
+) {
+    if let Err(e) = tx.try_send(event) {
+        let dropped = metrics.traffic_dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        if dropped == 1 || dropped.is_multiple_of(1000) {
+            tracing::warn!("流量事件被丢弃（累计 {dropped}）：{e}");
+        }
+    }
+}
+
 /// 后台写入任务：每 300ms 或攒够 200 条落一次库，避免每个请求都碰 SQLite。
+/// 写入队列的排水手柄：优雅退出时等它归零，确认所有事件都落库。
+#[derive(Clone, Debug, Default)]
+pub struct WriterHandle {
+    pending: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl WriterHandle {
+    pub fn pending(&self) -> usize {
+        self.pending.load(Ordering::Relaxed)
+    }
+
+    /// 等待队列与批次都清空；超时返回仍未落库的条数。
+    pub async fn wait_idle(&self, timeout: Duration) -> usize {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while self.pending() > 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        self.pending()
+    }
+}
+
 pub fn spawn_writer(
     pool: SqlitePool,
     mut rx: mpsc::Receiver<TrafficEvent>,
     sample_rate: Arc<AtomicU64>,
-) {
+) -> WriterHandle {
+    let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let handle = WriterHandle {
+        pending: pending.clone(),
+    };
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(300));
         let mut batch: Vec<TrafficEvent> = Vec::with_capacity(256);
@@ -78,24 +125,31 @@ pub fn spawn_writer(
             tokio::select! {
                 ev = rx.recv() => match ev {
                     Some(e) => {
+                        pending.fetch_add(1, Ordering::Relaxed);
                         batch.push(e);
                         if batch.len() >= 200 {
+                            let n = batch.len();
                             flush(&pool, &mut batch, &sample_rate).await;
+                            pending.fetch_sub(n, Ordering::Relaxed);
                         }
                     }
                     None => {
                         flush(&pool, &mut batch, &sample_rate).await;
+                        pending.store(0, Ordering::Relaxed);
                         break;
                     }
                 },
                 _ = ticker.tick() => {
                     if !batch.is_empty() {
+                        let n = batch.len();
                         flush(&pool, &mut batch, &sample_rate).await;
+                        pending.fetch_sub(n, Ordering::Relaxed);
                     }
                 }
             }
         }
     });
+    handle
 }
 
 async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &AtomicU64) {
@@ -153,16 +207,17 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {
                     if let Some(d) = &e.detail {
-                        if let Err(err) = store::insert_traffic_detail(
-                            pool,
-                            id,
-                            &d.req_headers,
-                            &d.resp_headers,
-                            &d.resp_body,
-                            &d.timings,
-                        )
-                        .await
-                        {
+                        let insert = store::DetailInsert {
+                            traffic_id: id,
+                            req_headers: &d.req_headers,
+                            resp_headers: &d.resp_headers,
+                            resp_body: &d.resp_body,
+                            timings: &d.timings,
+                            rule_trace: &d.rule_trace,
+                            req_body: &d.req_body,
+                            req_body_captured: d.req_body_captured,
+                        };
+                        if let Err(err) = store::insert_traffic_detail(pool, &insert).await {
                             tracing::warn!("证据写入失败：{err}");
                         }
                     }
@@ -200,6 +255,19 @@ pub fn spawn_maintenance(pool: SqlitePool) {
     });
 }
 
+/// 内存表的定期清理：登录限速条目 + Under Attack 令牌桶。
+/// 两者都是「按 IP / 账号」增长的 map，不清理会在扫描/攻击下一直涨。
+pub fn spawn_housekeeping(state: Arc<crate::state::AppState>) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(600));
+        loop {
+            ticker.tick().await;
+            state.login_limiter.prune();
+            state.buckets.prune();
+        }
+    });
+}
+
 pub fn spawn_ban_reload(state: Arc<crate::state::AppState>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(15));
@@ -210,4 +278,59 @@ pub fn spawn_ban_reload(state: Arc<crate::state::AppState>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> TrafficEvent {
+        TrafficEvent {
+            ts: 0,
+            ip: "127.0.0.1".parse().unwrap(),
+            method: "GET".into(),
+            host: "a.local".into(),
+            path: "/".into(),
+            query: String::new(),
+            status: 200,
+            bytes_in: 0,
+            bytes_out: 0,
+            duration_ms: 0,
+            site_id: None,
+            blocked: false,
+            ua: String::new(),
+            rule_id: None,
+            ws: false,
+            proxy_addr: "http://a.local".into(),
+            tls_version: String::new(),
+            cache_status: "bypass".into(),
+            compressed: String::new(),
+            upstream_ms: 0,
+            trace_id: "t".into(),
+            replayed_from: None,
+            detail: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn queue_full_is_counted_not_silent() {
+        let (tx, _rx) = channel(1);
+        let metrics = crate::metrics::Metrics::default();
+        emit(&tx, &metrics, sample());
+        emit(&tx, &metrics, sample()); // 队列已满
+        assert_eq!(
+            metrics.traffic_dropped.load(Ordering::Relaxed),
+            1,
+            "满队列必须计数"
+        );
+    }
+
+    #[tokio::test]
+    async fn closed_channel_is_counted() {
+        let (tx, rx) = channel(1);
+        drop(rx);
+        let metrics = crate::metrics::Metrics::default();
+        emit(&tx, &metrics, sample());
+        assert_eq!(metrics.traffic_dropped.load(Ordering::Relaxed), 1);
+    }
 }

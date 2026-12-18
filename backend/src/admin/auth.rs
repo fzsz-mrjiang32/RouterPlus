@@ -72,7 +72,7 @@ pub async fn login(
         expires_at,
     })
     .into_response();
-    let secure = request_is_https(&headers, scheme.as_ref());
+    let secure = request_is_https(&st, peer, &headers, scheme.as_ref());
     resp.headers_mut().append(
         header::SET_COOKIE,
         session_cookie(&token, SESSION_TTL_SECS, secure),
@@ -80,23 +80,21 @@ pub async fn login(
     Ok(resp)
 }
 
-/// 请求是否走 HTTPS：TLS 监听器注入的扩展优先，其次只信可信代理给的 X-Forwarded-Proto。
-fn request_is_https(headers: &HeaderMap, scheme: Option<&Extension<RequestScheme>>) -> bool {
-    if let Some(Extension(s)) = scheme {
-        if s.0 {
-            return true;
-        }
-    }
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.eq_ignore_ascii_case("https"))
-        .unwrap_or(false)
+/// 请求是否走 HTTPS：TLS 标记优先；X-Forwarded-Proto 只在对端是可信反代时采信。
+fn request_is_https(
+    st: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    scheme: Option<&Extension<RequestScheme>>,
+) -> bool {
+    let tls = scheme.map(|Extension(s)| s.0).unwrap_or(false);
+    st.request_is_https(peer.ip(), headers, tls)
 }
 
 #[utoipa::path(operation_id = "auth_logout", post, path = "/api/auth/logout", tag = "auth", responses((status = 204)))]
 pub async fn logout(
     State(st): State<Arc<AppState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     scheme: Option<Extension<RequestScheme>>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
@@ -104,7 +102,7 @@ pub async fn logout(
         let _ = auth::delete_session(&st.db, &token).await;
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    let secure = request_is_https(&headers, scheme.as_ref());
+    let secure = request_is_https(&st, peer, &headers, scheme.as_ref());
     resp.headers_mut()
         .append(header::SET_COOKIE, session_cookie("", 0, secure));
     Ok(resp)

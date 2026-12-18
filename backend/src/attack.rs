@@ -20,6 +20,8 @@ use crate::state::AppState;
 
 pub const CHALLENGE_COOKIE: &str = "rp_challenge";
 const CHALLENGE_TTL: Duration = Duration::from_secs(600);
+/// 限速令牌桶的空闲淘汰时间：攻击过后不会一直占着内存
+const BUCKET_IDLE: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -98,22 +100,29 @@ pub struct ChallengeStore {
 
 impl ChallengeStore {
     pub fn issue(&self) -> String {
+        self.issue_at(Instant::now())
+    }
+
+    fn issue_at(&self, now: Instant) -> String {
         let nonce = format!("{:032x}", rand::random::<u128>());
         if let Ok(mut guard) = self.inner.lock() {
-            let now = Instant::now();
             guard.retain(|_, at| now.duration_since(*at) < CHALLENGE_TTL);
             guard.insert(nonce.clone(), now);
         }
         nonce
     }
 
+    /// 校验并**消费** nonce：同一张挑战 cookie 只能用一次。
     pub fn verify(&self, nonce: &str) -> bool {
+        self.verify_at(nonce, Instant::now())
+    }
+
+    fn verify_at(&self, nonce: &str, now: Instant) -> bool {
         let Ok(mut guard) = self.inner.lock() else {
             return false;
         };
-        let now = Instant::now();
         guard.retain(|_, at| now.duration_since(*at) < CHALLENGE_TTL);
-        guard.contains_key(nonce)
+        guard.remove(nonce).is_some()
     }
 }
 
@@ -131,12 +140,15 @@ pub struct BucketTable {
 
 impl BucketTable {
     pub fn allow(&self, ip: IpAddr, rps: u32) -> bool {
+        self.allow_at(ip, rps, Instant::now())
+    }
+
+    fn allow_at(&self, ip: IpAddr, rps: u32, now: Instant) -> bool {
         let rate = rps.max(1) as f64;
         let capacity = (rate * 3.0).max(3.0);
         let Ok(mut guard) = self.inner.lock() else {
             return true; // 锁中毒时宁可放行，也不把整站锁死
         };
-        let now = Instant::now();
         let entry = guard.entry(ip).or_insert(Bucket {
             tokens: capacity,
             last: now,
@@ -144,11 +156,33 @@ impl BucketTable {
         let elapsed = now.duration_since(entry.last).as_secs_f64();
         entry.tokens = (entry.tokens + elapsed * rate).min(capacity);
         entry.last = now;
-        if entry.tokens >= 1.0 {
+        let allowed = if entry.tokens >= 1.0 {
             entry.tokens -= 1.0;
             true
         } else {
             false
+        };
+        // 机会式清理：每新增约 256 个桶扫一次，淘汰 10 分钟没动静的 IP
+        if guard.len().is_multiple_of(256) {
+            guard.retain(|_, b| now.duration_since(b.last) < BUCKET_IDLE);
+            tracing::debug!("限速令牌桶已清理，当前 {}", guard.len());
+        }
+        allowed
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.inner.lock().map(|g| g.len()).unwrap_or(0)
+    }
+
+    /// 定时清理入口（后台任务每 10 分钟调用一次）。
+    pub fn prune(&self) {
+        self.prune_at(Instant::now());
+    }
+
+    fn prune_at(&self, now: Instant) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.retain(|_, b| now.duration_since(b.last) < BUCKET_IDLE);
         }
     }
 }
@@ -303,6 +337,21 @@ mod tests {
     }
 
     #[test]
+    fn bucket_prunes_idle_ips_only() {
+        let table = BucketTable::default();
+        let now = Instant::now();
+        let a: IpAddr = "203.0.113.1".parse().unwrap();
+        let b: IpAddr = "203.0.113.2".parse().unwrap();
+        assert!(table.allow_at(a, 10, now));
+        let later = now + BUCKET_IDLE + Duration::from_secs(60);
+        assert!(table.allow_at(b, 10, later - Duration::from_secs(30)));
+        assert_eq!(table.len(), 2);
+        table.prune_at(later);
+        assert_eq!(table.len(), 1, "只保留最近活跃的 IP");
+        assert!(table.allow_at(b, 10, later));
+    }
+
+    #[test]
     fn bucket_allows_burst_then_limits() {
         let table = BucketTable::default();
         let ip: IpAddr = "203.0.113.9".parse().unwrap();
@@ -317,7 +366,18 @@ mod tests {
     fn challenge_nonce_is_single_use_until_ttl() {
         let store = ChallengeStore::default();
         let nonce = store.issue();
-        assert!(store.verify(&nonce));
+        assert!(store.verify(&nonce), "第一次校验通过");
+        assert!(!store.verify(&nonce), "同一个 nonce 不能用第二次");
         assert!(!store.verify("deadbeef"));
+    }
+
+    #[test]
+    fn challenge_nonce_expires() {
+        let store = ChallengeStore::default();
+        let now = Instant::now();
+        let nonce = store.issue_at(now);
+        assert!(!store.verify_at(&nonce, now + CHALLENGE_TTL + Duration::from_secs(1)));
+        let fresh = store.issue_at(now);
+        assert!(store.verify_at(&fresh, now + Duration::from_secs(1)));
     }
 }

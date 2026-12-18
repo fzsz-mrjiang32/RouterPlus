@@ -2116,12 +2116,23 @@
           "respHeaders",
           "respBody",
           "timings",
-          "createdAt"
+          "createdAt",
+          "ruleTrace",
+          "reqBody",
+          "reqBodyCaptured"
         ],
         "properties": {
           "createdAt": {
             "type": "integer",
             "format": "int64"
+          },
+          "reqBody": {
+            "type": "string",
+            "description": "可回放的文本请求体（截断到 capture_max_bytes；二进制为空）"
+          },
+          "reqBodyCaptured": {
+            "type": "boolean",
+            "description": "请求体是否被采集（区分空体与没采到）"
           },
           "reqHeaders": {
             "type": "string",
@@ -2133,6 +2144,10 @@
           },
           "respHeaders": {
             "type": "string"
+          },
+          "ruleTrace": {
+            "type": "string",
+            "description": "JSON：每条被评估规则的 matched / skippedReason / executed / durationUs"
           },
           "timings": {
             "type": "string",

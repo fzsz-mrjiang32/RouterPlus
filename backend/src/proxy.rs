@@ -69,6 +69,11 @@ struct Ctx {
     compressed: String,
     /// 单请求追踪号
     trace_id: String,
+    /// 规则匹配链（JSON）
+    rule_trace: String,
+    /// 可回放的文本请求体
+    req_body: String,
+    req_body_captured: bool,
 }
 
 /// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
@@ -141,6 +146,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         cache_status: "bypass".into(),
         compressed: String::new(),
         trace_id: crate::traffic::new_trace_id(),
+        rule_trace: "[]".into(),
+        req_body: String::new(),
+        req_body_captured: false,
     };
 
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
@@ -166,9 +174,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     }
 
     // 1.5) Under Attack 闸门：封禁之后、站点之前；白名单先放行
-    if let Some(resp) =
-        crate::attack::gate(&st, ip, &path, &parts.headers, !ctx.tls_version.is_empty())
-    {
+    let tls = !ctx.tls_version.is_empty();
+    let secure = st.request_is_https(peer, &parts.headers, tls);
+    if let Some(resp) = crate::attack::gate(&st, ip, &path, &parts.headers, secure) {
         return finish(&st, &ctx, resp, None, true, started, None).await;
     }
 
@@ -178,12 +186,18 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
 
     // 3) 规则匹配（block / redirect / mock / proxy 改写上游）
     let mut upstream_override: Option<String> = None;
-    if let Some(rule) = st
-        .rules
-        .load()
-        .find(site_id, method.as_str(), &path)
-        .cloned()
-    {
+    let rules = st.rules.load();
+    let (winning, mut trace) = rules.trace(site_id, method.as_str(), &path);
+    let winning = winning.cloned();
+    if let Some(last) = trace.last_mut() {
+        if last.matched {
+            last.executed = true;
+        }
+    }
+    // 只保留前 50 步，避免规则很多时把证据层撑大
+    let bounded: Vec<_> = trace.into_iter().take(50).collect();
+    ctx.rule_trace = serde_json::to_string(&bounded).unwrap_or_else(|_| "[]".into());
+    if let Some(rule) = winning {
         ctx.rule_id = Some(rule.id);
         match rule.action {
             Action::Block => {
@@ -216,7 +230,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
                 };
                 let resp = Response::builder()
                     .status(StatusCode::from_u16(code).unwrap_or(StatusCode::OK))
-                    .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .header(header::CONTENT_TYPE, mock_content_type(&rule.target))
                     .body(Body::from(rule.target.clone()))
                     .unwrap_or_else(|_| Response::new(Body::empty()));
                 return finish(&st, &ctx, resp, site_id, false, started, None).await;
@@ -270,7 +284,10 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         }
     }
 
-    // 8) 回源
+    // 8) 回源（先把可回放的文本请求体留一份，再交给转发）
+    let (body, req_body, req_body_captured) = capture_request_body(&st, &parts.headers, body).await;
+    ctx.req_body = req_body;
+    ctx.req_body_captured = req_body_captured;
     let base = upstream_override.unwrap_or_else(|| site_base(&site));
     let upstream_url = join_upstream(&base, &path, &query);
     let upstream_started = Instant::now();
@@ -414,9 +431,12 @@ async fn maybe_cache(
         .and_then(|s| s.parse::<u64>().ok());
 
     let body_limit = st.rt().cache_max_body_bytes;
+    // 上游已经压过的响应不进共享缓存：缓存键不含 Accept-Encoding，
+    // 存进去就会把某一种编码发给不接受它的客户端。
     let want_cache = cacheable_req
         && status == StatusCode::OK
         && !has_set_cookie
+        && !headers.contains_key(header::CONTENT_ENCODING)
         && vary_names.is_some()
         && content_length
             .map(|n| n <= body_limit as u64)
@@ -570,6 +590,9 @@ async fn finish(
         resp_headers,
         resp_body: resp_body.unwrap_or_default(),
         timings,
+        rule_trace: ctx.rule_trace.clone(),
+        req_body: ctx.req_body.clone(),
+        req_body_captured: ctx.req_body_captured,
     };
 
     let event = TrafficEvent {
@@ -597,8 +620,23 @@ async fn finish(
         replayed_from: None,
         detail: Some(detail),
     };
-    let _ = st.traffic_tx.try_send(event);
+    crate::traffic::emit(&st.traffic_tx, &st.metrics, event);
     resp
+}
+
+/// mock 响应体的 Content-Type：按内容判断，而不是一律 JSON。
+fn mock_content_type(body: &str) -> &'static str {
+    let text = body.trim_start();
+    if text.starts_with("<?xml") {
+        return "application/xml; charset=utf-8";
+    }
+    if text.starts_with('<') {
+        return "text/html; charset=utf-8";
+    }
+    if text.starts_with('{') || text.starts_with('[') {
+        return "application/json; charset=utf-8";
+    }
+    "text/plain; charset=utf-8"
 }
 
 /// 边缘实际使用的压缩算法：只认自己写的 x-compressed，避免把上游自带的 gzip 记成我们的。
@@ -637,6 +675,51 @@ fn headers_json(headers: &HeaderMap) -> String {
     serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string())
 }
 
+/// 文本类请求体才缓冲：用于回放。长度未知（chunked）或二进制一律不采集，
+/// 回放时对这类请求会明确拒绝，而不是悄悄改成空 body。
+async fn capture_request_body(
+    st: &Arc<AppState>,
+    headers: &HeaderMap,
+    body: Body,
+) -> (Body, String, bool) {
+    let textish = is_textish(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    );
+    let limit = st.rt().capture_max_bytes;
+    let len = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok());
+    let Some(len) = len else {
+        return (body, String::new(), false);
+    };
+    if !textish || len == 0 || len > limit {
+        return (body, String::new(), false);
+    }
+    match axum::body::to_bytes(body, limit).await {
+        Ok(bytes) => match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => (Body::from(bytes), text, true),
+            Err(_) => (Body::from(bytes), String::new(), false),
+        },
+        Err(e) => {
+            tracing::warn!("请求体采集失败：{e}");
+            (Body::empty(), String::new(), false)
+        }
+    }
+}
+
+fn is_textish(content_type: &str) -> bool {
+    let ct = content_type.to_ascii_lowercase();
+    ct.starts_with("text/")
+        || ct.contains("json")
+        || ct.contains("xml")
+        || ct.contains("javascript")
+        || ct.contains("x-www-form-urlencoded")
+}
+
 /// 只有文本类、长度已知且不超过上限的响应才缓冲成证据；返回原响应（重建）。
 async fn capture_body(
     st: &Arc<AppState>,
@@ -649,10 +732,7 @@ async fn capture_body(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let textish = ct.starts_with("text/")
-        || ct.contains("json")
-        || ct.contains("xml")
-        || ct.contains("javascript");
+    let textish = is_textish(&ct);
     let len = resp
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -732,6 +812,24 @@ fn text_response(status: StatusCode, msg: &str) -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mock_content_type_matches_body() {
+        assert_eq!(
+            mock_content_type("{\"ok\":true}"),
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(
+            mock_content_type("[1,2]"),
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(mock_content_type("<h1>hi</h1>"), "text/html; charset=utf-8");
+        assert_eq!(
+            mock_content_type("<?xml version=\"1.0\"?><a/>"),
+            "application/xml; charset=utf-8"
+        );
+        assert_eq!(mock_content_type("hello"), "text/plain; charset=utf-8");
+    }
 
     #[test]
     fn host_port_parsing() {

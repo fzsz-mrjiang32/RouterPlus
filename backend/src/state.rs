@@ -88,6 +88,8 @@ impl SiteTable {
 /// 全局运行状态：配置 + 数据库 + 热更新快照 + 缓存 + 流量通道。
 pub struct AppState {
     pub cfg: Config,
+    /// 证书私钥的静态加密密钥（data/keyring.key）
+    pub keyring: Arc<crate::crypto::Keyring>,
     /// 运行期参数快照（P1.1）：采集上限 / 缓存容量 / 环回放行 / 登录限速，设置页热改
     pub runtime: ArcSwap<RuntimeCfg>,
     pub db: SqlitePool,
@@ -173,8 +175,13 @@ impl AppState {
         });
         let attack = Attack::compile(&runtime.under_attack, runtime.under_attack_rps, &whitelist);
 
+        let keyring = Arc::new(crate::crypto::Keyring::load_or_create(&cfg.data_dir)?);
+        if let Err(e) = store::encrypt_legacy_cert_keys(&db, &keyring).await {
+            tracing::warn!("迁移历史证书私钥失败（继续以只读方式运行）：{e}");
+        }
         let state = Arc::new(Self {
             cfg,
+            keyring,
             runtime: ArcSwap::from_pointee(runtime),
             db,
             sites: ArcSwap::from_pointee(SiteTable::default()),
@@ -250,7 +257,7 @@ impl AppState {
     }
 
     pub async fn reload_tls(&self) -> AppResult<()> {
-        let pems = store::list_cert_pems(&self.db).await?;
+        let pems = store::list_cert_pems(&self.db, &self.keyring).await?;
         self.tls.store(Arc::new(TlsStore::build(&pems)));
         Ok(())
     }
@@ -285,6 +292,28 @@ pub fn is_loopback(ip: IpAddr) -> bool {
 }
 
 impl AppState {
+    /// 请求是否应按 HTTPS 处理。
+    ///
+    /// TLS 监听器注入的标记最可信；只有来自 `trusted_proxies` 的对端，
+    /// 才采信 `X-Forwarded-Proto: https`。
+    pub fn request_is_https(
+        &self,
+        peer: IpAddr,
+        headers: &axum::http::HeaderMap,
+        tls: bool,
+    ) -> bool {
+        if tls {
+            return true;
+        }
+        let trusted = self.trusted_proxies.iter().any(|n| n.contains(&peer));
+        trusted
+            && headers
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.eq_ignore_ascii_case("https"))
+                .unwrap_or(false)
+    }
+
     /// 解析真实客户端 IP：
     /// - 对端不在 `trusted_proxies` 里 → 只信对端地址，`X-Forwarded-For` 一概不看；
     /// - 对端可信 → 从右往左取第一个不属于可信网段的地址（标准 XFF 链语义）。

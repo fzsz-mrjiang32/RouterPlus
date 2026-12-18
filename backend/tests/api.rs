@@ -8,7 +8,7 @@ use tokio::net::TcpStream;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Json;
 use axum::Router;
 use serde_json::{json, Value};
@@ -87,6 +87,7 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
                 )
             }),
         )
+        .route("/echo-body", post(|body: String| async move { body }))
         .route(
             "/echo",
             get(|headers: HeaderMap| async move {
@@ -133,7 +134,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         .unwrap();
     let (tx, rx) = traffic::channel(1024);
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await.unwrap();
-    traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+    let _writer = traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -3080,4 +3081,521 @@ async fn traffic_logs_and_series_filter_by_site() {
         .map(|p| p["requests"].as_i64().unwrap())
         .sum();
     assert_eq!(total_b, 2, "站点 B 只应统计 2 条");
+}
+
+/// #4：mock 的 Content-Type 要跟着响应体走，不是一律 JSON。
+#[tokio::test]
+async fn mock_content_type_matches_body() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let cases = [
+        ("/j", "{\"ok\":true}", "application/json"),
+        ("/h", "<h1>hello</h1>", "text/html"),
+        ("/x", "<?xml version=\"1.0\"?><a/>", "application/xml"),
+        ("/t", "hello", "text/plain"),
+    ];
+    for (path, body, _) in cases {
+        let rule: Value = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": path, "enabled": true, "priority": 10,
+                "matchMethod": "*", "matchPath": path, "action": "mock",
+                "target": body, "status": 200
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(rule["action"], "mock");
+    }
+    for (path, _, want) in cases {
+        let resp = client
+            .get(format!("{}{}", h.base, path))
+            .send()
+            .await
+            .unwrap();
+        let ct = resp
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(ct.starts_with(want), "{path} 期望 {want}，实际 {ct}");
+    }
+}
+
+/// #14：上游已经压过的响应不能进共享缓存（缓存键不含 Accept-Encoding）。
+#[tokio::test]
+async fn cache_skips_precompressed_upstream() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "gz", "serverNames": ["gz.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port,
+            "cacheEnabled": true, "cacheTtl": 60
+        }),
+    )
+    .await;
+
+    for _ in 0..2 {
+        let resp = client
+            .get(format!("{}/gz", h.base))
+            .header("host", "gz.local")
+            .header("accept-encoding", "gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.headers().get("content-encoding").unwrap(), "gzip");
+        assert_ne!(
+            resp.headers().get("x-cache").and_then(|v| v.to_str().ok()),
+            Some("HIT"),
+            "预压缩响应不应命中缓存"
+        );
+    }
+
+    let ov: Value = client
+        .get(format!("{}/api/stats/overview?minutes=5", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ov["cacheEntries"], 0, "不应缓存已压缩的响应");
+}
+
+/// #6：X-Forwarded-Proto 只对可信反代生效，直连客户端伪造无效。
+#[tokio::test]
+async fn forwarded_proto_requires_trusted_proxy() {
+    let cookie_secure = |client: reqwest::Client, base: String| async move {
+        let resp = client
+            .post(format!("{base}/api/auth/login"))
+            .header("x-forwarded-proto", "https")
+            .json(&json!({"username": "admin", "password": "test-pass"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        resp.headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    };
+
+    let untrusted = start_app().await;
+    let cookie = cookie_secure(reqwest::Client::new(), untrusted.base.clone()).await;
+    assert!(
+        !cookie.contains("Secure"),
+        "不可信对端不能伪造 https：{cookie}"
+    );
+
+    let trusted = start_app_with(|c| c.trusted_proxies = vec!["127.0.0.1/32".into()]).await;
+    let cookie = cookie_secure(reqwest::Client::new(), trusted.base.clone()).await;
+    assert!(
+        cookie.contains("Secure") && cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"),
+        "可信反代转发的 https 应带 Secure/HttpOnly/SameSite：{cookie}"
+    );
+}
+
+/// #8：匹配链要说明「为什么没命中」，而不是只记最终赢家。
+#[tokio::test]
+async fn trace_records_skipped_reason() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "trace-skip", "serverNames": ["trace-skip.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    // 一条方法不匹配，一条路径不匹配
+    client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "method miss", "enabled": true, "priority": 10,
+            "matchMethod": "POST", "matchPath": "/z", "action": "block", "status": 403
+        }))
+        .send()
+        .await
+        .unwrap();
+    client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "path miss", "enabled": true, "priority": 20,
+            "matchMethod": "*", "matchPath": "/other", "action": "block", "status": 403
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    client
+        .get(format!("{}/z", h.base))
+        .header("host", "trace-skip.local")
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=trace-skip.local&limit=10",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = logs[0]["id"].as_i64().unwrap();
+    let detail: Value = client
+        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let trace: Value = serde_json::from_str(detail["ruleTrace"].as_str().unwrap()).unwrap();
+    let steps = trace.as_array().unwrap();
+    assert!(
+        steps.iter().any(|s| s["skippedReason"] == "method"),
+        "要能解释方法不匹配：{trace}"
+    );
+    assert!(
+        steps.iter().any(|s| s["skippedReason"] == "path"),
+        "要能解释路径不匹配：{trace}"
+    );
+    assert!(steps.iter().all(|s| s["matched"] == false));
+    assert!(steps.iter().all(|s| s["executed"] == false));
+}
+
+/// #9：POST 的文本请求体要能原样重放。
+#[tokio::test]
+async fn replay_preserves_text_body() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "body", "serverNames": ["body.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let resp = client
+        .post(format!("{}/echo-body", h.base))
+        .header("host", "body.local")
+        .header("content-type", "text/plain")
+        .body("hello-body")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.text().await.unwrap(), "hello-body");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=body.local&limit=10",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = logs[0]["id"].as_i64().unwrap();
+    let replayed: Value = client
+        .post(format!("{}/api/traffic/{id}/replay", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replayed["status"], 200);
+
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=body.local&limit=10",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["replayedFrom"] == id)
+        .expect("重放结果要落库");
+    assert_eq!(row["bytesIn"], 10, "重放必须带上原请求体长度");
+}
+
+/// #9：没采集到请求体时明确拒绝，而不是悄悄发空 body。
+#[tokio::test]
+async fn replay_rejects_uncaptured_body() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "bin", "serverNames": ["bin.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    client
+        .post(format!("{}/echo-body", h.base))
+        .header("host", "bin.local")
+        .header("content-type", "application/octet-stream")
+        .body("binary-body")
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=bin.local&limit=10",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = logs[0]["id"].as_i64().unwrap();
+    let resp = client
+        .post(format!("{}/api/traffic/{id}/replay", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["code"], "body_not_captured");
+}
+
+/// #5：SIGTERM 后停止 accept、排空队列；在途观测不能丢。
+#[tokio::test]
+async fn sigterm_drains() {
+    use std::process::{Command, Stdio};
+
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (upstream, _) = start_upstream().await;
+    let port = free_port();
+    let admin_port = free_port();
+    let cfg = format!(
+        "listen = \"127.0.0.1:{port}\"\ntls_listen = \"\"\nadmin_listen = \"127.0.0.1:{admin_port}\"\ndata_dir = \"{}\"\nweb_dir = \"{}\"\nadmin_password = \"test-pass\"\ntraffic_sample_rate = 1.0\n",
+        dir.path().join("data").display(),
+        dir.path().join("web").display()
+    );
+    std::fs::create_dir_all(dir.path().join("web")).unwrap();
+    let cfg_path = dir.path().join("rp.toml");
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rp"))
+        .arg("serve")
+        .arg("--config")
+        .arg(&cfg_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("启动 rp 失败");
+
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::new();
+    let mut ready = false;
+    for _ in 0..100 {
+        if client
+            .get(format!("{base}/api/health"))
+            .send()
+            .await
+            .is_ok()
+        {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(ready, "实例应在 10 秒内就绪");
+
+    let token = login(&client, &base).await;
+    create_site(
+        &client,
+        &base,
+        &token,
+        json!({
+            "name": "drain", "serverNames": ["drain.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": upstream.port()
+        }),
+    )
+    .await;
+    let resp = client
+        .get(format!("{base}/ok"))
+        .header("host", "drain.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    let pid = child.id();
+    assert!(Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status()
+        .unwrap()
+        .success());
+
+    let mut exited = false;
+    for _ in 0..100 {
+        if child.try_wait().unwrap().is_some() {
+            exited = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if !exited {
+        let _ = child.kill();
+        panic!("SIGTERM 后 10 秒仍未退出");
+    }
+    assert!(child.wait().unwrap().success(), "优雅退出应返回 0");
+
+    // 队列已排空：刚才那条请求必须在库里
+    let pool = open_db(&dir.path().join("data/routerplus.db")).await;
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM traffic_logs WHERE host = 'drain.local'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(count >= 1, "SIGTERM 不能丢掉在途的流量记录");
+}
+
+/// #2：迁移成对可回滚——全部 up 之后再全部 down，表必须能删干净。
+#[tokio::test]
+async fn migrations_are_reversible() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut ups: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql"))
+        .filter(|p| !p.to_string_lossy().ends_with(".down.sql"))
+        .collect();
+    ups.sort();
+    assert!(ups.len() >= 8, "至少要覆盖全部迁移");
+
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for up in &ups {
+        let sql = std::fs::read_to_string(up).unwrap();
+        sqlx::raw_sql(&sql)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{} 执行失败：{e}", up.display()));
+    }
+    for up in ups.iter().rev() {
+        let down = up.with_file_name(
+            up.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace(".sql", ".down.sql"),
+        );
+        let sql = std::fs::read_to_string(&down)
+            .unwrap_or_else(|_| panic!("缺少回滚文件 {}", down.display()));
+        sqlx::raw_sql(&sql)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{} 执行失败：{e}", down.display()));
+    }
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "全部回滚后不应残留业务表");
+}
+
+/// #11：证书私钥在库里必须是密文，且 API 不回传私钥。
+#[tokio::test]
+async fn cert_private_key_encrypted_at_rest() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let resp = client
+        .post(format!("{}/api/certs/self-signed", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "enc.local", "altNames": [], "days": 30}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let pool = open_db(&h.db_path).await;
+    let stored: String = sqlx::query_scalar("SELECT key_pem FROM certs WHERE domain = 'enc.local'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        stored.starts_with("enc:v1:"),
+        "私钥必须以密文存储：{stored}"
+    );
+    assert!(!stored.contains("PRIVATE KEY"), "库里不应出现明文私钥");
+
+    // 列表接口没有私钥字段
+    let certs: Value = client
+        .get(format!("{}/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let text = certs.to_string();
+    assert!(!text.contains("PRIVATE KEY"));
+    assert!(!text.contains("keyPem"));
+    assert!(text.contains("enc.local"));
 }

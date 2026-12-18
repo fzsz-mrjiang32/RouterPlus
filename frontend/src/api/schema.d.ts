@@ -798,11 +798,17 @@ export interface components {
         TrafficDetail: {
             /** Format: int64 */
             createdAt: number;
+            /** @description 可回放的文本请求体（截断到 capture_max_bytes；二进制为空） */
+            reqBody: string;
+            /** @description 请求体是否被采集（区分空体与没采到） */
+            reqBodyCaptured: boolean;
             /** @description JSON：[[name, value], ...]，敏感头已打码 */
             reqHeaders: string;
             /** @description 截断到 capture_max_bytes 的文本；二进制不存 */
             respBody: string;
             respHeaders: string;
+            /** @description JSON：每条被评估规则的 matched / skippedReason / executed / durationUs */
+            ruleTrace: string;
             /** @description JSON：{totalMs, upstreamMs} */
             timings: string;
             /** Format: int64 */

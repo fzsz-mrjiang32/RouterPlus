@@ -119,11 +119,14 @@ impl LoginLimiter {
 
     /// 顺手清理长期不活跃的条目，避免被随机账号名撑大。
     pub fn prune(&self) {
+        self.prune_at(Instant::now())
+    }
+
+    fn prune_at(&self, now: Instant) {
         let Ok(mut guard) = self.entries.lock() else {
             return;
         };
         let limits = self.limits();
-        let now = Instant::now();
         let idle = limits.window.max(limits.lock_max) * 2;
         guard.retain(|_, e| {
             e.locked_until.map(|u| u > now).unwrap_or(false)
@@ -131,6 +134,11 @@ impl LoginLimiter {
                     .map(|s| now.duration_since(s) < idle)
                     .unwrap_or(false)
         });
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.lock().map(|g| g.len()).unwrap_or(0)
     }
 }
 
@@ -162,6 +170,35 @@ mod tests {
             l.fail("ip:1.2.3.4");
         }
         assert!(l.retry_after("ip:1.2.3.4").unwrap() > first);
+    }
+
+    #[test]
+    fn prune_drops_inactive_entries_including_locked_ones() {
+        let l = limiter(); // window 60s / lock_base 10s / lock_max 40s
+        for _ in 0..3 {
+            l.fail("user:a");
+        }
+        l.fail("user:idle");
+        assert_eq!(l.len(), 2);
+
+        // 5 秒后：锁还没到期、条目都活跃，全部保留
+        l.prune_at(Instant::now() + Duration::from_secs(5));
+        assert_eq!(l.len(), 2, "活跃/锁定中的条目不能被清掉");
+
+        // 200 秒后：锁早已到期、也超过空闲阈值（120s），全部淘汰
+        l.prune_at(Instant::now() + Duration::from_secs(200));
+        assert_eq!(l.len(), 0);
+    }
+
+    #[test]
+    fn prune_handles_high_cardinality_usernames() {
+        let l = limiter();
+        for i in 0..500 {
+            l.fail(&format!("user:random-{i}"));
+        }
+        assert_eq!(l.len(), 500);
+        l.prune_at(Instant::now() + Duration::from_secs(200));
+        assert_eq!(l.len(), 0, "随机账号名不能把内存一直撑大");
     }
 
     #[test]

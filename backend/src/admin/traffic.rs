@@ -137,9 +137,29 @@ pub async fn replay(
             AppError::NotFound(format!("Host `{}` 当前没有匹配的站点，无法重放", log.host))
         })?;
 
-    // 重建请求头：证据层的敏感头已经打码，这里再剥一遍逐跳头
+    // 重建请求头与请求体：证据层的敏感头已经打码，这里再剥一遍逐跳头
+    let detail = store::get_traffic_detail(&st.db, id).await?;
+    let method = log
+        .method
+        .parse::<axum::http::Method>()
+        .unwrap_or(axum::http::Method::GET);
+    let has_body_method = matches!(
+        method,
+        axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH
+    );
+    let (req_body, body_captured) = match &detail {
+        Some(d) => (d.req_body.clone(), d.req_body_captured),
+        None => (String::new(), false),
+    };
+    if has_body_method && !body_captured {
+        return Err(AppError::invalid(
+            "id",
+            "body_not_captured",
+            "这次请求的请求体没有被采集（二进制 / 超长 / 未走文本采样），无法按原语义重放",
+        ));
+    }
     let mut headers = axum::http::HeaderMap::new();
-    if let Some(detail) = store::get_traffic_detail(&st.db, id).await? {
+    if let Some(detail) = &detail {
         if let Ok(list) = serde_json::from_str::<Vec<(String, String)>>(&detail.req_headers) {
             for (name, value) in list {
                 let lower = name.to_ascii_lowercase();
@@ -173,16 +193,18 @@ pub async fn replay(
         url.push('?');
         url.push_str(&log.query);
     }
-    let method = log
-        .method
-        .parse::<axum::http::Method>()
-        .unwrap_or(axum::http::Method::GET);
     let mut req = axum::http::Request::builder()
         .method(method.clone())
         .uri(&url)
-        .body(axum::body::Body::empty())
+        .body(axum::body::Body::from(req_body.clone()))
         .map_err(|e| AppError::Internal(format!("重建请求失败：{e}")))?;
     *req.headers_mut() = headers;
+    if body_captured {
+        if let Ok(v) = axum::http::HeaderValue::from_str(&req_body.len().to_string()) {
+            req.headers_mut()
+                .insert(axum::http::header::CONTENT_LENGTH, v);
+        }
+    }
 
     let started = std::time::Instant::now();
     let resp = st
@@ -222,7 +244,7 @@ pub async fn replay(
         replayed_from: Some(id),
         detail: None,
     };
-    let _ = st.traffic_tx.try_send(event);
+    crate::traffic::emit(&st.traffic_tx, &st.metrics, event);
 
     Ok(Json(ReplayResult {
         status: status as i64,

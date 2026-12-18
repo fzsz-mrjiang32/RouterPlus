@@ -106,3 +106,6 @@ entities:
       - { name: resp_body, type: string, doc: "截断到 capture_max_bytes 的文本；二进制不存" }
       - { name: timings, type: string, doc: "JSON：{totalMs, upstreamMs}" }
       - { name: created_at, type: int }
+      - { name: rule_trace, type: string, doc: "JSON：每条被评估规则的 matched / skippedReason / executed / durationUs" }
+      - { name: req_body, type: string, doc: "可回放的文本请求体（截断到 capture_max_bytes；二进制为空）" }
+      - { name: req_body_captured, type: bool, doc: "请求体是否被采集（区分空体与没采到）" }

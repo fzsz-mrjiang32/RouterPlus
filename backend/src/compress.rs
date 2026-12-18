@@ -27,38 +27,50 @@ impl Encoding {
     }
 }
 
-/// 从 `Accept-Encoding` 里挑一个我们能做的编码；都不支持则 None。
+/// 从 `Accept-Encoding` 里按 q 值挑一个我们能做的编码；都不支持则 None。
+///
+/// 规则（与 RFC 9110 一致的最小实现）：
+/// - `q=0` 表示明确拒绝；
+/// - `*` 只作用于没有显式列出的编码；
+/// - 同分时优先 brotli（体积更小）。
 pub fn negotiate(headers: &HeaderMap) -> Option<Encoding> {
     let raw = headers.get(header::ACCEPT_ENCODING)?.to_str().ok()?;
-    let mut gzip = false;
-    let mut br = false;
+    let mut br: Option<f32> = None;
+    let mut gzip: Option<f32> = None;
+    let mut wildcard: Option<f32> = None;
     for item in raw.split(',') {
-        let mut parts = item.trim().split(';');
+        let mut parts = item.split(';');
         let token = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-        let q_zero = parts.any(|p| {
-            p.trim()
-                .strip_prefix("q=")
-                .and_then(|q| q.trim().parse::<f32>().ok())
-                .map(|q| q <= 0.0)
-                .unwrap_or(false)
-        });
-        if q_zero {
+        if token.is_empty() {
             continue;
         }
+        let mut q = 1.0f32;
+        for param in parts {
+            if let Some(v) = param.trim().strip_prefix("q=") {
+                q = v.trim().parse::<f32>().unwrap_or(0.0);
+            }
+        }
+        let q = if q.is_finite() {
+            q.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         match token.as_str() {
-            "br" => br = true,
-            "gzip" => gzip = true,
-            // gzip 的别名
-            "x-gzip" => gzip = true,
+            "br" => br = Some(br.map_or(q, |old: f32| old.max(q))),
+            "gzip" | "x-gzip" => gzip = Some(gzip.map_or(q, |old: f32| old.max(q))),
+            "*" => wildcard = Some(wildcard.map_or(q, |old: f32| old.max(q))),
             _ => {}
         }
     }
-    if br {
+    let br_q = br.or(wildcard).unwrap_or(0.0);
+    let gzip_q = gzip.or(wildcard).unwrap_or(0.0);
+    if br_q <= 0.0 && gzip_q <= 0.0 {
+        return None;
+    }
+    if br_q >= gzip_q {
         Some(Encoding::Brotli)
-    } else if gzip {
-        Some(Encoding::Gzip)
     } else {
-        None
+        Some(Encoding::Gzip)
     }
 }
 
@@ -211,6 +223,44 @@ mod tests {
         assert_eq!(
             negotiate(&headers(&[("accept-encoding", "identity")])),
             None
+        );
+    }
+
+    #[test]
+    fn q_values_decide_encoding() {
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "br;q=0.1, gzip;q=1.0")])),
+            Some(Encoding::Gzip)
+        );
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "br;q=1.0, gzip;q=0.2")])),
+            Some(Encoding::Brotli)
+        );
+        // 同分优先 brotli
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "gzip, br")])),
+            Some(Encoding::Brotli)
+        );
+    }
+
+    #[test]
+    fn wildcard_applies_only_to_unlisted_encodings() {
+        // 明说 br;q=0，就不能因为 * 又把它选回来
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "*;q=1, br;q=0")])),
+            Some(Encoding::Gzip)
+        );
+        // 只给 * 时，br/gzip 都可接受，按偏好选 br
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "*")])),
+            Some(Encoding::Brotli)
+        );
+        // * 被拒且没有其它编码
+        assert_eq!(negotiate(&headers(&[("accept-encoding", "*;q=0")])), None);
+        // 显式 gzip 覆盖 *;q=0
+        assert_eq!(
+            negotiate(&headers(&[("accept-encoding", "*;q=0, gzip;q=0.5")])),
+            Some(Encoding::Gzip)
         );
     }
 

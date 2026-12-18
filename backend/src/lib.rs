@@ -5,6 +5,7 @@ pub mod bans;
 pub mod cache;
 pub mod compress;
 pub mod config;
+pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod metrics;

@@ -18,6 +18,8 @@ pub struct Metrics {
     pub nft_synced: AtomicU64,
     /// 内核态封禁降级次数（未编译 / 无 root / 命令失败）
     pub nft_degraded: AtomicU64,
+    /// 流量事件队列满 / 通道关闭而丢弃的记录数
+    pub traffic_dropped: AtomicU64,
 }
 
 impl Metrics {
@@ -67,6 +69,11 @@ impl Metrics {
                 "rp_nft_degraded_total",
                 "内核态封禁降级次数（仅用户态生效）",
                 &self.nft_degraded,
+            ),
+            (
+                "rp_traffic_dropped_total",
+                "流量事件队列满/关闭而丢弃的记录数",
+                &self.traffic_dropped,
             ),
         ];
         for (name, help, counter) in metrics {

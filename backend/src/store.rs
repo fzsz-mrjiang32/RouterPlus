@@ -488,7 +488,10 @@ pub struct CertPem {
     pub key_pem: String,
 }
 
-pub async fn list_cert_pems(pool: &SqlitePool) -> AppResult<Vec<CertPem>> {
+pub async fn list_cert_pems(
+    pool: &SqlitePool,
+    keys: &crate::crypto::Keyring,
+) -> AppResult<Vec<CertPem>> {
     let rows = sqlx::query("SELECT domain, cert_pem, key_pem FROM certs ORDER BY id")
         .fetch_all(pool)
         .await?;
@@ -497,13 +500,14 @@ pub async fn list_cert_pems(pool: &SqlitePool) -> AppResult<Vec<CertPem>> {
         .map(|r| CertPem {
             domain: r.get("domain"),
             cert_pem: r.get("cert_pem"),
-            key_pem: r.get("key_pem"),
+            key_pem: keys.decrypt(&r.get::<String, _>("key_pem")),
         })
         .collect())
 }
 
 pub async fn insert_cert(
     pool: &SqlitePool,
+    keys: &crate::crypto::Keyring,
     domain: &str,
     alt_names: &[String],
     cert_pem: &str,
@@ -514,7 +518,7 @@ pub async fn insert_cert(
         .bind(domain)
         .bind(serde_json::to_string(alt_names)?)
         .bind(cert_pem)
-        .bind(key_pem)
+        .bind(keys.encrypt(key_pem))
         .bind(expires_at)
         .bind(now())
         .execute(pool)
@@ -526,6 +530,31 @@ pub async fn insert_cert(
             .fetch_one(pool)
             .await?;
     Ok(map_cert(&row))
+}
+
+/// 把历史明文私钥就地加密；`enc:v1:` 开头的行跳过。
+pub async fn encrypt_legacy_cert_keys(
+    pool: &SqlitePool,
+    keys: &crate::crypto::Keyring,
+) -> AppResult<usize> {
+    let rows = sqlx::query("SELECT id, key_pem FROM certs WHERE key_pem NOT LIKE 'enc:v1:%'")
+        .fetch_all(pool)
+        .await?;
+    let mut count = 0;
+    for row in rows {
+        let id: i64 = row.get("id");
+        let plain: String = row.get("key_pem");
+        if plain.trim().is_empty() {
+            continue;
+        }
+        sqlx::query("UPDATE certs SET key_pem = ? WHERE id = ?")
+            .bind(keys.encrypt(&plain))
+            .bind(id)
+            .execute(pool)
+            .await?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 pub async fn delete_cert(pool: &SqlitePool, id: i64) -> AppResult<()> {
@@ -599,23 +628,30 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
 }
 
 /// 证据层写入（只在采样命中时调用；`traffic_detail` 与摘要一一对应）。
-pub async fn insert_traffic_detail(
-    pool: &SqlitePool,
-    traffic_id: i64,
-    req_headers: &str,
-    resp_headers: &str,
-    resp_body: &str,
-    timings: &str,
-) -> AppResult<()> {
+pub struct DetailInsert<'a> {
+    pub traffic_id: i64,
+    pub req_headers: &'a str,
+    pub resp_headers: &'a str,
+    pub resp_body: &'a str,
+    pub timings: &'a str,
+    pub rule_trace: &'a str,
+    pub req_body: &'a str,
+    pub req_body_captured: bool,
+}
+
+pub async fn insert_traffic_detail(pool: &SqlitePool, d: &DetailInsert<'_>) -> AppResult<()> {
     sqlx::query(
-        "INSERT OR REPLACE INTO traffic_detail(traffic_id, req_headers, resp_headers, resp_body, timings, created_at)
-         VALUES(?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO traffic_detail(traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(traffic_id)
-    .bind(req_headers)
-    .bind(resp_headers)
-    .bind(resp_body)
-    .bind(timings)
+    .bind(d.traffic_id)
+    .bind(d.req_headers)
+    .bind(d.resp_headers)
+    .bind(d.resp_body)
+    .bind(d.timings)
+    .bind(d.rule_trace)
+    .bind(d.req_body)
+    .bind(d.req_body_captured as i64)
     .bind(now())
     .execute(pool)
     .await?;
@@ -624,7 +660,7 @@ pub async fn insert_traffic_detail(
 
 pub async fn get_traffic_detail(pool: &SqlitePool, id: i64) -> AppResult<Option<TrafficDetail>> {
     let row = sqlx::query(
-        "SELECT traffic_id, req_headers, resp_headers, resp_body, timings, created_at
+        "SELECT traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at
          FROM traffic_detail WHERE traffic_id = ?",
     )
     .bind(id)
@@ -636,6 +672,9 @@ pub async fn get_traffic_detail(pool: &SqlitePool, id: i64) -> AppResult<Option<
         resp_headers: r.get("resp_headers"),
         resp_body: r.get("resp_body"),
         timings: r.get("timings"),
+        rule_trace: r.get("rule_trace"),
+        req_body: r.get("req_body"),
+        req_body_captured: r.get::<i64, _>("req_body_captured") != 0,
         created_at: r.get("created_at"),
     }))
 }

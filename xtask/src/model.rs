@@ -199,6 +199,15 @@ fn serde_json_pretty(map: &BTreeMap<&str, Vec<&str>>) -> Result<String, String> 
 pub fn migration_columns(root: &Path) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for file in scan::files(root, "backend/migrations", "sql") {
+        // down 文件只用于回滚，不参与「建表列」比对
+        if file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.ends_with(".down.sql"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
         let src = scan::read(&file);
         let mut current: Option<String> = None;
         for raw in src.lines() {

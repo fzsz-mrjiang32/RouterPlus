@@ -192,6 +192,58 @@ impl RuleSet {
             site_ok && method_ok && path_ok
         })
     }
+
+    /// 带解释的匹配（C3.4）：按全序逐条评估，记录每条为什么没命中。
+    /// 返回第一条命中的规则 + 完整 trace；`executed` 由调用方在真正执行动作后标记。
+    pub fn trace(
+        &self,
+        site_id: Option<i64>,
+        method: &str,
+        path: &str,
+    ) -> (Option<&CompiledRule>, Vec<TraceStep>) {
+        let mut steps = Vec::new();
+        for r in &self.rules {
+            let started = std::time::Instant::now();
+            let skip = if !(r.site_id.is_none() || r.site_id == site_id) {
+                Some("site")
+            } else if !(r.match_method.is_empty()
+                || r.match_method == "*"
+                || r.match_method.eq_ignore_ascii_case(method))
+            {
+                Some("method")
+            } else if !(r.match_path.is_empty()
+                || r.match_path == "*"
+                || path.starts_with(&r.match_path))
+            {
+                Some("path")
+            } else {
+                None
+            };
+            steps.push(TraceStep {
+                rule_id: r.id,
+                matched: skip.is_none(),
+                skipped_reason: skip.unwrap_or("").to_string(),
+                executed: false,
+                duration_us: started.elapsed().as_micros() as u64,
+            });
+            if skip.is_none() {
+                return (Some(r), steps);
+            }
+        }
+        (None, steps)
+    }
+}
+
+/// 规则匹配链的一步（写进证据层，供「为什么没命中」使用）。
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceStep {
+    pub rule_id: i64,
+    pub matched: bool,
+    /// 空 = 命中；否则是 site / method / path
+    pub skipped_reason: String,
+    pub executed: bool,
+    pub duration_us: u64,
 }
 
 #[cfg(test)]
