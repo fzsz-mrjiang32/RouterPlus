@@ -88,6 +88,12 @@ entities:
       - { name: ua, type: string }
       - { name: rule_id, type: "int?", doc: "命中的规则；NULL = 没命中" }
       - { name: ws, type: bool, doc: "WebSocket/Upgrade 会话；时长按断开时间算" }
+      - { name: proxy_addr, type: string, doc: "入口地址：客户端请求的 scheme://host（谁进来）" }
+      - { name: tls_version, type: string, doc: "TLS 协商版本（http 请求为空）" }
+      - { name: cache_status, type: string, doc: "hit | miss | bypass" }
+      - { name: compressed, type: string, doc: "边缘压缩算法（gzip / br），未压缩为空" }
+      - { name: upstream_ms, type: int, doc: "回源耗时（毫秒，不含客户端耗时）" }
+      - { name: trace_id, type: string, doc: "单请求追踪号，同时回写 x-trace-id 响应头" }
 
   - name: TrafficDetail
     table: traffic_detail

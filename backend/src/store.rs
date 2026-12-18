@@ -533,12 +533,18 @@ pub struct TrafficInsert {
     pub ua: String,
     pub rule_id: Option<i64>,
     pub ws: bool,
+    pub proxy_addr: String,
+    pub tls_version: String,
+    pub cache_status: String,
+    pub compressed: String,
+    pub upstream_ms: i64,
+    pub trace_id: String,
 }
 
 pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<i64> {
     let res = sqlx::query(
-        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(e.ts)
     .bind(&e.ip)
@@ -555,6 +561,12 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
     .bind(&e.ua)
     .bind(e.rule_id)
     .bind(e.ws as i64)
+    .bind(&e.proxy_addr)
+    .bind(&e.tls_version)
+    .bind(&e.cache_status)
+    .bind(&e.compressed)
+    .bind(e.upstream_ms)
+    .bind(&e.trace_id)
     .execute(pool)
     .await?;
     Ok(res.last_insert_rowid())
@@ -648,7 +660,7 @@ pub struct TrafficFilter {
 
 pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResult<Vec<TrafficLog>> {
     let mut sql = String::from(
-        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws FROM traffic_logs WHERE ts >= ?",
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id FROM traffic_logs WHERE ts >= ?",
     );
     if f.status.is_some() {
         sql.push_str(" AND status = ?");
@@ -704,6 +716,12 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
             ua: r.get("ua"),
             rule_id: r.get("rule_id"),
             ws: r.get::<i64, _>("ws") != 0,
+            proxy_addr: r.get("proxy_addr"),
+            tls_version: r.get("tls_version"),
+            cache_status: r.get("cache_status"),
+            compressed: r.get("compressed"),
+            upstream_ms: r.get("upstream_ms"),
+            trace_id: r.get("trace_id"),
         })
         .collect())
 }

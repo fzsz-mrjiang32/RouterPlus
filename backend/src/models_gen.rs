@@ -92,6 +92,18 @@ pub struct TrafficLog {
     pub rule_id: Option<i64>,
     /// WebSocket/Upgrade 会话；时长按断开时间算
     pub ws: bool,
+    /// 入口地址：客户端请求的 scheme://host（谁进来）
+    pub proxy_addr: String,
+    /// TLS 协商版本（http 请求为空）
+    pub tls_version: String,
+    /// hit | miss | bypass
+    pub cache_status: String,
+    /// 边缘压缩算法（gzip / br），未压缩为空
+    pub compressed: String,
+    /// 回源耗时（毫秒，不含客户端耗时）
+    pub upstream_ms: i64,
+    /// 单请求追踪号，同时回写 x-trace-id 响应头
+    pub trace_id: String,
 }
 
 /// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。

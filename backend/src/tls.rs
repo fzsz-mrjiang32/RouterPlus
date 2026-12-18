@@ -122,6 +122,16 @@ pub fn self_signed(
     Ok((cert.pem(), key_pair.serialize_pem()))
 }
 
+/// 把 rustls 协商出的协议版本变成可读字符串（写进流量摘要的 tls_version）。
+pub fn version_label(v: Option<rustls::ProtocolVersion>) -> String {
+    match v {
+        Some(rustls::ProtocolVersion::TLSv1_3) => "TLSv1.3".into(),
+        Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2".into(),
+        Some(_) => "TLS".into(),
+        None => String::new(),
+    }
+}
+
 pub fn server_config(resolver: Arc<dyn ResolvesServerCert>) -> Arc<rustls::ServerConfig> {
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());

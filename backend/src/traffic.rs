@@ -8,6 +8,11 @@ use tokio::sync::mpsc;
 
 use crate::store::{self, TrafficInsert};
 
+/// 12 位十六进制追踪号：够短，能贴进日志与响应头，不引入 UUID 依赖。
+pub fn new_trace_id() -> String {
+    format!("{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff)
+}
+
 /// 数据面每处理完一个请求发一条事件；后台任务批量落库（聚合必写，明细按采样率）。
 #[derive(Clone, Debug)]
 pub struct TrafficEvent {
@@ -28,6 +33,18 @@ pub struct TrafficEvent {
     pub rule_id: Option<i64>,
     /// WebSocket/Upgrade 会话（时长按断开时间算）
     pub ws: bool,
+    /// 入口地址 scheme://host（谁进来）
+    pub proxy_addr: String,
+    /// TLS 协商版本（http 为空）
+    pub tls_version: String,
+    /// hit | miss | bypass
+    pub cache_status: String,
+    /// 边缘压缩算法（gzip / br），未压缩为空
+    pub compressed: String,
+    /// 回源耗时（毫秒）
+    pub upstream_ms: u64,
+    /// 单请求追踪号
+    pub trace_id: String,
     /// 证据层内容（只在采样命中时落库）
     pub detail: Option<DetailPayload>,
 }
@@ -123,6 +140,12 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 ua: e.ua.clone(),
                 rule_id: e.rule_id,
                 ws: e.ws,
+                proxy_addr: e.proxy_addr.clone(),
+                tls_version: e.tls_version.clone(),
+                cache_status: e.cache_status.clone(),
+                compressed: e.compressed.clone(),
+                upstream_ms: e.upstream_ms as i64,
+                trace_id: e.trace_id.clone(),
             };
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {

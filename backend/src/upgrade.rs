@@ -186,6 +186,25 @@ async fn tunnel_inner(
     let st2 = st.clone();
     let site_id = site.id;
     let session_id = session.id;
+    // 入口地址与 TLS 版本：与普通请求保持同一口径（upgrade 也要能解释怎么进来的）
+    let scheme = if parts.extensions.get::<crate::state::TlsInfo>().is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let tls_version = parts
+        .extensions
+        .get::<crate::state::TlsInfo>()
+        .map(|t| t.version.clone())
+        .unwrap_or_default();
+    let proxy_addr = format!(
+        "{scheme}://{}",
+        parts
+            .headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+    );
     let host = session.host.clone();
     let path = session.path.clone();
     let ua2 = ua.to_string();
@@ -230,7 +249,18 @@ async fn tunnel_inner(
         let up = session_for_copy.up.load(Ordering::Relaxed);
         let down = session_for_copy.down.load(Ordering::Relaxed);
         trace_tunnel(
-            &st2, session_id, &host, &path, &ip, &ua2, site_id, elapsed, up, down,
+            &st2,
+            session_id,
+            &host,
+            &path,
+            &ip,
+            &ua2,
+            site_id,
+            elapsed,
+            up,
+            down,
+            &proxy_addr,
+            &tls_version,
         );
     });
 
@@ -272,6 +302,8 @@ fn trace_tunnel(
     duration_ms: u64,
     up: u64,
     down: u64,
+    proxy_addr: &str,
+    tls_version: &str,
 ) {
     st.ws.close(id);
     let event = TrafficEvent {
@@ -290,6 +322,12 @@ fn trace_tunnel(
         ua: ua.to_string(),
         rule_id: None,
         ws: true,
+        proxy_addr: proxy_addr.to_string(),
+        tls_version: tls_version.to_string(),
+        cache_status: "bypass".into(),
+        compressed: String::new(),
+        upstream_ms: 0,
+        trace_id: crate::traffic::new_trace_id(),
         detail: None,
     };
     let _ = st.traffic_tx.try_send(event);

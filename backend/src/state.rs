@@ -228,6 +228,13 @@ impl AppState {
     }
 }
 
+/// TLS 监听器注入的握手信息：每个连接协商出的协议版本。
+/// HTTP 监听没有这个扩展，读不到就是空（表示明文）。
+#[derive(Clone, Debug)]
+pub struct TlsInfo {
+    pub version: String,
+}
+
 /// 判断一个 IP 是否属于本机环回（环回永远不封禁）。
 pub fn is_loopback(ip: IpAddr) -> bool {
     ip.is_loopback()

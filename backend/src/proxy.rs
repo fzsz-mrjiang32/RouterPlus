@@ -59,6 +59,16 @@ struct Ctx {
     rule_id: Option<i64>,
     /// 是否是协议升级请求（101 的观测由隧道在断开时统一记账）
     ws: bool,
+    /// 入口地址 scheme://host：客户端实际请求的地址
+    proxy_addr: String,
+    /// TLS 协商版本（明文请求为空）
+    tls_version: String,
+    /// hit | miss | bypass
+    cache_status: String,
+    /// 边缘压缩算法（gzip / br），未压缩为空
+    compressed: String,
+    /// 单请求追踪号
+    trace_id: String,
 }
 
 /// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
@@ -96,6 +106,25 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
 
+    // 入口地址与 TLS 版本：客户端请求的 scheme://host + 监听器注入的握手结果
+    let tls_version = parts
+        .extensions
+        .get::<crate::state::TlsInfo>()
+        .map(|t| t.version.clone())
+        .unwrap_or_default();
+    let scheme = if parts.extensions.get::<crate::state::TlsInfo>().is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let requested_host = parts
+        .headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| parts.uri.authority().map(|a| a.to_string()))
+        .unwrap_or_else(|| host.clone());
+
     let mut ctx = Ctx {
         ip,
         method: method.to_string(),
@@ -107,6 +136,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         req_headers: headers_json(&parts.headers),
         rule_id: None,
         ws: client_upgrade.is_some(),
+        proxy_addr: format!("{scheme}://{requested_host}"),
+        tls_version,
+        cache_status: "bypass".into(),
+        compressed: String::new(),
+        trace_id: crate::traffic::new_trace_id(),
     };
 
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
@@ -218,8 +252,10 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     if cacheable_req {
         if let Some(entry) = st.cache.get(&cache_key, &parts.headers) {
             st.metrics.inc(&st.metrics.cache_hits);
+            ctx.cache_status = "hit".into();
             let resp = cached_response(&entry);
             let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+            ctx.compressed = compression_of(&resp);
             if resp.headers().get("x-compressed").is_some() {
                 st.metrics.inc(&st.metrics.compressed);
             }
@@ -257,15 +293,19 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
     if cacheable_req {
         st.metrics.inc(&st.metrics.cache_misses);
+        ctx.cache_status = "miss".into();
     }
     // 出站压缩：缓存里存原文，这里按客户端协商结果现压
     resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+    ctx.compressed = compression_of(&resp);
     if resp.headers().get("x-compressed").is_some() {
         st.metrics.inc(&st.metrics.compressed);
     }
-    // 补上 X-Cache 标记
-    resp.headers_mut()
-        .insert("x-cache", HeaderValue::from_static("MISS"));
+    // 补上 X-Cache 标记（缓存命中在 cached_response 里已经写过 HIT）
+    if ctx.cache_status == "miss" {
+        resp.headers_mut()
+            .insert("x-cache", HeaderValue::from_static("MISS"));
+    }
     let _ = bytes_out;
     finish(
         &st,
@@ -506,7 +546,11 @@ async fn finish(
     }
 
     let resp_headers = headers_json(resp.headers());
-    let (resp, resp_body) = capture_body(st, resp).await;
+    let (mut resp, resp_body) = capture_body(st, resp).await;
+    // 追踪号回写响应头：出问题时报一个号就能反查到这条摘要
+    if let Ok(v) = HeaderValue::from_str(&ctx.trace_id) {
+        resp.headers_mut().insert("x-trace-id", v);
+    }
 
     let total_ms = started.elapsed().as_millis() as u64;
     let timings = serde_json::json!({
@@ -537,10 +581,25 @@ async fn finish(
         ua: ctx.ua.clone(),
         rule_id: ctx.rule_id,
         ws: false,
+        proxy_addr: ctx.proxy_addr.clone(),
+        tls_version: ctx.tls_version.clone(),
+        cache_status: ctx.cache_status.clone(),
+        compressed: ctx.compressed.clone(),
+        upstream_ms: upstream_ms.unwrap_or(0),
+        trace_id: ctx.trace_id.clone(),
         detail: Some(detail),
     };
     let _ = st.traffic_tx.try_send(event);
     resp
+}
+
+/// 边缘实际使用的压缩算法：只认自己写的 x-compressed，避免把上游自带的 gzip 记成我们的。
+fn compression_of(resp: &Response<Body>) -> String {
+    resp.headers()
+        .get("x-compressed")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// 敏感头一律打码：证据层不能变成凭据泄漏源（C7.2）。

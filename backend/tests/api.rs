@@ -2424,3 +2424,111 @@ async fn settings_hot_reload() {
     assert_eq!(settings["runtime"]["banAllowLoopback"], false);
     assert_eq!(settings["runtime"]["loginMaxAttempts"], 1);
 }
+
+/// P2：一条流量要能解释「谁进来 → 经过谁 → 去哪 → 怎么回」。
+#[tokio::test]
+async fn traffic_trace_explains_route() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "trace", "serverNames": ["trace.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port,
+            "cacheEnabled": true, "cacheTtl": 60
+        }),
+    )
+    .await;
+
+    let hit = |client: reqwest::Client, base: String| async move {
+        client
+            .get(format!("{base}/big"))
+            .header("host", "trace.local")
+            .header("accept-encoding", "gzip")
+            .send()
+            .await
+            .unwrap()
+    };
+
+    let first = hit(client.clone(), h.base.clone()).await;
+    assert_eq!(first.status(), 200);
+    assert_eq!(first.headers().get("x-cache").unwrap(), "MISS");
+    let trace_miss = first
+        .headers()
+        .get("x-trace-id")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(trace_miss.len(), 12, "追踪号应是 12 位十六进制");
+    assert_eq!(first.headers().get("content-encoding").unwrap(), "gzip");
+
+    let second = hit(client.clone(), h.base.clone()).await;
+    assert_eq!(second.headers().get("x-cache").unwrap(), "HIT");
+    let trace_hit = second
+        .headers()
+        .get("x-trace-id")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(trace_miss, trace_hit, "每次请求都要有自己的追踪号");
+
+    // 落库是批量的，等一轮写入
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=trace.local&limit=50",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = logs.as_array().unwrap();
+    let find = |trace: &str| {
+        rows.iter()
+            .find(|r| r["traceId"] == trace)
+            .cloned()
+            .unwrap_or_else(|| panic!("找不到 trace {trace}：{logs}"))
+    };
+    let miss = find(&trace_miss);
+    let hit = find(&trace_hit);
+
+    // 谁进来：入口地址；怎么回：TLS 版本（明文为空）
+    assert_eq!(miss["proxyAddr"], "http://trace.local");
+    assert_eq!(miss["tlsVersion"], "");
+    // 经过谁 / 去哪：站点 + 上游耗时
+    assert_eq!(miss["host"], "trace.local");
+    assert!(miss["upstreamMs"].as_i64().unwrap() >= 0);
+    assert!(
+        miss["upstreamMs"].as_i64().unwrap() <= miss["durationMs"].as_i64().unwrap(),
+        "上游耗时不应当超过总耗时"
+    );
+    // 怎么回：第一次回源并压缩，第二次命中缓存且不再回源
+    assert_eq!(miss["cacheStatus"], "miss");
+    assert_eq!(miss["compressed"], "gzip");
+    assert_eq!(hit["cacheStatus"], "hit");
+    assert_eq!(hit["compressed"], "gzip");
+    assert_eq!(hit["upstreamMs"], 0, "缓存命中不应再回源");
+
+    // 证据层的耗时能对上摘要里的上游耗时
+    let detail: Value = client
+        .get(format!("{}/api/traffic/{}/detail", h.base, miss["id"]))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let timings: Value = serde_json::from_str(detail["timings"].as_str().unwrap()).unwrap();
+    assert!(timings["upstreamMs"].is_number(), "证据层要带 upstreamMs");
+    assert!(timings["totalMs"].as_u64().unwrap() >= timings["upstreamMs"].as_u64().unwrap());
+}

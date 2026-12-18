@@ -768,6 +768,10 @@ export interface components {
             bytesIn: number;
             /** Format: int64 */
             bytesOut: number;
+            /** @description hit | miss | bypass */
+            cacheStatus: string;
+            /** @description 边缘压缩算法（gzip / br），未压缩为空 */
+            compressed: string;
             /** Format: int64 */
             durationMs: number;
             host: string;
@@ -776,6 +780,8 @@ export interface components {
             ip: string;
             method: string;
             path: string;
+            /** @description 入口地址：客户端请求的 scheme://host（谁进来） */
+            proxyAddr: string;
             query: string;
             /**
              * Format: int64
@@ -786,12 +792,21 @@ export interface components {
             siteId?: number | null;
             /** Format: int64 */
             status: number;
+            /** @description TLS 协商版本（http 请求为空） */
+            tlsVersion: string;
+            /** @description 单请求追踪号，同时回写 x-trace-id 响应头 */
+            traceId: string;
             /**
              * Format: int64
              * @description Unix 秒
              */
             ts: number;
             ua: string;
+            /**
+             * Format: int64
+             * @description 回源耗时（毫秒，不含客户端耗时）
+             */
+            upstreamMs: number;
             /** @description WebSocket/Upgrade 会话；时长按断开时间算 */
             ws: boolean;
         };

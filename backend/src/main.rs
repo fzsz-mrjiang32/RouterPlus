@@ -63,6 +63,41 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// TLS 监听：自己接连接，是因为要把「本连接是 HTTPS」与协商出的 TLS 版本
+/// 一起塞进请求扩展（axum-server 封装了握手，拿不到版本）。
+async fn serve_tls(state: std::sync::Arc<AppState>, addr: SocketAddr) -> anyhow::Result<()> {
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+    use hyper_util::server::conn::auto::Builder as ConnBuilder;
+    use hyper_util::service::TowerToHyperService;
+    use tower::ServiceExt;
+
+    let acceptor = tokio_rustls::TlsAcceptor::from(rp::state::tls_server_config(&state));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("TLS 监听 https://{addr}");
+    loop {
+        let (tcp, peer) = listener.accept().await?;
+        let acceptor = acceptor.clone();
+        let app = rp::app(state.clone());
+        tokio::spawn(async move {
+            let Ok(tls) = acceptor.accept(tcp).await else {
+                return;
+            };
+            let version = rp::tls::version_label(tls.get_ref().1.protocol_version());
+            let service = app
+                .layer(axum::Extension(rp::admin::RequestScheme(true)))
+                .layer(axum::Extension(rp::state::TlsInfo { version }))
+                .layer(axum::Extension(axum::extract::ConnectInfo(peer)))
+                .map_request(|req: axum::http::Request<hyper::body::Incoming>| {
+                    req.map(axum::body::Body::new)
+                });
+            let service = TowerToHyperService::new(service);
+            let _ = ConnBuilder::new(TokioExecutor::new())
+                .serve_connection_with_upgrades(TokioIo::new(tls), service)
+                .await;
+        });
+    }
+}
+
 fn load_config(path: Option<String>) -> anyhow::Result<Config> {
     if let Some(p) = path {
         std::env::set_var("RP_CONFIG", p);
@@ -133,19 +168,10 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     // 可选 TLS 监听（同一套路由；SNI 证书热更新）
     let tls_task = match cfg.tls_addr() {
         Some(addr) => {
-            let tls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(
-                rp::state::tls_server_config(&state),
-            );
-            // 给 TLS 监听器打上「本连接是 HTTPS」的标记，登录时用来决定 Cookie 的 Secure
-            let app = rp::app(state.clone()).layer(axum::Extension(rp::admin::RequestScheme(true)));
-            Some(tokio::spawn(async move {
-                let listener = std::net::TcpListener::bind(addr)?;
-                tracing::info!("TLS 监听 https://{addr}");
-                axum_server::from_tcp_rustls(listener, tls_cfg)
-                    .serve(app.into_make_service_with_connect_info::<SocketAddr>())
-                    .await?;
-                Ok::<(), anyhow::Error>(())
-            }))
+            let tls_state = state.clone();
+            Some(tokio::spawn(
+                async move { serve_tls(tls_state, addr).await },
+            ))
         }
         None => None,
     };
