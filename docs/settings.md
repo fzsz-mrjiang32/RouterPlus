@@ -21,6 +21,22 @@
 | `loginWindowSecs` | 300 | 5 ~ 86400 | 失败计数窗口 |
 | `loginLockSecs` | 60 | 1 ~ 86400 | 首次锁定时长，之后每次再触发翻倍 |
 | `loginLockMaxSecs` | 1800 | 1 ~ 86400 | 锁定时长上限，不得小于 `loginLockSecs` |
+| `underAttack` | off | off / challenge / ratelimit | Under Attack 模式：关闭 / 挑战页 / 按 IP 限速 |
+| `underAttackRps` | 5 | 1 ~ 10000 | 限速模式下每 IP 每秒补充的令牌数（突发 = 3 倍） |
+
+## Under Attack
+
+除模式与速率外，白名单通过同一接口的顶层键 `attackWhitelist` 提交（字符串数组，整组替换）：
+
+```json
+{"runtime": {"underAttack": "challenge"}, "attackWhitelist": ["ip:10.0.0.0/8", "path:/assets"]}
+```
+
+- `ip:` 接受单 IP 或 CIDR；`path:` 是路径前缀，必须以 `/` 开头；最多 200 条。
+- 白名单优先：命中就直接放行，不挑战也不限速。
+- `challenge` 返回 `503` + 校验页，页面脚本写入 `rp_challenge`（10 分钟有效）后刷新；没有 JavaScript 的客户端拿不到。
+- `ratelimit` 按 IP 令牌桶拒绝，超限返回 `429` + `Retry-After: 1`。
+- 只作用于站点流量（数据面 fallback）；控制台、`/api` 与健康检查不受影响。
 
 请求体示例（可以只传要改的键）：
 

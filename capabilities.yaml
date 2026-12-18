@@ -402,11 +402,13 @@ capabilities:
     replacement: ban.gate
 
   - id: console.under_attack
-    title: Under Attack 模式
-    status: retired
-    surface: ["data-plane:console.under_attack"]
-    reason: 旧实现的开关写库但不生效；rewrite 不提供该开关
-    replacement: null
+    title: Under Attack（challenge / ratelimit 双模式 + 白名单）
+    status: implemented
+    surface: ["console:site-settings", "rest:/api/settings", "data-plane:attack.gate"]
+    plane: backend/src/attack.rs:pub fn gate
+    e2e: under_attack_challenges_unknown_clients
+    since: "neo-2.0.0-a5"
+    note: under_attack_ratelimits_bursts 覆盖令牌桶与白名单路径；设置页与全站横幅
 
   - id: traffic.replay
     title: 流量回放
