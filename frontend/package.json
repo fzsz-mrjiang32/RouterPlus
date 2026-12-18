@@ -1,6 +1,6 @@
 {
   "name": "rp-frontend",
-  "version": "2.0.0-a5",
+  "version": "2.0.0-a6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,13 @@
     "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
   },
   "dependencies": {
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-xml": "^6.1.0",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@lucide/vue": "^1.93.0",
+    "codemirror": "^6.0.2",
     "naive-ui": "^2.40.1",
     "openapi-fetch": "^0.13.0",
     "pinia": "^2.2.4",

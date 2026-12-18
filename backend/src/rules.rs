@@ -61,6 +61,16 @@ pub fn validate(input: &RuleInput) -> Result<(), AppError> {
             "invalid_target",
             "上游地址必须是 http(s):// URL；留空表示沿用站点上游",
         )),
+        "mock"
+            if looks_like_json(target)
+                && serde_json::from_str::<serde_json::Value>(target).is_err() =>
+        {
+            Err(AppError::invalid(
+                "target",
+                "invalid_json",
+                "mock 响应体看起来是 JSON，但解析失败：请检查引号 / 逗号 / 括号",
+            ))
+        }
         "mock" if !(input.status == 0 || (200..=599).contains(&input.status)) => {
             Err(AppError::invalid(
                 "status",
@@ -70,6 +80,11 @@ pub fn validate(input: &RuleInput) -> Result<(), AppError> {
         }
         _ => Ok(()),
     }
+}
+
+/// 只对「看起来是 JSON」的 mock 体做校验：纯文本/HTML 不强制 JSON。
+fn looks_like_json(target: &str) -> bool {
+    target.starts_with('{') || target.starts_with('[')
 }
 
 fn is_http_method(method: &str) -> bool {

@@ -594,6 +594,7 @@ async fn finish(
         compressed: ctx.compressed.clone(),
         upstream_ms: upstream_ms.unwrap_or(0),
         trace_id: ctx.trace_id.clone(),
+        replayed_from: None,
         detail: Some(detail),
     };
     let _ = st.traffic_tx.try_send(event);

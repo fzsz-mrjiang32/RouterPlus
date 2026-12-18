@@ -311,6 +311,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(sites::get_one).put(sites::update).delete(sites::delete),
         )
         .route("/api/rules", get(rules::list).post(rules::create))
+        .route("/api/rules/order", axum::routing::put(rules::reorder))
         .route(
             "/api/rules/{id}",
             get(rules::get_one).put(rules::update).delete(rules::delete),
@@ -332,6 +333,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/api-keys/{id}", axum::routing::delete(apikeys::delete))
         .route("/api/traffic/logs", get(traffic::logs))
         .route("/api/traffic/{id}/detail", get(traffic::detail))
+        .route("/api/traffic/{id}/replay", post(traffic::replay))
         .route("/api/ws/sessions", get(ws::sessions))
         .route("/api/stats/overview", get(traffic::overview))
         .route("/api/stats/series", get(traffic::series))

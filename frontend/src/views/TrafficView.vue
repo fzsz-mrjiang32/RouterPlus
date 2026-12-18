@@ -52,6 +52,24 @@ function syncDraft() {
 }
 const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
 const banBusy = ref(false)
+const replayBusy = ref(false)
+const replayResult = ref<{ status: number; durationMs: number; traceId: string } | null>(null)
+
+async function replay() {
+  if (!detail.value) return
+  replayBusy.value = true
+  replayResult.value = null
+  try {
+    const r = await api.replayTraffic(detail.value.id)
+    replayResult.value = r
+    message.success(`重放完成：${r.status} · ${r.durationMs} ms`)
+    await load()
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '重放失败')
+  } finally {
+    replayBusy.value = false
+  }
+}
 
 async function banCurrentIp() {
   if (!detail.value) return
@@ -282,6 +300,17 @@ onUnmounted(() => {
               <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
               <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
             </n-descriptions>
+
+            <n-card :bordered="false" size="small" class="mt-12px" title="重放这次请求">
+              <div class="row">
+                <n-button size="small" :loading="replayBusy" @click="replay">按原请求再发一次</n-button>
+                <span v-if="replayResult" class="hint">
+                  → {{ replayResult.status }} · {{ replayResult.durationMs }} ms · trace
+                  <span class="mono">{{ replayResult.traceId }}</span>
+                </span>
+                <span v-else class="hint">结果会作为一条新流量记录（带来源 id）</span>
+              </div>
+            </n-card>
 
             <n-card :bordered="false" size="small" class="mt-12px" title="封禁这个 IP">
               <n-space align="center" :wrap="true">

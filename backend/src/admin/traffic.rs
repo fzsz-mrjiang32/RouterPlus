@@ -4,7 +4,7 @@ use axum::extract::{Query, State};
 use axum::Json;
 use serde::Deserialize;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::models::{Overview, TrafficLog};
 use crate::state::AppState;
 use crate::store::{self, TrafficFilter};
@@ -84,6 +84,137 @@ pub struct SeriesPoint {
     pub requests: i64,
     pub blocked: i64,
     pub avg_ms: f64,
+}
+
+/// 回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayResult {
+    pub status: i64,
+    pub duration_ms: i64,
+    pub trace_id: String,
+    pub replayed_from: i64,
+}
+
+/// 重放一条流量：按当时的方法 / 路径 / 请求头再发一次到当前站点上游。
+/// 不使用缓存（`cache_status=bypass`），并把结果作为一条新流量记录（`replayedFrom`）。
+#[utoipa::path(operation_id = "replay_traffic", post, path = "/api/traffic/{id}/replay", tag = "traffic",
+    params(("id" = i64, Path, description = "要重放的流量 ID")),
+    responses((status = 200, body = ReplayResult), (status = 404, description = "流量或站点不存在"), (status = 502, description = "上游请求失败")))]
+pub async fn replay(
+    State(st): State<Arc<AppState>>,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> AppResult<Json<ReplayResult>> {
+    let log = store::get_traffic_log(&st.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("流量 {id} 不存在")))?;
+    if log.ws {
+        return Err(AppError::BadRequest(
+            "WebSocket 会话不能重放：隧道没有可重建的请求".into(),
+        ));
+    }
+    let site = st
+        .sites
+        .load()
+        .match_host_name(&log.host)
+        .cloned()
+        .ok_or_else(|| {
+            AppError::NotFound(format!("Host `{}` 当前没有匹配的站点，无法重放", log.host))
+        })?;
+
+    // 重建请求头：证据层的敏感头已经打码，这里再剥一遍逐跳头
+    let mut headers = axum::http::HeaderMap::new();
+    if let Some(detail) = store::get_traffic_detail(&st.db, id).await? {
+        if let Ok(list) = serde_json::from_str::<Vec<(String, String)>>(&detail.req_headers) {
+            for (name, value) in list {
+                let lower = name.to_ascii_lowercase();
+                if crate::proxy::is_hop_by_hop(&lower)
+                    || matches!(
+                        lower.as_str(),
+                        "host" | "content-length" | "cookie" | "authorization" | "content-encoding"
+                    )
+                {
+                    continue;
+                }
+                if let (Ok(n), Ok(v)) = (
+                    axum::http::HeaderName::from_bytes(name.as_bytes()),
+                    axum::http::HeaderValue::from_str(&value),
+                ) {
+                    headers.append(n, v);
+                }
+            }
+        }
+    }
+
+    let base = format!(
+        "{}://{}:{}{}",
+        site.upstream_scheme,
+        site.upstream_host,
+        site.upstream_port,
+        site.upstream_path.trim_end_matches('/')
+    );
+    let mut url = format!("{base}{}", log.path);
+    if !log.query.is_empty() {
+        url.push('?');
+        url.push_str(&log.query);
+    }
+    let method = log
+        .method
+        .parse::<axum::http::Method>()
+        .unwrap_or(axum::http::Method::GET);
+    let mut req = axum::http::Request::builder()
+        .method(method.clone())
+        .uri(&url)
+        .body(axum::body::Body::empty())
+        .map_err(|e| AppError::Internal(format!("重建请求失败：{e}")))?;
+    *req.headers_mut() = headers;
+
+    let started = std::time::Instant::now();
+    let resp = st
+        .http
+        .request(req)
+        .await
+        .map_err(|e| AppError::BadGateway(format!("重放失败：{e}")))?;
+    let status = resp.status().as_u16();
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let trace_id = crate::traffic::new_trace_id();
+
+    let event = crate::traffic::TrafficEvent {
+        ts: store::now(),
+        ip: log
+            .ip
+            .parse()
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+        method: method.as_str().to_string(),
+        host: log.host.clone(),
+        path: log.path.clone(),
+        query: log.query.clone(),
+        status,
+        bytes_in: log.bytes_in.max(0) as u64,
+        bytes_out: 0,
+        duration_ms: duration_ms as u64,
+        site_id: Some(site.id),
+        blocked: false,
+        ua: format!("{} (replay)", log.ua),
+        rule_id: None,
+        ws: false,
+        proxy_addr: log.proxy_addr.clone(),
+        tls_version: log.tls_version.clone(),
+        cache_status: "bypass".into(),
+        compressed: String::new(),
+        upstream_ms: duration_ms as u64,
+        trace_id: trace_id.clone(),
+        replayed_from: Some(id),
+        detail: None,
+    };
+    let _ = st.traffic_tx.try_send(event);
+
+    Ok(Json(ReplayResult {
+        status: status as i64,
+        duration_ms,
+        trace_id,
+        replayed_from: id,
+    }))
 }
 
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]

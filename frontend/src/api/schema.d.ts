@@ -249,6 +249,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rules/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 拖拽排序：按提交的 id 顺序重写 priority（10、20、30…）。 */
+        put: operations["reorder_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rules/{id}": {
         parameters: {
             query?: never;
@@ -394,6 +411,26 @@ export interface paths {
         get: operations["traffic_detail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traffic/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 重放一条流量：按当时的方法 / 路径 / 请求头再发一次到当前站点上游。
+         *     不使用缓存（`cache_status=bypass`），并把结果作为一条新流量记录（`replayedFrom`）。
+         */
+        post: operations["replay_traffic"];
         delete?: never;
         options?: never;
         head?: never;
@@ -616,6 +653,16 @@ export interface components {
             /** Format: int64 */
             uptimeSecs: number;
         };
+        /** @description 回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。 */
+        ReplayResult: {
+            /** Format: int64 */
+            durationMs: number;
+            /** Format: int64 */
+            replayedFrom: number;
+            /** Format: int64 */
+            status: number;
+            traceId: string;
+        };
         /** @description 规则：method + 路径前缀命中后执行一个终止动作。 */
         Rule: {
             /** @description block | redirect | mock | proxy */
@@ -783,6 +830,11 @@ export interface components {
             /** @description 入口地址：客户端请求的 scheme://host（谁进来） */
             proxyAddr: string;
             query: string;
+            /**
+             * Format: int64
+             * @description 由哪条流量重放而来；NULL = 原始请求
+             */
+            replayedFrom?: number | null;
             /**
              * Format: int64
              * @description 命中的规则；NULL = 没命中
@@ -1281,6 +1333,36 @@ export interface operations {
             };
         };
     };
+    reorder_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": number[];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"][];
+                };
+            };
+            /** @description 规则不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_rule: {
         parameters: {
             query?: never;
@@ -1604,6 +1686,42 @@ export interface operations {
             };
             /** @description 没有采集到证据 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    replay_traffic: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 要重放的流量 ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayResult"];
+                };
+            };
+            /** @description 流量或站点不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 上游请求失败 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

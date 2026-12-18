@@ -25,6 +25,24 @@ pub async fn get_one(
         .ok_or_else(|| AppError::NotFound(format!("规则 {id} 不存在")))
 }
 
+/// 拖拽排序：按提交的 id 顺序重写 priority（10、20、30…）。
+#[utoipa::path(operation_id = "reorder_rules", put, path = "/api/rules/order", tag = "rules",
+    request_body = Vec<i64>,
+    responses((status = 200, body = Vec<Rule>), (status = 404, description = "规则不存在")))]
+pub async fn reorder(
+    State(st): State<Arc<AppState>>,
+    Json(ids): Json<Vec<i64>>,
+) -> AppResult<Json<Vec<Rule>>> {
+    if ids.len() > 1000 {
+        return Err(crate::error::AppError::BadRequest(
+            "一次最多重排 1000 条规则".into(),
+        ));
+    }
+    store::reorder_rules(&st.db, &ids).await?;
+    st.reload_rules().await?;
+    Ok(Json(store::list_rules(&st.db).await?))
+}
+
 #[utoipa::path(operation_id = "create_rule", post, path = "/api/rules", tag = "rules", request_body = RuleInput, responses((status = 201, body = Rule)))]
 pub async fn create(
     State(st): State<Arc<AppState>>,

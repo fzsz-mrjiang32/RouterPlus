@@ -88,6 +88,8 @@ export const api = {
   // 规则
   listRules: () => unwrap(client.GET('/api/rules')),
   createRule: (body: RuleInput) => unwrap(client.POST('/api/rules', { body })),
+  reorderRules: (ids: number[]) =>
+    unwrap(client.PUT('/api/rules/order', { body: ids as never })),
   updateRule: (id: number, body: RuleInput) =>
     unwrap(client.PUT('/api/rules/{id}', { params: { path: { id } }, body })),
   deleteRule: (id: number) => unwrap(client.DELETE('/api/rules/{id}', { params: { path: { id } } })),
@@ -148,6 +150,8 @@ export const api = {
   getSettings: () => unwrap<Record<string, unknown>>(client.GET('/api/settings')),
   putSettings: (body: Record<string, unknown>) =>
     unwrap<Record<string, unknown>>(client.PUT('/api/settings', { body: body as never })),
+  replayTraffic: (id: number) =>
+    unwrap(client.POST('/api/traffic/{id}/replay', { params: { path: { id } } })),
   clearCache: () => unwrap(client.POST('/api/cache/clear')),
   systemInfo: () => unwrap(client.GET('/api/system/info')),
 }

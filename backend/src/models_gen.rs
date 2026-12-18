@@ -104,6 +104,8 @@ pub struct TrafficLog {
     pub upstream_ms: i64,
     /// 单请求追踪号，同时回写 x-trace-id 响应头
     pub trace_id: String,
+    /// 由哪条流量重放而来；NULL = 原始请求
+    pub replayed_from: Option<i64>,
 }
 
 /// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。

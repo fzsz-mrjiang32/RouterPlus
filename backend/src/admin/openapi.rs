@@ -3,6 +3,7 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 use crate::admin::auth::ChangePasswordRequest;
+use crate::admin::traffic::ReplayResult;
 use crate::models::*;
 
 /// OpenAPI 文档：`GET /api/openapi.json`，也支持 `rp openapi` 离线导出给前端生成类型。
@@ -28,6 +29,7 @@ use crate::models::*;
         crate::admin::rules::create,
         crate::admin::rules::update,
         crate::admin::rules::delete,
+        crate::admin::rules::reorder,
         crate::admin::waf::list,
         crate::admin::waf::get_one,
         crate::admin::waf::create,
@@ -41,6 +43,7 @@ use crate::models::*;
         crate::admin::traffic::overview,
         crate::admin::traffic::series,
         crate::admin::traffic::detail,
+        crate::admin::traffic::replay,
         crate::admin::ws::sessions,
         crate::admin::certs::list,
         crate::admin::certs::upload,
@@ -61,7 +64,7 @@ use crate::models::*;
     ),
     components(schemas(
         Site, SiteInput, Rule, RuleInput, WafRule, WafRuleInput, Ban, BanInput, BanCheck,
-        Cert, CertUpload, CertSelfSigned, TrafficLog, Overview,
+        Cert, CertUpload, CertSelfSigned, TrafficLog, Overview, ReplayResult,
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
     )),

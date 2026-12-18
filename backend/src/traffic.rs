@@ -45,6 +45,8 @@ pub struct TrafficEvent {
     pub upstream_ms: u64,
     /// 单请求追踪号
     pub trace_id: String,
+    /// 由哪条流量重放而来
+    pub replayed_from: Option<i64>,
     /// 证据层内容（只在采样命中时落库）
     pub detail: Option<DetailPayload>,
 }
@@ -146,6 +148,7 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 compressed: e.compressed.clone(),
                 upstream_ms: e.upstream_ms as i64,
                 trace_id: e.trace_id.clone(),
+                replayed_from: e.replayed_from,
             };
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {

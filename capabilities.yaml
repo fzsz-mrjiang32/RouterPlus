@@ -106,6 +106,23 @@ capabilities:
     e2e: upgrade_respects_block_rule
     since: "neo-2.0.0-a1"
 
+  - id: rule.order
+    title: 规则拖拽排序（按提交顺序重写 priority）
+    status: implemented
+    surface: ["console:site-rules", "rest:/api/rules/order"]
+    plane: backend/src/store.rs:pub async fn reorder_rules
+    e2e: rule_order_updates_priority
+    since: "neo-2.0.0-a6"
+
+  - id: rule.mock_editor
+    title: mock 响应体编辑器（CodeMirror 6：JSON / XML / HTML）
+    status: implemented
+    surface: ["console:site-rules"]
+    plane: frontend/src/views/RulesView.vue:mockBody
+    e2e: mock_body_rejects_invalid_json
+    since: "neo-2.0.0-a6"
+    note: 保存期前后端都校验 JSON；纯文本/HTML mock 不受影响
+
   - id: rule.save_validation
     title: 规则保存期校验（非法动作/目标/路径当场 422）
     status: implemented
@@ -395,11 +412,13 @@ capabilities:
     replacement: null
 
   - id: ban.kernel.nftables
-    title: 内核态封禁（nftables）
-    status: retired
-    surface: ["data-plane:bans.nftables"]
-    reason: 只保留用户态闸门；内核态封禁未接，面板不再提供开关
-    replacement: ban.gate
+    title: 内核态封禁（nftables，编译期 feature nft）
+    status: implemented
+    surface: ["data-plane:bans.nftables", "rest:/metrics"]
+    plane: backend/src/nft.rs:pub struct KernelBans
+    e2e: ban_kernel_degrades_without_root
+    since: "neo-2.0.0-a6"
+    note: 只同步单个公网 IPv4；无 feature / 无 root / 无 nft 时只降级，用户态始终拦截
 
   - id: console.under_attack
     title: Under Attack（challenge / ratelimit 双模式 + 白名单）
@@ -411,11 +430,13 @@ capabilities:
     note: under_attack_ratelimits_bursts 覆盖令牌桶与白名单路径；设置页与全站横幅
 
   - id: traffic.replay
-    title: 流量回放
-    status: retired
-    surface: ["data-plane:traffic.replay"]
-    reason: 没有回放实现；旧路由是空实现（compat_ok），已删除
-    replacement: null
+    title: 流量回放（原请求再发一次，结果落成新流量）
+    status: implemented
+    surface: ["rest:/api/traffic/{id}/replay", "console:traffic"]
+    plane: backend/src/admin/traffic.rs:pub async fn replay
+    e2e: replay_records_result
+    since: "neo-2.0.0-a6"
+    note: 不带请求体；证据层的敏感头已打码，回放不会复用凭据
 
   - id: managed_files
     title: 托管文件与文件夹（旧面板）

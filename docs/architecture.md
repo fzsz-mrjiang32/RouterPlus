@@ -18,6 +18,7 @@ backend/                      Rust 单二进制（lib + bin `rp`）
 │  ├─ waf.rs                   WAF 规则编译 + 匹配 + 保存期校验
 │  ├─ bans.rs                  封禁表（CIDR + 过期 + 最具体优先）
 │  ├─ attack.rs               Under Attack：挑战页 nonce、按 IP 令牌桶、白名单
+│  ├─ nft.rs                  内核态封禁（feature nft）：单公网 IP 同步 set，失败只降级
 │  ├─ cache.rs                 响应缓存（有界、TTL、Vary 变体）
 │  ├─ auth.rs                  Argon2 口令 + 会话（令牌只存 sha256）
 │  ├─ ratelimit.rs             登录失败限速（IP + 账号，指数退避锁定）
@@ -54,6 +55,8 @@ capabilities.yaml              能力登记表（界面 ↔ 接口 ↔ e2e）
 ## 设计取舍
 
 - **单二进制**：一个 `rp` 进程同时跑数据面、管理面、静态资源；`admin_listen` 再开一个只含管理面的本机端口。不再有进程间 JSON-RPC、pid 编排和 `bootstrap`。
+- **内核封禁只做加速，不做判定**：`--features nft` 时把单个公网 IPv4 同步进 nftables set；没有 feature / 没有 root / 命令失败都只是降级 + 指标，用户态 `BanTable` 始终是权威，不会因为内核失败放行。
+- **回放复用真实链路**：按原方法 / 路径 / 请求头发一次到当前站点上游，结果作为 `replayedFrom` 的新流量落库；证据层已打码的凭据不会被重放。
 - **攻击模式是闸门不是开关**：`under_attack` 在封禁之后、站点之前生效；挑战 nonce 由本进程签发并限时，限速是每 IP 令牌桶，白名单（IP/路径）永远先放行——没有「写库但不生效」的中间态。
 - **一条流量能自证**：摘要同时写入入口地址、TLS 版本、缓存状态、压缩算法、回源耗时与追踪号（`x-trace-id` 同源），不靠事后推断——缓存命中与压缩都是数据面当时的事实。
 - **热更新靠快照**：站点 / 规则 / WAF / 封禁 / 证书都是「读库 → 编译 → `ArcSwap` 整体替换」，读路径无锁；写入接口保存后立刻 reload，证书由 SNI 解析器每次握手取最新快照，不需要重启监听。
@@ -101,7 +104,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 ```bash
 cargo xtask check                 # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI（仓库根目录）
-cd backend && cargo test          # 31 项单测 + 37 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
+cd backend && cargo test          # 32 项单测 + 41 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 

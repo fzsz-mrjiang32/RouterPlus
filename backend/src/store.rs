@@ -239,6 +239,30 @@ pub async fn delete_rule(pool: &SqlitePool, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// 按给定顺序重排规则：priority = (位置+1) × 10，整体放在一个事务里。
+/// 拖拽排序只改顺序，不改规则内容；任何 id 不存在就整体回滚。
+pub async fn reorder_rules(pool: &SqlitePool, ids: &[i64]) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ts = now();
+    let mut tx = pool.begin().await?;
+    for (index, id) in ids.iter().enumerate() {
+        let priority = (index as i64 + 1) * 10;
+        let res = sqlx::query("UPDATE rules SET priority = ?, updated_at = ? WHERE id = ?")
+            .bind(priority)
+            .bind(ts)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if res.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!("规则 {id} 不存在")));
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 fn validate_rule(input: &RuleInput) -> AppResult<()> {
     if input.name.trim().is_empty() {
         return Err(AppError::BadRequest("规则名称不能为空".into()));
@@ -539,12 +563,13 @@ pub struct TrafficInsert {
     pub compressed: String,
     pub upstream_ms: i64,
     pub trace_id: String,
+    pub replayed_from: Option<i64>,
 }
 
 pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<i64> {
     let res = sqlx::query(
-        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(e.ts)
     .bind(&e.ip)
@@ -567,6 +592,7 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
     .bind(&e.compressed)
     .bind(e.upstream_ms)
     .bind(&e.trace_id)
+    .bind(e.replayed_from)
     .execute(pool)
     .await?;
     Ok(res.last_insert_rowid())
@@ -660,7 +686,7 @@ pub struct TrafficFilter {
 
 pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResult<Vec<TrafficLog>> {
     let mut sql = String::from(
-        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id FROM traffic_logs WHERE ts >= ?",
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from FROM traffic_logs WHERE ts >= ?",
     );
     if f.status.is_some() {
         sql.push_str(" AND status = ?");
@@ -722,8 +748,44 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
             compressed: r.get("compressed"),
             upstream_ms: r.get("upstream_ms"),
             trace_id: r.get("trace_id"),
+            replayed_from: r.get("replayed_from"),
         })
         .collect())
+}
+
+/// 按 id 取一条流量摘要（回放要按原请求重建）。
+pub async fn get_traffic_log(pool: &SqlitePool, id: i64) -> AppResult<Option<TrafficLog>> {
+    let row = sqlx::query(
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from FROM traffic_logs WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.as_ref().map(|r| TrafficLog {
+        id: r.get("id"),
+        ts: r.get("ts"),
+        ip: r.get("ip"),
+        method: r.get("method"),
+        host: r.get("host"),
+        path: r.get("path"),
+        query: r.get("query"),
+        status: r.get("status"),
+        bytes_in: r.get("bytes_in"),
+        bytes_out: r.get("bytes_out"),
+        duration_ms: r.get("duration_ms"),
+        site_id: r.get("site_id"),
+        blocked: r.get::<i64, _>("blocked") != 0,
+        ua: r.get("ua"),
+        rule_id: r.get("rule_id"),
+        ws: r.get::<i64, _>("ws") != 0,
+        proxy_addr: r.get("proxy_addr"),
+        tls_version: r.get("tls_version"),
+        cache_status: r.get("cache_status"),
+        compressed: r.get("compressed"),
+        upstream_ms: r.get("upstream_ms"),
+        trace_id: r.get("trace_id"),
+        replayed_from: r.get("replayed_from"),
+    }))
 }
 
 /// 最近 N 分钟的聚合统计。

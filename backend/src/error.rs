@@ -34,6 +34,9 @@ pub enum AppError {
     },
     #[error("{0}")]
     NotFound(String),
+    /// 502：回源 / 上游失败（重放等主动发起的请求用）
+    #[error("{0}")]
+    BadGateway(String),
     #[error("{0}")]
     Conflict(String),
     /// 410：能力已下线，message 里带迁移指引（§10）
@@ -97,6 +100,13 @@ impl AppError {
                 None,
             ),
             AppError::NotFound(m) => (StatusCode::NOT_FOUND, "not_found", m.clone(), None, None),
+            AppError::BadGateway(m) => (
+                StatusCode::BAD_GATEWAY,
+                "bad_gateway",
+                m.clone(),
+                None,
+                None,
+            ),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone(), None, None),
             AppError::Gone {
                 capability,

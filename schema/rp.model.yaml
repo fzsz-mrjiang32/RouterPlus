@@ -94,6 +94,7 @@ entities:
       - { name: compressed, type: string, doc: "边缘压缩算法（gzip / br），未压缩为空" }
       - { name: upstream_ms, type: int, doc: "回源耗时（毫秒，不含客户端耗时）" }
       - { name: trace_id, type: string, doc: "单请求追踪号，同时回写 x-trace-id 响应头" }
+      - { name: replayed_from, type: "int?", doc: "由哪条流量重放而来；NULL = 原始请求" }
 
   - name: TrafficDetail
     table: traffic_detail

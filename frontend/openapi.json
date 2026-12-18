@@ -474,6 +474,47 @@
         }
       }
     },
+    "/api/rules/order": {
+      "put": {
+        "tags": [
+          "rules"
+        ],
+        "summary": "拖拽排序：按提交的 id 顺序重写 priority（10、20、30…）。",
+        "operationId": "reorder_rules",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Rule"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "规则不存在"
+          }
+        }
+      }
+    },
     "/api/rules/{id}": {
       "get": {
         "tags": [
@@ -903,6 +944,45 @@
           },
           "404": {
             "description": "没有采集到证据"
+          }
+        }
+      }
+    },
+    "/api/traffic/{id}/replay": {
+      "post": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "重放一条流量：按当时的方法 / 路径 / 请求头再发一次到当前站点上游。\n不使用缓存（`cache_status=bypass`），并把结果作为一条新流量记录（`replayedFrom`）。",
+        "operationId": "replay_traffic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "要重放的流量 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "流量或站点不存在"
+          },
+          "502": {
+            "description": "上游请求失败"
           }
         }
       }
@@ -1606,6 +1686,33 @@
           }
         }
       },
+      "ReplayResult": {
+        "type": "object",
+        "description": "回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。",
+        "required": [
+          "status",
+          "durationMs",
+          "traceId",
+          "replayedFrom"
+        ],
+        "properties": {
+          "durationMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "replayedFrom": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "traceId": {
+            "type": "string"
+          }
+        }
+      },
       "Rule": {
         "type": "object",
         "description": "规则：method + 路径前缀命中后执行一个终止动作。",
@@ -2051,6 +2158,14 @@
           },
           "query": {
             "type": "string"
+          },
+          "replayedFrom": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "由哪条流量重放而来；NULL = 原始请求"
           },
           "ruleId": {
             "type": [

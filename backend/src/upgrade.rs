@@ -328,6 +328,7 @@ fn trace_tunnel(
         compressed: String::new(),
         upstream_ms: 0,
         trace_id: crate::traffic::new_trace_id(),
+        replayed_from: None,
         detail: None,
     };
     let _ = st.traffic_tx.try_send(event);

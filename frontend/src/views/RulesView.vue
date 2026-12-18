@@ -5,8 +5,10 @@ import {
   NSelect, NSpace, NSwitch, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import { GripVertical } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import { api, type Rule, type RuleInput, type Site } from '../api'
+import CodeEditor, { type CodeLanguage } from '../components/CodeEditor.vue'
 
 const route = useRoute()
 const message = useMessage()
@@ -20,6 +22,10 @@ const loading = ref(false)
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
 
+/** mock 响应体的语法；只在本地记忆，不写进规则模型 */
+const mockLang = ref<CodeLanguage>('json')
+const mockInvalid = ref(false)
+
 const form = reactive<RuleInput>({
   siteId: null,
   name: '',
@@ -30,6 +36,14 @@ const form = reactive<RuleInput>({
   action: 'block',
   target: '',
   status: 0,
+})
+
+/** CodeEditor 需要确定的字符串；RuleInput.target 在类型上是可选的 */
+const mockBody = computed({
+  get: () => form.target ?? '',
+  set: (value: string) => {
+    form.target = value
+  },
 })
 
 const actionOptions = [
@@ -49,11 +63,22 @@ function resetForm() {
 
 function openCreate() {
   resetForm()
+  mockLang.value = 'json'
+  mockInvalid.value = false
   showForm.value = true
+}
+
+function detectLang(text: string): CodeLanguage {
+  const t = text.trim()
+  if (t.startsWith('<?xml')) return 'xml'
+  if (t.startsWith('<')) return 'html'
+  return 'json'
 }
 
 function openEdit(row: Rule) {
   editingId.value = row.id
+  mockLang.value = detectLang(row.target)
+  mockInvalid.value = false
   Object.assign(form, {
     siteId: row.siteId, name: row.name, enabled: row.enabled, priority: row.priority,
     matchMethod: row.matchMethod, matchPath: row.matchPath, action: row.action,
@@ -78,6 +103,20 @@ async function load() {
 }
 
 async function save() {
+  // 保存期校验：JSON 模式必须先解析通过；后端还会再校验一次（422 + field）
+  if (form.action === 'mock' && mockLang.value === 'json') {
+    const text = mockBody.value.trim()
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try {
+        JSON.parse(text)
+        mockInvalid.value = false
+      } catch {
+        mockInvalid.value = true
+        message.error('响应体不是合法 JSON：请检查引号、逗号与括号')
+        return
+      }
+    }
+  }
   try {
     if (editingId.value == null) {
       await api.createRule({ ...form })
@@ -116,7 +155,48 @@ function siteName(id: number | null | undefined) {
   return sites.value.find((s) => s.id === id)?.name ?? `#${id}`
 }
 
+/** 拖拽排序：放下时按当前可见顺序一次性提交，priority 由后端重写 */
+const dragId = ref<number | null>(null)
+
+async function dropOn(target: Rule) {
+  const from = dragId.value
+  dragId.value = null
+  if (from == null || from === target.id) return
+  const list = [...rows.value]
+  const fromIndex = list.findIndex((r) => r.id === from)
+  const toIndex = list.findIndex((r) => r.id === target.id)
+  if (fromIndex < 0 || toIndex < 0) return
+  const [moved] = list.splice(fromIndex, 1)
+  list.splice(toIndex, 0, moved)
+  rows.value = list
+  try {
+    await api.reorderRules(list.map((r) => r.id))
+    message.success('顺序已保存')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '排序失败')
+  } finally {
+    await load()
+  }
+}
+
+function rowProps(row: Rule) {
+  return {
+    draggable: true,
+    onDragstart: () => {
+      dragId.value = row.id
+    },
+    onDragover: (e: DragEvent) => e.preventDefault(),
+    onDrop: () => dropOn(row),
+  }
+}
+
 const columns: DataTableColumns<Rule> = [
+  {
+    title: '',
+    key: 'sort',
+    width: 36,
+    render: () => h(GripVertical, { size: 14, class: 'drag-handle' }),
+  },
   { title: '优先级', key: 'priority', width: 76 },
   { title: '名称', key: 'name', width: 150 },
   { title: '站点', key: 'siteId', width: 110, render: (r) => siteName(r.siteId) },
@@ -160,7 +240,14 @@ onMounted(load)
       <n-button type="primary" @click="openCreate">新建规则</n-button>
     </div>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <n-data-table
+      :columns="columns"
+      :data="rows"
+      :loading="loading"
+      :bordered="false"
+      :row-props="rowProps"
+    />
+    <div class="hint mt-10px">拖动左侧手柄调整顺序：越靠前优先级越高（priority 10、20、30…）。</div>
 
     <n-drawer v-model:show="showForm" :width="480" placement="right">
       <n-drawer-content :title="editingId == null ? '新建规则' : '编辑规则'">
@@ -189,7 +276,18 @@ onMounted(load)
             <n-input v-model:value="form.target" placeholder="https://example.com/new" />
           </n-form-item>
           <n-form-item v-if="form.action === 'mock'" label="响应体">
-            <n-input v-model:value="form.target" type="textarea" :rows="4" placeholder='{"ok":true}' />
+            <div class="w-full stack">
+              <n-select
+                v-model:value="mockLang"
+                class="w-140px"
+                :options="[
+                  { label: 'JSON', value: 'json' },
+                  { label: 'XML', value: 'xml' },
+                  { label: 'HTML', value: 'html' },
+                ]"
+              />
+              <CodeEditor v-model="mockBody" :language="mockLang" :invalid="mockInvalid" />
+            </div>
           </n-form-item>
           <n-form-item v-if="form.action === 'proxy'" label="上游地址">
             <n-input v-model:value="form.target" placeholder="http://127.0.0.1:9000" />
@@ -214,3 +312,10 @@ onMounted(load)
     </n-drawer>
   </div>
 </template>
+
+<style scoped>
+.drag-handle {
+  color: var(--muted);
+  cursor: grab;
+}
+</style>

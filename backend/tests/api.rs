@@ -2693,3 +2693,277 @@ async fn under_attack_ratelimits_bursts() {
         assert_eq!(resp.status(), 200, "白名单路径不应被限速");
     }
 }
+
+/// P4：没有 nft feature / 没有 root 时，内核态封禁只降级，用户态照常拦截，指标可见。
+#[tokio::test]
+async fn ban_kernel_degrades_without_root() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/bans", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"target": "203.0.113.9", "method": "status403", "ttlSecs": 600}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let text = client
+        .get(format!("{}/metrics", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let value = |name: &str| -> u64 {
+        text.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} ")))
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    assert!(
+        value("rp_nft_degraded_total") >= 1,
+        "未编译 nft feature 时必须记为降级：{text}"
+    );
+    assert_eq!(value("rp_nft_synced_total"), 0, "降级时不应报告同步成功");
+
+    // 用户态封禁不受影响：封禁条目仍然能被查询到
+    let check: Value = client
+        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(check["banned"], true);
+}
+
+/// P5：mock 响应体在保存期校验 JSON，坏 JSON 直接 422。
+#[tokio::test]
+async fn mock_body_rejects_invalid_json() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "坏 JSON", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "/mock", "action": "mock",
+            "target": "{\"a\": 1,}", "status": 200
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+    let err: Value = resp.json().await.unwrap();
+    assert_eq!(err["error"]["field"], "target");
+
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "好 JSON", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "/mock", "action": "mock",
+            "target": "{\"ok\": true}", "status": 200
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "合法 JSON 应当可保存");
+
+    // 纯文本 mock 不受 JSON 校验影响
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "纯文本", "enabled": true, "priority": 20,
+            "matchMethod": "*", "matchPath": "/text", "action": "mock",
+            "target": "hello", "status": 200
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+}
+
+/// P5：重放把结果记成一条新流量，并带上来源 id。
+#[tokio::test]
+async fn replay_records_result() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "replay", "serverNames": ["replay.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let hits_before = h.upstream_hits.load(Ordering::SeqCst);
+    let resp = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "replay.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=replay.local&limit=20",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let original = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["replayedFrom"].is_null())
+        .cloned()
+        .expect("应有一条原始流量");
+    let original_id = original["id"].as_i64().unwrap();
+
+    let replayed: Value = client
+        .post(format!("{}/api/traffic/{original_id}/replay", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(replayed["status"], 200, "重放应真的打到上游：{replayed}");
+    assert_eq!(replayed["replayedFrom"], original_id);
+    assert_eq!(
+        replayed["traceId"].as_str().unwrap().len(),
+        12,
+        "重放也要有自己的追踪号"
+    );
+    assert!(h.upstream_hits.load(Ordering::SeqCst) > hits_before);
+
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&host=replay.local&limit=20",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["replayedFrom"] == original_id)
+        .cloned()
+        .expect("重放结果应落成一条新流量");
+    assert_eq!(row["status"], 200);
+    assert_eq!(row["cacheStatus"], "bypass", "重放不走缓存");
+}
+
+/// P6：拖拽排序按提交顺序重写 priority，非法 id 整体回滚。
+#[tokio::test]
+async fn rule_order_updates_priority() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let mut ids = Vec::new();
+    for name in ["第一条", "第二条", "第三条"] {
+        let rule: Value = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": name, "enabled": true, "priority": 100,
+                "matchMethod": "*", "matchPath": format!("/{name}"), "action": "block", "status": 403
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        ids.push(rule["id"].as_i64().unwrap());
+    }
+
+    let list: Value = client
+        .put(format!("{}/api/rules/order", h.base))
+        .bearer_auth(&token)
+        .json(&json!([ids[2], ids[0], ids[1]]))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let order: Vec<i64> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| ids.contains(&r["id"].as_i64().unwrap()))
+        .map(|r| r["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        vec![ids[2], ids[0], ids[1]],
+        "列表顺序应跟随提交顺序"
+    );
+    let priorities: Vec<i64> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| ids.contains(&r["id"].as_i64().unwrap()))
+        .map(|r| r["priority"].as_i64().unwrap())
+        .collect();
+    assert_eq!(priorities, vec![10, 20, 30], "priority 按位置重写");
+
+    let resp = client
+        .put(format!("{}/api/rules/order", h.base))
+        .bearer_auth(&token)
+        .json(&json!([ids[0], 999_999]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+    let after: Value = client
+        .get(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let kept = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == ids[0])
+        .unwrap();
+    assert_eq!(
+        kept["priority"], 20,
+        "失败的重排必须整体回滚（保持上一次成功的结果）"
+    );
+}
