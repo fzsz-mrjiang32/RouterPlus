@@ -31,6 +31,7 @@ capabilities:
     plane: backend/src/admin/auth.rs:login
     e2e: health_and_auth_flow
     since: "neo-2.0.0-a1"
+    note: 浏览器会话只走 HttpOnly + SameSite=Lax cookie；令牌不进 localStorage
 
   - id: auth.session
     title: 当前用户 / 改口令 / 登出
@@ -200,6 +201,15 @@ capabilities:
     since: "neo-2.0.0-a4"
     note: trace_id 同时回写 x-trace-id 响应头，可据此反查
 
+  - id: rule.trace
+    title: 规则匹配链（每条规则的命中 / 跳过原因 / 是否执行 / 耗时）
+    status: implemented
+    surface: ["rest:/api/traffic/{id}/detail", "console:traffic"]
+    plane: backend/src/rules.rs:pub fn trace
+    e2e: trace_records_skipped_reason
+    since: "neo-2.0.0-a8"
+    note: 摘要仍只存最终规则 id，逐条解释在证据层（最多 50 步）
+
   - id: traffic.logs
     title: 流量明细（采样落库 + 条件筛选）
     status: implemented
@@ -235,6 +245,15 @@ capabilities:
     since: "neo-2.0.0-a1"
 
   # ── 证书 ────────────────────────────────────────────────────
+  - id: security.keys_at_rest
+    title: 证书私钥静态加密（data/keyring.key，AES-256-GCM）
+    status: implemented
+    surface: ["data-plane:certs.at_rest"]
+    plane: backend/src/crypto.rs:pub struct Keyring
+    e2e: cert_private_key_encrypted_at_rest
+    since: "neo-2.0.0-a8"
+    note: 备份必须同时保护 keyring，否则密文无法恢复
+
   - id: cert.tls
     title: TLS 终止（自签 / 上传 PEM / SNI 热加载）
     status: implemented
@@ -359,6 +378,15 @@ capabilities:
     e2e: console_serves_spa_shell
     since: "neo-2.0.0-a1"
 
+  - id: lifecycle.shutdown
+    title: SIGTERM / SIGINT 优雅退出（停止 accept、等在途、排空写队列）
+    status: implemented
+    surface: ["data-plane:lifecycle.shutdown", "rest:/metrics"]
+    plane: backend/src/main.rs:wait_for_signal
+    e2e: sigterm_drains
+    since: "neo-2.0.0-a8"
+    note: 退出时仍未落库的记录计入 rp_traffic_dropped_total
+
   - id: api.health
     title: 健康检查
     status: implemented
@@ -366,6 +394,7 @@ capabilities:
     plane: backend/src/admin/system.rs:health
     e2e: health_and_auth_flow
     since: "neo-2.0.0-a1"
+    note: 浏览器会话只走 HttpOnly + SameSite=Lax cookie；令牌不进 localStorage
 
   - id: api.system_info
     title: 运行信息（版本 / 监听地址 / 数据目录）
@@ -438,7 +467,7 @@ capabilities:
     plane: backend/src/admin/traffic.rs:pub async fn replay
     e2e: replay_records_result
     since: "neo-2.0.0-a6"
-    note: 不带请求体；证据层的敏感头已打码，回放不会复用凭据
+    note: GET/HEAD 原样重放；POST/PUT/PATCH 复用采集到的文本请求体，未采集时返回 422
 
   - id: managed_files
     title: 托管文件与文件夹（旧面板）

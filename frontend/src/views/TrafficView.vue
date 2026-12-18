@@ -146,6 +146,29 @@ function headerRows(raw?: string): Array<{ name: string; value: string }> {
 }
 const reqHeaders = computed(() => headerRows(evidence.value?.reqHeaders))
 const respHeaders = computed(() => headerRows(evidence.value?.respHeaders))
+const traceRows = computed(() => {
+  const raw = evidence.value?.ruleTrace ?? ''
+  if (!raw) return []
+  try {
+    const list = JSON.parse(raw) as Array<{
+      ruleId: number
+      matched: boolean
+      skippedReason: string
+      executed: boolean
+      durationUs: number
+    }>
+    return list.map((s) => ({
+      ruleId: s.ruleId,
+      result: s.matched ? '命中' : '跳过',
+      reason: s.skippedReason || '—',
+      executed: s.executed ? '是' : '否',
+      durationUs: s.durationUs,
+    }))
+  } catch {
+    return []
+  }
+})
+
 const timings = computed(() => {
   try {
     return JSON.stringify(JSON.parse(evidence.value?.timings ?? '{}'), null, 2)
@@ -351,6 +374,25 @@ onUnmounted(() => {
                 {{ evidenceError || '这条响应没有可展示的响应体（流式/二进制/超过采集上限）' }}
               </div>
             </n-spin>
+          </n-tab-pane>
+
+          <n-tab-pane name="trace" tab="匹配链">
+            <div class="section-label">按优先级逐条评估；skipped 原因只会是 site / method / path</div>
+            <n-data-table
+              v-if="traceRows.length"
+              size="small"
+              :bordered="false"
+              :pagination="false"
+              :columns="[
+                { title: '规则', key: 'ruleId', width: 80, render: (r: any) => `#${r.ruleId}` },
+                { title: '结果', key: 'result', width: 80 },
+                { title: '跳过原因', key: 'reason', width: 110 },
+                { title: '已执行', key: 'executed', width: 80 },
+                { title: '耗时', key: 'durationUs', render: (r: any) => `${r.durationUs} µs` },
+              ]"
+              :data="traceRows"
+            />
+            <div v-else class="hint">这条请求没有评估任何规则（还没有规则，或规则被停用）。</div>
           </n-tab-pane>
 
           <n-tab-pane name="timing" tab="耗时">

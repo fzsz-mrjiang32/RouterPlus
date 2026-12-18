@@ -1,5 +1,5 @@
 import type { components } from './schema'
-import { client, tokenStore } from './client'
+import { client } from './client'
 
 export type Site = components['schemas']['Site']
 export type SiteInput = components['schemas']['SiteInput']
@@ -64,15 +64,8 @@ export async function unwrap<T>(p: Promise<ApiResult<T>>): Promise<T> {
 
 export const api = {
   // 认证
-  login: (body: LoginRequest) =>
-    unwrap(
-      client.POST('/api/auth/login', { body }).then((r) => {
-        if (r.data?.token) tokenStore.set(r.data.token)
-        return r
-      }),
-    ),
-  logout: () =>
-    unwrap(client.POST('/api/auth/logout')).finally(() => tokenStore.clear()),
+  login: (body: LoginRequest) => unwrap(client.POST('/api/auth/login', { body })),
+  logout: () => unwrap(client.POST('/api/auth/logout')),
   me: () => unwrap(client.GET('/api/auth/me')),
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
     unwrap(client.POST('/api/auth/password', { body: body as never })),

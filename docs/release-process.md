@@ -20,6 +20,9 @@
 ## 2. 发一个预发布（以 neo-2.0.0-a1 为例）
 
 ```bash
+# 迁移约定：NNNN_name.sql 必须配 NNNN_name.down.sql（xtask model check 会拦）
+# 回滚演练：按版本倒序执行 down 文件，再重新 up 一次
+
 # 0) 前置：门禁全绿
 cargo xtask check
 (cd backend && cargo test)

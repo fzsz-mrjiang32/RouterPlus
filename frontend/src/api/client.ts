@@ -1,16 +1,11 @@
 import createClient from 'openapi-fetch'
 import type { paths } from './schema'
 
-const TOKEN_KEY = 'rp_token'
-
-/** 会话令牌存 localStorage；cookie 由后端 HttpOnly 下发，两种方式都带。 */
-export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY) ?? '',
-  set: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
-}
-
 /**
+ * 浏览器端只用 HttpOnly cookie 认证：令牌由后端写到 `rp_session`，
+ * JavaScript 读不到，也不落 localStorage。
+ * 外部系统用 API Key 走 `Authorization: Bearer npk_...`，由各自的客户端注入。
+ *
  * 面板整体挂在可配置的控制台路径下（默认 /_console）。
  * hash 路由下 location.pathname 就是当前前缀，所以接口走相对前缀；
  * dev server 在根路径时得到空串，仍由 Vite 代理到后端。
@@ -21,14 +16,8 @@ const consoleBase = location.pathname.replace(/\/index\.html$/, '').replace(/\/$
 export const client = createClient<paths>({ baseUrl: consoleBase })
 
 client.use({
-  onRequest({ request }) {
-    const token = tokenStore.get()
-    if (token) request.headers.set('Authorization', `Bearer ${token}`)
-    return request
-  },
   onResponse({ response }) {
     if (response.status === 401 && !window.location.hash.startsWith('#/login')) {
-      tokenStore.clear()
       window.location.hash = '#/login'
     }
     return response

@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '../api'
-import { tokenStore } from '../api/client'
 
 /** 当前登录用户：登录态以服务端会话为准，前端只缓存用户名。 */
 export const useAuthStore = defineStore('auth', () => {
@@ -9,18 +8,14 @@ export const useAuthStore = defineStore('auth', () => {
   const role = ref('')
   const ready = ref(false)
 
+  /** 登录态完全由 HttpOnly cookie 决定：直接问后端「我是谁」。 */
   async function fetchMe() {
-    if (!tokenStore.get()) {
-      ready.value = true
-      return false
-    }
     try {
       const me = await api.me()
       username.value = me.username
       role.value = me.role
       return true
     } catch {
-      tokenStore.clear()
       return false
     } finally {
       ready.value = true
@@ -38,7 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await api.logout()
     } catch {
-      tokenStore.clear()
+      /* 网络失败时也清掉本地展示态；cookie 由后端/浏览器过期 */
     }
     username.value = ''
     role.value = ''

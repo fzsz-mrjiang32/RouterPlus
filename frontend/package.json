@@ -1,13 +1,14 @@
 {
   "name": "rp-frontend",
-  "version": "2.0.0-a7",
+  "version": "2.0.0-a8",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts"
+    "gen:api": "openapi-typescript openapi.json -o src/api/schema.d.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codemirror/lang-html": "^6.4.12",
@@ -25,10 +26,13 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.4",
+    "@vue/test-utils": "^2.6.0",
+    "jsdom": "^25.0.1",
     "openapi-typescript": "^7.4.2",
     "typescript": "~5.6.2",
     "unocss": "^0.63.4",
     "vite": "^5.4.9",
+    "vitest": "^2.1.9",
     "vue-tsc": "^2.1.6"
   },
   "pnpm": {

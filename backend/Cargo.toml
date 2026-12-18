@@ -1,6 +1,6 @@
 [package]
 name = "rp"
-version = "2.0.0-a7"
+version = "2.0.0-a8"
 edition = "2021"
 description = "RouterPlus++ backend: single binary, modular data plane + admin API"
 license = "GPL-3.0-or-later"
@@ -26,6 +26,7 @@ hyper-rustls = { version = "0.27", default-features = false, features = ["http1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio", "server", "server-auto", "service"] }
 ipnet = "2"
 rand = "0.8"
+ring = "0.17"
 rcgen = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
