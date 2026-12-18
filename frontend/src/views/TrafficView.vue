@@ -97,7 +97,7 @@ async function load() {
     rows.value = await api.listLogs({
       minutes: filter.minutes,
       limit: 200,
-      siteId: localScope.value ?? undefined,
+      site_id: localScope.value ?? undefined,
       status: filter.status ?? undefined,
       host: filter.host.trim() || undefined,
       ip: filter.ip.trim() || undefined,

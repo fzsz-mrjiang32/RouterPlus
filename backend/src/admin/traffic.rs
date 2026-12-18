@@ -24,7 +24,15 @@ pub struct LogsQuery {
 }
 
 #[utoipa::path(operation_id = "list_traffic_logs", get, path = "/api/traffic/logs", tag = "traffic",
-    params(("minutes" = Option<i64>, Query, description = "最近多少分钟"), ("limit" = Option<i64>, Query, description = "条数上限")),
+    params(
+        ("minutes" = Option<i64>, Query, description = "最近多少分钟"),
+        ("limit" = Option<i64>, Query, description = "条数上限"),
+        ("site_id" = Option<i64>, Query, description = "只看某个站点（不传 = 全部）"),
+        ("status" = Option<i64>, Query, description = "精确状态码"),
+        ("host" = Option<String>, Query, description = "Host 包含"),
+        ("ip" = Option<String>, Query, description = "客户端 IP 包含"),
+        ("path" = Option<String>, Query, description = "路径包含")
+    ),
     responses((status = 200, body = Vec<TrafficLog>)))]
 pub async fn logs(
     State(st): State<Arc<AppState>>,
@@ -46,6 +54,13 @@ pub async fn logs(
 #[derive(Debug, Deserialize)]
 pub struct OverviewQuery {
     pub minutes: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeriesQuery {
+    pub minutes: Option<i64>,
+    /// 只看某个站点；不传 = 全部站点
+    pub site_id: Option<i64>,
 }
 
 #[utoipa::path(operation_id = "get_overview", get, path = "/api/stats/overview", tag = "stats", params(("minutes" = Option<i64>, Query, description = "统计窗口（分钟）")), responses((status = 200, body = Overview)))]
@@ -232,35 +247,78 @@ pub struct StatsSeries {
 
 /// 概览折线图数据：按分钟的请求/拦截/平均响应时间 + 进程资源快照。
 #[utoipa::path(operation_id = "stats_series", get, path = "/api/stats/series", tag = "stats",
-    params(("minutes" = Option<i64>, Query, description = "统计窗口（分钟，默认 60）")),
+    params(
+        ("minutes" = Option<i64>, Query, description = "统计窗口（分钟，默认 60）"),
+        ("site_id" = Option<i64>, Query, description = "只看某个站点（不传 = 全部）")
+    ),
     responses((status = 200, body = StatsSeries)))]
 pub async fn series(
     State(st): State<std::sync::Arc<AppState>>,
-    Query(q): Query<OverviewQuery>,
+    Query(q): Query<SeriesQuery>,
 ) -> AppResult<axum::Json<StatsSeries>> {
     let minutes = q.minutes.unwrap_or(60).clamp(5, 24 * 60);
     let since_minute = (crate::store::now() - minutes * 60) / 60;
+    let site = q.site_id;
 
-    let agg: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT minute, SUM(requests) FROM traffic_agg WHERE minute >= ? GROUP BY minute ORDER BY minute",
-    )
-    .bind(since_minute)
-    .fetch_all(&st.db)
-    .await?;
+    let agg: Vec<(i64, i64)> = match site {
+        Some(id) => {
+            sqlx::query_as(
+                "SELECT minute, SUM(requests) FROM traffic_agg WHERE minute >= ? AND site_id = ? GROUP BY minute ORDER BY minute",
+            )
+            .bind(since_minute)
+            .bind(id)
+            .fetch_all(&st.db)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT minute, SUM(requests) FROM traffic_agg WHERE minute >= ? GROUP BY minute ORDER BY minute",
+            )
+            .bind(since_minute)
+            .fetch_all(&st.db)
+            .await?
+        }
+    };
 
-    let dur: Vec<(i64, f64)> = sqlx::query_as(
-        "SELECT ts / 60 AS m, AVG(duration_ms) FROM traffic_logs WHERE ts >= ? GROUP BY m",
-    )
-    .bind(since_minute * 60)
-    .fetch_all(&st.db)
-    .await?;
+    let dur: Vec<(i64, f64)> = match site {
+        Some(id) => {
+            sqlx::query_as(
+                "SELECT ts / 60 AS m, AVG(duration_ms) FROM traffic_logs WHERE ts >= ? AND site_id = ? GROUP BY m",
+            )
+            .bind(since_minute * 60)
+            .bind(id)
+            .fetch_all(&st.db)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT ts / 60 AS m, AVG(duration_ms) FROM traffic_logs WHERE ts >= ? GROUP BY m",
+            )
+            .bind(since_minute * 60)
+            .fetch_all(&st.db)
+            .await?
+        }
+    };
 
-    let blocked: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT ts / 60 AS m, COUNT(*) FROM traffic_logs WHERE blocked = 1 AND ts >= ? GROUP BY m",
-    )
-    .bind(since_minute * 60)
-    .fetch_all(&st.db)
-    .await?;
+    let blocked: Vec<(i64, i64)> = match site {
+        Some(id) => {
+            sqlx::query_as(
+                "SELECT ts / 60 AS m, COUNT(*) FROM traffic_logs WHERE blocked = 1 AND ts >= ? AND site_id = ? GROUP BY m",
+            )
+            .bind(since_minute * 60)
+            .bind(id)
+            .fetch_all(&st.db)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                "SELECT ts / 60 AS m, COUNT(*) FROM traffic_logs WHERE blocked = 1 AND ts >= ? GROUP BY m",
+            )
+            .bind(since_minute * 60)
+            .fetch_all(&st.db)
+            .await?
+        }
+    };
 
     use std::collections::BTreeMap;
     let mut map: BTreeMap<i64, SeriesPoint> = BTreeMap::new();

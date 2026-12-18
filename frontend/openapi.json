@@ -831,6 +831,16 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "site_id",
+            "in": "query",
+            "description": "只看某个站点（不传 = 全部）",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -892,6 +902,53 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "site_id",
+            "in": "query",
+            "description": "只看某个站点（不传 = 全部）",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "精确状态码",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Host 包含",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ip",
+            "in": "query",
+            "description": "客户端 IP 包含",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "description": "路径包含",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

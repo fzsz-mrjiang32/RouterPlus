@@ -1604,6 +1604,8 @@ export interface operations {
             query?: {
                 /** @description 统计窗口（分钟，默认 60） */
                 minutes?: number;
+                /** @description 只看某个站点（不传 = 全部） */
+                site_id?: number;
             };
             header?: never;
             path?: never;
@@ -1647,6 +1649,16 @@ export interface operations {
                 minutes?: number;
                 /** @description 条数上限 */
                 limit?: number;
+                /** @description 只看某个站点（不传 = 全部） */
+                site_id?: number;
+                /** @description 精确状态码 */
+                status?: number;
+                /** @description Host 包含 */
+                host?: string;
+                /** @description 客户端 IP 包含 */
+                ip?: string;
+                /** @description 路径包含 */
+                path?: string;
             };
             header?: never;
             path?: never;

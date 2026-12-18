@@ -2967,3 +2967,117 @@ async fn rule_order_updates_priority() {
         "失败的重排必须整体回滚（保持上一次成功的结果）"
     );
 }
+
+/// 站点作用域的流量与曲线必须真的按 site_id 过滤（前端曾把参数写成 siteId）。
+#[tokio::test]
+async fn traffic_logs_and_series_filter_by_site() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    for (name, host) in [("站点 A", "a.local"), ("站点 B", "b.local")] {
+        create_site(
+            &client,
+            &h.base,
+            &token,
+            json!({
+                "name": name, "serverNames": [host],
+                "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+            }),
+        )
+        .await;
+    }
+    let sites: Value = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id_of = |name: &str| {
+        sites
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (a, b) = (id_of("站点 A"), id_of("站点 B"));
+
+    for _ in 0..3 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "a.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "b.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+
+    let logs: Value = client
+        .get(format!(
+            "{}/api/traffic/logs?minutes=10&limit=50&site_id={a}",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = logs.as_array().unwrap();
+    assert_eq!(rows.len(), 3, "站点 A 只应有 3 条");
+    assert!(rows.iter().all(|r| r["siteId"] == a));
+
+    let series: Value = client
+        .get(format!(
+            "{}/api/stats/series?minutes=10&site_id={a}",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let total: i64 = series["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["requests"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 3, "站点 A 的曲线只应统计自己的请求");
+
+    let all: Value = client
+        .get(format!(
+            "{}/api/stats/series?minutes=10&site_id={b}",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let total_b: i64 = all["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["requests"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total_b, 2, "站点 B 只应统计 2 条");
+}

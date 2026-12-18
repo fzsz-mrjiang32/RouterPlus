@@ -115,15 +115,19 @@ export const api = {
     host?: string
     ip?: string
     path?: string
-    siteId?: number
+    site_id?: number
   }) => unwrap(client.GET('/api/traffic/logs', { params: { query } })),
   trafficDetail: (id: number) =>
     unwrap(client.GET('/api/traffic/{id}/detail', { params: { path: { id } } })),
   wsSessions: () => unwrap(client.GET('/api/ws/sessions')),
   overview: (minutes = 60) =>
     unwrap(client.GET('/api/stats/overview', { params: { query: { minutes } } })),
-  statsSeries: (minutes = 60) =>
-    unwrap(client.GET('/api/stats/series', { params: { query: { minutes } } })),
+  statsSeries: (minutes = 60, siteId?: number) =>
+    unwrap(
+      client.GET('/api/stats/series', {
+        params: { query: siteId == null ? { minutes } : { minutes, site_id: siteId } },
+      }),
+    ),
 
   // 证书
   listCerts: () => unwrap(client.GET('/api/certs')),
