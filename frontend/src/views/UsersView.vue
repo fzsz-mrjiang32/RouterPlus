@@ -5,6 +5,7 @@ import {
   useDialog, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 import { api, type User } from '../api'
 import { formatTime } from '../utils/format'
 
@@ -166,6 +167,23 @@ onMounted(load)
       </n-form>
     </n-card>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading">
+      <template #card="{ row }">
+        <div class="list-card">
+          <div class="list-top">
+            <span class="mono list-name">{{ row.username }}</span>
+            <n-tag size="small" :bordered="false" :type="row.role === 'admin' ? 'info' : 'default'">
+              {{ row.role === 'admin' ? '管理员' : '只读' }}
+            </n-tag>
+          </div>
+          <div class="hint">创建于 {{ formatTime(row.createdAt) }}</div>
+          <div class="list-ops" @click.stop>
+            <n-button size="tiny" quaternary @click="resetPassword(row)">重置口令</n-button>
+            <n-button size="tiny" quaternary @click="toggleRole(row)">{{ row.role === 'admin' ? '降为只读' : '设为管理员' }}</n-button>
+            <n-button size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
+          </div>
+        </div>
+      </template>
+    </ResponsiveTable>
   </div>
 </template>

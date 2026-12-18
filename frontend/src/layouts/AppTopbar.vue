@@ -2,11 +2,18 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { NDropdown, useMessage } from 'naive-ui'
-import { ChevronRight, MonitorSmartphone, Moon, Sun } from '@lucide/vue'
+import { ChevronDown, ChevronLeft, ChevronRight, MonitorSmartphone, Moon, Sun } from '@lucide/vue'
+import type { Site } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useThemeStore } from '../stores/theme'
 
-defineProps<{ inSite: boolean; scopeName: string; pageTitle: string }>()
+const props = defineProps<{
+  inSite: boolean
+  scopeName: string
+  pageTitle: string
+  siteId: number | null
+  sites: Site[]
+}>()
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -24,6 +31,19 @@ const userOptions = [
   { label: '退出登录', key: 'logout' },
 ]
 
+/** 手机端作用域切换：全局 + 所有站点 + 回站点列表，等价于桌面侧栏的「返回」 */
+const scopeOptions = computed(() => [
+  { label: '全局配置', key: '0' },
+  ...props.sites.map((s) => ({ label: s.name, key: String(s.id) })),
+  { type: 'divider', key: 'divider' },
+  { label: '站点列表', key: 'sites' },
+])
+
+function onScope(key: string) {
+  if (key === 'sites') return router.push({ name: 'sites' })
+  router.push({ name: 'site-overview', params: { id: key } })
+}
+
 async function onUser(key: string) {
   if (key === 'profile') return router.push({ name: 'profile' })
   await auth.logout()
@@ -33,7 +53,20 @@ async function onUser(key: string) {
 </script>
 
 <template>
-  <header class="topbar">
+  <header class="topbar" :class="{ 'in-scope': inSite }">
+    <!-- 手机上侧栏整体收起：用「返回 + 作用域下拉」保证永远能回到一级目录 -->
+    <div v-if="inSite" class="mobile-scope">
+      <button class="icon-btn" type="button" aria-label="返回站点列表" @click="router.push({ name: 'sites' })">
+        <ChevronLeft :size="18" />
+      </button>
+      <n-dropdown :options="scopeOptions" trigger="click" placement="bottom-start" @select="onScope">
+        <button class="scope-btn" type="button">
+          <span class="scope-name">{{ scopeName }}</span>
+          <ChevronDown :size="14" />
+        </button>
+      </n-dropdown>
+    </div>
+
     <div class="crumb">
       <span class="crumb-root">{{ inSite ? '站点' : '控制台' }}</span>
       <template v-if="inSite">
@@ -85,6 +118,10 @@ async function onUser(key: string) {
   gap: var(--sp-1);
   min-width: 0;
   font-size: var(--fs-sm);
+}
+
+.mobile-scope {
+  display: none;
 }
 
 .crumb-root,
@@ -188,10 +225,52 @@ async function onUser(key: string) {
     padding: 0 var(--sp-3);
   }
   /* 手机上顶栏只留当前页：站点上下文已经由底栏与页面内容表达 */
+  .topbar.in-scope .crumb {
+    display: none;
+  }
   .crumb-root,
   .crumb-scope,
   .crumb-sep {
     display: none;
+  }
+  .mobile-scope {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+  }
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-ctl-sm);
+    background: var(--surface);
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .scope-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    min-width: 0;
+    max-width: 180px;
+    height: 30px;
+    padding: 0 var(--sp-2);
+    border: 0;
+    border-radius: var(--r-ctl-sm);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .scope-btn .scope-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .ghost-label,
   .user-text {

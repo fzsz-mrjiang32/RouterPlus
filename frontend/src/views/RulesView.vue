@@ -9,6 +9,7 @@ import { GripVertical } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import { api, type Rule, type RuleInput, type Site } from '../api'
 import CodeEditor, { type CodeLanguage } from '../components/CodeEditor.vue'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 
 const route = useRoute()
 const message = useMessage()
@@ -179,6 +180,23 @@ async function dropOn(target: Rule) {
   }
 }
 
+async function move(row: Rule, delta: number) {
+  const list = [...rows.value]
+  const index = list.findIndex((r) => r.id === row.id)
+  const target = index + delta
+  if (index < 0 || target < 0 || target >= list.length) return
+  const [moved] = list.splice(index, 1)
+  list.splice(target, 0, moved)
+  rows.value = list
+  try {
+    await api.reorderRules(list.map((r) => r.id))
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '排序失败')
+  } finally {
+    await load()
+  }
+}
+
 function rowProps(row: Rule) {
   return {
     draggable: true,
@@ -240,14 +258,30 @@ onMounted(load)
       <n-button type="primary" @click="openCreate">新建规则</n-button>
     </div>
 
-    <n-data-table
-      :columns="columns"
-      :data="rows"
-      :loading="loading"
-      :bordered="false"
-      :row-props="rowProps"
-    />
-    <div class="hint mt-10px">拖动左侧手柄调整顺序：越靠前优先级越高（priority 10、20、30…）。</div>
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" :row-props="rowProps">
+      <template #card="{ row }">
+        <div class="rule-card">
+          <div class="rule-top">
+            <span class="rule-name">{{ row.name }}</span>
+            <n-tag size="small" :bordered="false" :type="row.enabled ? 'success' : 'default'">
+              {{ row.enabled ? '启用' : '停用' }}
+            </n-tag>
+          </div>
+          <div class="rule-path mono">{{ row.matchMethod }} {{ row.matchPath || '*' }}</div>
+          <div class="rule-meta">
+            <span class="hint">{{ row.action }} · 优先级 {{ row.priority }}</span>
+            <span class="hint">{{ siteName(row.siteId) }}</span>
+          </div>
+          <div class="rule-ops" @click.stop>
+            <n-button size="tiny" quaternary :disabled="rows[0]?.id === row.id" @click="move(row, -1)">上移</n-button>
+            <n-button size="tiny" quaternary :disabled="rows[rows.length - 1]?.id === row.id" @click="move(row, 1)">下移</n-button>
+            <n-button size="tiny" quaternary @click="openEdit(row)">编辑</n-button>
+            <n-button size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
+          </div>
+        </div>
+      </template>
+    </ResponsiveTable>
+    <div class="hint mt-10px">桌面拖动左侧手柄、手机用上移/下移调整顺序：越靠前优先级越高。</div>
 
     <n-drawer v-model:show="showForm" :width="480" placement="right">
       <n-drawer-content :title="editingId == null ? '新建规则' : '编辑规则'">
@@ -318,4 +352,10 @@ onMounted(load)
   color: var(--muted);
   cursor: grab;
 }
+.rule-card { display: flex; flex-direction: column; gap: var(--sp-1); }
+.rule-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.rule-name { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.rule-path { font-size: var(--fs-sm); color: var(--ink-2); word-break: break-all; }
+.rule-meta { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.rule-ops { display: flex; justify-content: flex-end; gap: var(--sp-1); margin-top: var(--sp-1); }
 </style>

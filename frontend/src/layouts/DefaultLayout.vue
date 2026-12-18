@@ -27,6 +27,7 @@ const siteId = computed(() => {
 const inSite = computed(() => siteId.value !== null)
 const isGlobalScope = computed(() => siteId.value === 0)
 const site = ref<Site | null>(null)
+const sites = ref<Site[]>([])
 
 const groups = computed(() => (inSite.value ? siteGroups(isGlobalScope.value) : GLOBAL_GROUPS))
 const activeKey = computed(() => String(route.name ?? 'dashboard'))
@@ -39,7 +40,7 @@ const scopeName = computed(() =>
   isGlobalScope.value ? '全局配置' : site.value?.name ?? (siteId.value ? `站点 #${siteId.value}` : ''),
 )
 const scopeMeta = computed(() => {
-  if (isGlobalScope.value) return '所有站点继承'
+  if (isGlobalScope.value) return ''
   const names = site.value?.serverNames ?? []
   return names.length ? names.join(' · ') : '兜底站点'
 })
@@ -52,6 +53,11 @@ const pageTitle = computed(() => {
 })
 
 async function loadSite() {
+  try {
+    sites.value = (await api.listSites()).filter((s) => !s.system)
+  } catch {
+    sites.value = []
+  }
   if (!siteId.value || isGlobalScope.value) {
     site.value = null
     return
@@ -117,7 +123,13 @@ watch(siteId, loadSite)
         <span>Under Attack 已开启 · {{ attackLabel }}</span>
         <button type="button" @click="router.push({ name: 'site-settings', params: { id: '0' } })">调整</button>
       </div>
-      <AppTopbar :in-site="inSite" :scope-name="scopeName" :page-title="pageTitle" />
+      <AppTopbar
+        :in-site="inSite"
+        :scope-name="scopeName"
+        :page-title="pageTitle"
+        :site-id="siteId"
+        :sites="sites"
+      />
       <main class="content">
         <router-view />
       </main>

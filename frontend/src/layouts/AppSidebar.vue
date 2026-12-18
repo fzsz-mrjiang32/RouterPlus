@@ -37,7 +37,7 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
       </div>
       <div class="scope-text">
         <div class="scope-name">{{ scopeName }}</div>
-        <div class="scope-meta">{{ scopeMeta }}</div>
+        <div v-if="scopeMeta" class="scope-meta">{{ scopeMeta }}</div>
       </div>
     </div>
 

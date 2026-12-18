@@ -148,6 +148,56 @@ a {
   color: var(--muted);
 }
 
+/* ── 数据面板：概览与站点概览共用 ───────────────────────────── */
+.panel {
+  padding: var(--sp-5);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.panel + .panel {
+  margin-top: var(--sp-3);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.panel-sub {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.legend {
+  display: flex;
+  gap: var(--sp-4);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.dot.brand { background: var(--brand); }
+.dot.bad { background: var(--bad); }
+
+/* 手机卡片里通用的「标题 + 元信息 + 操作」排布 */
+.list-card { display: flex; flex-direction: column; gap: var(--sp-1); }
+.list-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.list-name { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.list-ops { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1); margin-top: var(--sp-1); }
+
 /* ── Naive UI：只做统一，不逐组件重画 ───────────────────────── */
 .n-card {
   border: 1px solid var(--line-soft);
@@ -197,6 +247,22 @@ a {
   }
   .n-data-table .n-data-table-wrapper {
     overflow-x: auto;
+  }
+  /* 行内表单在手机上改为纵向，否则固定宽度的输入框会把页面撑出横向滚动 */
+  .n-form--inline {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-2);
+  }
+  .n-form--inline .n-form-item {
+    width: 100%;
+  }
+  .n-form--inline .n-input,
+  .n-form--inline .n-input-number,
+  .n-form--inline .n-select,
+  .n-form--inline .n-base-selection {
+    width: 100%;
   }
 }
 

@@ -5,6 +5,7 @@ import {
   useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 import { useRoute } from 'vue-router'
 import { api, type Cert } from '../api'
 import { formatRemain, formatTime } from '../utils/format'
@@ -123,7 +124,21 @@ onMounted(load)
       </n-space>
     </div>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading">
+      <template #card="{ row }">
+        <div class="list-card">
+          <div class="list-top">
+            <span class="mono list-name">{{ row.domain }}</span>
+            <n-tag size="small" :bordered="false">{{ formatRemain(row.expiresAt) }}</n-tag>
+          </div>
+          <div class="hint">{{ row.altNames.length ? row.altNames.join(', ') : '无备用域名' }}</div>
+          <div class="hint">创建于 {{ formatTime(row.createdAt) }}</div>
+          <div class="list-ops" @click.stop>
+            <n-button size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
+          </div>
+        </div>
+      </template>
+    </ResponsiveTable>
 
     <n-modal v-model:show="showSelfSigned" preset="card" title="生成自签证书" class="w-460px">
       <n-form label-placement="top">

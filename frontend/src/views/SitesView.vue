@@ -176,7 +176,7 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h2 class="page-title">站点</h2>
-        <div class="page-sub">按 Host 把请求转发到上游；规则 / WAF / 证书在站点内配置，未配置的继承全局</div>
+        <div class="page-sub">按 Host 把请求转发到上游</div>
       </div>
       <n-space>
         <n-button tertiary @click="router.push('/sites/0')">全局规则 / WAF</n-button>

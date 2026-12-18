@@ -3,7 +3,14 @@
 import { computed, defineComponent, h, onMounted, onUnmounted, ref } from 'vue'
 import { NDataTable } from 'naive-ui'
 
-const props = withDefaults(defineProps<{ columns: any[]; data: any[]; loading?: boolean; maxHeight?: number; rowKey?: string }>(), {
+const props = withDefaults(defineProps<{
+  columns: any[]
+  data: any[]
+  loading?: boolean
+  maxHeight?: number
+  rowKey?: string
+  rowProps?: (row: any) => Record<string, unknown>
+}>(), {
   loading: false,
   maxHeight: 560,
 })
@@ -35,7 +42,7 @@ function cell(col: any, row: any) {
     :loading="loading"
     :bordered="false"
     :max-height="maxHeight"
-    :row-props="(row: any) => ({ style: 'cursor:pointer', onClick: () => emit('row-click', row) })"
+    :row-props="(row: any) => ({ style: 'cursor:pointer', onClick: () => emit('row-click', row), ...(props.rowProps?.(row) ?? {}) })"
   />
   <div v-else class="cards">
     <div v-for="(row, i) in data" :key="row[rowKey ?? 'id'] ?? i" class="card" @click="emit('row-click', row)">

@@ -5,6 +5,7 @@ import {
   NSpace, NTag, useDialog, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
+import ResponsiveTable from '../components/ResponsiveTable.vue'
 import { api, type ApiKey } from '../api'
 import { formatRemain, formatTime } from '../utils/format'
 
@@ -182,7 +183,26 @@ onMounted(load)
       </n-form>
     </n-card>
 
-    <n-data-table :columns="columns" :data="rows" :loading="loading" :bordered="false" />
+    <ResponsiveTable :columns="columns" :data="rows" :loading="loading">
+      <template #card="{ row }">
+        <div class="list-card">
+          <div class="list-top">
+            <span class="list-name">{{ row.name }}</span>
+            <span class="mono hint">{{ row.prefix }}</span>
+          </div>
+          <div class="row">
+            <n-tag v-for="s in row.scopes" :key="s" size="small" :bordered="false">{{ s }}</n-tag>
+          </div>
+          <div class="hint">
+            有效期 {{ row.expiresAt ? formatRemain(row.expiresAt) : '永久' }} · 最近使用
+            {{ row.lastUsedAt ? formatTime(row.lastUsedAt) : '从未' }}
+          </div>
+          <div class="list-ops" @click.stop>
+            <n-button size="tiny" quaternary type="error" @click="remove(row)">吊销</n-button>
+          </div>
+        </div>
+      </template>
+    </ResponsiveTable>
   </div>
 </template>
 
