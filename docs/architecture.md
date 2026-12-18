@@ -53,6 +53,7 @@ capabilities.yaml              能力登记表（界面 ↔ 接口 ↔ e2e）
 ## 设计取舍
 
 - **单二进制**：一个 `rp` 进程同时跑数据面、管理面、静态资源；`admin_listen` 再开一个只含管理面的本机端口。不再有进程间 JSON-RPC、pid 编排和 `bootstrap`。
+- **一条流量能自证**：摘要同时写入入口地址、TLS 版本、缓存状态、压缩算法、回源耗时与追踪号（`x-trace-id` 同源），不靠事后推断——缓存命中与压缩都是数据面当时的事实。
 - **热更新靠快照**：站点 / 规则 / WAF / 封禁 / 证书都是「读库 → 编译 → `ArcSwap` 整体替换」，读路径无锁；写入接口保存后立刻 reload，证书由 SNI 解析器每次握手取最新快照，不需要重启监听。
 - **运行期参数也是快照**：采集上限、缓存容量、环回放行、登录限速放在 `ArcSwap<RuntimeCfg>` 里，`runtime_cfg` 表按字段存（带 `updated_at`）；设置页保存后整块替换，同时把容量推给缓存、把阈值推给登录限速器。`rp.toml` 只作为首次启动默认值，库里的值优先——不会出现「文件里改了、面板改了，实际用的还是第三个数」。
 - **SQL 显式写**：不用 ORM、不用编译期检查宏（`query!` 需要连库），迁移文件是唯一 schema 来源；查询集中在 `store.rs`，改表只动两处。
@@ -98,7 +99,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 ```bash
 cargo xtask check                 # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI（仓库根目录）
-cd backend && cargo test          # 27 项单测 + 34 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
+cd backend && cargo test          # 27 项单测 + 35 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 
