@@ -2,9 +2,9 @@
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
-  NForm, NFormItem, NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag,
-  useMessage,
+  NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
 } from 'naive-ui'
+import { RotateCcw, Search, SlidersHorizontal, X } from '@lucide/vue'
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
 import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
@@ -28,68 +28,134 @@ let wsTimer: number | undefined
 
 const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
 const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
-/** 手机上默认收起筛选面板（表格已经很窄了） */
 const showFilter = ref(false)
-const draft = reactive({
-  host: '',
-  ip: '',
-  path: '',
-  status: null as number | null,
-  minutes: 60,
-})
+/** 工具条的快速搜索：只匹配路径，回车/查询即生效 */
+const keyword = ref('')
+
+type FilterField = 'path' | 'host' | 'ip' | 'status'
+const FIELD_LABELS: Record<FilterField, string> = {
+  path: '路径',
+  host: 'Host',
+  ip: '客户端 IP',
+  status: '状态码',
+}
+const FIELD_PLACEHOLDER: Record<FilterField, string> = {
+  path: '/api',
+  host: 'demo.local',
+  ip: '203.0.113.',
+  status: '404',
+}
+const ALL_FIELDS: FilterField[] = ['path', 'host', 'ip', 'status']
 const minutesOptions = [
   { label: '最近 15 分钟', value: 15 },
   { label: '最近 1 小时', value: 60 },
   { label: '最近 6 小时', value: 360 },
   { label: '最近 24 小时', value: 1440 },
 ]
-type FilterKey = 'host' | 'ip' | 'path' | 'status'
+
+/** 弹窗内的草稿：只有点「应用」才回写 filter（取消不影响列表） */
+const draftConds = ref<{ field: FilterField; value: string }[]>([])
+const draftMinutes = ref(60)
+const picking = ref<FilterField | null>(null)
+const draftValue = ref('')
+
+const usedFields = computed(() => new Set(draftConds.value.map((c) => c.field)))
 const activeCount = computed(
   () => [filter.host, filter.ip, filter.path, filter.status].filter((v) => v !== '' && v !== null && v !== undefined).length,
 )
 const rangeLabel = computed(
   () => minutesOptions.find((o) => o.value === filter.minutes)?.label ?? '最近 1 小时',
 )
-/** 已生效条件做成可删除的胶囊：手机上不再挤一行说明文字 */
 const chips = computed(() => {
-  const out: { key: FilterKey; text: string }[] = []
-  if (filter.host) out.push({ key: 'host', text: `Host~${filter.host}` })
-  if (filter.ip) out.push({ key: 'ip', text: `IP~${filter.ip}` })
-  if (filter.path) out.push({ key: 'path', text: `路径~${filter.path}` })
-  if (filter.status) out.push({ key: 'status', text: `状态 ${filter.status}` })
+  const out: { field: FilterField; text: string }[] = []
+  if (filter.path) out.push({ field: 'path', text: filter.path })
+  if (filter.host) out.push({ field: 'host', text: filter.host })
+  if (filter.ip) out.push({ field: 'ip', text: filter.ip })
+  if (filter.status) out.push({ field: 'status', text: String(filter.status) })
   return out
 })
+
+function condsFromFilter() {
+  const out: { field: FilterField; value: string }[] = []
+  if (filter.path) out.push({ field: 'path', value: filter.path })
+  if (filter.host) out.push({ field: 'host', value: filter.host })
+  if (filter.ip) out.push({ field: 'ip', value: filter.ip })
+  if (filter.status) out.push({ field: 'status', value: String(filter.status) })
+  return out
+}
+
+function openFilter() {
+  draftConds.value = condsFromFilter()
+  draftMinutes.value = filter.minutes
+  picking.value = null
+  draftValue.value = ''
+  showFilter.value = true
+}
+
+function chooseField(field: FilterField) {
+  if (usedFields.value.has(field)) return
+  picking.value = field
+  draftValue.value = ''
+}
+
+function editCond(cond: { field: FilterField; value: string }) {
+  picking.value = cond.field
+  draftValue.value = cond.value
+  draftConds.value = draftConds.value.filter((c) => c.field !== cond.field)
+}
+
+function commitPicking() {
+  const field = picking.value
+  const value = draftValue.value.trim()
+  if (!field || !value) return
+  draftConds.value = draftConds.value.filter((c) => c.field !== field)
+  draftConds.value.push({ field, value })
+  picking.value = null
+  draftValue.value = ''
+}
+
+function removeDraft(index: number) {
+  draftConds.value.splice(index, 1)
+}
+
+function clearDraft() {
+  draftConds.value = []
+  picking.value = null
+  draftValue.value = ''
+}
+
 function applyFilter() {
-  filter.host = draft.host
-  filter.ip = draft.ip
-  filter.path = draft.path
-  filter.status = draft.status
-  filter.minutes = draft.minutes
+  const valueOf = (field: FilterField) =>
+    draftConds.value.find((c) => c.field === field)?.value ?? ''
+  const status = Number(valueOf('status'))
+  filter.path = valueOf('path')
+  filter.host = valueOf('host')
+  filter.ip = valueOf('ip')
+  filter.status = Number.isFinite(status) && status > 0 ? status : null
+  filter.minutes = draftMinutes.value
+  keyword.value = filter.path
   showFilter.value = false
   load()
 }
-function resetFilter() {
-  draft.host = draft.ip = draft.path = ''
-  draft.status = null
-  draft.minutes = 60
-}
-function openFilter() {
-  draft.host = filter.host
-  draft.ip = filter.ip
-  draft.path = filter.path
-  draft.status = filter.status
-  draft.minutes = filter.minutes
-  showFilter.value = true
-}
-function clearChip(key: FilterKey) {
-  filter[key] = key === 'status' ? (null as never) : ('' as never)
+
+function clearChip(field: FilterField) {
+  filter[field] = field === 'status' ? (null as never) : ('' as never)
+  if (field === 'path') keyword.value = ''
   load()
 }
+
 function clearAll() {
   filter.host = filter.ip = filter.path = ''
   filter.status = null
+  keyword.value = ''
   load()
 }
+
+function searchByKeyword() {
+  filter.path = keyword.value.trim()
+  load()
+}
+
 const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
 const banBusy = ref(false)
 const replayBusy = ref(false)
@@ -285,42 +351,120 @@ onUnmounted(() => {
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
     </n-card>
 
-    <div class="toolbar">
-      <n-button size="small" type="primary" secondary @click="openFilter">
-        筛选{{ activeCount ? ` · ${activeCount}` : '' }}
-      </n-button>
-      <span class="range-chip" role="button" tabindex="0" @click="openFilter" @keyup.enter="openFilter">
-        {{ rangeLabel }}
-      </span>
-      <span v-for="chip in chips" :key="chip.key" class="filter-chip">
-        {{ chip.text }}
-        <button type="button" :aria-label="`移除 ${chip.text}`" @click="clearChip(chip.key)">×</button>
-      </span>
-      <button v-if="chips.length" type="button" class="clear-all" @click="clearAll">清除</button>
+    <div class="fbar">
+      <div class="fbar-main">
+        <n-input
+          v-model:value="keyword"
+          size="small"
+          clearable
+          placeholder="按路径搜索，回车查询"
+          class="fbar-search"
+          @keyup.enter="searchByKeyword"
+        >
+          <template #prefix><Search :size="14" /></template>
+        </n-input>
+        <n-button size="small" secondary type="primary" @click="openFilter">
+          <template #icon><SlidersHorizontal :size="14" /></template>
+          筛选{{ activeCount ? ` · ${activeCount}` : '' }}
+        </n-button>
+        <n-button size="small" type="primary" @click="searchByKeyword">查询</n-button>
+        <n-button
+          v-if="activeCount || keyword"
+          size="small"
+          quaternary
+          title="清空筛选"
+          @click="clearAll"
+        >
+          <template #icon><RotateCcw :size="14" /></template>
+        </n-button>
+      </div>
+
+      <div class="fbar-chips">
+        <button type="button" class="fchip fchip--range" @click="openFilter">
+          <span class="fchip-label">时间</span>
+          <span class="fchip-value">{{ rangeLabel }}</span>
+        </button>
+        <span v-for="chip in chips" :key="chip.field" class="fchip">
+          <button type="button" class="fchip-main" @click="openFilter">
+            <span class="fchip-label">{{ FIELD_LABELS[chip.field] }}</span>
+            <span class="fchip-value">{{ chip.text }}</span>
+          </button>
+          <button type="button" class="fchip-x" :aria-label="`移除 ${chip.field}`" @click="clearChip(chip.field)">
+            <X :size="11" />
+          </button>
+        </span>
+      </div>
     </div>
 
     <n-modal v-model:show="showFilter" preset="card" title="筛选流量" class="filter-modal">
-      <n-form label-placement="top" :show-feedback="false">
-        <n-form-item label="时间范围">
-          <n-select v-model:value="draft.minutes" :options="minutesOptions" />
-        </n-form-item>
-        <n-form-item label="Host">
-          <n-input v-model:value="draft.host" placeholder="包含，例如 demo.local" clearable />
-        </n-form-item>
-        <n-form-item label="客户端 IP">
-          <n-input v-model:value="draft.ip" placeholder="包含，例如 203.0.113." clearable />
-        </n-form-item>
-        <n-form-item label="路径">
-          <n-input v-model:value="draft.path" placeholder="包含，例如 /api" clearable />
-        </n-form-item>
-        <n-form-item label="状态码">
-          <n-input-number v-model:value="draft.status" placeholder="精确匹配" :min="100" :max="599" clearable class="w-full" />
-        </n-form-item>
-      </n-form>
+      <div class="fdlg">
+        <div class="fdlg-block">
+          <div class="fdlg-head">时间范围</div>
+          <div class="fdlg-fields">
+            <button
+              v-for="option in minutesOptions"
+              :key="option.value"
+              type="button"
+              class="fdlg-field"
+              :class="{ on: draftMinutes === option.value }"
+              @click="draftMinutes = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="fdlg-block">
+          <div class="fdlg-head">
+            <span>已添加条件 {{ draftConds.length }}</span>
+            <button v-if="draftConds.length" type="button" class="fdlg-clear" @click="clearDraft">清空</button>
+          </div>
+          <div v-if="!draftConds.length" class="fdlg-empty">还没有条件：从下面选一个字段</div>
+          <div v-else class="fdlg-conds">
+            <span v-for="(cond, index) in draftConds" :key="cond.field" class="fchip fchip--draft">
+              <button type="button" class="fchip-main" @click="editCond(cond)">
+                <span class="fchip-label">{{ FIELD_LABELS[cond.field] }}</span>
+                <span class="fchip-value">{{ cond.value }}</span>
+              </button>
+              <button type="button" class="fchip-x" @click="removeDraft(index)"><X :size="11" /></button>
+            </span>
+          </div>
+        </div>
+
+        <div class="fdlg-block">
+          <div class="fdlg-head">添加条件</div>
+          <div class="fdlg-fields">
+            <button
+              v-for="field in ALL_FIELDS"
+              :key="field"
+              type="button"
+              class="fdlg-field"
+              :class="{ on: picking === field, used: usedFields.has(field) }"
+              :disabled="usedFields.has(field)"
+              @click="chooseField(field)"
+            >
+              {{ FIELD_LABELS[field] }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="picking" class="fdlg-block">
+          <div class="fdlg-head">{{ FIELD_LABELS[picking] }}</div>
+          <div class="fdlg-value">
+            <n-input
+              v-model:value="draftValue"
+              :placeholder="FIELD_PLACEHOLDER[picking]"
+              @keyup.enter="commitPicking"
+            />
+            <n-button type="primary" :disabled="!draftValue.trim()" @click="commitPicking">添加</n-button>
+          </div>
+        </div>
+      </div>
       <template #footer>
         <div class="modal-actions">
-          <n-button quaternary @click="resetFilter">重置</n-button>
-          <n-button type="primary" @click="applyFilter">应用筛选</n-button>
+          <n-button quaternary @click="clearDraft">清空条件</n-button>
+          <n-button @click="showFilter = false">取消</n-button>
+          <n-button type="primary" @click="applyFilter">应用</n-button>
         </div>
       </template>
     </n-modal>
@@ -474,34 +618,68 @@ onUnmounted(() => {
 .chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
 .trace { margin-left: auto; color: var(--muted); }
 .ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
-.toolbar { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
-.range-chip {
-  padding: 2px var(--sp-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-pill);
-  font-size: var(--fs-sm);
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.filter-chip {
+.fbar { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.fbar-main { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.fbar-search { flex: 1 1 180px; min-width: 0; }
+.fbar-chips { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.fchip {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
   padding: 2px var(--sp-2);
+  border: 1px solid var(--line-soft);
   border-radius: var(--r-pill);
-  background: var(--brand-soft);
-  color: var(--brand);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
   font-size: var(--fs-sm);
 }
-.filter-chip button {
+.fchip--range { color: var(--muted); }
+.fchip-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-1);
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: var(--fs-md);
-  line-height: 1;
+  font: inherit;
   cursor: pointer;
 }
-.clear-all {
+.fchip-label { color: var(--muted); }
+.fchip-value { color: var(--ink); font-weight: 500; }
+.fchip-x {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fchip-x:hover { background: var(--hover); color: var(--ink); }
+.fdlg { display: flex; flex-direction: column; gap: var(--sp-4); }
+.fdlg-block { display: flex; flex-direction: column; gap: var(--sp-2); }
+.fdlg-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); color: var(--muted); }
+.fdlg-fields { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.fdlg-field {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-ctl-sm);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.fdlg-field:hover { border-color: var(--brand-line); color: var(--brand); }
+.fdlg-field.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.fdlg-field.used { opacity: 0.45; cursor: not-allowed; }
+.fdlg-empty { font-size: var(--fs-sm); color: var(--muted); }
+.fdlg-conds { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.fchip--draft { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand); }
+.fdlg-clear {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -510,28 +688,11 @@ onUnmounted(() => {
   text-decoration: underline;
   cursor: pointer;
 }
+.fdlg-value { display: flex; gap: var(--sp-2); }
+.fdlg-value > :first-child { flex: 1; }
 .modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 @media (max-width: 640px) {
   .modal-actions { flex-direction: column-reverse; }
   .modal-actions > * { width: 100%; }
-}
-.section-label {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-bottom: var(--sp-1);
-}
-.body-box {
-  margin: 0;
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-ctl);
-  background: var(--field);
-  font-family: var(--mono);
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 460px;
-  overflow: auto;
 }
 </style>
