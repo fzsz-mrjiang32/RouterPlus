@@ -210,6 +210,14 @@ capabilities:
     since: "neo-2.0.0-a8"
     note: 摘要仍只存最终规则 id，逐条解释在证据层（最多 50 步）
 
+  - id: traffic.ips
+    title: 按客户端 IP 聚合（请求 / 拦截 / 字节 / 最近活跃 / Host 数）
+    status: implemented
+    surface: ["rest:/api/traffic/ips", "console:traffic"]
+    plane: backend/src/store.rs:pub async fn list_ip_summaries
+    e2e: traffic_ips_summarize_clients
+    since: "neo-2.0.0-a11"
+
   - id: traffic.logs
     title: 流量明细（采样落库 + 条件筛选）
     status: implemented
@@ -327,6 +335,15 @@ capabilities:
     plane: frontend/src/views/ProfileView.vue:submit
     e2e: password_change_revokes_other_sessions
     since: "neo-2.0.0-a2"
+
+  - id: profile.avatar
+    title: 头像（data URL 存服务端，随 /me 与登录返回）
+    status: implemented
+    surface: ["console:profile", "rest:/api/auth/avatar"]
+    plane: backend/src/admin/auth.rs:pub async fn set_avatar
+    e2e: avatar_is_stored_server_side
+    since: "neo-2.0.0-a11"
+    note: 只接受 PNG/JPEG/WebP/GIF，解码后 ≤ 256 KiB
 
   - id: apikey.crud
     title: API Key（只存哈希 / scope / 有效期）
