@@ -52,6 +52,62 @@ pub async fn logs(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct IpQuery {
+    pub minutes: Option<i64>,
+    pub site_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IpSummary {
+    pub ip: String,
+    pub requests: i64,
+    pub blocked: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub hosts: i64,
+}
+
+/// 按 IP 聚合：流量页「按 IP」视角与封禁入口共用。
+#[utoipa::path(operation_id = "list_traffic_ips", get, path = "/api/traffic/ips", tag = "traffic",
+    params(
+        ("minutes" = Option<i64>, Query, description = "最近多少分钟"),
+        ("site_id" = Option<i64>, Query, description = "只看某个站点"),
+        ("limit" = Option<i64>, Query, description = "返回条数上限")
+    ),
+    responses((status = 200, body = Vec<IpSummary>)))]
+pub async fn ips(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<IpQuery>,
+) -> AppResult<Json<Vec<IpSummary>>> {
+    let minutes = q.minutes.unwrap_or(1440).clamp(1, 7 * 24 * 60);
+    let rows = store::list_ip_summaries(
+        &st.db,
+        store::now() - minutes * 60,
+        q.site_id,
+        q.limit.unwrap_or(100),
+    )
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| IpSummary {
+                ip: r.ip,
+                requests: r.requests,
+                blocked: r.blocked,
+                bytes_in: r.bytes_in,
+                bytes_out: r.bytes_out,
+                first_seen: r.first_seen,
+                last_seen: r.last_seen,
+                hosts: r.hosts,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OverviewQuery {
     pub minutes: Option<i64>,
 }

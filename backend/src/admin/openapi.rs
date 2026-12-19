@@ -3,7 +3,7 @@ use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 use crate::admin::auth::ChangePasswordRequest;
-use crate::admin::traffic::ReplayResult;
+use crate::admin::traffic::{IpSummary, ReplayResult};
 use crate::models::*;
 
 /// OpenAPI 文档：`GET /api/openapi.json`，也支持 `rp openapi` 离线导出给前端生成类型。
@@ -19,6 +19,8 @@ use crate::models::*;
         crate::admin::auth::logout,
         crate::admin::auth::me,
         crate::admin::auth::change_password,
+        crate::admin::auth::set_avatar,
+        crate::admin::auth::clear_avatar,
         crate::admin::sites::list,
         crate::admin::sites::get_one,
         crate::admin::sites::create,
@@ -40,6 +42,7 @@ use crate::models::*;
         crate::admin::bans::delete,
         crate::admin::bans::check,
         crate::admin::traffic::logs,
+        crate::admin::traffic::ips,
         crate::admin::traffic::overview,
         crate::admin::traffic::series,
         crate::admin::traffic::detail,
@@ -64,7 +67,7 @@ use crate::models::*;
     ),
     components(schemas(
         Site, SiteInput, Rule, RuleInput, WafRule, WafRuleInput, Ban, BanInput, BanCheck,
-        Cert, CertUpload, CertSelfSigned, TrafficLog, Overview, ReplayResult,
+        Cert, CertUpload, CertSelfSigned, TrafficLog, Overview, ReplayResult, IpSummary,
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
     )),

@@ -86,6 +86,45 @@
         }
       }
     },
+    "/api/auth/avatar": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "设置头像：只接受 data:image/(png|jpeg|webp|gif);base64, 且解码后 ≤ 256 KiB。",
+        "operationId": "set_avatar",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "422": {
+            "description": "格式或大小不合法"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "清除头像，回到用户名首字母。",
+        "operationId": "clear_avatar",
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "post": {
         "tags": [
@@ -877,6 +916,62 @@
         }
       }
     },
+    "/api/traffic/ips": {
+      "get": {
+        "tags": [
+          "traffic"
+        ],
+        "summary": "按 IP 聚合：流量页「按 IP」视角与封禁入口共用。",
+        "operationId": "list_traffic_ips",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "description": "最近多少分钟",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "site_id",
+            "in": "query",
+            "description": "只看某个站点",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "返回条数上限",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IpSummary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/traffic/logs": {
       "get": {
         "tags": [
@@ -1427,6 +1522,18 @@
           }
         }
       },
+      "AvatarInput": {
+        "type": "object",
+        "required": [
+          "dataUrl"
+        ],
+        "properties": {
+          "dataUrl": {
+            "type": "string",
+            "description": "data:image/(png|jpeg|webp|gif);base64,..."
+          }
+        }
+      },
       "Ban": {
         "type": "object",
         "description": "封禁条目：`target` 是单个 IP 或 CIDR。",
@@ -1621,6 +1728,52 @@
           }
         }
       },
+      "IpSummary": {
+        "type": "object",
+        "required": [
+          "ip",
+          "requests",
+          "blocked",
+          "bytesIn",
+          "bytesOut",
+          "firstSeen",
+          "lastSeen",
+          "hosts"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesIn": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytesOut": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "firstSeen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hosts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "lastSeen": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -1645,6 +1798,10 @@
           "expiresAt"
         ],
         "properties": {
+          "avatar": {
+            "type": "string",
+            "description": "data URL；空字符串表示没有头像"
+          },
           "expiresAt": {
             "type": "integer",
             "format": "int64"
@@ -1667,6 +1824,10 @@
           "role"
         ],
         "properties": {
+          "avatar": {
+            "type": "string",
+            "description": "data URL；空字符串表示没有头像"
+          },
           "role": {
             "type": "string"
           },
@@ -2295,6 +2456,10 @@
           "createdAt"
         ],
         "properties": {
+          "avatar": {
+            "type": "string",
+            "description": "data URL（空 = 用用户名首字母）"
+          },
           "createdAt": {
             "type": "integer",
             "format": "int64"

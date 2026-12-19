@@ -11,8 +11,11 @@ use axum::Json;
 use crate::admin::{session_cookie, AuthUser, RequestScheme};
 use crate::auth;
 use crate::error::{AppError, AppResult};
+use base64::Engine as _;
+
 use crate::models::*;
 use crate::state::AppState;
+use crate::store;
 
 const SESSION_TTL_SECS: i64 = 7 * 86400;
 
@@ -69,6 +72,7 @@ pub async fn login(
         token: token.clone(),
         username,
         role,
+        avatar: store::get_avatar(&st.db, user_id).await?,
         expires_at,
     })
     .into_response();
@@ -109,11 +113,73 @@ pub async fn logout(
 }
 
 #[utoipa::path(operation_id = "auth_me", get, path = "/api/auth/me", tag = "auth", responses((status = 200, body = MeResponse)))]
-pub async fn me(Extension(user): Extension<AuthUser>) -> Json<MeResponse> {
-    Json(MeResponse {
+pub async fn me(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+) -> AppResult<Json<MeResponse>> {
+    Ok(Json(MeResponse {
+        avatar: store::get_avatar(&st.db, user.id).await?,
         username: user.username,
         role: user.role,
-    })
+    }))
+}
+
+const AVATAR_LIMIT: usize = 256 * 1024;
+
+/// 设置头像：只接受 data:image/(png|jpeg|webp|gif);base64, 且解码后 ≤ 256 KiB。
+#[utoipa::path(operation_id = "set_avatar", put, path = "/api/auth/avatar", tag = "auth",
+    request_body = AvatarInput,
+    responses((status = 204), (status = 422, description = "格式或大小不合法")))]
+pub async fn set_avatar(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+    Json(input): Json<AvatarInput>,
+) -> AppResult<StatusCode> {
+    let raw = input.data_url.trim();
+    let Some((meta, payload)) = raw.split_once(";base64,") else {
+        return Err(AppError::invalid(
+            "dataUrl",
+            "invalid_avatar",
+            "必须是 data:image/...;base64 格式",
+        ));
+    };
+    let mime_ok = matches!(
+        meta,
+        "data:image/png" | "data:image/jpeg" | "data:image/webp" | "data:image/gif"
+    );
+    if !mime_ok {
+        return Err(AppError::invalid(
+            "dataUrl",
+            "invalid_avatar",
+            "只支持 PNG / JPEG / WebP / GIF",
+        ));
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload) else {
+        return Err(AppError::invalid(
+            "dataUrl",
+            "invalid_avatar",
+            "base64 解码失败",
+        ));
+    };
+    if bytes.is_empty() || bytes.len() > AVATAR_LIMIT {
+        return Err(AppError::invalid(
+            "dataUrl",
+            "invalid_avatar",
+            "头像大小必须在 1 B ~ 256 KiB 之间",
+        ));
+    }
+    store::set_avatar(&st.db, user.id, raw).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 清除头像，回到用户名首字母。
+#[utoipa::path(operation_id = "clear_avatar", delete, path = "/api/auth/avatar", tag = "auth", responses((status = 204)))]
+pub async fn clear_avatar(
+    State(st): State<Arc<AppState>>,
+    Extension(user): Extension<AuthUser>,
+) -> AppResult<StatusCode> {
+    store::set_avatar(&st.db, user.id, "").await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]

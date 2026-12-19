@@ -827,6 +827,60 @@ pub async fn get_traffic_log(pool: &SqlitePool, id: i64) -> AppResult<Option<Tra
     }))
 }
 
+/// 按客户端 IP 聚合的流量视角（P? 流量页「按 IP」）。
+pub struct IpSummaryRow {
+    pub ip: String,
+    pub requests: i64,
+    pub blocked: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub hosts: i64,
+}
+
+pub async fn list_ip_summaries(
+    pool: &SqlitePool,
+    since: i64,
+    site_id: Option<i64>,
+    limit: i64,
+) -> AppResult<Vec<IpSummaryRow>> {
+    let sql = match site_id {
+        Some(_) => {
+            "SELECT ip, COUNT(*) requests, SUM(blocked) blocked, SUM(bytes_in) bytes_in,
+                    SUM(bytes_out) bytes_out, MIN(ts) first_seen, MAX(ts) last_seen,
+                    COUNT(DISTINCT host) hosts
+             FROM traffic_logs WHERE ts >= ? AND site_id = ?
+             GROUP BY ip ORDER BY requests DESC, last_seen DESC LIMIT ?"
+        }
+        None => {
+            "SELECT ip, COUNT(*) requests, SUM(blocked) blocked, SUM(bytes_in) bytes_in,
+                    SUM(bytes_out) bytes_out, MIN(ts) first_seen, MAX(ts) last_seen,
+                    COUNT(DISTINCT host) hosts
+             FROM traffic_logs WHERE ts >= ?
+             GROUP BY ip ORDER BY requests DESC, last_seen DESC LIMIT ?"
+        }
+    };
+    let mut q = sqlx::query(sql).bind(since);
+    if let Some(id) = site_id {
+        q = q.bind(id);
+    }
+    let rows = q.bind(limit.clamp(1, 500)).fetch_all(pool).await?;
+    Ok(rows
+        .iter()
+        .map(|r| IpSummaryRow {
+            ip: r.get("ip"),
+            requests: r.get("requests"),
+            blocked: r.get("blocked"),
+            bytes_in: r.get("bytes_in"),
+            bytes_out: r.get("bytes_out"),
+            first_seen: r.get("first_seen"),
+            last_seen: r.get("last_seen"),
+            hosts: r.get("hosts"),
+        })
+        .collect())
+}
+
 /// 最近 N 分钟的聚合统计。
 pub async fn overview(pool: &SqlitePool, minutes: i64) -> AppResult<Overview> {
     let since = now() - minutes.max(1) * 60;
@@ -995,18 +1049,19 @@ fn map_user(r: &SqliteRow) -> User {
         username: r.get("username"),
         role: r.get("role"),
         created_at: r.get("created_at"),
+        avatar: r.get("avatar"),
     }
 }
 
 pub async fn list_users(pool: &SqlitePool) -> AppResult<Vec<User>> {
-    let rows = sqlx::query("SELECT id, username, role, created_at FROM users ORDER BY id")
+    let rows = sqlx::query("SELECT id, username, role, created_at, avatar FROM users ORDER BY id")
         .fetch_all(pool)
         .await?;
     Ok(rows.iter().map(map_user).collect())
 }
 
 pub async fn get_user(pool: &SqlitePool, id: i64) -> AppResult<Option<User>> {
-    let row = sqlx::query("SELECT id, username, role, created_at FROM users WHERE id = ?")
+    let row = sqlx::query("SELECT id, username, role, created_at, avatar FROM users WHERE id = ?")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -1137,6 +1192,24 @@ pub async fn delete_api_key(pool: &SqlitePool, id: i64) -> AppResult<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// 头像：只存 data URL，读回时随 /api/auth/me 一起返回。
+pub async fn set_avatar(pool: &SqlitePool, user_id: i64, avatar: &str) -> AppResult<()> {
+    sqlx::query("UPDATE users SET avatar = ? WHERE id = ?")
+        .bind(avatar)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn get_avatar(pool: &SqlitePool, user_id: i64) -> AppResult<String> {
+    let value: Option<String> = sqlx::query_scalar("SELECT avatar FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(value.unwrap_or_default())
 }
 
 /// 用明文 key 的哈希查有效密钥；顺便返回 scopes。

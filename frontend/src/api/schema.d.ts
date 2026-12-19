@@ -36,6 +36,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 设置头像：只接受 data:image/(png|jpeg|webp|gif);base64, 且解码后 ≤ 256 KiB。 */
+        put: operations["set_avatar"];
+        post?: never;
+        /** 清除头像，回到用户名首字母。 */
+        delete: operations["clear_avatar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -381,6 +399,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/traffic/ips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 按 IP 聚合：流量页「按 IP」视角与封禁入口共用。 */
+        get: operations["list_traffic_ips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/traffic/logs": {
         parameters: {
             query?: never;
@@ -553,6 +588,10 @@ export interface components {
             /** @description 例如 ["admin"] 或 ["read"] */
             scopes?: string[];
         };
+        AvatarInput: {
+            /** @description data:image/(png|jpeg|webp|gif);base64,... */
+            dataUrl: string;
+        };
         /** @description 封禁条目：`target` 是单个 IP 或 CIDR。 */
         Ban: {
             /** Format: int64 */
@@ -611,11 +650,30 @@ export interface components {
             currentPassword: string;
             newPassword: string;
         };
+        IpSummary: {
+            /** Format: int64 */
+            blocked: number;
+            /** Format: int64 */
+            bytesIn: number;
+            /** Format: int64 */
+            bytesOut: number;
+            /** Format: int64 */
+            firstSeen: number;
+            /** Format: int64 */
+            hosts: number;
+            ip: string;
+            /** Format: int64 */
+            lastSeen: number;
+            /** Format: int64 */
+            requests: number;
+        };
         LoginRequest: {
             password: string;
             username: string;
         };
         LoginResponse: {
+            /** @description data URL；空字符串表示没有头像 */
+            avatar?: string;
             /** Format: int64 */
             expiresAt: number;
             role: string;
@@ -623,6 +681,8 @@ export interface components {
             username: string;
         };
         MeResponse: {
+            /** @description data URL；空字符串表示没有头像 */
+            avatar?: string;
             role: string;
             username: string;
         };
@@ -870,6 +930,8 @@ export interface components {
         };
         /** @description 控制台账号 */
         User: {
+            /** @description data URL（空 = 用用户名首字母） */
+            avatar?: string;
             /** Format: int64 */
             createdAt: number;
             /** Format: int64 */
@@ -999,6 +1061,51 @@ export interface operations {
                 /** @description 密钥 ID */
                 id: number;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_avatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarInput"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 格式或大小不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    clear_avatar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1644,6 +1751,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+        };
+    };
+    list_traffic_ips: {
+        parameters: {
+            query?: {
+                /** @description 最近多少分钟 */
+                minutes?: number;
+                /** @description 只看某个站点 */
+                site_id?: number;
+                /** @description 返回条数上限 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IpSummary"][];
                 };
             };
         };

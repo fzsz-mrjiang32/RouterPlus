@@ -3599,3 +3599,172 @@ async fn cert_private_key_encrypted_at_rest() {
     assert!(!text.contains("keyPem"));
     assert!(text.contains("enc.local"));
 }
+
+/// 流量页「按 IP」视角：按客户端聚合请求/拦截，并支持站点过滤。
+#[tokio::test]
+async fn traffic_ips_summarize_clients() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    for (name, host) in [("IP 站点 A", "ipa.local"), ("IP 站点 B", "ipb.local")] {
+        create_site(
+            &client,
+            &h.base,
+            &token,
+            json!({
+                "name": name, "serverNames": [host],
+                "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+            }),
+        )
+        .await;
+    }
+    for _ in 0..3 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "ipa.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        client
+            .get(format!("{}/ok", h.base))
+            .header("host", "ipb.local")
+            .send()
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+
+    let all: Value = client
+        .get(format!("{}/api/traffic/ips?minutes=10", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let me = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ip"] == "127.0.0.1")
+        .expect("应能看到本机 IP 的聚合");
+    assert_eq!(me["requests"], 5);
+    assert!(me["hosts"].as_i64().unwrap() >= 2);
+    assert!(me["lastSeen"].as_i64().unwrap() >= me["firstSeen"].as_i64().unwrap());
+    assert!(me["blocked"].as_i64().unwrap() >= 0);
+
+    let sites: Value = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let a = sites
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "IP 站点 A")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let scoped: Value = client
+        .get(format!("{}/api/traffic/ips?minutes=10&site_id={a}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let me = scoped
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ip"] == "127.0.0.1")
+        .unwrap();
+    assert_eq!(me["requests"], 3, "站点过滤后只该算该站点");
+}
+
+/// 头像存服务端：/me 与登录响应都带 data URL，格式/大小有校验。
+#[tokio::test]
+async fn avatar_is_stored_server_side() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+    let data_url = format!("data:image/png;base64,{png}");
+
+    let resp = client
+        .put(format!("{}/api/auth/avatar", h.base))
+        .bearer_auth(&token)
+        .json(&json!({ "dataUrl": data_url }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+
+    let me: Value = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["avatar"], data_url, "头像应随 /me 返回");
+
+    // 库里也是同一份（不是只存在前端）
+    let pool = open_db(&h.db_path).await;
+    let stored: String = sqlx::query_scalar("SELECT avatar FROM users WHERE username = 'admin'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, data_url);
+
+    // 非法 MIME → 422
+    let resp = client
+        .put(format!("{}/api/auth/avatar", h.base))
+        .bearer_auth(&token)
+        .json(&json!({ "dataUrl": "data:text/plain;base64,aGk=" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+
+    // 超过 256 KiB → 422
+    let big = "A".repeat(400 * 1024);
+    let resp = client
+        .put(format!("{}/api/auth/avatar", h.base))
+        .bearer_auth(&token)
+        .json(&json!({ "dataUrl": format!("data:image/png;base64,{big}") }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+
+    // 清除
+    let resp = client
+        .delete(format!("{}/api/auth/avatar", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let me: Value = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["avatar"], "");
+}

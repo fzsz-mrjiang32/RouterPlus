@@ -158,6 +158,9 @@ pub struct LoginRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginResponse {
+    /// data URL；空字符串表示没有头像
+    #[serde(default)]
+    pub avatar: String,
     pub token: String,
     pub username: String,
     pub role: String,
@@ -168,6 +171,16 @@ pub struct LoginResponse {
 pub struct MeResponse {
     pub username: String,
     pub role: String,
+    /// data URL；空字符串表示没有头像
+    #[serde(default)]
+    pub avatar: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarInput {
+    /// data:image/(png|jpeg|webp|gif);base64,...
+    pub data_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -225,6 +238,9 @@ pub struct User {
     /// admin（可写）| viewer（只读）
     pub role: String,
     pub created_at: i64,
+    /// data URL（空 = 用用户名首字母）
+    #[serde(default)]
+    pub avatar: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

@@ -305,6 +305,10 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/password", post(auth::change_password))
+        .route(
+            "/api/auth/avatar",
+            axum::routing::put(auth::set_avatar).delete(auth::clear_avatar),
+        )
         .route("/api/sites", get(sites::list).post(sites::create))
         .route(
             "/api/sites/{id}",
@@ -332,6 +336,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/api-keys", get(apikeys::list).post(apikeys::create))
         .route("/api/api-keys/{id}", axum::routing::delete(apikeys::delete))
         .route("/api/traffic/logs", get(traffic::logs))
+        .route("/api/traffic/ips", get(traffic::ips))
         .route("/api/traffic/{id}/detail", get(traffic::detail))
         .route("/api/traffic/{id}/replay", post(traffic::replay))
         .route("/api/ws/sessions", get(ws::sessions))
