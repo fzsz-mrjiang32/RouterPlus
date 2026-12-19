@@ -4,11 +4,12 @@ import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
   NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
 } from 'naive-ui'
-import { RotateCcw, Search, SlidersHorizontal, X } from '@lucide/vue'
+
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
 import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
 import ResponsiveTable from '../components/ResponsiveTable.vue'
+import TrafficFilterBar, { type TrafficFilters } from '../components/traffic/TrafficFilterBar.vue'
 import { formatBytes, formatTime, statusType } from '../utils/format'
 
 const route = useRoute()
@@ -26,133 +27,11 @@ const evidenceLoading = ref(false)
 const ws = ref<WsSessionInfo[]>([])
 let wsTimer: number | undefined
 
-const filter = reactive({ minutes: 60, status: null as number | null, host: '', ip: '', path: '' })
+const filter = reactive<TrafficFilters>({ minutes: 60, status: null, host: '', ip: '', path: '' })
 const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
-const showFilter = ref(false)
-/** 工具条的快速搜索：只匹配路径，回车/查询即生效 */
-const keyword = ref('')
 
-type FilterField = 'path' | 'host' | 'ip' | 'status'
-const FIELD_LABELS: Record<FilterField, string> = {
-  path: '路径',
-  host: 'Host',
-  ip: '客户端 IP',
-  status: '状态码',
-}
-const FIELD_PLACEHOLDER: Record<FilterField, string> = {
-  path: '/api',
-  host: 'demo.local',
-  ip: '203.0.113.',
-  status: '404',
-}
-const ALL_FIELDS: FilterField[] = ['path', 'host', 'ip', 'status']
-const minutesOptions = [
-  { label: '最近 15 分钟', value: 15 },
-  { label: '最近 1 小时', value: 60 },
-  { label: '最近 6 小时', value: 360 },
-  { label: '最近 24 小时', value: 1440 },
-]
-
-/** 弹窗内的草稿：只有点「应用」才回写 filter（取消不影响列表） */
-const draftConds = ref<{ field: FilterField; value: string }[]>([])
-const draftMinutes = ref(60)
-const picking = ref<FilterField | null>(null)
-const draftValue = ref('')
-
-const usedFields = computed(() => new Set(draftConds.value.map((c) => c.field)))
-const activeCount = computed(
-  () => [filter.host, filter.ip, filter.path, filter.status].filter((v) => v !== '' && v !== null && v !== undefined).length,
-)
-const rangeLabel = computed(
-  () => minutesOptions.find((o) => o.value === filter.minutes)?.label ?? '最近 1 小时',
-)
-const chips = computed(() => {
-  const out: { field: FilterField; text: string }[] = []
-  if (filter.path) out.push({ field: 'path', text: filter.path })
-  if (filter.host) out.push({ field: 'host', text: filter.host })
-  if (filter.ip) out.push({ field: 'ip', text: filter.ip })
-  if (filter.status) out.push({ field: 'status', text: String(filter.status) })
-  return out
-})
-
-function condsFromFilter() {
-  const out: { field: FilterField; value: string }[] = []
-  if (filter.path) out.push({ field: 'path', value: filter.path })
-  if (filter.host) out.push({ field: 'host', value: filter.host })
-  if (filter.ip) out.push({ field: 'ip', value: filter.ip })
-  if (filter.status) out.push({ field: 'status', value: String(filter.status) })
-  return out
-}
-
-function openFilter() {
-  draftConds.value = condsFromFilter()
-  draftMinutes.value = filter.minutes
-  picking.value = null
-  draftValue.value = ''
-  showFilter.value = true
-}
-
-function chooseField(field: FilterField) {
-  if (usedFields.value.has(field)) return
-  picking.value = field
-  draftValue.value = ''
-}
-
-function editCond(cond: { field: FilterField; value: string }) {
-  picking.value = cond.field
-  draftValue.value = cond.value
-  draftConds.value = draftConds.value.filter((c) => c.field !== cond.field)
-}
-
-function commitPicking() {
-  const field = picking.value
-  const value = draftValue.value.trim()
-  if (!field || !value) return
-  draftConds.value = draftConds.value.filter((c) => c.field !== field)
-  draftConds.value.push({ field, value })
-  picking.value = null
-  draftValue.value = ''
-}
-
-function removeDraft(index: number) {
-  draftConds.value.splice(index, 1)
-}
-
-function clearDraft() {
-  draftConds.value = []
-  picking.value = null
-  draftValue.value = ''
-}
-
-function applyFilter() {
-  const valueOf = (field: FilterField) =>
-    draftConds.value.find((c) => c.field === field)?.value ?? ''
-  const status = Number(valueOf('status'))
-  filter.path = valueOf('path')
-  filter.host = valueOf('host')
-  filter.ip = valueOf('ip')
-  filter.status = Number.isFinite(status) && status > 0 ? status : null
-  filter.minutes = draftMinutes.value
-  keyword.value = filter.path
-  showFilter.value = false
-  load()
-}
-
-function clearChip(field: FilterField) {
-  filter[field] = field === 'status' ? (null as never) : ('' as never)
-  if (field === 'path') keyword.value = ''
-  load()
-}
-
-function clearAll() {
-  filter.host = filter.ip = filter.path = ''
-  filter.status = null
-  keyword.value = ''
-  load()
-}
-
-function searchByKeyword() {
-  filter.path = keyword.value.trim()
+function onFilterApply(next: TrafficFilters) {
+  Object.assign(filter, next)
   load()
 }
 
@@ -351,123 +230,7 @@ onUnmounted(() => {
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
     </n-card>
 
-    <div class="fbar">
-      <div class="fbar-main">
-        <n-input
-          v-model:value="keyword"
-          size="small"
-          clearable
-          placeholder="按路径搜索，回车查询"
-          class="fbar-search"
-          @keyup.enter="searchByKeyword"
-        >
-          <template #prefix><Search :size="14" /></template>
-        </n-input>
-        <n-button size="small" secondary type="primary" @click="openFilter">
-          <template #icon><SlidersHorizontal :size="14" /></template>
-          筛选{{ activeCount ? ` · ${activeCount}` : '' }}
-        </n-button>
-        <n-button size="small" type="primary" @click="searchByKeyword">查询</n-button>
-        <n-button
-          v-if="activeCount || keyword"
-          size="small"
-          quaternary
-          title="清空筛选"
-          @click="clearAll"
-        >
-          <template #icon><RotateCcw :size="14" /></template>
-        </n-button>
-      </div>
-
-      <div class="fbar-chips">
-        <button type="button" class="fchip fchip--range" @click="openFilter">
-          <span class="fchip-label">时间</span>
-          <span class="fchip-value">{{ rangeLabel }}</span>
-        </button>
-        <span v-for="chip in chips" :key="chip.field" class="fchip">
-          <button type="button" class="fchip-main" @click="openFilter">
-            <span class="fchip-label">{{ FIELD_LABELS[chip.field] }}</span>
-            <span class="fchip-value">{{ chip.text }}</span>
-          </button>
-          <button type="button" class="fchip-x" :aria-label="`移除 ${chip.field}`" @click="clearChip(chip.field)">
-            <X :size="11" />
-          </button>
-        </span>
-      </div>
-    </div>
-
-    <n-modal v-model:show="showFilter" preset="card" title="筛选流量" class="filter-modal">
-      <div class="fdlg">
-        <div class="fdlg-block">
-          <div class="fdlg-head">时间范围</div>
-          <div class="fdlg-fields">
-            <button
-              v-for="option in minutesOptions"
-              :key="option.value"
-              type="button"
-              class="fdlg-field"
-              :class="{ on: draftMinutes === option.value }"
-              @click="draftMinutes = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="fdlg-block">
-          <div class="fdlg-head">
-            <span>已添加条件 {{ draftConds.length }}</span>
-            <button v-if="draftConds.length" type="button" class="fdlg-clear" @click="clearDraft">清空</button>
-          </div>
-          <div v-if="!draftConds.length" class="fdlg-empty">还没有条件：从下面选一个字段</div>
-          <div v-else class="fdlg-conds">
-            <span v-for="(cond, index) in draftConds" :key="cond.field" class="fchip fchip--draft">
-              <button type="button" class="fchip-main" @click="editCond(cond)">
-                <span class="fchip-label">{{ FIELD_LABELS[cond.field] }}</span>
-                <span class="fchip-value">{{ cond.value }}</span>
-              </button>
-              <button type="button" class="fchip-x" @click="removeDraft(index)"><X :size="11" /></button>
-            </span>
-          </div>
-        </div>
-
-        <div class="fdlg-block">
-          <div class="fdlg-head">添加条件</div>
-          <div class="fdlg-fields">
-            <button
-              v-for="field in ALL_FIELDS"
-              :key="field"
-              type="button"
-              class="fdlg-field"
-              :class="{ on: picking === field, used: usedFields.has(field) }"
-              :disabled="usedFields.has(field)"
-              @click="chooseField(field)"
-            >
-              {{ FIELD_LABELS[field] }}
-            </button>
-          </div>
-        </div>
-
-        <div v-if="picking" class="fdlg-block">
-          <div class="fdlg-head">{{ FIELD_LABELS[picking] }}</div>
-          <div class="fdlg-value">
-            <n-input
-              v-model:value="draftValue"
-              :placeholder="FIELD_PLACEHOLDER[picking]"
-              @keyup.enter="commitPicking"
-            />
-            <n-button type="primary" :disabled="!draftValue.trim()" @click="commitPicking">添加</n-button>
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <div class="modal-actions">
-          <n-button quaternary @click="clearDraft">清空条件</n-button>
-          <n-button @click="showFilter = false">取消</n-button>
-          <n-button type="primary" @click="applyFilter">应用</n-button>
-        </div>
-      </template>
-    </n-modal>
+    <TrafficFilterBar :filters="filter" @apply="onFilterApply" />
 
     <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open">
       <template #card="{ row }">
@@ -603,6 +366,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.ticket { display: flex; flex-direction: column; gap: 4px; }
+.ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
+.ticket-top .code { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
+.ticket-top .dur { font-size: var(--fs-sm); color: var(--muted); }
+.c-ok { color: var(--ok); }
+.c-warn { color: var(--warn); }
+.c-bad { color: var(--bad); }
+.ticket-path { font-size: var(--fs-lg); font-weight: 500; word-break: break-all; }
+.ticket-meta { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--ink-2); }
+.ticket-meta .dim { color: var(--muted); }
+.ticket-trace { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap; }
+.chip { padding: 1px var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-ctl-sm); font-size: var(--fs-2xs); letter-spacing: 0.02em; }
+.chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
+.trace { margin-left: auto; color: var(--muted); }
+.ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
 .ticket { display: flex; flex-direction: column; gap: 4px; }
 .ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
 .ticket-top .code { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
