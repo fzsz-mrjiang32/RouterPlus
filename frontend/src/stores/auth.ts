@@ -6,6 +6,7 @@ import { api } from '../api'
 export const useAuthStore = defineStore('auth', () => {
   const username = ref('')
   const role = ref('')
+  const avatar = ref('')
   const ready = ref(false)
 
   /** 登录态完全由 HttpOnly cookie 决定：直接问后端「我是谁」。 */
@@ -14,6 +15,7 @@ export const useAuthStore = defineStore('auth', () => {
       const me = await api.me()
       username.value = me.username
       role.value = me.role
+      avatar.value = me.avatar ?? ''
       return true
     } catch {
       return false
@@ -26,6 +28,7 @@ export const useAuthStore = defineStore('auth', () => {
     const res = await api.login({ username: user, password })
     username.value = res.username
     role.value = res.role
+    avatar.value = res.avatar ?? ''
     ready.value = true
   }
 
@@ -37,8 +40,9 @@ export const useAuthStore = defineStore('auth', () => {
     }
     username.value = ''
     role.value = ''
+    avatar.value = ''
   }
 
   return {
-    role, username, ready, fetchMe, login, logout }
+    role, username, avatar, ready, fetchMe, login, logout }
 })

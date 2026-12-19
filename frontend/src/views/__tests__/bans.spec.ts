@@ -36,9 +36,12 @@ describe('封禁', () => {
     mocks.createBan.mockResolvedValue({})
     await mountView(BansView, '/bans')
     await flushPromises()
+    buttonWithText('新建封禁')!.click()
+    await flushPromises()
     const target = document.querySelector('input[placeholder="203.0.113.9 或 10.0.0.0/24"]') as HTMLInputElement
     target.value = '203.0.113.9'
     target.dispatchEvent(new Event('input'))
+    await flushPromises()
     buttonWithText('封禁')!.click()
     await flushPromises()
     expect(mocks.createBan).toHaveBeenCalledWith(

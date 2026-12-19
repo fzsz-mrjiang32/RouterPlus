@@ -85,7 +85,8 @@ async function onUser(key: string) {
 
       <n-dropdown :options="userOptions" trigger="click" placement="bottom-end" @select="onUser">
         <button class="user" type="button">
-          <span class="avatar">{{ initial }}</span>
+          <img v-if="auth.avatar" class="avatar" :src="auth.avatar" alt="头像" />
+          <span v-else class="avatar">{{ initial }}</span>
           <span class="user-text">
             <span class="user-name">{{ auth.username || 'admin' }}</span>
             <span class="user-role">{{ roleLabel }}</span>
@@ -189,6 +190,7 @@ async function onUser(key: string) {
 }
 
 .avatar {
+  object-fit: cover;
   display: grid;
   place-items: center;
   width: 28px;

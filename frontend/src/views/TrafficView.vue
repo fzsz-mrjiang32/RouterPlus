@@ -8,8 +8,10 @@ import {
 import type { DataTableColumns } from 'naive-ui'
 import { useRoute } from 'vue-router'
 import { api, type TrafficDetail, type TrafficLog, type WsSessionInfo } from '../api'
-import ResponsiveTable from '../components/ResponsiveTable.vue'
 import TrafficFilterBar, { type TrafficFilters } from '../components/traffic/TrafficFilterBar.vue'
+import RequestList from '../components/traffic/RequestList.vue'
+import IpList, { type IpSummary } from '../components/traffic/IpList.vue'
+import BanDialog from '../components/traffic/BanDialog.vue'
 import { formatBytes, formatTime, statusType } from '../utils/format'
 
 const route = useRoute()
@@ -29,14 +31,53 @@ let wsTimer: number | undefined
 
 const filter = reactive<TrafficFilters>({ minutes: 60, status: null, host: '', ip: '', path: '' })
 const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
+type Mode = 'requests' | 'ips'
+const mode = ref<Mode>('requests')
+const ips = ref<IpSummary[]>([])
+const ipsLoading = ref(false)
+const banShow = ref(false)
+const banIp = ref('')
+
+async function loadIps() {
+  ipsLoading.value = true
+  try {
+    ips.value = await api.listTrafficIps({
+      minutes: filter.minutes,
+      site_id: localScope.value ?? undefined,
+      limit: 200,
+    })
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '加载失败')
+  } finally {
+    ipsLoading.value = false
+  }
+}
+
+function switchMode(next: Mode) {
+  mode.value = next
+  if (next === 'ips') loadIps()
+}
+
+function openBan(ip: string) {
+  banIp.value = ip
+  banShow.value = true
+}
+
+function afterBan() {
+  if (mode.value === 'ips') loadIps()
+}
+
+function viewIp(ip: string) {
+  filter.ip = ip
+  mode.value = 'requests'
+  load()
+}
 
 function onFilterApply(next: TrafficFilters) {
   Object.assign(filter, next)
   load()
 }
 
-const banForm = reactive({ method: 'status403', ttlSecs: 3600, reason: '从流量页封禁' })
-const banBusy = ref(false)
 const replayBusy = ref(false)
 const replayResult = ref<{ status: number; durationMs: number; traceId: string } | null>(null)
 
@@ -56,22 +97,14 @@ async function replay() {
   }
 }
 
-async function banCurrentIp() {
-  if (!detail.value) return
-  banBusy.value = true
-  try {
-    await api.createBan({ target: detail.value.ip, method: banForm.method, ttlSecs: banForm.ttlSecs, reason: banForm.reason })
-    message.success(`已封禁 ${detail.value.ip}`)
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : '封禁失败')
-  } finally {
-    banBusy.value = false
-  }
-}
 
 async function load() {
   loading.value = true
   try {
+    if (mode.value === 'ips') {
+      await loadIps()
+      return
+    }
     rows.value = await api.listLogs({
       minutes: filter.minutes,
       limit: 200,
@@ -165,41 +198,6 @@ const wsColumns: any[] = [
   { title: '状态', key: 'live', width: 80, render: () => h(NTag, { size: 'small', type: 'success', bordered: false }, () => '进行中') },
 ]
 
-const columns: any[] = [
-  { title: '时间', key: 'ts', width: 158, render: (r: any) => formatTime(r.ts) },
-  { title: 'IP', key: 'ip', width: 130, mobile: false },
-  { title: '方法', key: 'method', width: 66 },
-  { title: 'Host', key: 'host', width: 160, ellipsis: { tooltip: true }, mobile: false },
-  { title: '路径', key: 'path', ellipsis: { tooltip: true } },
-  {
-    title: '状态',
-    key: 'status',
-    width: 82,
-    render: (r: any) => h(NTag, { size: 'small', bordered: false, type: statusType(r.status) }, () => String(r.status)),
-  },
-  { title: '规则', key: 'ruleId', width: 70, mobile: false, render: (r: any) => (r.ruleId ? `#${r.ruleId}` : '—') },
-  {
-    title: '缓存',
-    key: 'cacheStatus',
-    width: 84,
-    mobile: false,
-    render: (r: any) =>
-      r.cacheStatus === 'hit'
-        ? h(NTag, { size: 'small', bordered: false, type: 'success' }, () => 'HIT')
-        : r.cacheStatus === 'miss'
-          ? h(NTag, { size: 'small', bordered: false }, () => 'MISS')
-          : h('span', { class: 'muted' }, '—'),
-  },
-  {
-    title: '耗时',
-    key: 'durationMs',
-    width: 96,
-    render: (r: any) =>
-      h('span', { class: 'mono', title: `总耗时 ${r.durationMs} ms · 回源 ${r.upstreamMs ?? 0} ms` }, `${r.durationMs} ms`),
-  },
-  { title: '出站', key: 'bytesOut', width: 86, mobile: false, render: (r: any) => formatBytes(r.bytesOut) },
-]
-
 onMounted(() => {
   load()
   watch(scopeId, load)
@@ -216,7 +214,26 @@ onUnmounted(() => {
     <div class="page-head">
       <div>
         <h2 class="page-title">流量</h2>
-        
+        <div class="page-sub">按请求看细节，按 IP 看来源</div>
+      </div>
+      <div class="row">
+        <div class="seg">
+          <button type="button" :class="{ on: mode === 'requests' }" @click="switchMode('requests')">按请求</button>
+          <button type="button" :class="{ on: mode === 'ips' }" @click="switchMode('ips')">按 IP</button>
+        </div>
+        <n-select
+          v-if="mode === 'ips'"
+          v-model:value="filter.minutes"
+          size="small"
+          class="w-140px"
+          :options="[
+            { label: '最近 15 分钟', value: 15 },
+            { label: '最近 1 小时', value: 60 },
+            { label: '最近 6 小时', value: 360 },
+            { label: '最近 24 小时', value: 1440 },
+          ]"
+          @update:value="loadIps"
+        />
       </div>
     </div>
 
@@ -230,33 +247,23 @@ onUnmounted(() => {
       <n-data-table :columns="wsColumns" :data="ws" :bordered="false" size="small" :pagination="false" />
     </n-card>
 
-    <TrafficFilterBar :filters="filter" @apply="onFilterApply" />
+    <TrafficFilterBar v-if="mode === 'requests'" :filters="filter" @apply="onFilterApply" />
 
-    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" @row-click="open">
-      <template #card="{ row }">
-        <div class="ticket">
-          <div class="ticket-top">
-            <span class="code" :class="row.status >= 500 ? 'c-bad' : row.status >= 400 ? 'c-warn' : 'c-ok'">{{ row.status }}</span>
-            <span class="dur">{{ row.durationMs }} ms</span>
-          </div>
-          <div class="ticket-path">{{ row.method }} {{ row.path }}</div>
-          <div class="ticket-meta">
-            <span>{{ row.ip }}</span>
-            <span class="dim">站点 {{ row.siteId ?? '—' }}</span>
-          </div>
-          <div class="ticket-trace">
-            <span v-if="row.cacheStatus === 'hit'" class="chip ok">HIT</span>
-            <span v-else-if="row.cacheStatus === 'miss'" class="chip">MISS</span>
-            <span v-if="row.compressed" class="chip">{{ row.compressed }}</span>
-            <span class="dim">回源 {{ row.upstreamMs ?? 0 }} ms</span>
-            <span class="trace mono">{{ row.traceId }}</span>
-          </div>
-          <div class="ticket-rule">
-            {{ row.ruleId ? `命中规则 #${row.ruleId}` : '未命中规则' }}
-          </div>
-        </div>
-      </template>
-    </ResponsiveTable>
+    <RequestList
+      v-if="mode === 'requests'"
+      :rows="rows"
+      :loading="loading"
+      @select="open"
+    />
+    <IpList
+      v-else
+      :rows="ips"
+      :loading="ipsLoading"
+      @ban="openBan"
+      @view="viewIp"
+    />
+
+    <BanDialog v-model:show="banShow" :ip="banIp" @saved="afterBan" />
 
     <n-drawer :show="!!detail" :width="drawerWidth" placement="right" @update:show="(v: boolean) => !v && (detail = null)">
       <n-drawer-content :title="detail ? `请求详情 #${detail.id}` : '请求详情'" closable>
@@ -296,14 +303,9 @@ onUnmounted(() => {
               </div>
             </n-card>
 
-            <n-card :bordered="false" size="small" class="mt-12px" title="封禁这个 IP">
-              <n-space align="center" :wrap="true">
-                <n-select v-model:value="banForm.method" class="w-170px" :options="[{ label: 'status403（返回 403）', value: 'status403' }, { label: 'drop（直接断开）', value: 'drop' }]" />
-                <n-input-number v-model:value="banForm.ttlSecs" :min="0" class="w-130px" placeholder="秒，0=永久" />
-                <n-input v-model:value="banForm.reason" class="w-180px" placeholder="原因" />
-                <n-button type="error" :loading="banBusy" @click="banCurrentIp">封禁 {{ detail.ip }}</n-button>
-              </n-space>
-            </n-card>
+            <n-button class="mt-12px" type="error" secondary @click="openBan(detail.ip)">
+              封禁这个 IP
+            </n-button>
           </n-tab-pane>
 
           <n-tab-pane name="req" tab="请求">
@@ -366,111 +368,38 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.ticket { display: flex; flex-direction: column; gap: 4px; }
-.ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
-.ticket-top .code { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
-.ticket-top .dur { font-size: var(--fs-sm); color: var(--muted); }
-.c-ok { color: var(--ok); }
-.c-warn { color: var(--warn); }
-.c-bad { color: var(--bad); }
-.ticket-path { font-size: var(--fs-lg); font-weight: 500; word-break: break-all; }
-.ticket-meta { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--ink-2); }
-.ticket-meta .dim { color: var(--muted); }
-.ticket-trace { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap; }
-.chip { padding: 1px var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-ctl-sm); font-size: var(--fs-2xs); letter-spacing: 0.02em; }
-.chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
-.trace { margin-left: auto; color: var(--muted); }
-.ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
-.ticket { display: flex; flex-direction: column; gap: 4px; }
-.ticket-top { display: flex; justify-content: space-between; align-items: baseline; }
-.ticket-top .code { font-size: var(--fs-2xl); font-weight: 700; line-height: 1.1; }
-.ticket-top .dur { font-size: var(--fs-sm); color: var(--muted); }
-.c-ok { color: var(--ok); }
-.c-warn { color: var(--warn); }
-.c-bad { color: var(--bad); }
-.ticket-path { font-size: var(--fs-lg); font-weight: 500; word-break: break-all; }
-.ticket-meta { display: flex; justify-content: space-between; font-size: var(--fs-sm); color: var(--ink-2); }
-.ticket-meta .dim { color: var(--muted); }
-.ticket-trace { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); flex-wrap: wrap; }
-.chip { padding: 1px var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-ctl-sm); font-size: var(--fs-2xs); letter-spacing: 0.02em; }
-.chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
-.trace { margin-left: auto; color: var(--muted); }
-.ticket-rule { font-size: var(--fs-sm); color: var(--muted); border-top: 1px dashed var(--line); padding-top: var(--sp-1); }
-.fbar { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
-.fbar-main { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
-.fbar-search { flex: 1 1 180px; min-width: 0; }
-.fbar-chips { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
-.fchip {
+.seg {
   display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: 2px var(--sp-2);
+  padding: 2px;
   border: 1px solid var(--line-soft);
-  border-radius: var(--r-pill);
-  background: var(--surface);
-  color: var(--ink-2);
-  font: inherit;
-  font-size: var(--fs-sm);
+  border-radius: var(--r-ctl);
+  background: var(--field);
 }
-.fchip--range { color: var(--muted); }
-.fchip-main {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--sp-1);
+.seg button {
+  padding: var(--sp-1) var(--sp-3);
   border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.fchip-label { color: var(--muted); }
-.fchip-value { color: var(--ink); font-weight: 500; }
-.fchip-x {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 0;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-ctl-sm);
   background: transparent;
   color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
-.fchip-x:hover { background: var(--hover); color: var(--ink); }
-.fdlg { display: flex; flex-direction: column; gap: var(--sp-4); }
-.fdlg-block { display: flex; flex-direction: column; gap: var(--sp-2); }
-.fdlg-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); color: var(--muted); }
-.fdlg-fields { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.fdlg-field {
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-1); }
+.toolbar { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); flex-wrap: wrap; }
+.section-label { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-1); }
+.body-box {
+  margin: 0;
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--line-soft);
-  border-radius: var(--r-ctl-sm);
-  background: var(--surface);
-  color: var(--ink-2);
-  font: inherit;
+  border-radius: var(--r-ctl);
+  background: var(--field);
+  font-family: var(--mono);
   font-size: var(--fs-sm);
-  cursor: pointer;
-}
-.fdlg-field:hover { border-color: var(--brand-line); color: var(--brand); }
-.fdlg-field.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
-.fdlg-field.used { opacity: 0.45; cursor: not-allowed; }
-.fdlg-empty { font-size: var(--fs-sm); color: var(--muted); }
-.fdlg-conds { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.fchip--draft { background: var(--brand-soft); border-color: var(--brand-line); color: var(--brand); }
-.fdlg-clear {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-decoration: underline;
-  cursor: pointer;
-}
-.fdlg-value { display: flex; gap: var(--sp-2); }
-.fdlg-value > :first-child { flex: 1; }
-.modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
-@media (max-width: 640px) {
-  .modal-actions { flex-direction: column-reverse; }
-  .modal-actions > * { width: 100%; }
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 460px;
+  overflow: auto;
 }
 </style>

@@ -10,7 +10,45 @@ const auth = useAuthStore()
 const router = useRouter()
 const message = useMessage()
 const themeStore = useThemeStore()
-const me = ref<{ username: string; role: string } | null>(null)
+const me = ref<{ username: string; role: string; avatar?: string } | null>(null)
+const avatarInput = ref<HTMLInputElement | null>(null)
+const initial = computed(() => (auth.username || 'A').slice(0, 1).toUpperCase())
+
+async function onAvatarPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (file.size > 256 * 1024) {
+    message.warning('头像不能超过 256 KiB')
+    input.value = ''
+    return
+  }
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
+  try {
+    await api.setAvatar(dataUrl)
+    auth.avatar = dataUrl
+    message.success('头像已更新')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '上传失败')
+  } finally {
+    input.value = ''
+  }
+}
+
+async function clearAvatar() {
+  try {
+    await api.clearAvatar()
+    auth.avatar = ''
+    message.success('头像已移除')
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : '操作失败')
+  }
+}
 const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
 
 /** 主色为空 = 跟随品牌令牌；选择器需要显示实际颜色，所以读一次计算值 */

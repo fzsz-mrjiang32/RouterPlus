@@ -67,6 +67,8 @@ export const api = {
   login: (body: LoginRequest) => unwrap(client.POST('/api/auth/login', { body })),
   logout: () => unwrap(client.POST('/api/auth/logout')),
   me: () => unwrap(client.GET('/api/auth/me')),
+  setAvatar: (dataUrl: string) => unwrap(client.PUT('/api/auth/avatar', { body: { dataUrl } })),
+  clearAvatar: () => unwrap(client.DELETE('/api/auth/avatar')),
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
     unwrap(client.POST('/api/auth/password', { body: body as never })),
 
@@ -115,6 +117,8 @@ export const api = {
   wsSessions: () => unwrap(client.GET('/api/ws/sessions')),
   overview: (minutes = 60) =>
     unwrap(client.GET('/api/stats/overview', { params: { query: { minutes } } })),
+  listTrafficIps: (query: { minutes?: number; site_id?: number; limit?: number }) =>
+    unwrap(client.GET('/api/traffic/ips', { params: { query } })),
   statsSeries: (minutes = 60, siteId?: number) =>
     unwrap(
       client.GET('/api/stats/series', {

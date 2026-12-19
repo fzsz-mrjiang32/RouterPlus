@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { NButton, NSpin } from 'naive-ui'
+import { Ban, Eye } from '@lucide/vue'
+import { formatBytes, formatTime } from '../../utils/format'
+
+export interface IpSummary {
+  ip: string
+  requests: number
+  blocked: number
+  bytesIn: number
+  bytesOut: number
+  firstSeen: number
+  lastSeen: number
+  hosts: number
+}
+
+defineProps<{ rows: IpSummary[]; loading?: boolean }>()
+const emit = defineEmits<{ (e: 'ban', ip: string): void; (e: 'view', ip: string): void }>()
+</script>
+
+<template>
+  <n-spin :show="!!loading">
+    <div class="ip-list">
+      <div class="ip-head">
+        <span>客户端 IP</span><span>请求</span><span>拦截</span><span>出站</span><span>Host</span><span>最近</span><span />
+      </div>
+      <div v-for="row in rows" :key="row.ip" class="ip-row">
+        <span class="ip mono">{{ row.ip }}</span>
+        <span class="num">{{ row.requests }}</span>
+        <span class="num" :class="{ danger: row.blocked > 0 }">{{ row.blocked }}</span>
+        <span class="num">{{ formatBytes(row.bytesOut) }}</span>
+        <span class="num">{{ row.hosts }}</span>
+        <span class="mono muted">{{ formatTime(row.lastSeen).slice(5, 16) }}</span>
+        <span class="ip-ops">
+          <n-button size="tiny" quaternary @click="emit('view', row.ip)">
+            <template #icon><Eye :size="13" /></template>
+            流量
+          </n-button>
+          <n-button size="tiny" quaternary type="error" @click="emit('ban', row.ip)">
+            <template #icon><Ban :size="13" /></template>
+            封禁
+          </n-button>
+        </span>
+      </div>
+      <div v-if="!rows.length && !loading" class="empty">这个时间范围内没有客户端</div>
+    </div>
+  </n-spin>
+</template>
+
+<style scoped>
+.ip-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+.ip-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 70px 90px 60px 90px 130px;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.ip-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 70px 90px 60px 90px 130px;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-tile);
+  background: var(--surface);
+  font-size: var(--fs-md);
+}
+.ip-row:hover { border-color: var(--line); background: var(--hover); }
+.ip { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.danger { color: var(--bad); font-weight: 600; }
+.ip-ops { display: flex; gap: var(--sp-1); justify-content: flex-end; }
+@media (max-width: 900px) {
+  .ip-head { display: none; }
+  .ip-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-rows: auto;
+    gap: var(--sp-1) var(--sp-2);
+  }
+  .ip { grid-column: 1 / 2; }
+  .ip-ops { grid-column: 2 / 3; grid-row: 1 / 3; align-self: center; }
+}
+</style>

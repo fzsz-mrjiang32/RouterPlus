@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, onMounted, reactive, ref } from 'vue'
 import {
-  NButton, NCard, NDataTable, NForm, NFormItem, NInput, NInputNumber, NSelect,
+  NButton, NCard, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal, NSelect,
   NSpace, NTag, useMessage, useDialog,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
@@ -13,6 +13,7 @@ const message = useMessage()
 const dialog = useDialog()
 const rows = ref<Ban[]>([])
 const loading = ref(false)
+const showBan = ref(false)
 
 const form = reactive({ target: '', method: 'status403', ttlSecs: 3600, reason: '' })
 const checkIp = ref('')
@@ -49,6 +50,7 @@ async function addBan() {
     message.success('已封禁')
     form.target = ''
     form.reason = ''
+    showBan.value = false
     await load()
   } catch (e) {
     message.error(e instanceof Error ? e.message : '封禁失败')
@@ -107,27 +109,31 @@ onMounted(load)
         <h2 class="page-title">封禁</h2>
         <div class="page-sub">按单个 IP 或 CIDR 封禁；环回地址永远放行</div>
       </div>
+      <n-button type="primary" @click="showBan = true">新建封禁</n-button>
     </div>
 
-    <n-card :bordered="false" size="small" class="mb-12px">
-      <n-form inline label-placement="left" :show-feedback="false">
+    <n-modal v-model:show="showBan" preset="card" title="新建封禁" class="form-modal">
+      <n-form label-placement="top" :show-feedback="false">
         <n-form-item label="IP / CIDR">
-          <n-input v-model:value="form.target" placeholder="203.0.113.9 或 10.0.0.0/24" class="w-220px" />
+          <n-input v-model:value="form.target" placeholder="203.0.113.9 或 10.0.0.0/24" />
         </n-form-item>
-        <n-form-item label="方式">
-          <n-select v-model:value="form.method" :options="methodOptions" class="w-180px" />
+        <n-form-item label="处理方式">
+          <n-select v-model:value="form.method" :options="methodOptions" />
         </n-form-item>
-        <n-form-item label="时长（秒，0=永久）">
-          <n-input-number v-model:value="form.ttlSecs" :min="0" class="w-140px" />
+        <n-form-item label="时长（秒，0 = 永久）">
+          <n-input-number v-model:value="form.ttlSecs" :min="0" class="w-full" />
         </n-form-item>
         <n-form-item label="原因">
-          <n-input v-model:value="form.reason" placeholder="可选" class="w-160px" />
-        </n-form-item>
-        <n-form-item>
-          <n-button type="primary" @click="addBan">封禁</n-button>
+          <n-input v-model:value="form.reason" placeholder="可选" />
         </n-form-item>
       </n-form>
-    </n-card>
+      <template #footer>
+        <div class="modal-actions">
+          <n-button @click="showBan = false">取消</n-button>
+          <n-button type="error" @click="addBan">封禁</n-button>
+        </div>
+      </template>
+    </n-modal>
 
     <n-card :bordered="false" size="small" class="mb-12px">
       <n-space align="center">
