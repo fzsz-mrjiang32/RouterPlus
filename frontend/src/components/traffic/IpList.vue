@@ -26,18 +26,28 @@ const emit = defineEmits<{ (e: 'ban', ip: string): void; (e: 'view', ip: string)
       </div>
       <div v-for="row in rows" :key="row.ip" class="ip-row">
         <span class="ip mono">{{ row.ip }}</span>
-        <span class="num">{{ row.requests }}</span>
-        <span class="num" :class="{ danger: row.blocked > 0 }">{{ row.blocked }}</span>
-        <span class="num">{{ formatBytes(row.bytesOut) }}</span>
-        <span class="num">{{ row.hosts }}</span>
-        <span class="mono muted">{{ formatTime(row.lastSeen).slice(5, 16) }}</span>
+        <span class="metric">
+          <span class="k">请求</span><b class="num">{{ row.requests }}</b>
+        </span>
+        <span class="metric">
+          <span class="k">拦截</span><b class="num" :class="{ danger: row.blocked > 0 }">{{ row.blocked }}</b>
+        </span>
+        <span class="metric">
+          <span class="k">出站</span><b class="num">{{ formatBytes(row.bytesOut) }}</b>
+        </span>
+        <span class="metric">
+          <span class="k">Host</span><b class="num">{{ row.hosts }}</b>
+        </span>
+        <span class="metric">
+          <span class="k">最近</span><b class="mono muted">{{ formatTime(row.lastSeen).slice(5, 16) }}</b>
+        </span>
         <span class="ip-ops">
-          <n-button size="tiny" quaternary @click="emit('view', row.ip)">
-            <template #icon><Eye :size="13" /></template>
+          <n-button size="small" quaternary @click="emit('view', row.ip)">
+            <template #icon><Eye :size="14" /></template>
             流量
           </n-button>
-          <n-button size="tiny" quaternary type="error" @click="emit('ban', row.ip)">
-            <template #icon><Ban :size="13" /></template>
+          <n-button size="small" quaternary type="error" @click="emit('ban', row.ip)">
+            <template #icon><Ban :size="14" /></template>
             封禁
           </n-button>
         </span>
@@ -71,15 +81,30 @@ const emit = defineEmits<{ (e: 'ban', ip: string): void; (e: 'view', ip: string)
 .ip-row:hover { border-color: var(--line); background: var(--hover); }
 .ip { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .danger { color: var(--bad); font-weight: 600; }
-.ip-ops { display: flex; gap: var(--sp-1); justify-content: flex-end; }
+.metric { display: inline-flex; align-items: baseline; gap: var(--sp-1); }
+.metric .k { display: none; font-size: var(--fs-2xs); color: var(--muted); }
+.ip-ops { display: flex; gap: var(--sp-1); justify-content: flex-end; flex: none; }
+.ip-ops :deep(.n-button) { flex: none; }
+
 @media (max-width: 900px) {
   .ip-head { display: none; }
   .ip-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-auto-rows: auto;
-    gap: var(--sp-1) var(--sp-2);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-2) var(--sp-3);
+    padding: var(--sp-3);
+    background: var(--field);
   }
-  .ip { grid-column: 1 / 2; }
-  .ip-ops { grid-column: 2 / 3; grid-row: 1 / 3; align-self: center; }
+  .ip { grid-column: 1 / -1; font-size: var(--fs-lg); }
+  .metric { justify-content: flex-start; }
+  .metric .k { display: inline; }
+  .ip-ops {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    gap: var(--sp-2);
+    margin-top: var(--sp-1);
+    padding-top: var(--sp-2);
+    border-top: 1px solid var(--line-soft);
+  }
+  .ip-ops :deep(.n-button) { flex: 1 1 auto; }
 }
 </style>

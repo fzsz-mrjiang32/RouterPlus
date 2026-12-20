@@ -3,7 +3,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NCard, NSelect, NSpin, NTag, useMessage } from 'naive-ui'
-import { ArrowRight, Award, Route as RouteIcon, ShieldCheck } from '@lucide/vue'
+import { ArrowRight, Award, Route as RouteIcon } from '@lucide/vue'
 import { api, type Site } from '../api'
 import TrafficChart from '../components/TrafficChart.vue'
 
@@ -16,7 +16,7 @@ const message = useMessage()
 const siteId = computed(() => Number(route.params.id ?? 0))
 const isGlobal = computed(() => siteId.value === 0)
 const site = ref<Site | null>(null)
-const counts = ref({ rules: 0, waf: 0, certs: 0 })
+const counts = ref({ rules: 0, certs: 0 })
 const range = ref(1440)
 const series = ref<Series | null>(null)
 const loading = ref(false)
@@ -40,9 +40,9 @@ async function load() {
   try {
     site.value = isGlobal.value ? null : await api.getSite(siteId.value)
     const scope = isGlobal.value ? null : siteId.value
-    const [rules, waf, certs] = await Promise.all([api.listRules(), api.listWaf(), api.listCerts()])
+    const [rules, certs] = await Promise.all([api.listRules(), api.listCerts()])
     counts.value.rules = rules.filter((r) => (scope === null ? r.siteId == null : r.siteId === scope)).length
-    counts.value.waf = waf.filter((w) => (scope === null ? w.siteId == null : w.siteId === scope)).length
+
     const names = new Set((site.value?.serverNames ?? []).map((n) => n.toLowerCase()))
     counts.value.certs = scope === null
       ? certs.length
@@ -92,12 +92,6 @@ watch(siteId, load)
           <span class="tile-value num">{{ counts.rules }}</span>
           <ArrowRight class="tile-go" :size="15" />
         </button>
-        <button type="button" class="tile" @click="go('site-waf')">
-          <span class="tile-icon ok"><ShieldCheck :size="17" :stroke-width="1.9" /></span>
-          <span class="tile-label">WAF</span>
-          <span class="tile-value num">{{ counts.waf }}</span>
-          <ArrowRight class="tile-go" :size="15" />
-        </button>
         <button type="button" class="tile" @click="go('site-certs')">
           <span class="tile-icon warn"><Award :size="17" :stroke-width="1.9" /></span>
           <span class="tile-label">证书</span>
@@ -134,7 +128,7 @@ watch(siteId, load)
 <style scoped>
 .tiles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
 }
 
@@ -209,7 +203,7 @@ watch(siteId, load)
 
 @media (max-width: 900px) {
   .tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--sp-2);
   }
   .tile {

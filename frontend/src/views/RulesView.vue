@@ -24,6 +24,38 @@ const showForm = ref(false)
 const editingId = ref<number | null>(null)
 
 /** mock 响应体的语法；只在本地记忆，不写进规则模型 */
+type CondKind = 'ip' | 'path' | 'ua' | 'query'
+const condRows = ref<{ kind: CondKind; value: string }[]>([])
+const COND_LABELS: Record<CondKind, string> = {
+  ip: '来源 IP / CIDR',
+  path: '路径包含',
+  ua: 'UA 包含',
+  query: '查询串包含',
+}
+const COND_PLACEHOLDER: Record<CondKind, string> = {
+  ip: '203.0.113.9 或 10.0.0.0/8',
+  path: '/.env',
+  ua: 'sqlmap',
+  query: 'union select',
+}
+
+function parseConditions(raw?: string) {
+  try {
+    const list = JSON.parse(raw ?? '[]') as { kind: CondKind; value: string }[]
+    return Array.isArray(list) ? list.filter((c) => c.kind && c.value) : []
+  } catch {
+    return []
+  }
+}
+
+function addCond() {
+  condRows.value.push({ kind: 'ua', value: '' })
+}
+
+function removeCond(index: number) {
+  condRows.value.splice(index, 1)
+}
+
 const mockLang = ref<CodeLanguage>('json')
 const mockInvalid = ref(false)
 
@@ -59,7 +91,9 @@ function resetForm() {
   Object.assign(form, {
     siteId: localScope.value, name: '', enabled: true, priority: 100,
     matchMethod: '*', matchPath: '', action: 'block', target: '', status: 0,
+    conditions: '[]',
   })
+  condRows.value = []
 }
 
 function openCreate() {
@@ -80,6 +114,7 @@ function openEdit(row: Rule) {
   editingId.value = row.id
   mockLang.value = detectLang(row.target)
   mockInvalid.value = false
+  condRows.value = parseConditions(row.conditions)
   Object.assign(form, {
     siteId: row.siteId, name: row.name, enabled: row.enabled, priority: row.priority,
     matchMethod: row.matchMethod, matchPath: row.matchPath, action: row.action,
@@ -118,6 +153,10 @@ async function save() {
       }
     }
   }
+  const conditions = condRows.value
+    .map((c) => ({ kind: c.kind, value: c.value.trim() }))
+    .filter((c) => c.value)
+  form.conditions = JSON.stringify(conditions)
   try {
     if (editingId.value == null) {
       await api.createRule({ ...form })
@@ -226,6 +265,15 @@ const columns: DataTableColumns<Rule> = [
     width: 90,
     render: (r) => h(NTag, { size: 'small', bordered: false, type: r.action === 'block' ? 'error' : 'info' }, () => r.action),
   },
+  {
+    title: '条件',
+    key: 'conditions',
+    width: 170,
+    render: (r) => {
+      const list = parseConditions(r.conditions)
+      return list.length ? list.map((c) => `${c.kind}~${c.value}`).join(' · ') : '—'
+    },
+  },
   { title: '目标', key: 'target', ellipsis: { tooltip: true }, render: (r) => r.target || '-' },
   {
     title: '状态',
@@ -270,6 +318,9 @@ onMounted(load)
           <div class="rule-path mono">{{ row.matchMethod }} {{ row.matchPath || '*' }}</div>
           <div class="rule-meta">
             <span class="hint">{{ row.action }} · 优先级 {{ row.priority }}</span>
+            <span v-if="parseConditions(row.conditions).length" class="hint">
+              条件 {{ parseConditions(row.conditions).length }}
+            </span>
             <span class="hint">{{ siteName(row.siteId) }}</span>
           </div>
           <div class="rule-ops" @click.stop>
@@ -326,6 +377,20 @@ onMounted(load)
           <n-form-item v-if="form.action === 'proxy'" label="上游地址">
             <n-input v-model:value="form.target" placeholder="http://127.0.0.1:9000" />
           </n-form-item>
+          <n-form-item label="触发条件（可选，全部满足才命中）">
+            <div class="w-full stack">
+              <div v-for="(cond, index) in condRows" :key="index" class="cond-row">
+                <n-select
+                  v-model:value="cond.kind"
+                  class="w-150px"
+                  :options="(Object.keys(COND_LABELS) as CondKind[]).map((k) => ({ label: COND_LABELS[k], value: k }))"
+                />
+                <n-input v-model:value="cond.value" :placeholder="COND_PLACEHOLDER[cond.kind]" class="grow" />
+                <n-button quaternary type="error" @click="removeCond(index)">删除</n-button>
+              </div>
+              <n-button size="small" dashed @click="addCond">+ 添加条件</n-button>
+            </div>
+          </n-form-item>
           <n-form-item v-if="form.action === 'redirect' || form.action === 'mock'" label="状态码">
             <n-input-number v-model:value="form.status" :min="0" :max="599" class="w-full" />
           </n-form-item>
@@ -357,4 +422,10 @@ onMounted(load)
 .rule-path { font-size: var(--fs-sm); color: var(--ink-2); word-break: break-all; }
 .rule-meta { display: flex; justify-content: space-between; gap: var(--sp-2); }
 .rule-ops { display: flex; justify-content: flex-end; gap: var(--sp-1); margin-top: var(--sp-1); }
+.cond-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; }
+.cond-row .grow { flex: 1; min-width: 0; }
+@media (max-width: 640px) {
+  .cond-row { flex-wrap: wrap; }
+  .cond-row :deep(.n-select) { width: 100%; }
+}
 </style>

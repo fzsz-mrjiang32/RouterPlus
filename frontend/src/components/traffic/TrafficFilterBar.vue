@@ -264,6 +264,7 @@ function clearAll() {
 <style scoped>
 .fbar { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .fbar-main { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.fbar-main :deep(.n-button) { flex: none; }
 .fbar-search { flex: 1 1 180px; min-width: 0; }
 .fbar-chips { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .fchip {

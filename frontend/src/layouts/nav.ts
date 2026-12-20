@@ -8,7 +8,6 @@ import {
   Route as RouteIcon,
   Server,
   Settings,
-  ShieldCheck,
   Users,
 } from '@lucide/vue'
 
@@ -54,7 +53,6 @@ export function siteGroups(isGlobalScope: boolean): NavGroup[] {
       items: [
         { key: 'site-overview', label: '概览', icon: Gauge },
         { key: 'site-rules', label: '规则', icon: RouteIcon },
-        { key: 'site-waf', label: 'WAF', icon: ShieldCheck },
         { key: 'site-certs', label: '证书', icon: Award },
         { key: 'site-traffic', label: '流量', icon: Activity },
         ...(isGlobalScope ? [{ key: 'site-settings', label: '设置', icon: Settings }] : []),
@@ -66,6 +64,6 @@ export function siteGroups(isGlobalScope: boolean): NavGroup[] {
 /** 手机底栏只放高频项：桌面侧栏里仍然完整 */
 export function dockKeys(inSite: boolean, isGlobalScope: boolean): string[] {
   return inSite
-    ? ['site-overview', 'site-rules', 'site-waf', 'site-traffic', ...(isGlobalScope ? ['site-settings'] : [])]
+    ? ['site-overview', 'site-rules', 'site-traffic', ...(isGlobalScope ? ['site-settings'] : [])]
     : ['dashboard', 'sites', 'traffic', 'bans', 'users']
 }

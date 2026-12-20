@@ -257,6 +257,9 @@ a {
     width: 100%;
     justify-content: flex-start;
   }
+  .page-head .n-button {
+    flex: none;
+  }
   .n-modal.form-modal,
   .n-modal.filter-modal {
     width: calc(100vw - var(--sp-4));

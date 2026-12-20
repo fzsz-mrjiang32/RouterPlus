@@ -107,6 +107,15 @@ capabilities:
     e2e: upgrade_respects_block_rule
     since: "neo-2.0.0-a1"
 
+  - id: rule.conditions
+    title: 规则触发条件（ip / path / ua / query，AND 求值，trace 记录 condition 跳过）
+    status: implemented
+    surface: ["console:site-rules", "rest:/api/rules", "data-plane:rules.conditions"]
+    plane: backend/src/rules.rs:pub fn find_with
+    e2e: rule_conditions_block
+    since: "neo-2.0.0-a12"
+    note: WAF 的四种匹配语义并入规则条件；WAF 页面已移除，API 保留兼容
+
   - id: rule.order
     title: 规则拖拽排序（按提交顺序重写 priority）
     status: implemented
@@ -134,9 +143,9 @@ capabilities:
 
   # ── WAF ─────────────────────────────────────────────────────
   - id: waf.crud
-    title: WAF 规则增删改查（ip / path / ua / query）
+    title: WAF 兼容 API（新配置请用规则条件；界面已并入规则）
     status: implemented
-    surface: ["console:site-waf", "rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
+    surface: ["rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
     plane: backend/src/admin/waf.rs:create
     e2e: site_crud_and_proxy_pipeline
     since: "neo-2.0.0-a1"

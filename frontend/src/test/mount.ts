@@ -17,7 +17,6 @@ export async function mountView(component: unknown, path = '/') {
       { path: '/sites', name: 'sites', component: blank },
       { path: '/sites/:id', name: 'site-overview', component: blank },
       { path: '/sites/:id/rules', name: 'site-rules', component: blank },
-      { path: '/sites/:id/waf', name: 'site-waf', component: blank },
       { path: '/sites/:id/certs', name: 'site-certs', component: blank },
       { path: '/sites/:id/traffic', name: 'site-traffic', component: blank },
       { path: '/sites/:id/settings', name: 'site-settings', component: blank },
