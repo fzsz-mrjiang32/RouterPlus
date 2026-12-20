@@ -8,6 +8,7 @@ pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod files;
 pub mod metrics;
 pub mod models;
 #[allow(clippy::all)]

@@ -441,6 +441,163 @@
         }
       }
     },
+    "/api/files": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "list_files",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "相对路径，空 = 根目录",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FileEntry"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "create_file_dir",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDir"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "delete_file",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "文件或空目录的相对路径",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "422": {
+            "description": "路径不合法"
+          }
+        }
+      }
+    },
+    "/api/files/content": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "download_file",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "文件相对路径",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件内容"
+          },
+          "422": {
+            "description": "路径不合法"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "upload_file",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "description": "目标目录",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "文件名",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "原始字节",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          },
+          "422": {
+            "description": "路径或大小不合法"
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -1582,6 +1739,41 @@
           }
         }
       },
+      "FileEntry": {
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "dir",
+          "size",
+          "modified",
+          "symlink"
+        ],
+        "properties": {
+          "dir": {
+            "type": "boolean"
+          },
+          "modified": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "相对根目录的路径"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "symlink": {
+            "type": "boolean",
+            "description": "符号链接只展示，不跟随"
+          }
+        }
+      },
       "IpSummary": {
         "type": "object",
         "required": [
@@ -1686,6 +1878,17 @@
             "type": "string"
           },
           "username": {
+            "type": "string"
+          }
+        }
+      },
+      "NewDir": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
             "type": "string"
           }
         }

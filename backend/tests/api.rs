@@ -3877,3 +3877,127 @@ async fn waf_rules_import_to_conditions() {
         .unwrap();
     assert_eq!(left, 0, "down 只应删掉导入的规则");
 }
+
+/// 托管文件：CRUD 可用，路径穿越/符号链接/超限都被拒绝。
+#[tokio::test]
+async fn files_crud_and_rejects_escape() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/files", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"path": "docs"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .put(format!(
+            "{}/api/files/content?path=docs&name=hello.txt",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .body("hello-file")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let list: Value = client
+        .get(format!("{}/api/files?path=docs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "hello.txt" && e["dir"] == false));
+
+    let body = client
+        .get(format!("{}/api/files/content?path=docs/hello.txt", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(body, "hello-file");
+
+    // 路径穿越 / 绝对路径
+    for bad in ["../etc/passwd", "/etc/passwd", "docs/../../x"] {
+        let resp = client
+            .get(format!("{}/api/files?path={bad}", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "{bad} 应被拒绝");
+    }
+
+    // 符号链接：只展示，不跟随
+    let files_root = h.db_path.parent().unwrap().join("files");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", files_root.join("escape")).unwrap();
+        let resp = client
+            .get(format!("{}/api/files/content?path=escape/passwd", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "不能通过符号链接读文件");
+        let root_list: Value = client
+            .get(format!("{}/api/files", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(root_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "escape" && e["symlink"] == true));
+        std::fs::remove_file(files_root.join("escape")).unwrap();
+    }
+
+    // 超限：10 MiB + 1
+    let big = vec![b'a'; 10 * 1024 * 1024 + 1];
+    let resp = client
+        .put(format!(
+            "{}/api/files/content?path=docs&name=big.bin",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .body(big)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+
+    let resp = client
+        .delete(format!("{}/api/files?path=docs/hello.txt", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+    let resp = client
+        .delete(format!("{}/api/files?path=docs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+}

@@ -2,6 +2,7 @@ pub mod apikeys;
 pub mod auth;
 pub mod bans;
 pub mod certs;
+pub mod files;
 pub mod openapi;
 pub mod rules;
 pub mod sites;
@@ -78,6 +79,7 @@ fn resource_of(path: &str) -> Option<&'static str> {
         "bans" => "bans",
         "traffic" | "stats" | "ws" => "traffic",
         "certs" => "certs",
+        "files" => "files",
         "settings" | "cache" => "settings",
         "users" => "users",
         "api-keys" => "apikeys",
@@ -343,6 +345,16 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(system::get_settings).put(system::put_settings),
         )
         .route("/api/cache/clear", post(system::clear_cache))
+        .route(
+            "/api/files",
+            get(files::list)
+                .post(files::create_dir)
+                .delete(files::delete),
+        )
+        .route(
+            "/api/files/content",
+            get(files::download).put(files::upload),
+        )
         .route("/metrics", get(system::metrics))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),

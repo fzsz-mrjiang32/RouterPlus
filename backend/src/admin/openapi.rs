@@ -52,6 +52,11 @@ use crate::models::*;
         crate::admin::system::get_settings,
         crate::admin::system::put_settings,
         crate::admin::system::clear_cache,
+        crate::admin::files::list,
+        crate::admin::files::create_dir,
+        crate::admin::files::upload,
+        crate::admin::files::download,
+        crate::admin::files::delete,
         crate::admin::users::list,
         crate::admin::users::create,
         crate::admin::users::update,
@@ -65,6 +70,7 @@ use crate::models::*;
         Cert, CertUpload, CertSelfSigned, TrafficLog, Overview, ReplayResult, IpSummary,
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
+        crate::files::FileEntry, crate::admin::files::NewDir,
     )),
     modifiers(&SecurityAddon)
 )]
