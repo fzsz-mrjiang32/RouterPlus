@@ -143,29 +143,26 @@ capabilities:
 
   # ── WAF ─────────────────────────────────────────────────────
   - id: waf.crud
-    title: WAF 兼容 API（新配置请用规则条件；界面已并入规则）
-    status: implemented
-    surface: ["rest:/api/waf-rules", "rest:/api/waf-rules/{id}"]
-    plane: backend/src/admin/waf.rs:create
-    e2e: site_crud_and_proxy_pipeline
-    since: "neo-2.0.0-a1"
+    title: WAF（已并入规则条件）
+    status: retired
+    surface: ["data-plane:waf"]
+    reason: WAF 的 ip/path/ua/query 语义已并入 rule.conditions；API、页面与数据面闸门全部移除
+    replacement: rule.conditions
 
   - id: waf.save_validation
-    title: WAF 保存期校验（未知类型 / 坏网段 / 未实现动作拒绝）
-    status: implemented
-    surface: ["rest:/api/waf-rules"]
-    plane: backend/src/waf.rs:pub fn validate
-    e2e: invalid_rule_is_rejected_at_save
-    since: "neo-2.0.0-a1"
+    title: WAF 保存期校验（已并入规则条件校验）
+    status: retired
+    surface: ["data-plane:waf.validation"]
+    reason: 条件规则保存期校验覆盖 kind/pattern/CIDR；WAF 专用校验已删除
+    replacement: rule.conditions
 
   # ── 封禁 ────────────────────────────────────────────────────
   - id: waf.site_scope
-    title: WAF 站点作用域（空 = 全局继承）
-    status: implemented
-    surface: ["rest:/api/waf-rules", "data-plane:waf.scope"]
-    plane: backend/src/waf.rs:pub fn check
-    e2e: waf_rule_can_be_site_scoped
-    since: "neo-2.0.0-a2"
+    title: WAF 站点作用域（已并入规则站点作用域）
+    status: retired
+    surface: ["data-plane:waf.scope"]
+    reason: 条件规则沿用 site_id 作用域；WAF 引擎已删除
+    replacement: rule.conditions
 
   - id: ban.crud
     title: 封禁条目增删查 + 命中查询

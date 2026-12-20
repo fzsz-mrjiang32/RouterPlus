@@ -1,12 +1,10 @@
 import type { components } from './schema'
-import { client } from './client'
+import { client, sessionToken } from './client'
 
 export type Site = components['schemas']['Site']
 export type SiteInput = components['schemas']['SiteInput']
 export type Rule = components['schemas']['Rule']
 export type RuleInput = components['schemas']['RuleInput']
-export type WafRule = components['schemas']['WafRule']
-export type WafRuleInput = components['schemas']['WafRuleInput']
 export type Ban = components['schemas']['Ban']
 export type BanInput = components['schemas']['BanInput']
 export type Cert = components['schemas']['Cert']
@@ -64,8 +62,14 @@ export async function unwrap<T>(p: Promise<ApiResult<T>>): Promise<T> {
 
 export const api = {
   // 认证
-  login: (body: LoginRequest) => unwrap(client.POST('/api/auth/login', { body })),
-  logout: () => unwrap(client.POST('/api/auth/logout')),
+  login: (body: LoginRequest) =>
+    unwrap(
+      client.POST('/api/auth/login', { body }).then((r) => {
+        if (r.data?.token) sessionToken.set(r.data.token)
+        return r
+      }),
+    ),
+  logout: () => unwrap(client.POST('/api/auth/logout')).finally(() => sessionToken.clear()),
   me: () => unwrap(client.GET('/api/auth/me')),
   setAvatar: (dataUrl: string) => unwrap(client.PUT('/api/auth/avatar', { body: { dataUrl } })),
   clearAvatar: () => unwrap(client.DELETE('/api/auth/avatar')),
@@ -88,13 +92,6 @@ export const api = {
   updateRule: (id: number, body: RuleInput) =>
     unwrap(client.PUT('/api/rules/{id}', { params: { path: { id } }, body })),
   deleteRule: (id: number) => unwrap(client.DELETE('/api/rules/{id}', { params: { path: { id } } })),
-
-  // WAF
-  listWaf: () => unwrap(client.GET('/api/waf-rules')),
-  createWaf: (body: WafRuleInput) => unwrap(client.POST('/api/waf-rules', { body })),
-  updateWaf: (id: number, body: WafRuleInput) =>
-    unwrap(client.PUT('/api/waf-rules/{id}', { params: { path: { id } }, body })),
-  deleteWaf: (id: number) => unwrap(client.DELETE('/api/waf-rules/{id}', { params: { path: { id } } })),
 
   // 封禁
   listBans: () => unwrap(client.GET('/api/bans')),

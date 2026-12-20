@@ -3,7 +3,7 @@
 ## 浏览器会话
 
 - 登录成功由后端下发 `rp_session` cookie：`HttpOnly` + `SameSite=Lax`；HTTPS 下再加 `Secure`。
-- 前端**不再**把令牌写 localStorage，也不注入 `Authorization` 头：XSS 拿不到会话令牌。
+- 前端**不再**把令牌写 localStorage。正常部署只靠 cookie；某些预览/反代会丢弃 `Set-Cookie`，此时登录令牌只放**内存**并在请求里带 `Authorization`，刷新即失效。
 - 401 时前端跳登录页；登出清 cookie。会话令牌在库里只存 sha256。
 
 ## 代理信任（X-Forwarded-*）

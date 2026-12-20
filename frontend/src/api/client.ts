@@ -12,12 +12,32 @@ import type { paths } from './schema'
  */
 const consoleBase = location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '')
 
+/**
+ * 会话令牌只放内存：正常部署靠 HttpOnly cookie；某些预览/反代环境会吞掉
+ * Set-Cookie，这时同页面内用内存令牌兜底。**不写 localStorage**，刷新即失效。
+ */
+let memoryToken = ''
+export const sessionToken = {
+  get: () => memoryToken,
+  set: (token: string) => {
+    memoryToken = token
+  },
+  clear: () => {
+    memoryToken = ''
+  },
+}
+
 /** 类型化 API 客户端：路径、参数、响应类型全部来自 OpenAPI 生成的 schema。 */
 export const client = createClient<paths>({ baseUrl: consoleBase })
 
 client.use({
+  onRequest({ request }) {
+    if (memoryToken) request.headers.set('Authorization', `Bearer ${memoryToken}`)
+    return request
+  },
   onResponse({ response }) {
     if (response.status === 401 && !window.location.hash.startsWith('#/login')) {
+      sessionToken.clear()
       window.location.hash = '#/login'
     }
     return response
