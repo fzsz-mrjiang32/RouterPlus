@@ -1,5 +1,5 @@
 import type { components } from './schema'
-import { client, sessionToken } from './client'
+import { authHeaders, client, consoleBase, sessionToken } from './client'
 
 export type Site = components['schemas']['Site']
 export type SiteInput = components['schemas']['SiteInput']
@@ -150,6 +150,26 @@ export const api = {
     unwrap<Record<string, unknown>>(client.PUT('/api/settings', { body: body as never })),
   replayTraffic: (id: number) =>
     unwrap(client.POST('/api/traffic/{id}/replay', { params: { path: { id } } })),
+  listFiles: (path = '') =>
+    unwrap(client.GET('/api/files', { params: { query: path ? { path } : {} } })),
+  createDir: (path: string) => unwrap(client.POST('/api/files', { body: { path } })),
+  deleteFile: (path: string) =>
+    unwrap(client.DELETE('/api/files', { params: { query: { path } } })),
+  uploadFile: async (dir: string, file: File) => {
+    const query = new URLSearchParams({ name: file.name })
+    if (dir) query.set('path', dir)
+    const resp = await fetch(`${consoleBase}/api/files/content?${query}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: file,
+    })
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => null)
+      throw new Error(err?.error?.message ?? `上传失败（${resp.status}）`)
+    }
+  },
+  downloadUrl: (path: string) =>
+    `${consoleBase}/api/files/content?path=${encodeURIComponent(path)}`,
   clearCache: () => unwrap(client.POST('/api/cache/clear')),
   systemInfo: () => unwrap(client.GET('/api/system/info')),
 }

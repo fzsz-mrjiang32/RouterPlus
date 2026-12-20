@@ -29,6 +29,7 @@ export const router = createRouter({
         { path: 'traffic', name: 'traffic', component: () => import('../views/TrafficView.vue'), meta: { title: '流量' } },
         { path: 'certs', redirect: '/sites/0/certs' },
         { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '账号' } },
+        { path: 'files', name: 'files', component: () => import('../views/FilesView.vue'), meta: { title: '文件' } },
         { path: 'api-keys', name: 'api-keys', component: () => import('../views/ApiKeysView.vue'), meta: { title: 'API Key' } },
         { path: 'settings', redirect: '/sites/0/settings' },
       ],

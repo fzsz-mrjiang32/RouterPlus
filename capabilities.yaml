@@ -410,6 +410,15 @@ capabilities:
     since: "neo-2.0.0-a8"
     note: 退出时仍未落库的记录计入 rp_traffic_dropped_total
 
+  - id: files.manage
+    title: 托管文件（列举 / 建目录 / 上传 / 下载 / 删除，根 data/files）
+    status: implemented
+    surface: ["console:files", "rest:/api/files", "rest:/api/files/content"]
+    plane: backend/src/files.rs:pub fn resolve
+    e2e: files_crud_and_rejects_escape
+    since: "neo-2.0.0-a14"
+    note: 逐段拒绝 .. 与绝对路径；O_NOFOLLOW；单文件 ≤ 10 MiB；不提供在线编辑
+
   - id: api.health
     title: 健康检查
     status: implemented

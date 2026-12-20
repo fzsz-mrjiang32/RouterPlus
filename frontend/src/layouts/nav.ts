@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   Activity,
+  Folder,
   Award,
   Ban,
   Gauge,
@@ -40,6 +41,7 @@ export const GLOBAL_GROUPS: NavGroup[] = [
     label: '系统',
     items: [
       { key: 'users', label: '账号', icon: Users },
+      { key: 'files', label: '文件', icon: Folder },
       { key: 'api-keys', label: 'API Key', icon: KeyRound },
     ],
   },

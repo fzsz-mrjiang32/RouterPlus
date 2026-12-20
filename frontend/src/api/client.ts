@@ -10,7 +10,12 @@ import type { paths } from './schema'
  * hash 路由下 location.pathname 就是当前前缀，所以接口走相对前缀；
  * dev server 在根路径时得到空串，仍由 Vite 代理到后端。
  */
-const consoleBase = location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '')
+export const consoleBase = location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '')
+
+/** 直连 fetch（上传/下载）也要带上内存令牌；cookie 由浏览器自动带。 */
+export function authHeaders(): Record<string, string> {
+  return memoryToken ? { Authorization: `Bearer ${memoryToken}` } : {}
+}
 
 /**
  * 会话令牌只放内存：正常部署靠 HttpOnly cookie；某些预览/反代环境会吞掉
