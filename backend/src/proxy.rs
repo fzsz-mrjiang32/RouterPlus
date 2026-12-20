@@ -248,14 +248,6 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         }
     }
 
-    // 4) WAF
-    if let Some(hit) = st.waf.load().check(ip, &path, &query, &ctx.ua, site_id) {
-        if hit.action == "block" {
-            let resp = text_response(StatusCode::FORBIDDEN, "请求被 WAF 拦截");
-            return finish(&st, &ctx, resp, site_id, true, started, None).await;
-        }
-    }
-
     // 5) 需要站点才能继续
     let Some(site) = site else {
         let resp = text_response(StatusCode::NOT_FOUND, "未匹配到站点");

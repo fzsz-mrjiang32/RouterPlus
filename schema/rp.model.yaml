@@ -56,19 +56,6 @@ entities:
       - { name: updated_at, type: int }
       - { name: conditions, type: string, doc: "JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND" }
 
-  - name: WafRule
-    table: waf_rules
-    doc: "WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。"
-    fields:
-      - { name: id, type: int }
-      - { name: name, type: string }
-      - { name: enabled, type: bool }
-      - { name: kind, type: string, doc: "ip | path | ua | query" }
-      - { name: pattern, type: string }
-      - { name: action, type: string, doc: "block（其余动作未实现）" }
-      - { name: created_at, type: int }
-      - { name: site_id, type: "int?", doc: "NULL = 全局，所有站点继承" }
-
   - name: TrafficLog
     table: traffic_logs
     doc: "流量摘要一条：每条都必须能定位到一次匹配（C6.2）。"

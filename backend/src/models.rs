@@ -3,7 +3,7 @@ use utoipa::ToSchema;
 
 // 领域类型（Site / Rule / TrafficLog）由 schema/rp.model.yaml 生成，
 // 唯一来源是 yaml；这里只做转发，不允许再手写一份（C2.1）。
-pub use crate::models_gen::{Rule, Site, TrafficDetail, TrafficLog, WafRule};
+pub use crate::models_gen::{Rule, Site, TrafficDetail, TrafficLog};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -49,22 +49,6 @@ pub struct RuleInput {
     pub target: String,
     #[serde(default)]
     pub status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WafRuleInput {
-    pub name: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default = "default_kind")]
-    pub kind: String,
-    pub pattern: String,
-    #[serde(default = "default_block")]
-    pub action: String,
-    /// 作用域：null/缺省 = 全局（所有站点继承）
-    #[serde(default)]
-    pub site_id: Option<i64>,
 }
 
 /// 封禁条目：`target` 是单个 IP 或 CIDR。
@@ -146,7 +130,6 @@ pub struct Overview {
     pub bytes_out: i64,
     pub active_sites: i64,
     pub active_rules: i64,
-    pub active_waf_rules: i64,
     pub active_bans: i64,
     pub cache_entries: i64,
     pub uptime_secs: i64,
@@ -222,12 +205,6 @@ fn default_any() -> String {
 }
 fn default_proxy() -> String {
     "proxy".into()
-}
-fn default_block() -> String {
-    "block".into()
-}
-fn default_kind() -> String {
-    "path".into()
 }
 fn default_ban_method() -> String {
     "status403".into()

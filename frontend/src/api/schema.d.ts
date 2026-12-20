@@ -504,38 +504,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/waf-rules": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["list_waf_rules"];
-        put?: never;
-        post: operations["create_waf_rule"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/waf-rules/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_waf_rule"];
-        put: operations["update_waf_rule"];
-        post?: never;
-        delete: operations["delete_waf_rule"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/ws/sessions": {
         parameters: {
             query?: never;
@@ -694,8 +662,6 @@ export interface components {
             activeRules: number;
             /** Format: int64 */
             activeSites: number;
-            /** Format: int64 */
-            activeWafRules: number;
             /** Format: int64 */
             blocked: number;
             /** Format: int64 */
@@ -952,37 +918,6 @@ export interface components {
         UserUpdate: {
             password?: string | null;
             role?: string | null;
-        };
-        /** @description WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。 */
-        WafRule: {
-            /** @description block（其余动作未实现） */
-            action: string;
-            /** Format: int64 */
-            createdAt: number;
-            enabled: boolean;
-            /** Format: int64 */
-            id: number;
-            /** @description ip | path | ua | query */
-            kind: string;
-            name: string;
-            pattern: string;
-            /**
-             * Format: int64
-             * @description NULL = 全局，所有站点继承
-             */
-            siteId?: number | null;
-        };
-        WafRuleInput: {
-            action?: string;
-            enabled?: boolean;
-            kind?: string;
-            name: string;
-            pattern: string;
-            /**
-             * Format: int64
-             * @description 作用域：null/缺省 = 全局（所有站点继承）
-             */
-            siteId?: number | null;
         };
         /** @description 进行中的 WebSocket 会话快照（只在内存里；断开后转成一条 traffic_logs）。 */
         WsSessionInfo: {
@@ -1958,116 +1893,6 @@ export interface operations {
             header?: never;
             path: {
                 /** @description 账号 ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    list_waf_rules: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WafRule"][];
-                };
-            };
-        };
-    };
-    create_waf_rule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WafRuleInput"];
-            };
-        };
-        responses: {
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WafRule"];
-                };
-            };
-        };
-    };
-    get_waf_rule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description WAF 规则 ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WafRule"];
-                };
-            };
-        };
-    };
-    update_waf_rule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description WAF 规则 ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WafRuleInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WafRule"];
-                };
-            };
-        };
-    };
-    delete_waf_rule: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description WAF 规则 ID */
                 id: number;
             };
             cookie?: never;

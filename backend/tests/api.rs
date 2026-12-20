@@ -314,11 +314,14 @@ async fn site_crud_and_proxy_pipeline() {
     assert_eq!(resp.status(), 201);
     assert_eq!(resp.text().await.unwrap(), "{\"ok\":true}");
 
-    // WAF：拦截 .env
+    // 规则条件：拦截 .env（WAF 语义已并入规则）
     let resp = client
-        .post(format!("{}/api/waf-rules", h.base))
+        .post(format!("{}/api/rules", h.base))
         .bearer_auth(&token)
-        .json(&json!({"name": "dotenv", "kind": "path", "pattern": ".env", "action": "block"}))
+        .json(&json!({
+            "name": "dotenv", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"path\",\"value\":\".env\"}]"
+        }))
         .send()
         .await
         .unwrap();
@@ -1587,7 +1590,7 @@ async fn metrics_endpoint_reports_counters() {
 
 /// 契约 C3.3：不会生效的配置必须在保存期被拒绝，而不是运行期静默忽略。
 ///
-/// 这条测试对应 `rule.save_validation` 与 `waf.save_validation` 两个能力。
+/// 这条测试对应 `rule.save_validation` 能力。
 #[tokio::test]
 async fn invalid_rule_is_rejected_at_save() {
     let h = start_app().await;
@@ -1609,6 +1612,16 @@ async fn invalid_rule_is_rejected_at_save() {
             json!({"name": "bad-path", "action": "block", "matchPath": "api"}),
             "matchPath",
             "invalid_path",
+        ),
+        (
+            json!({"name": "bad-cond-kind", "action": "block", "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"}),
+            "conditions",
+            "invalid_conditions",
+        ),
+        (
+            json!({"name": "bad-cond-ip", "action": "block", "conditions": "[{\"kind\":\"ip\",\"value\":\"nope\"}]"}),
+            "conditions",
+            "invalid_conditions",
         ),
     ];
     for (body, field, code) in rule_cases {
@@ -1634,33 +1647,6 @@ async fn invalid_rule_is_rejected_at_save() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 201);
-
-    let waf_cases = [
-        (
-            json!({"name": "w1", "kind": "header", "pattern": "x", "action": "block"}),
-            "kind",
-        ),
-        (
-            json!({"name": "w2", "kind": "ip", "pattern": "not-an-ip", "action": "block"}),
-            "pattern",
-        ),
-        (
-            json!({"name": "w3", "kind": "path", "pattern": "/.env", "action": "challenge"}),
-            "action",
-        ),
-    ];
-    for (body, field) in waf_cases {
-        let resp = client
-            .post(format!("{}/api/waf-rules", h.base))
-            .bearer_auth(&token)
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), 422, "应拒绝：{body}");
-        let err: Value = resp.json().await.unwrap();
-        assert_eq!(err["error"]["field"], field);
-    }
 }
 
 /// 证书能力：自签 → 列表 → 删除，全链路。
@@ -1958,9 +1944,9 @@ fn req_headers_of(detail: &Value) -> &str {
     detail["reqHeaders"].as_str().unwrap_or("[]")
 }
 
-/// WAF 支持站点范围：站点 A 的规则不能拦到站点 B（全局规则才继承）。
+/// 条件规则支持站点范围：站点 A 的条件规则不能拦到站点 B。
 #[tokio::test]
-async fn waf_rule_can_be_site_scoped() {
+async fn rule_conditions_can_be_site_scoped() {
     let h = start_app().await;
     let client = reqwest::Client::new();
     let token = login(&client, &h.base).await;
@@ -1991,9 +1977,12 @@ async fn waf_rule_can_be_site_scoped() {
     .await;
 
     let resp = client
-        .post(format!("{}/api/waf-rules", h.base))
+        .post(format!("{}/api/rules", h.base))
         .bearer_auth(&token)
-        .json(&json!({"name": "only-a", "kind": "path", "pattern": "/ok", "action": "block", "siteId": a_id}))
+        .json(&json!({
+            "name": "only-a", "siteId": a_id, "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"path\",\"value\":\"/ok\"}]"
+        }))
         .send()
         .await
         .unwrap();
@@ -2005,7 +1994,7 @@ async fn waf_rule_can_be_site_scoped() {
         .send()
         .await
         .unwrap();
-    assert_eq!(blocked.status(), 403, "A 站点应命中自己的 WAF");
+    assert_eq!(blocked.status(), 403, "A 站点应命中自己的条件规则");
 
     let passed = client
         .get(format!("{}/ok", h.base))
@@ -3833,4 +3822,58 @@ async fn rule_conditions_block() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 422);
+}
+
+/// WAF 并入规则：0012 把 waf_rules 转成带条件的 block 规则，down 只删导入项。
+#[tokio::test]
+async fn waf_rules_import_to_conditions() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut ups: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql"))
+        .filter(|p| !p.to_string_lossy().ends_with(".down.sql"))
+        .filter(|p| !p.to_string_lossy().contains("0012_"))
+        .collect();
+    ups.sort();
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for up in &ups {
+        sqlx::raw_sql(&std::fs::read_to_string(up).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", up.display()));
+    }
+    sqlx::raw_sql(
+        "INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at) VALUES
+         ('dotenv', 1, 'path', '/.env', 'block', 0),
+         ('sqlmap', 1, 'ua', 'sqlmap', 'block', 0),
+         ('disabled', 0, 'ip', '10.0.0.0/8', 'block', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let migration = std::fs::read_to_string(dir.join("0012_waf_into_rules.sql")).unwrap();
+    sqlx::raw_sql(&migration).execute(&pool).await.unwrap();
+
+    let rows: Vec<(String, i64, String)> =
+        sqlx::query_as("SELECT name, enabled, conditions FROM rules ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 3, "三条 WAF 规则都应导入（含停用）");
+    assert_eq!(rows[0].0, "[WAF] disabled");
+    assert_eq!(rows[0].1, 0, "停用状态要保留");
+    assert!(rows[0].2.contains("10.0.0.0/8"));
+    assert!(rows[1].2.contains("/.env"));
+    assert!(rows[2].2.contains("sqlmap"));
+
+    let down = std::fs::read_to_string(dir.join("0012_waf_into_rules.down.sql")).unwrap();
+    sqlx::raw_sql(&down).execute(&pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rules")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "down 只应删掉导入的规则");
 }

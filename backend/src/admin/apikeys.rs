@@ -18,8 +18,8 @@ fn new_key() -> String {
     format!("npk_{}", auth::random_token(20))
 }
 
-const RESOURCES: [&str; 9] = [
-    "sites", "rules", "waf", "bans", "traffic", "certs", "settings", "users", "apikeys",
+const RESOURCES: [&str; 8] = [
+    "sites", "rules", "bans", "traffic", "certs", "settings", "users", "apikeys",
 ];
 
 fn check_scopes(scopes: &[String]) -> AppResult<()> {

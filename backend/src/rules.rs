@@ -119,7 +119,7 @@ fn validate_conditions(raw: &str) -> Result<(), AppError> {
             ));
         }
         match item.kind.as_str() {
-            "ip" if crate::waf::parse_net(value).is_none() => {
+            "ip" if crate::bans::parse_net(value).is_none() => {
                 return Err(AppError::invalid(
                     "conditions",
                     "invalid_conditions",
@@ -252,7 +252,7 @@ fn parse_conditions(raw: &str) -> Vec<Condition> {
                 "query" => ConditionKind::Query,
                 _ => return None,
             };
-            let net = crate::waf::parse_net(&value);
+            let net = crate::bans::parse_net(&value);
             Some(Condition { kind, value, net })
         })
         .collect()

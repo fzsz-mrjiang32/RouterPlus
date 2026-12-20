@@ -284,110 +284,6 @@ fn validate_rule(input: &RuleInput) -> AppResult<()> {
     Ok(())
 }
 
-// ── WAF ───────────────────────────────────────────────────────
-
-fn map_waf(r: &SqliteRow) -> WafRule {
-    WafRule {
-        id: r.get("id"),
-        name: r.get("name"),
-        enabled: r.get::<i64, _>("enabled") != 0,
-        kind: r.get("kind"),
-        pattern: r.get("pattern"),
-        action: r.get("action"),
-        created_at: r.get("created_at"),
-        site_id: r.get("site_id"),
-    }
-}
-
-const WAF_COLS: &str = "id, name, enabled, kind, pattern, action, created_at, site_id";
-
-pub async fn list_waf_rules(pool: &SqlitePool) -> AppResult<Vec<WafRule>> {
-    let rows = sqlx::query(&format!(
-        "SELECT {WAF_COLS} FROM waf_rules ORDER BY id DESC"
-    ))
-    .fetch_all(pool)
-    .await?;
-    Ok(rows.iter().map(map_waf).collect())
-}
-
-pub async fn get_waf_rule(pool: &SqlitePool, id: i64) -> AppResult<Option<WafRule>> {
-    let row = sqlx::query(&format!("SELECT {WAF_COLS} FROM waf_rules WHERE id = ?"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.as_ref().map(map_waf))
-}
-
-pub async fn create_waf_rule(pool: &SqlitePool, input: &WafRuleInput) -> AppResult<WafRule> {
-    validate_waf(input)?;
-    let res = sqlx::query("INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at, site_id) VALUES(?, ?, ?, ?, ?, ?, ?)")
-        .bind(input.name.trim())
-        .bind(input.enabled as i64)
-        .bind(&input.kind)
-        .bind(&input.pattern)
-        .bind(&input.action)
-        .bind(now())
-        .bind(input.site_id)
-        .execute(pool)
-        .await?;
-    let id = res.last_insert_rowid();
-    get_waf_rule(pool, id)
-        .await?
-        .ok_or_else(|| AppError::Internal("WAF 规则创建后读不到".into()))
-}
-
-pub async fn update_waf_rule(
-    pool: &SqlitePool,
-    id: i64,
-    input: &WafRuleInput,
-) -> AppResult<WafRule> {
-    validate_waf(input)?;
-    let res = sqlx::query(
-        "UPDATE waf_rules SET name=?, enabled=?, kind=?, pattern=?, action=?, site_id=? WHERE id=?",
-    )
-    .bind(input.name.trim())
-    .bind(input.enabled as i64)
-    .bind(&input.kind)
-    .bind(&input.pattern)
-    .bind(&input.action)
-    .bind(input.site_id)
-    .bind(id)
-    .execute(pool)
-    .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("WAF 规则 {id} 不存在")));
-    }
-    get_waf_rule(pool, id)
-        .await?
-        .ok_or_else(|| AppError::Internal("WAF 规则更新后读不到".into()))
-}
-
-pub async fn delete_waf_rule(pool: &SqlitePool, id: i64) -> AppResult<()> {
-    let res = sqlx::query("DELETE FROM waf_rules WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("WAF 规则 {id} 不存在")));
-    }
-    Ok(())
-}
-
-fn validate_waf(input: &WafRuleInput) -> AppResult<()> {
-    if input.name.trim().is_empty() {
-        return Err(AppError::BadRequest("WAF 规则名称不能为空".into()));
-    }
-    if input.pattern.trim().is_empty() {
-        return Err(AppError::BadRequest("匹配内容不能为空".into()));
-    }
-    if !matches!(input.kind.as_str(), "ip" | "path" | "ua" | "query") {
-        return Err(AppError::BadRequest(
-            "kind 只能是 ip / path / ua / query".into(),
-        ));
-    }
-    Ok(())
-}
-
 // ── 封禁 ──────────────────────────────────────────────────────
 
 fn map_ban(r: &SqliteRow) -> Ban {
@@ -908,10 +804,6 @@ pub async fn overview(pool: &SqlitePool, minutes: i64) -> AppResult<Overview> {
     let active_rules: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rules WHERE enabled = 1")
         .fetch_one(pool)
         .await?;
-    let active_waf_rules: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM waf_rules WHERE enabled = 1")
-            .fetch_one(pool)
-            .await?;
     let active_bans: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM bans WHERE expires_at IS NULL OR expires_at > ?")
             .bind(now())
@@ -926,7 +818,6 @@ pub async fn overview(pool: &SqlitePool, minutes: i64) -> AppResult<Overview> {
         bytes_out: row.get("bytes_out"),
         active_sites,
         active_rules,
-        active_waf_rules,
         active_bans,
         cache_entries: 0, // 由 admin 层用运行期状态填充
         uptime_secs: 0,   // 同上

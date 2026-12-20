@@ -54,23 +54,6 @@ pub struct Rule {
     pub conditions: String,
 }
 
-/// WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct WafRule {
-    pub id: i64,
-    pub name: String,
-    pub enabled: bool,
-    /// ip | path | ua | query
-    pub kind: String,
-    pub pattern: String,
-    /// block（其余动作未实现）
-    pub action: String,
-    pub created_at: i64,
-    /// NULL = 全局，所有站点继承
-    pub site_id: Option<i64>,
-}
-
 /// 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]

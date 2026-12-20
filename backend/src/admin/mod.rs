@@ -8,7 +8,6 @@ pub mod sites;
 pub mod system;
 pub mod traffic;
 pub mod users;
-pub mod waf;
 pub mod ws;
 
 use std::path::Path;
@@ -76,7 +75,6 @@ fn resource_of(path: &str) -> Option<&'static str> {
     Some(match head {
         "sites" => "sites",
         "rules" => "rules",
-        "waf-rules" => "waf",
         "bans" => "bans",
         "traffic" | "stats" | "ws" => "traffic",
         "certs" => "certs",
@@ -319,11 +317,6 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/rules/{id}",
             get(rules::get_one).put(rules::update).delete(rules::delete),
-        )
-        .route("/api/waf-rules", get(waf::list).post(waf::create))
-        .route(
-            "/api/waf-rules/{id}",
-            get(waf::get_one).put(waf::update).delete(waf::delete),
         )
         .route("/api/bans", get(bans::list).post(bans::create))
         .route("/api/bans/{id}", axum::routing::delete(bans::delete))

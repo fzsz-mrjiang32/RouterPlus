@@ -20,7 +20,6 @@ use crate::models::Site;
 use crate::rules::RuleSet;
 use crate::tls::TlsStore;
 use crate::traffic::TrafficEvent;
-use crate::waf::WafSet;
 use crate::ws::WsRegistry;
 use crate::{store, tls};
 
@@ -95,7 +94,6 @@ pub struct AppState {
     pub db: SqlitePool,
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleSet>,
-    pub waf: ArcSwap<WafSet>,
     /// Under Attack 快照（模式 + 白名单），设置页保存后整块替换
     pub attack: ArcSwap<Attack>,
     /// 已签发的挑战 nonce
@@ -186,7 +184,6 @@ impl AppState {
             db,
             sites: ArcSwap::from_pointee(SiteTable::default()),
             rules: ArcSwap::from_pointee(RuleSet::default()),
-            waf: ArcSwap::from_pointee(WafSet::default()),
             attack: ArcSwap::from_pointee(attack),
             challenges: ChallengeStore::default(),
             buckets: BucketTable::default(),
@@ -212,7 +209,6 @@ impl AppState {
     pub async fn reload_all(&self) -> AppResult<()> {
         self.reload_sites().await?;
         self.reload_rules().await?;
-        self.reload_waf().await?;
         self.reload_bans().await?;
         self.reload_tls().await?;
         Ok(())
@@ -227,12 +223,6 @@ impl AppState {
     pub async fn reload_rules(&self) -> AppResult<()> {
         let rules = store::list_rules(&self.db).await?;
         self.rules.store(Arc::new(RuleSet::compile(&rules)));
-        Ok(())
-    }
-
-    pub async fn reload_waf(&self) -> AppResult<()> {
-        let rules = store::list_waf_rules(&self.db).await?;
-        self.waf.store(Arc::new(WafSet::compile(&rules)));
         Ok(())
     }
 

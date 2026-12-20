@@ -1255,152 +1255,6 @@
         }
       }
     },
-    "/api/waf-rules": {
-      "get": {
-        "tags": [
-          "waf"
-        ],
-        "operationId": "list_waf_rules",
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/WafRule"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "waf"
-        ],
-        "operationId": "create_waf_rule",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WafRuleInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WafRule"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/waf-rules/{id}": {
-      "get": {
-        "tags": [
-          "waf"
-        ],
-        "operationId": "get_waf_rule",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "WAF 规则 ID",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WafRule"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "waf"
-        ],
-        "operationId": "update_waf_rule",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "WAF 规则 ID",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WafRuleInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WafRule"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "waf"
-        ],
-        "operationId": "delete_waf_rule",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "WAF 规则 ID",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        }
-      }
-    },
     "/api/ws/sessions": {
       "get": {
         "tags": [
@@ -1848,7 +1702,6 @@
           "bytesOut",
           "activeSites",
           "activeRules",
-          "activeWafRules",
           "activeBans",
           "cacheEntries",
           "uptimeSecs"
@@ -1863,10 +1716,6 @@
             "format": "int64"
           },
           "activeSites": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "activeWafRules": {
             "type": "integer",
             "format": "int64"
           },
@@ -2518,86 +2367,6 @@
               "string",
               "null"
             ]
-          }
-        }
-      },
-      "WafRule": {
-        "type": "object",
-        "description": "WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。",
-        "required": [
-          "id",
-          "name",
-          "enabled",
-          "kind",
-          "pattern",
-          "action",
-          "createdAt"
-        ],
-        "properties": {
-          "action": {
-            "type": "string",
-            "description": "block（其余动作未实现）"
-          },
-          "createdAt": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "kind": {
-            "type": "string",
-            "description": "ip | path | ua | query"
-          },
-          "name": {
-            "type": "string"
-          },
-          "pattern": {
-            "type": "string"
-          },
-          "siteId": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "NULL = 全局，所有站点继承"
-          }
-        }
-      },
-      "WafRuleInput": {
-        "type": "object",
-        "required": [
-          "name",
-          "pattern"
-        ],
-        "properties": {
-          "action": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "pattern": {
-            "type": "string"
-          },
-          "siteId": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "作用域：null/缺省 = 全局（所有站点继承）"
           }
         }
       },
