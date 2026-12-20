@@ -1945,12 +1945,17 @@
           "target",
           "status",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "conditions"
         ],
         "properties": {
           "action": {
             "type": "string",
             "description": "block | redirect | mock | proxy"
+          },
+          "conditions": {
+            "type": "string",
+            "description": "JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND"
           },
           "createdAt": {
             "type": "integer",
@@ -2010,6 +2015,10 @@
         "properties": {
           "action": {
             "type": "string"
+          },
+          "conditions": {
+            "type": "string",
+            "description": "JSON 数组：[{kind:\"ip|path|ua|query\", value:\"...\"}]"
           },
           "enabled": {
             "type": "boolean"

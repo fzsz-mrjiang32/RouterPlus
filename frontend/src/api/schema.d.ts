@@ -727,6 +727,8 @@ export interface components {
         Rule: {
             /** @description block | redirect | mock | proxy */
             action: string;
+            /** @description JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND */
+            conditions: string;
             /** Format: int64 */
             createdAt: number;
             enabled: boolean;
@@ -759,6 +761,8 @@ export interface components {
         };
         RuleInput: {
             action?: string;
+            /** @description JSON 数组：[{kind:"ip|path|ua|query", value:"..."}] */
+            conditions?: string;
             enabled?: boolean;
             matchMethod?: string;
             matchPath?: string;

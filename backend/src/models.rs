@@ -30,6 +30,9 @@ pub struct SiteInput {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleInput {
+    /// JSON 数组：[{kind:"ip|path|ua|query", value:"..."}]
+    #[serde(default = "default_conditions")]
+    pub conditions: String,
     pub site_id: Option<i64>,
     pub name: String,
     #[serde(default = "default_true")]
@@ -198,6 +201,10 @@ pub struct SystemInfo {
 fn default_true() -> bool {
     true
 }
+fn default_conditions() -> String {
+    "[]".into()
+}
+
 fn default_scheme() -> String {
     "http".into()
 }

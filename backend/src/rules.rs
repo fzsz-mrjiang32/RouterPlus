@@ -47,6 +47,7 @@ pub fn validate(input: &RuleInput) -> Result<(), AppError> {
             "优先级必须在 0–1000000 之间",
         ));
     }
+    validate_conditions(&input.conditions)?;
     let target = input.target.trim();
     match input.action.as_str() {
         "redirect" if !(target.is_empty() || is_url(target) || target.starts_with('/')) => {
@@ -85,6 +86,57 @@ pub fn validate(input: &RuleInput) -> Result<(), AppError> {
 /// 只对「看起来是 JSON」的 mock 体做校验：纯文本/HTML 不强制 JSON。
 fn looks_like_json(target: &str) -> bool {
     target.starts_with('{') || target.starts_with('[')
+}
+
+/// 条件必须是 [{kind,value}]，kind 限定 ip/path/ua/query；ip 要合法 CIDR。
+fn validate_conditions(raw: &str) -> Result<(), AppError> {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        kind: String,
+        value: String,
+    }
+    let list: Vec<Wire> = serde_json::from_str(raw).map_err(|e| {
+        AppError::invalid(
+            "conditions",
+            "invalid_conditions",
+            format!("条件必须是 JSON 数组：[{{kind,value}}]（{e}）"),
+        )
+    })?;
+    if list.len() > 20 {
+        return Err(AppError::invalid(
+            "conditions",
+            "invalid_conditions",
+            "一条规则最多 20 个条件",
+        ));
+    }
+    for item in list {
+        let value = item.value.trim();
+        if value.is_empty() {
+            return Err(AppError::invalid(
+                "conditions",
+                "invalid_conditions",
+                "条件值不能为空",
+            ));
+        }
+        match item.kind.as_str() {
+            "ip" if crate::waf::parse_net(value).is_none() => {
+                return Err(AppError::invalid(
+                    "conditions",
+                    "invalid_conditions",
+                    format!("`{value}` 不是合法的 IP 或 CIDR"),
+                ))
+            }
+            "ip" | "path" | "ua" | "query" => {}
+            other => {
+                return Err(AppError::invalid(
+                    "conditions",
+                    "invalid_conditions",
+                    format!("未知条件类型 `{other}`：只支持 ip / path / ua / query"),
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_http_method(method: &str) -> bool {
@@ -133,6 +185,77 @@ pub struct CompiledRule {
     pub action: Action,
     pub target: String,
     pub status: u16,
+    /// 额外条件（AND）：ip / path / ua / query
+    pub conditions: Vec<Condition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConditionKind {
+    Ip,
+    Path,
+    Ua,
+    Query,
+}
+
+#[derive(Clone, Debug)]
+pub struct Condition {
+    pub kind: ConditionKind,
+    pub value: String,
+    pub net: Option<ipnet::IpNet>,
+}
+
+impl Condition {
+    fn matches(&self, meta: &RequestMeta<'_>) -> bool {
+        match self.kind {
+            ConditionKind::Ip => self.net.map(|net| net.contains(&meta.ip)).unwrap_or(false),
+            ConditionKind::Path => meta.path.contains(self.value.as_str()),
+            ConditionKind::Ua => meta
+                .ua
+                .to_ascii_lowercase()
+                .contains(&self.value.to_ascii_lowercase()),
+            ConditionKind::Query => meta
+                .query
+                .to_ascii_lowercase()
+                .contains(&self.value.to_ascii_lowercase()),
+        }
+    }
+}
+
+/// 条件求值需要的请求事实（不含 body）。
+#[derive(Clone, Copy, Debug)]
+pub struct RequestMeta<'a> {
+    pub ip: std::net::IpAddr,
+    pub path: &'a str,
+    pub query: &'a str,
+    pub ua: &'a str,
+}
+
+fn parse_conditions(raw: &str) -> Vec<Condition> {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        kind: String,
+        value: String,
+    }
+    let Ok(list) = serde_json::from_str::<Vec<Wire>>(raw) else {
+        return Vec::new();
+    };
+    list.into_iter()
+        .filter_map(|w| {
+            let value = w.value.trim().to_string();
+            if value.is_empty() {
+                return None;
+            }
+            let kind = match w.kind.as_str() {
+                "ip" => ConditionKind::Ip,
+                "path" => ConditionKind::Path,
+                "ua" => ConditionKind::Ua,
+                "query" => ConditionKind::Query,
+                _ => return None,
+            };
+            let net = crate::waf::parse_net(&value);
+            Some(Condition { kind, value, net })
+        })
+        .collect()
 }
 
 /// 不可变规则快照：改动时整体替换（`ArcSwap`），读路径无锁。
@@ -158,6 +281,7 @@ impl RuleSet {
                     action,
                     target: r.target.clone(),
                     status: r.status.clamp(0, 999) as u16,
+                    conditions: parse_conditions(&r.conditions),
                 })
             })
             .collect();
@@ -178,6 +302,25 @@ impl RuleSet {
 
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
+    }
+
+    /// 带额外条件与请求事实的匹配：条件不满足就继续找下一条。
+    pub fn find_with(
+        &self,
+        site_id: Option<i64>,
+        method: &str,
+        meta: &RequestMeta<'_>,
+    ) -> Option<&CompiledRule> {
+        self.rules.iter().find(|r| {
+            let site_ok = r.site_id.is_none() || r.site_id == site_id;
+            let method_ok = r.match_method.is_empty()
+                || r.match_method == "*"
+                || r.match_method.eq_ignore_ascii_case(method);
+            let path_ok = r.match_path.is_empty()
+                || r.match_path == "*"
+                || meta.path.starts_with(&r.match_path);
+            site_ok && method_ok && path_ok && r.conditions.iter().all(|c| c.matches(meta))
+        })
     }
 
     /// 找第一条命中的规则：站点范围（规则 site_id 为空表示全局）+ 方法 + 路径前缀。
@@ -201,6 +344,24 @@ impl RuleSet {
         method: &str,
         path: &str,
     ) -> (Option<&CompiledRule>, Vec<TraceStep>) {
+        let meta = RequestMeta {
+            ip: std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+            path,
+            query: "",
+            ua: "",
+        };
+        self.trace_with(site_id, method, &meta, true)
+    }
+
+    /// 带请求事实与条件的 trace；`ignore_conditions` 仅供旧单测使用。
+    pub fn trace_with(
+        &self,
+        site_id: Option<i64>,
+        method: &str,
+        meta: &RequestMeta<'_>,
+        ignore_conditions: bool,
+    ) -> (Option<&CompiledRule>, Vec<TraceStep>) {
+        let path = meta.path;
         let mut steps = Vec::new();
         for r in &self.rules {
             let started = std::time::Instant::now();
@@ -216,6 +377,8 @@ impl RuleSet {
                 || path.starts_with(&r.match_path))
             {
                 Some("path")
+            } else if !ignore_conditions && !r.conditions.iter().all(|c| c.matches(meta)) {
+                Some("condition")
             } else {
                 None
             };
@@ -269,6 +432,7 @@ mod tests {
             action: action.into(),
             target: String::new(),
             status: 0,
+            conditions: "[]".into(),
             created_at: 0,
             updated_at: 0,
         }
@@ -358,6 +522,7 @@ mod tests {
             action: action.into(),
             target: target.into(),
             status,
+            conditions: "[]".into(),
         }
     }
 

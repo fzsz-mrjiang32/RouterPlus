@@ -54,6 +54,7 @@ entities:
       - { name: status, type: int, doc: "mock | block 使用的响应状态码" }
       - { name: created_at, type: int }
       - { name: updated_at, type: int }
+      - { name: conditions, type: string, doc: "JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND" }
 
   - name: WafRule
     table: waf_rules

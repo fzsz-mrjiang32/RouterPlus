@@ -3768,3 +3768,69 @@ async fn avatar_is_stored_server_side() {
         .unwrap();
     assert_eq!(me["avatar"], "");
 }
+
+/// 规则条件（WAF 语义并入规则）：ua 条件不满足时不拦截，满足时 403。
+#[tokio::test]
+async fn rule_conditions_block() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "cond", "serverNames": ["cond.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+    let rule: Value = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "扫描器", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "",
+            "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"ua\",\"value\":\"sqlmap\"}]"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(rule["conditions"].as_str().unwrap().contains("sqlmap"));
+
+    let blocked = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cond.local")
+        .header("user-agent", "sqlmap/1.7")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403, "命中条件的请求应被拦截");
+
+    let allowed = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "cond.local")
+        .header("user-agent", "Mozilla/5.0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), 200, "条件不满足时应放行");
+
+    // 非法条件在保存期 422
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "bad", "enabled": true, "priority": 20,
+            "matchMethod": "*", "matchPath": "", "action": "block",
+            "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+}

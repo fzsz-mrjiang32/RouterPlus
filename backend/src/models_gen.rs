@@ -50,6 +50,8 @@ pub struct Rule {
     pub status: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND
+    pub conditions: String,
 }
 
 /// WAF 规则：按 IP / 路径 / UA / 查询串匹配；`site_id` 为空表示全局。

@@ -187,7 +187,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     // 3) 规则匹配（block / redirect / mock / proxy 改写上游）
     let mut upstream_override: Option<String> = None;
     let rules = st.rules.load();
-    let (winning, mut trace) = rules.trace(site_id, method.as_str(), &path);
+    let meta = crate::rules::RequestMeta {
+        ip,
+        path: &path,
+        query: &query,
+        ua: &ctx.ua,
+    };
+    let (winning, mut trace) = rules.trace_with(site_id, method.as_str(), &meta, false);
     let winning = winning.cloned();
     if let Some(last) = trace.last_mut() {
         if last.matched {
