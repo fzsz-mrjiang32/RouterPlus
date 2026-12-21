@@ -17,11 +17,11 @@
 
 ## 决策（提议）
 
-1. **规则条件化**：规则增加 `conditions`（JSON 数组，append-only 迁移），条件类型：
+1. **规则条件化（已实施）**：规则增加 `conditions`（JSON 数组，append-only 迁移），条件类型：
    `method` / `path` / `ip` / `ua` / `query` / `country` / `asn` / `bot_score`。
    条件之间是 AND；同一类型可多条（OR）。WAF 规则迁移为 `action=block` + 对应 condition。
-2. **界面合并**：删除 WAF 页面与导航项；规则列表增加「条件」列与条件编辑器；能力
-   `waf.crud` 标记 retired，replacement = `rule.crud`；`waf.site_scope` 等并入。
+2. **界面合并（已实施）**：删除 WAF 页面、导航与 API；规则列表增加条件列与编辑器；
+   `waf.*` 标记 retired，replacement = `rule.conditions`；`0012` 自动导入旧规则。
 3. **GeoIP**：
    - 本地：启动时加载用户提供的 MMDB（配置 `geoip_db`），查询纯内存；
    - 未命中或库缺失：返回 `unknown`，并投递异步补询任务（外部 HTTP），结果写 `geo_cache` 表（TTL 7 天）；

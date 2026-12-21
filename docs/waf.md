@@ -1,21 +1,26 @@
-# WAF 规则
+# WAF 已并入规则条件
 
-WAF 在规则（block / redirect / mock / proxy）之后执行：命中即 `403`，不区分动作。
-四种匹配类型，语义写死在这里，界面上不再重复解释。
+WAF 不再是独立能力：`/api/waf-rules`、WAF 页面和数据面闸门都已删除，
+`capabilities.yaml` 里的 `waf.*` 标记为 `retired`，replacement = `rule.conditions`。
 
-| 类型 | 匹配对象 | 规则 | 例子 |
-| --- | --- | --- | --- |
-| `ip` | 客户端 IP（可信反代下为真实 IP） | 单 IP 或 CIDR | `203.0.113.9`、`10.0.0.0/8` |
-| `path` | 请求路径 | **区分大小写**的子串 | `/.env`、`/wp-admin` |
-| `ua` | User-Agent | 忽略大小写的子串 | `sqlmap`、`masscan` |
-| `query` | `?` 之后的查询串 | 忽略大小写的子串 | `union select`、`<script` |
+## 语义映射
 
-- 作用域：`site_id` 为空 = 全局（所有站点继承）；站点内规则先于全局规则匹配，但 WAF 只判断「第一个命中的规则」并直接 403。
-- 保存期校验：`kind` 非法、`pattern` 为空、IP 规则不是合法 CIDR → `422` + 字段名；`action` 只接受 `block`。
-- 性能：规则在写入后编译成快照，数据面逐条 `contains` / CIDR 判断，不做正则。
-- 常用模板（敏感文件、WordPress 扫描、SQL 注入、脚本注入、sqlmap、内网来源）只是把表单填好，保存的仍是普通规则，可随时改。
+| 旧 WAF 类型 | 规则条件 |
+| --- | --- |
+| `ip`（单 IP / CIDR） | `{kind:"ip", value:"203.0.113.9"}` |
+| `path`（区分大小写子串） | `{kind:"path", value:"/.env"}` |
+| `ua`（忽略大小写） | `{kind:"ua", value:"sqlmap"}` |
+| `query`（忽略大小写） | `{kind:"query", value:"union select"}` |
+
+一条规则可以有多个条件，彼此是 **AND**；与 `matchMethod` / `matchPath` 一起求值。
+动作固定为规则自身的 `action`（通常 `block`，状态码 403）。
+
+## 迁移
+
+迁移 `0012_waf_into_rules` 会把现有 `waf_rules` 逐条导入为 `[WAF] ` 前缀的 block 规则
+（优先级 50，保留启停状态）。`waf_rules` 表保留一个版本用于回滚，数据面不再读取。
 
 ## 为什么没有「只记录不拦截」
 
-当前数据面没有独立的告警通道；加一个只写日志的 action 会变成「看起来配了、其实没拦」，违反 M1。
-需要观察时，先用站点的流量页确认路径与 UA，再建规则。
+数据面没有独立的告警通道；加一个只写日志的 action 会变成「看起来配了、其实没拦」（M1）。
+需要观察时先看流量页/匹配链，再决定条件。

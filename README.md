@@ -79,7 +79,8 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 - [docs/rule-semantics.md](docs/rule-semantics.md) —— 匹配顺序、四种动作、保存期校验（行为变更以此为准）
 - [docs/capability-model.md](docs/capability-model.md) —— 四种能力状态，以及怎么新增 / 下线一个能力
 - [docs/settings.md](docs/settings.md) —— 设置分组、运行期参数范围、热生效与 422 语义
-- [docs/waf.md](docs/waf.md) —— WAF 四种匹配类型、作用域与常用模板
+- [docs/waf.md](docs/waf.md) —— WAF 已并入规则条件（映射表与迁移说明）
+- [docs/files.md](docs/files.md) —— 托管文件根目录、上限与路径安全
 - [docs/security.md](docs/security.md) —— 会话 cookie、代理信任、证书私钥的静态加密
 - [docs/deployment.md](docs/deployment.md) —— 部署、升级、回滚、systemd 与目录约定
 - [docs/release-process.md](docs/release-process.md) —— 版本号、预发布、release note 四段式

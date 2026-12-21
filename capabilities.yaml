@@ -502,11 +502,11 @@ capabilities:
     note: GET/HEAD 原样重放；POST/PUT/PATCH 复用采集到的文本请求体，未采集时返回 422
 
   - id: managed_files
-    title: 托管文件与文件夹（旧面板）
+    title: 托管文件与文件夹（旧面板，已由 files.manage 替代）
     status: retired
     surface: ["data-plane:managed_files"]
-    reason: 旧路由是空实现（compat_ok），已删除
-    replacement: null
+    reason: 旧路由是空实现（compat_ok），已删除；新实现见 files.manage
+    replacement: files.manage
 
   - id: ota.apply
     title: OTA 在线升级

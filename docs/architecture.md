@@ -15,7 +15,8 @@ backend/                      Rust 单二进制（lib + bin `rp`）
 │  ├─ models_gen.rs            @generated：Site / Rule / TrafficLog（勿手改）
 │  ├─ store.rs                 全部 SQL（显式行映射，无 ORM/无宏）
 │  ├─ rules.rs                 规则编译 + 匹配（ArcSwap 快照）+ 保存期校验
-│  ├─ waf.rs                   WAF 规则编译 + 匹配 + 保存期校验
+│  ├─ files.rs                 托管文件：路径边界 / 上传下载 / symlink 防护
+│  ├─ crypto.rs                证书私钥静态加密（keyring）
 │  ├─ bans.rs                  封禁表（CIDR + 过期 + 最具体优先）
 │  ├─ attack.rs               Under Attack：挑战页 nonce、按 IP 令牌桶、白名单
 │  ├─ nft.rs                  内核态封禁（feature nft）：单公网 IP 同步 set，失败只降级
@@ -26,7 +27,7 @@ backend/                      Rust 单二进制（lib + bin `rp`）
 │  ├─ compress.rs              边缘 gzip / brotli 协商压缩
 │  ├─ metrics.rs               Prometheus 计数器
 │  ├─ traffic.rs               流量事件 → 批量落库（聚合 + 采样明细）
-│  ├─ proxy.rs                 数据面：封禁 → 站点 → 规则 → WAF → 缓存 → 回源
+│  ├─ proxy.rs                 数据面：封禁 → 攻击闸门 → 站点 → 条件规则 → 缓存 → 回源
 │  ├─ tls.rs                   证书解析 / 自签 / SNI 解析器（热加载）
 │  ├─ state.rs                 运行状态（配置、运行期参数、各表快照、缓存、HTTP 客户端）
 │  ├─ admin/                   控制面：axum 路由 + 每个资源一个文件 + OpenAPI
@@ -59,14 +60,14 @@ capabilities.yaml              能力登记表（界面 ↔ 接口 ↔ e2e）
 - **回放复用真实链路**：按原方法 / 路径 / 请求头发一次到当前站点上游，结果作为 `replayedFrom` 的新流量落库；证据层已打码的凭据不会被重放。
 - **攻击模式是闸门不是开关**：`under_attack` 在封禁之后、站点之前生效；挑战 nonce 由本进程签发并限时，限速是每 IP 令牌桶，白名单（IP/路径）永远先放行——没有「写库但不生效」的中间态。
 - **一条流量能自证**：摘要同时写入入口地址、TLS 版本、缓存状态、压缩算法、回源耗时与追踪号（`x-trace-id` 同源），不靠事后推断——缓存命中与压缩都是数据面当时的事实。
-- **热更新靠快照**：站点 / 规则 / WAF / 封禁 / 证书都是「读库 → 编译 → `ArcSwap` 整体替换」，读路径无锁；写入接口保存后立刻 reload，证书由 SNI 解析器每次握手取最新快照，不需要重启监听。
+- **热更新靠快照**：站点 / 规则 / 封禁 / 证书 / 文件配置都是「读库 → 编译 → `ArcSwap` 整体替换」，读路径无锁；写入接口保存后立刻 reload，证书由 SNI 解析器每次握手取最新快照，不需要重启监听。
 - **运行期参数也是快照**：采集上限、缓存容量、环回放行、登录限速放在 `ArcSwap<RuntimeCfg>` 里，`runtime_cfg` 表按字段存（带 `updated_at`）；设置页保存后整块替换，同时把容量推给缓存、把阈值推给登录限速器。`rp.toml` 只作为首次启动默认值，库里的值优先——不会出现「文件里改了、面板改了，实际用的还是第三个数」。
 - **SQL 显式写**：不用 ORM、不用编译期检查宏（`query!` 需要连库），迁移文件是唯一 schema 来源；查询集中在 `store.rs`，改表只动两处。
 - **模型单一来源**：`schema/rp.model.yaml` 定义字段，`cargo xtask model gen` 生成 `backend/src/models_gen.rs` 与建表列清单；TS 类型经 OpenAPI 生成，不手写第二份。
 - **类型贯通**：后端 `utoipa` 生成 OpenAPI，`rp openapi` 导出，前端 `pnpm gen:api` 生成 `schema.d.ts`；接口改字段后前端编译期就能发现。
-- **数据面流水线**：封禁闸门 → 站点匹配 → 规则（block/redirect/mock/proxy）→ WAF → 响应缓存 → 回源；每步都是独立函数，流量事件通过 channel 批量落库，不在请求路径上写 SQLite。
+- **数据面流水线**：封禁闸门 → Under Attack → 站点匹配 → 条件规则（block/redirect/mock/proxy）→ 响应缓存 → 回源；每步都是独立函数，流量事件通过 channel 批量落库，不在请求路径上写 SQLite。
 - **回源头处理**：`Connection` 点名的头按逐跳头剥掉；对端不在 `trusted_proxies` 时 `X-Forwarded-For` 一律由引擎覆盖成真实对端 IP，在可信反代之后则按链从右往左取第一个不可信地址作为客户端 IP；`X-Forwarded-Host` / `X-Forwarded-Proto` 一并补上。
-- **WebSocket 透传**：升级请求照样过封禁 / 站点 / 规则 / WAF，命中后与上游做 101 握手并双向对拷字节；`http` 与 `https` 上游都支持，首帧随 101 一起到达的情况也做了补发。
+- **WebSocket 透传**：升级请求照样过封禁 / 站点 / 规则条件，命中后与上游做 101 握手并双向对拷字节；`http` 与 `https` 上游都支持，首帧随 101 一起到达的情况也做了补发。
 - **边缘压缩**：按 `Accept-Encoding` 协商 br / gzip，只压完整可缓冲、未压缩的文本类响应；缓存里存原文、出站再压，因此同一份缓存能服务不同编码的客户端。
 - **样式只有一层令牌**：颜色 / 间距 / 字号 / 圆角全部来自 `styles/tokens.css`，组件与页面只引用语义变量，不写色值；用户改主色时只覆盖 `--brand`，hover / 按下 / 浅底色由 `color-mix` 自动派生，Naive UI 的色值在运行时从计算样式读回，避免 JS 与 CSS 各存一份。
 - **鉴权分两层**：控制台账号有 `admin` / `viewer` 两种角色（viewer 只读）；外部系统用 `npk_` 前缀的 API Key，库里只存 sha256，`admin` scope 可写、`read` scope 只读，支持有效期。会话令牌同样只存哈希。
@@ -104,7 +105,7 @@ pnpm build       # 输出 dist/，由后端在 /_console 下托管
 
 ```bash
 cargo xtask check                 # 能力登记 / 模型生成物 / 行数 / 豁免 / 存量债 / OpenAPI（仓库根目录）
-cd backend && cargo test          # 43 项单测 + 51 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
+cd backend && cargo test          # 41 项单测 + 56 项集成测试（真实服务 + 模拟上游 + 假 WS 上游）
 cd frontend && pnpm build         # vue-tsc 类型检查 + 构建
 ```
 
@@ -127,13 +128,13 @@ CI 配置见 `.github/workflows/ci.yml`（六道闸 + 上述检查）。能力�
 | --- | --- |
 | 登录 / 会话 / 改口令 | ✅ Argon2 + HttpOnly cookie（HTTPS 下带 Secure）+ Bearer；令牌只存 sha256 |
 | 站点 CRUD + Host 匹配（精确 / 通配 / 兜底） | ✅ |
-| 规则（block / redirect / mock / proxy） | ✅ 前缀 + 方法 + 站点范围 + 优先级 |
-| WAF（ip / path / ua / query） | ✅ |
-| 封禁（单 IP / CIDR、ttl、status403 / drop、命中计数） | ✅ 用户态闸门；内核 nftables 未接 |
+| 规则（block / redirect / mock / proxy） | ✅ 前缀 + 方法 + 站点范围 + 优先级 + 触发条件（ip/path/ua/query） |
+| WAF | ⛔ 已并入规则条件（API/页面/引擎删除，能力登记 retired） |
+| 封禁（单 IP / CIDR、ttl、status403 / drop、命中计数） | ✅ 用户态权威；nftables 内核态可选（失败降级） |
 | 响应缓存（匿名 GET、TTL、容量上限、`Vary` 变体、`Vary: *` 不缓存） | ✅ 站点级 |
 | 流量明细 + 分钟聚合 + 概览 | ✅ 采样落库、按条件筛选 |
 | TLS 终止（自签 / 上传 PEM、SNI 热加载） | ✅ |
-| 控制台前端（10 个页面） | ✅ 概览 / 站点 / 规则 / WAF / 封禁 / 流量 / 证书 / 账号 / API Key / 设置 |
+| 控制台前端 | ✅ 概览 / 站点 / 规则 / 封禁 / 流量 / 证书 / 账号 / API Key / 文件 / 设置 |
 | 控制台路径热改 | ✅ 页面与接口整体挂在可配置前缀下（默认 `/_console`），设置页改完立即生效并自动跳转；内置「系统控制台」站点只读、不可删除 |
 | WebSocket / HTTP Upgrade 透传 | ✅ 过完整控制面后与上游 101 握手并双向对拷 |
 | 边缘压缩（br / gzip） | ✅ 按 `Accept-Encoding` 协商，缓存存原文、出站再压 |
@@ -142,4 +143,4 @@ CI 配置见 `.github/workflows/ci.yml`（六道闸 + 上述检查）。能力�
 | 登录限速 | ✅ IP + 账号双维度，指数退避锁定，429 + `Retry-After` |
 | 可信反代 / 真实客户端 IP | ✅ `trusted_proxies` 网段内的 `X-Forwarded-For` 才采信 |
 | Prometheus 指标 | ✅ `GET /metrics`（需鉴权） |
-| 改写步骤链 / Pages / Workers / 集群 / nftables 内核封禁 | ⛔ 本版不提供（`capabilities.yaml` 里为 `retired`，界面无入口） |
+| 改写步骤链 / Pages / Workers / 集群 | ⛔ 本版不提供（`capabilities.yaml` 里为 `retired`，界面无入口） |
