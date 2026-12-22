@@ -4165,7 +4165,10 @@ async fn pages_serve_index_and_spa() {
     assert_eq!(resp.text().await.unwrap(), "<h1>page-root</h1>");
 
     // 路径逃逸：百分号编码的 .. 在解码后同样被路径守卫拒绝（在非 SPA 的 Page 上验证）
-    for escape in ["/%2e%2e/%2e%2e/etc/passwd", "/assets/%2e%2e/%2e%2e/%2e%2e/etc/passwd"] {
+    for escape in [
+        "/%2e%2e/%2e%2e/etc/passwd",
+        "/assets/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
+    ] {
         let resp = client
             .get(format!("{}{escape}", h.base))
             .header("host", "plain.local")
@@ -4248,7 +4251,10 @@ async fn pages_respect_rules_and_bans() {
         .unwrap();
     assert_eq!(resp.status(), 201);
     let resp = client
-        .put(format!("{}/api/files/content?path=site&name=index.html", h.base))
+        .put(format!(
+            "{}/api/files/content?path=site&name=index.html",
+            h.base
+        ))
         .bearer_auth(&token)
         .body("page")
         .send()
@@ -4336,7 +4342,10 @@ async fn bot_score_and_geo_conditions() {
     let allowed = client
         .get(format!("{}/ok", h.base))
         .header("host", "bot.local")
-        .header("user-agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36")
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36",
+        )
         .send()
         .await
         .unwrap();
@@ -4502,14 +4511,17 @@ async fn waf_import_duplicates_are_deduped() {
     let dedupe = std::fs::read_to_string(dir.join("0015_waf_import_dedupe.sql")).unwrap();
     sqlx::raw_sql(&dedupe).execute(&pool).await.unwrap();
 
-    let after: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM rules ORDER BY name")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+    let after: Vec<String> = sqlx::query_scalar("SELECT name FROM rules ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         after,
-        vec!["[WAF] dotenv".to_string(), "[WAF] sqlmap".to_string(), "my-rule".to_string()],
+        vec![
+            "[WAF] dotenv".to_string(),
+            "[WAF] sqlmap".to_string(),
+            "my-rule".to_string()
+        ],
         "重复导入应被清理，用户规则必须保留"
     );
 }
@@ -4635,7 +4647,9 @@ async fn bundled_geo_db_resolves_public_ips() {
     // 命中结果落进 geo_cache（重启后能热起来）
     let pool = open_db_rw(&h.db_path).await;
     let rows = rp::store::list_geo_cache(&pool).await.unwrap();
-    assert!(rows.iter().any(|(ip, info, _)| ip == "8.8.8.8" && info.country == "US"));
+    assert!(rows
+        .iter()
+        .any(|(ip, info, _)| ip == "8.8.8.8" && info.country == "US"));
 }
 
 /// 可选补询数据源：本地库查不到时异步补一次。
@@ -4645,11 +4659,13 @@ async fn geo_remote_enrichment_is_async_and_non_blocking() {
     // 假的补询数据源：固定返回 CN
     let app = Router::new().route(
         "/lookup/{ip}",
-        get(|axum::extract::Path(ip): axum::extract::Path<String>| async move {
-            // 故意慢一点：证明数据面不会被它拖住
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            Json(json!({"country_code": "CN", "asn": 4134, "org": "Chinanet", "echo": ip}))
-        }),
+        get(
+            |axum::extract::Path(ip): axum::extract::Path<String>| async move {
+                // 故意慢一点：证明数据面不会被它拖住
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                Json(json!({"country_code": "CN", "asn": 4134, "org": "Chinanet", "echo": ip}))
+            },
+        ),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let remote_addr = listener.local_addr().unwrap();

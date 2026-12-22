@@ -188,7 +188,10 @@ impl GeoResolver {
     }
 
     pub fn inflight(&self) -> usize {
-        self.inflight.lock().unwrap_or_else(|e| e.into_inner()).len()
+        self.inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     fn query(&self, ip: IpAddr) -> Option<GeoInfo> {
@@ -229,8 +232,8 @@ struct RemoteRecord {
     country: Option<String>,
     #[serde(default)]
     country_code: Option<String>,
-    #[serde(default)]
-    countryCode: Option<String>,
+    #[serde(default, rename = "countryCode")]
+    country_code_camel: Option<String>,
     #[serde(default)]
     asn: Option<i64>,
     #[serde(default)]
@@ -244,7 +247,7 @@ impl RemoteRecord {
         let country = self
             .country
             .or(self.country_code)
-            .or(self.countryCode)
+            .or(self.country_code_camel)
             .map(|c| c.trim().to_ascii_uppercase())
             .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()));
         let info = GeoInfo {
@@ -297,7 +300,8 @@ pub fn skip(ip: IpAddr) -> bool {
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_broadcast()
-                || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 0b0100_0000 // 100.64/10 CGNAT
+                || v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 0b0100_0000
+            // 100.64/10 CGNAT
         }
         IpAddr::V6(v6) => {
             v6.is_loopback()
@@ -345,10 +349,8 @@ mod tests {
 
     #[test]
     fn remote_records_are_normalized_and_rejected_when_malformed() {
-        let ok: RemoteRecord = serde_json::from_str(
-            r#"{"country_code":"cn","asn":4134,"org":"Chinanet"}"#,
-        )
-        .unwrap();
+        let ok: RemoteRecord =
+            serde_json::from_str(r#"{"country_code":"cn","asn":4134,"org":"Chinanet"}"#).unwrap();
         let info = ok.into_info().unwrap();
         assert_eq!(info.country, "CN");
         assert_eq!(info.asn, 4134);
@@ -373,7 +375,10 @@ mod tests {
             let other: IpAddr = format!("198.51.100.{i}").parse().unwrap();
             let _ = geo.begin_remote(other);
         }
-        assert!(!geo.begin_remote("192.0.2.7".parse().unwrap()), "并发到上限后应放弃");
+        assert!(
+            !geo.begin_remote("192.0.2.7".parse().unwrap()),
+            "并发到上限后应放弃"
+        );
 
         geo.finish_remote(ip, None, 0);
         assert_eq!(geo.inflight(), MAX_INFLIGHT - 1);

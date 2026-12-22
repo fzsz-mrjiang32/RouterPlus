@@ -937,23 +937,22 @@ pub async fn create_page(pool: &SqlitePool, input: &PageInput) -> AppResult<Page
 
 pub async fn update_page(pool: &SqlitePool, id: i64, input: &PageInput) -> AppResult<Page> {
     let (domain, dir) = validate_page(input)?;
-    let res = sqlx::query(
-        "UPDATE pages SET domain=?, dir=?, spa=?, enabled=?, updated_at=? WHERE id=?",
-    )
-    .bind(&domain)
-    .bind(&dir)
-    .bind(input.spa as i64)
-    .bind(input.enabled as i64)
-    .bind(now())
-    .bind(id)
-    .execute(pool)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
-            AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
-        }
-        other => other.into(),
-    })?;
+    let res =
+        sqlx::query("UPDATE pages SET domain=?, dir=?, spa=?, enabled=?, updated_at=? WHERE id=?")
+            .bind(&domain)
+            .bind(&dir)
+            .bind(input.spa as i64)
+            .bind(input.enabled as i64)
+            .bind(now())
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| match e {
+                sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
+                    AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
+                }
+                other => other.into(),
+            })?;
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Page {id} 不存在")));
     }
@@ -978,15 +977,16 @@ fn validate_page(input: &PageInput) -> AppResult<(String, String)> {
         .map_err(|e| AppError::invalid("domain", "invalid_domain", e))?;
     let dir = input.dir.trim().trim_matches('/').to_string();
     if !dir.is_empty() {
-        crate::files::safe_rel(&dir)
-            .map_err(|e| AppError::invalid("dir", "invalid_dir", e))?;
+        crate::files::safe_rel(&dir).map_err(|e| AppError::invalid("dir", "invalid_dir", e))?;
     }
     Ok((domain, dir))
 }
 
 // ── GeoIP 缓存 ────────────────────────────────────────────────
 
-pub async fn list_geo_cache(pool: &SqlitePool) -> AppResult<Vec<(String, crate::geo::GeoInfo, i64)>> {
+pub async fn list_geo_cache(
+    pool: &SqlitePool,
+) -> AppResult<Vec<(String, crate::geo::GeoInfo, i64)>> {
     let rows = sqlx::query("SELECT ip, country, asn, asn_org, updated_at FROM geo_cache")
         .fetch_all(pool)
         .await?;

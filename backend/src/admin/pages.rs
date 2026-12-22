@@ -18,7 +18,8 @@ fn ensure_dir_exists(st: &AppState, dir: &str) -> AppResult<()> {
     if dir.is_empty() {
         return Ok(());
     }
-    let path = files::resolve(&root, dir).map_err(|e| AppError::invalid("dir", "invalid_dir", e))?;
+    let path =
+        files::resolve(&root, dir).map_err(|e| AppError::invalid("dir", "invalid_dir", e))?;
     let meta = std::fs::symlink_metadata(&path)
         .map_err(|_| AppError::invalid("dir", "dir_not_found", format!("目录 `{dir}` 不存在")))?;
     if !meta.is_dir() || meta.file_type().is_symlink() {
@@ -81,10 +82,7 @@ pub async fn update(
 #[utoipa::path(operation_id = "delete_page", delete, path = "/api/pages/{id}", tag = "pages",
     params(("id" = i64, Path, description = "Page ID")),
     responses((status = 204), (status = 404, description = "不存在")))]
-pub async fn delete(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<i64>,
-) -> AppResult<StatusCode> {
+pub async fn delete(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> AppResult<StatusCode> {
     store::delete_page(&st.db, id).await?;
     st.reload_pages().await?;
     Ok(StatusCode::NO_CONTENT)

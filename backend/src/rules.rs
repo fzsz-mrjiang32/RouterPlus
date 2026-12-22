@@ -665,7 +665,10 @@ mod tests {
             cond_rule(2, r#"[{"kind":"asn","value":"AS13335"}]"#),
         ]);
         let unknown = meta("", 0, 10);
-        assert!(set.find_with(None, "GET", &unknown).is_none(), "unknown 必须放行");
+        assert!(
+            set.find_with(None, "GET", &unknown).is_none(),
+            "unknown 必须放行"
+        );
         let known = meta("CN", 13335, 10);
         assert_eq!(set.find_with(None, "GET", &known).unwrap().id, 1);
     }
@@ -682,7 +685,9 @@ mod tests {
     fn geo_and_score_values_are_validated_at_save() {
         let mut ok = input("block", "/x", "", 0);
         ok.conditions = r#"[{"kind":"country","value":"cn"},{"kind":"asn","value":"AS1"},{"kind":"bot_score","value":"80"}]"#.into();
-        if let Err(e) = validate(&ok) { panic!("validate 失败：{e}"); }
+        if let Err(e) = validate(&ok) {
+            panic!("validate 失败：{e}");
+        }
 
         for bad in [
             r#"[{"kind":"country","value":"CHN"}]"#,
