@@ -15,8 +15,11 @@ pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
         .busy_timeout(Duration::from_secs(5));
+    // 连接池最多 8 个；等连接最多 3 秒：数据面写库卡住时，控制面要**快速失败**，
+    // 而不是跟着挂 30 秒（默认 acquire_timeout）。宁可一条 503，也不要整台面板没反应。
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
+        .acquire_timeout(Duration::from_secs(3))
         .connect_with(opts)
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;

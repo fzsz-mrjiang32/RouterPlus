@@ -48,7 +48,7 @@ async function submit() {
 
       <n-form label-placement="top" size="large" @submit.prevent="submit">
         <n-form-item label="用户名">
-          <n-input v-model:value="username" placeholder="admin">
+          <n-input v-model:value="username" placeholder="admin" autocomplete="username">
             <template #prefix><UserRound :size="15" /></template>
           </n-input>
         </n-form-item>
@@ -56,6 +56,7 @@ async function submit() {
           <n-input
             v-model:value="password"
             type="password"
+            autocomplete="current-password"
             show-password-on="click"
             placeholder="管理员口令"
             @keyup.enter="submit"

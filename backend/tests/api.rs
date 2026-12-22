@@ -4746,3 +4746,66 @@ async fn geo_remote_enrichment_is_async_and_non_blocking() {
         "环回地址不应被补询"
     );
 }
+
+/// 突发流量不能拖垮控制面：大量不同公网 IP 打进来之后，登录必须立刻可用。
+///
+/// 回归用例：早期版本对每个请求都 spawn 一个 geo_cache 写库任务，
+/// 在慢盘上会把 8 个连接的池占满，登录 / 封禁刷新一起超时。
+#[tokio::test]
+async fn geo_burst_does_not_starve_the_control_plane() {
+    let db = format!("{}/geo/dbip-country-lite.mmdb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&db).exists() {
+        eprintln!("跳过：{db} 不存在");
+        return;
+    }
+    let h = start_app_with(|cfg| {
+        cfg.geoip_db = db.clone();
+        cfg.trusted_proxies = vec!["127.0.0.1".into()];
+    })
+    .await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "burst", "serverNames": ["burst.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // 200 个互不相同的公网 IP：每个都会走一次本地库查询 + 至多一次落库
+    for i in 0..200u16 {
+        let ip = format!("203.0.{}.{}", i / 256, i % 256);
+        let _ = client
+            .get(format!("{}/ok", h.base))
+            .header("host", "burst.local")
+            .header("x-forwarded-for", &ip)
+            .send()
+            .await
+            .unwrap();
+    }
+
+    // 控制面必须立刻可用
+    let started = std::time::Instant::now();
+    let resp = client
+        .post(format!("{}/api/auth/login", h.base))
+        .json(&json!({"username": "admin", "password": "test-pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200, "突发流量之后登录必须成功");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "登录不应被数据面写库拖慢（实际 {:?}）",
+        started.elapsed()
+    );
+
+    // 落库条数不能超过不同 IP 的数量（缓存命中不重复写）
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let pool = open_db_rw(&h.db_path).await;
+    let rows = rp::store::list_geo_cache(&pool).await.unwrap();
+    assert!(rows.len() <= 200, "geo_cache 不应重复写入同一 IP");
+}

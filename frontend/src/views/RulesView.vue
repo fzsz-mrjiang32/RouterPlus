@@ -134,9 +134,10 @@ async function load() {
   try {
     const [allRules, allSites] = await Promise.all([api.listRules(), api.listSites()])
     sites.value = allSites
+    // 站点作用域里也要列出全局规则：它们对这个站点同样生效，看不到会误以为「这个站点没有规则」
     rows.value = scopeId.value === null
       ? allRules
-      : allRules.filter((r) => r.siteId === (scopeId.value === 0 ? null : scopeId.value))
+      : allRules.filter((r) => r.siteId === null || r.siteId === scopeId.value)
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
@@ -208,6 +209,7 @@ async function dropOn(target: Rule) {
   const from = dragId.value
   dragId.value = null
   if (from == null || from === target.id) return
+  if (locked(target)) return
   const list = [...rows.value]
   const fromIndex = list.findIndex((r) => r.id === from)
   const toIndex = list.findIndex((r) => r.id === target.id)
@@ -226,6 +228,7 @@ async function dropOn(target: Rule) {
 }
 
 async function move(row: Rule, delta: number) {
+  if (locked(row)) return
   const list = [...rows.value]
   const index = list.findIndex((r) => r.id === row.id)
   const target = index + delta
@@ -242,7 +245,15 @@ async function move(row: Rule, delta: number) {
   }
 }
 
+/** 站点作用域里的全局规则只读展示：拖拽排序会改到所有站点的顺序。 */
+function locked(row: Rule) {
+  return scopeId.value !== null && scopeId.value !== 0 && row.siteId === null
+}
+
 function rowProps(row: Rule) {
+  if (locked(row)) {
+    return { draggable: false }
+  }
   return {
     draggable: true,
     onDragstart: () => {
@@ -262,7 +273,15 @@ const columns: DataTableColumns<Rule> = [
   },
   { title: '优先级', key: 'priority', width: 76 },
   { title: '名称', key: 'name', width: 150 },
-  { title: '站点', key: 'siteId', width: 110, render: (r) => siteName(r.siteId) },
+  {
+    title: '站点',
+    key: 'siteId',
+    width: 130,
+    render: (r) =>
+      locked(r)
+        ? h(NTag, { size: 'small', bordered: false, type: 'warning' }, () => '全局（只读）')
+        : siteName(r.siteId),
+  },
   { title: '方法', key: 'matchMethod', width: 80 },
   { title: '路径前缀', key: 'matchPath', render: (r) => r.matchPath || '*' },
   {
@@ -330,8 +349,8 @@ onMounted(load)
             <span class="hint">{{ siteName(row.siteId) }}</span>
           </div>
           <div class="rule-ops" @click.stop>
-            <n-button size="tiny" quaternary :disabled="rows[0]?.id === row.id" @click="move(row, -1)">上移</n-button>
-            <n-button size="tiny" quaternary :disabled="rows[rows.length - 1]?.id === row.id" @click="move(row, 1)">下移</n-button>
+            <n-button size="tiny" quaternary :disabled="locked(row) || rows[0]?.id === row.id" @click="move(row, -1)">上移</n-button>
+            <n-button size="tiny" quaternary :disabled="locked(row) || rows[rows.length - 1]?.id === row.id" @click="move(row, 1)">下移</n-button>
             <n-button size="tiny" quaternary @click="openEdit(row)">编辑</n-button>
             <n-button size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
           </div>
@@ -339,6 +358,9 @@ onMounted(load)
       </template>
     </ResponsiveTable>
     <div class="hint mt-10px">桌面拖动左侧手柄、手机用上移/下移调整顺序：越靠前优先级越高。</div>
+    <div v-if="scopeId !== null && scopeId !== 0" class="hint mt-10px">
+      站点作用域里会一并列出全局规则（对所有站点生效）；它们在这里只读，改顺序请切回全局作用域。
+    </div>
 
     <n-modal v-model:show="showForm" preset="card" class="form-modal" :title="editingId == null ? '新建规则' : '编辑规则'">
       

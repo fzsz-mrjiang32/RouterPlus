@@ -350,7 +350,7 @@ onUnmounted(() => {
           </n-tab-pane>
 
           <n-tab-pane name="trace" tab="匹配链">
-            <div class="section-label">按优先级逐条评估；skipped 原因只会是 site / method / path</div>
+            <div class="section-label">按优先级逐条评估；跳过原因：site / method / path / condition</div>
             <n-data-table
               v-if="traceRows.length"
               size="small"

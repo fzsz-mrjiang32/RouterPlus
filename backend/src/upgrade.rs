@@ -307,7 +307,7 @@ fn trace_tunnel(
 ) {
     st.ws.close(id);
     // 隧道的地理与评分与普通请求同一套口径（环回/私网自动跳过）
-    let geo = st.geo.lookup(*ip, store::now());
+    let (geo, _fresh) = st.geo.lookup(*ip, store::now());
     let (country, asn) = match geo {
         Some(info) => (info.country, info.asn),
         None => (String::new(), 0),

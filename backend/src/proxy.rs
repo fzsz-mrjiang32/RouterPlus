@@ -139,13 +139,16 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     // GeoIP 与爬虫评分：只读本地库，查不到就是 unknown（放行）。
     // 控制台与管理面不经过这里，环回/私网地址在 geo::skip 里直接跳过。
     let now = store::now();
-    let geo = st.geo.lookup(ip, now);
+    let (geo, fresh) = st.geo.lookup(ip, now);
     let (country, asn) = match &geo {
         Some(info) => (info.country.clone(), info.asn),
         None => (String::new(), 0),
     };
     if let Some(info) = &geo {
-        crate::geo::persist(&st.db, ip, info);
+        // 只有本次新查到的才落库：缓存命中再写一遍会把连接池打满
+        if fresh {
+            crate::geo::persist(&st.db, ip, info);
+        }
     } else {
         // 本地库查不到：投递一次异步补询（不等待、不影响本次放行）
         st.enrich_geo(ip);

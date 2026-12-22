@@ -141,26 +141,30 @@ impl GeoResolver {
     }
 
     /// 纯内存查询：不碰数据库，命中即返回，未命中现查 MMDB。
-    /// 返回 `None` 表示 unknown（不拦截）。
-    pub fn lookup(&self, ip: IpAddr, now: i64) -> Option<GeoInfo> {
+    ///
+    /// 返回 `(结果, 是否本次新查到)`：`None` 表示 unknown（不拦截）。
+    /// 只有「新查到」才值得落库——缓存命中再写一遍纯属放大写压力。
+    pub fn lookup(&self, ip: IpAddr, now: i64) -> (Option<GeoInfo>, bool) {
         if skip(ip) {
-            return None;
+            return (None, false);
         }
         if let Ok(cache) = self.cache.lock() {
             if let Some((info, at)) = cache.get(&ip) {
                 if now - at <= CACHE_TTL_SECS {
-                    return Some(info.clone());
+                    return (Some(info.clone()), false);
                 }
             }
         }
-        let info = self.query(ip)?;
+        let Some(info) = self.query(ip) else {
+            return (None, false);
+        };
         if info.is_empty() {
-            return None;
+            return (None, false);
         }
         if let Ok(mut cache) = self.cache.lock() {
             cache.insert(ip, (info.clone(), now));
         }
-        Some(info)
+        (Some(info), true)
     }
 
     /// 认领一次异步补询：同一个 IP 已经在查、或并发已到上限时返回 false。
@@ -312,8 +316,22 @@ pub fn skip(ip: IpAddr) -> bool {
     }
 }
 
-/// 异步把命中的结果写回 `geo_cache`（失败只记日志，不影响数据面）。
+/// 正在落库的任务数：数据面的写库绝不能把连接池占满（否则控制面会跟着一起挂）。
+static PERSISTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 最多同时落库这么多个：超了就跳过这一次（内存缓存已经生效，只是这次不落盘）。
+pub const MAX_PERSISTING: usize = 4;
+
+/// 异步把**本次新查到**的结果写回 `geo_cache`（失败只记日志，不影响数据面）。
+///
+/// 只在 `lookup` 报告「新查到」时调用；缓存命中不再写库。
 pub fn persist(pool: &SqlitePool, ip: IpAddr, info: &GeoInfo) {
+    use std::sync::atomic::Ordering;
+    if PERSISTING.load(Ordering::Relaxed) >= MAX_PERSISTING {
+        tracing::debug!("geo_cache 落库并发已到上限，跳过 {ip}");
+        return;
+    }
+    PERSISTING.fetch_add(1, Ordering::Relaxed);
     let pool = pool.clone();
     let ip = ip.to_string();
     let info = info.clone();
@@ -321,6 +339,7 @@ pub fn persist(pool: &SqlitePool, ip: IpAddr, info: &GeoInfo) {
         if let Err(e) = crate::store::upsert_geo_cache(&pool, &ip, &info).await {
             tracing::debug!("写 geo_cache 失败：{e}");
         }
+        PERSISTING.fetch_sub(1, Ordering::Relaxed);
     });
 }
 
@@ -395,14 +414,33 @@ mod tests {
             asn_org: String::new(),
         };
         geo.finish_remote(ip, Some(info.clone()), 100);
-        assert_eq!(geo.lookup(ip, 100).unwrap().country, "CN");
+        assert_eq!(geo.lookup(ip, 100).0.unwrap().country, "CN");
         assert_eq!(geo.inflight(), 0);
+    }
+
+    #[test]
+    fn only_first_lookup_is_fresh() {
+        // 直接灌一条缓存：命中时不应再算「新查到」（否则每个请求都会落库一次）
+        let geo = GeoResolver::default();
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        geo.warm(vec![(
+            ip.to_string(),
+            GeoInfo {
+                country: "CN".into(),
+                asn: 4134,
+                asn_org: String::new(),
+            },
+            100,
+        )]);
+        let (info, fresh) = geo.lookup(ip, 100);
+        assert_eq!(info.unwrap().country, "CN");
+        assert!(!fresh, "缓存命中不算新查到，不应落库");
     }
 
     #[test]
     fn missing_database_yields_unknown() {
         let geo = GeoResolver::load("", "");
         assert!(!geo.has_database());
-        assert!(geo.lookup("203.0.113.9".parse().unwrap(), 0).is_none());
+        assert!(geo.lookup("203.0.113.9".parse().unwrap(), 0).0.is_none());
     }
 }
