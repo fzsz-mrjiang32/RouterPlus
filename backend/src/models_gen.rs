@@ -50,8 +50,24 @@ pub struct Rule {
     pub status: i64,
     pub created_at: i64,
     pub updated_at: i64,
-    /// JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND
+    /// JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND
     pub conditions: String,
+}
+
+/// Page：托管文件根下的一个目录 + 一个域名；数据面只服务 GET/HEAD，不列目录。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub id: i64,
+    /// 小写 Host，不含端口；唯一
+    pub domain: String,
+    /// 相对 data/files 的目录；空 = 根目录
+    pub dir: String,
+    /// true = 找不到文件时回落到 dir/index.html
+    pub spa: bool,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。
@@ -91,6 +107,12 @@ pub struct TrafficLog {
     pub trace_id: String,
     /// 由哪条流量重放而来；NULL = 原始请求
     pub replayed_from: Option<i64>,
+    /// ISO-3166 alpha-2；空 = unknown（环回/私网/查不到）
+    pub country: String,
+    /// 自治系统号；0 = unknown
+    pub asn: i64,
+    /// 爬虫评分 0–100（越高越像自动化）
+    pub bot_score: i64,
 }
 
 /// 证据层：请求/响应内容，按采样率写入并按 TTL 清理（C6.1/C6.3）。

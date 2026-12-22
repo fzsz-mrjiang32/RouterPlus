@@ -48,6 +48,16 @@ pub struct Config {
     /// 证据层：单条响应体最多采集多少字节（超过就只存摘要）
     #[serde(default = "default_capture_bytes")]
     pub capture_max_bytes: usize,
+    /// GeoIP 国家库（MMDB）路径；空 = 不做国家判定（unknown）
+    #[serde(default)]
+    pub geoip_db: String,
+    /// GeoIP ASN 库（MMDB）路径；空 = 不做 ASN 判定（unknown）
+    #[serde(default)]
+    pub geoip_asn_db: String,
+    /// 可选的异步补询数据源：含 `{ip}` 占位符的 HTTP(S) URL，返回 JSON。
+    /// 留空 = 只查本地库（unknown 就放行，不联网）。
+    #[serde(default)]
+    pub geoip_lookup_url: String,
 }
 
 impl Default for Config {
@@ -73,6 +83,9 @@ impl Default for Config {
             login_lock_secs: 60,
             login_lock_max_secs: 1800,
             capture_max_bytes: 4096,
+            geoip_db: String::new(),
+            geoip_asn_db: String::new(),
+            geoip_lookup_url: String::new(),
         }
     }
 }
@@ -135,6 +148,15 @@ impl Config {
         }
         if let Some(v) = var("RP_BAN_ALLOW_LOOPBACK").and_then(|v| v.parse::<bool>().ok()) {
             self.ban_allow_loopback = v;
+        }
+        if let Some(v) = var("RP_GEOIP_DB") {
+            self.geoip_db = v;
+        }
+        if let Some(v) = var("RP_GEOIP_ASN_DB") {
+            self.geoip_asn_db = v;
+        }
+        if let Some(v) = var("RP_GEOIP_LOOKUP_URL") {
+            self.geoip_lookup_url = v;
         }
     }
 

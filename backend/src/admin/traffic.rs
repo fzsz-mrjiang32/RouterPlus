@@ -298,6 +298,9 @@ pub async fn replay(
         upstream_ms: duration_ms as u64,
         trace_id: trace_id.clone(),
         replayed_from: Some(id),
+        country: log.country.clone(),
+        asn: log.asn,
+        bot_score: log.bot_score as i32,
         detail: None,
     };
     crate::traffic::emit(&st.traffic_tx, &st.metrics, event);

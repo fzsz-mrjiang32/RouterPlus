@@ -47,6 +47,12 @@ pub struct TrafficEvent {
     pub trace_id: String,
     /// 由哪条流量重放而来
     pub replayed_from: Option<i64>,
+    /// ISO-3166 alpha-2；空 = unknown
+    pub country: String,
+    /// 自治系统号；0 = unknown
+    pub asn: i64,
+    /// 爬虫评分 0–100
+    pub bot_score: i32,
     /// 证据层内容（只在采样命中时落库）
     pub detail: Option<DetailPayload>,
 }
@@ -203,6 +209,9 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                 upstream_ms: e.upstream_ms as i64,
                 trace_id: e.trace_id.clone(),
                 replayed_from: e.replayed_from,
+                country: e.country.clone(),
+                asn: e.asn,
+                bot_score: e.bot_score as i64,
             };
             match store::insert_traffic_log(pool, &insert).await {
                 Ok(id) => {
@@ -250,6 +259,9 @@ pub fn spawn_maintenance(pool: SqlitePool) {
             }
             if let Err(e) = store::prune_traffic(&pool, 7).await {
                 tracing::warn!("清理过期流量失败：{e}");
+            }
+            if let Err(e) = store::prune_geo_cache(&pool, crate::geo::CACHE_TTL_SECS).await {
+                tracing::warn!("清理过期 geo_cache 失败：{e}");
             }
         }
     });
@@ -308,6 +320,9 @@ mod tests {
             upstream_ms: 0,
             trace_id: "t".into(),
             replayed_from: None,
+            country: String::new(),
+            asn: 0,
+            bot_score: 0,
             detail: None,
         }
     }

@@ -619,6 +619,164 @@
         }
       }
     },
+    "/api/pages": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "list_pages",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Page"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "create_page",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "域名或目录不合法"
+          }
+        }
+      }
+    },
+    "/api/pages/{id}": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "get_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "不存在"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "update_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "域名或目录不合法"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "delete_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": "不存在"
+          }
+        }
+      }
+    },
     "/api/rules": {
       "get": {
         "tags": [
@@ -1956,6 +2114,72 @@
           }
         }
       },
+      "Page": {
+        "type": "object",
+        "description": "Page：托管文件根下的一个目录 + 一个域名；数据面只服务 GET/HEAD，不列目录。",
+        "required": [
+          "id",
+          "domain",
+          "dir",
+          "spa",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dir": {
+            "type": "string",
+            "description": "相对 data/files 的目录；空 = 根目录"
+          },
+          "domain": {
+            "type": "string",
+            "description": "小写 Host，不含端口；唯一"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spa": {
+            "type": "boolean",
+            "description": "true = 找不到文件时回落到 dir/index.html"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PageInput": {
+        "type": "object",
+        "description": "Page 绑定：一个域名 → 托管文件根下的一个目录。",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "相对 data/files 的目录；空 = 根目录"
+          },
+          "domain": {
+            "type": "string",
+            "description": "主机名（不含协议、端口、路径）"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "spa": {
+            "type": "boolean",
+            "description": "找不到文件时是否回落到 `<dir>/index.html`"
+          }
+        }
+      },
       "ReplayResult": {
         "type": "object",
         "description": "回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。",
@@ -2007,7 +2231,7 @@
           },
           "conditions": {
             "type": "string",
-            "description": "JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND"
+            "description": "JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND"
           },
           "createdAt": {
             "type": "integer",
@@ -2404,11 +2628,24 @@
           "cacheStatus",
           "compressed",
           "upstreamMs",
-          "traceId"
+          "traceId",
+          "country",
+          "asn",
+          "botScore"
         ],
         "properties": {
+          "asn": {
+            "type": "integer",
+            "format": "int64",
+            "description": "自治系统号；0 = unknown"
+          },
           "blocked": {
             "type": "boolean"
+          },
+          "botScore": {
+            "type": "integer",
+            "format": "int64",
+            "description": "爬虫评分 0–100（越高越像自动化）"
           },
           "bytesIn": {
             "type": "integer",
@@ -2425,6 +2662,10 @@
           "compressed": {
             "type": "string",
             "description": "边缘压缩算法（gzip / br），未压缩为空"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO-3166 alpha-2；空 = unknown（环回/私网/查不到）"
           },
           "durationMs": {
             "type": "integer",

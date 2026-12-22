@@ -43,6 +43,7 @@ NAME=routerplus-neo-2.0.0-a1-linux-x86_64
 mkdir -p release/$NAME/dist
 cp backend/target/release/rp release/$NAME/
 cp -a frontend/dist/. release/$NAME/dist/
+cp -a backend/geo release/$NAME/geo          # 随包 DB-IP Lite（CC BY 4.0，含 NOTICE 与许可全文）
 cp version.json backend/rp.example.toml deploy.sh update.sh README.md release/$NAME/
 (cd release/$NAME && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
 tar -C release -czf release/$NAME.tar.gz $NAME
@@ -68,6 +69,7 @@ git tag -a neo-2.0.0-a1 -m "neo-2.0.0-a1 (pre-release)"
 - [ ] `cargo xtask check` 全绿（能力 / 模型 / 行数 / 豁免 / 存量债 / OpenAPI）
 - [ ] `cargo test`（27 单测 + 28 e2e）通过
 - [ ] `pnpm build` 通过，`frontend/openapi.json` 与后端一致
+- [ ] 发布包含 `geo/`（两个 MMDB + `NOTICE.md` + `LICENSE-CC-BY-4.0.txt`），且 SHA256SUMS 覆盖它们
 - [ ] `version.json` / `Cargo.toml` / `package.json` 三处版本一致
 - [ ] 在预发环境跑一次 `deploy.sh` → `update.sh` → `update.sh --rollback`（C9.5 回滚演练），把耗时写进 release note
 - [ ] release note 四段齐全

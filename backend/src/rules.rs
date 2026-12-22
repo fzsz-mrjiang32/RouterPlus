@@ -88,7 +88,7 @@ fn looks_like_json(target: &str) -> bool {
     target.starts_with('{') || target.starts_with('[')
 }
 
-/// 条件必须是 [{kind,value}]，kind 限定 ip/path/ua/query；ip 要合法 CIDR。
+/// 条件必须是 [{kind,value}]，kind 限定 ip/path/ua/query/country/asn/bot_score。
 fn validate_conditions(raw: &str) -> Result<(), AppError> {
     #[derive(serde::Deserialize)]
     struct Wire {
@@ -119,24 +119,72 @@ fn validate_conditions(raw: &str) -> Result<(), AppError> {
             ));
         }
         match item.kind.as_str() {
-            "ip" if crate::bans::parse_net(value).is_none() => {
-                return Err(AppError::invalid(
-                    "conditions",
-                    "invalid_conditions",
-                    format!("`{value}` 不是合法的 IP 或 CIDR"),
-                ))
+            "ip" => {
+                if crate::bans::parse_net(value).is_none() {
+                    return Err(AppError::invalid(
+                        "conditions",
+                        "invalid_conditions",
+                        format!("`{value}` 不是合法的 IP 或 CIDR"),
+                    ));
+                }
             }
-            "ip" | "path" | "ua" | "query" => {}
+            "country" => {
+                if !is_country_code(value) {
+                    return Err(AppError::invalid(
+                        "conditions",
+                        "invalid_conditions",
+                        format!("`{value}` 不是 ISO-3166 alpha-2 国家码（两位字母，例如 CN）"),
+                    ));
+                }
+            }
+            "asn" => {
+                if parse_asn(value).is_none() {
+                    return Err(AppError::invalid(
+                        "conditions",
+                        "invalid_conditions",
+                        format!("`{value}` 不是合法的 ASN（写数字或 AS123）"),
+                    ));
+                }
+            }
+            "bot_score" => match value.parse::<i32>() {
+                Ok(n) if (0..=100).contains(&n) => {}
+                _ => {
+                    return Err(AppError::invalid(
+                        "conditions",
+                        "invalid_conditions",
+                        format!("`{value}` 不是 0–100 的整数（命中条件：评分 ≥ 该值）"),
+                    ))
+                }
+            },
+            "path" | "ua" | "query" => {}
             other => {
                 return Err(AppError::invalid(
                     "conditions",
                     "invalid_conditions",
-                    format!("未知条件类型 `{other}`：只支持 ip / path / ua / query"),
+                    format!(
+                        "未知条件类型 `{other}`：只支持 ip / path / ua / query / country / asn / bot_score"
+                    ),
                 ))
             }
         }
     }
     Ok(())
+}
+
+fn is_country_code(value: &str) -> bool {
+    value.len() == 2 && value.chars().all(|c| c.is_ascii_alphabetic())
+}
+
+/// `123` 或 `AS123` → 123；其余返回 None。
+fn parse_asn(value: &str) -> Option<i64> {
+    let digits = value
+        .strip_prefix("AS")
+        .or_else(|| value.strip_prefix("as"))
+        .unwrap_or(value);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<i64>().ok().filter(|n| *n > 0)
 }
 
 fn is_http_method(method: &str) -> bool {
@@ -195,6 +243,12 @@ pub enum ConditionKind {
     Path,
     Ua,
     Query,
+    /// ISO-3166 alpha-2；unknown 不命中（放行）
+    Country,
+    /// 自治系统号；unknown（0）不命中（放行）
+    Asn,
+    /// 爬虫评分阈值：请求评分 ≥ 阈值才命中
+    BotScore,
 }
 
 #[derive(Clone, Debug)]
@@ -202,6 +256,8 @@ pub struct Condition {
     pub kind: ConditionKind,
     pub value: String,
     pub net: Option<ipnet::IpNet>,
+    /// country/asn/bot_score 预解析出来的比较值
+    pub number: Option<i64>,
 }
 
 impl Condition {
@@ -217,6 +273,15 @@ impl Condition {
                 .query
                 .to_ascii_lowercase()
                 .contains(&self.value.to_ascii_lowercase()),
+            // 地理条件：unknown 一律不命中，避免「查不到」变成「被拦」
+            ConditionKind::Country => {
+                !meta.country.is_empty() && meta.country.eq_ignore_ascii_case(&self.value)
+            }
+            ConditionKind::Asn => meta.asn != 0 && self.number == Some(meta.asn),
+            ConditionKind::BotScore => self
+                .number
+                .map(|n| (meta.bot_score as i64) >= n)
+                .unwrap_or(false),
         }
     }
 }
@@ -228,6 +293,12 @@ pub struct RequestMeta<'a> {
     pub path: &'a str,
     pub query: &'a str,
     pub ua: &'a str,
+    /// ISO-3166 alpha-2；空 = unknown
+    pub country: &'a str,
+    /// 自治系统号；0 = unknown
+    pub asn: i64,
+    /// 爬虫评分 0–100
+    pub bot_score: i32,
 }
 
 fn parse_conditions(raw: &str) -> Vec<Condition> {
@@ -250,10 +321,27 @@ fn parse_conditions(raw: &str) -> Vec<Condition> {
                 "path" => ConditionKind::Path,
                 "ua" => ConditionKind::Ua,
                 "query" => ConditionKind::Query,
+                "country" => ConditionKind::Country,
+                "asn" => ConditionKind::Asn,
+                "bot_score" => ConditionKind::BotScore,
                 _ => return None,
             };
             let net = crate::bans::parse_net(&value);
-            Some(Condition { kind, value, net })
+            let number = match kind {
+                ConditionKind::Asn => parse_asn(&value),
+                ConditionKind::BotScore => value.parse::<i64>().ok(),
+                _ => None,
+            };
+            // 预解析不出来的数值条件直接丢掉：保存期已经拦过，这里只是防御历史数据。
+            if matches!(kind, ConditionKind::Asn | ConditionKind::BotScore) && number.is_none() {
+                return None;
+            }
+            Some(Condition {
+                kind,
+                value,
+                net,
+                number,
+            })
         })
         .collect()
 }
@@ -349,6 +437,9 @@ impl RuleSet {
             path,
             query: "",
             ua: "",
+            country: "",
+            asn: 0,
+            bot_score: 0,
         };
         self.trace_with(site_id, method, &meta, true)
     }
@@ -547,5 +638,61 @@ mod tests {
         // 状态码越界
         assert!(validate(&input("mock", "/x", "{}", 700)).is_err());
         assert!(validate(&input("mock", "/x", "{}", 201)).is_ok());
+    }
+
+    fn cond_rule(id: i64, conditions: &str) -> Rule {
+        let mut r = rule(id, None, "*", "", "block", 10);
+        r.conditions = conditions.into();
+        r
+    }
+
+    fn meta<'a>(country: &'a str, asn: i64, bot_score: i32) -> RequestMeta<'a> {
+        RequestMeta {
+            ip: "203.0.113.9".parse().unwrap(),
+            path: "/",
+            query: "",
+            ua: "curl/8",
+            country,
+            asn,
+            bot_score,
+        }
+    }
+
+    #[test]
+    fn geo_conditions_never_match_unknown() {
+        let set = RuleSet::compile(&[
+            cond_rule(1, r#"[{"kind":"country","value":"CN"}]"#),
+            cond_rule(2, r#"[{"kind":"asn","value":"AS13335"}]"#),
+        ]);
+        let unknown = meta("", 0, 10);
+        assert!(set.find_with(None, "GET", &unknown).is_none(), "unknown 必须放行");
+        let known = meta("CN", 13335, 10);
+        assert_eq!(set.find_with(None, "GET", &known).unwrap().id, 1);
+    }
+
+    #[test]
+    fn bot_score_condition_is_a_threshold() {
+        let set = RuleSet::compile(&[cond_rule(1, r#"[{"kind":"bot_score","value":"70"}]"#)]);
+        assert!(set.find_with(None, "GET", &meta("CN", 1, 69)).is_none());
+        assert!(set.find_with(None, "GET", &meta("CN", 1, 70)).is_some());
+        assert!(set.find_with(None, "GET", &meta("CN", 1, 95)).is_some());
+    }
+
+    #[test]
+    fn geo_and_score_values_are_validated_at_save() {
+        let mut ok = input("block", "/x", "", 0);
+        ok.conditions = r#"[{"kind":"country","value":"cn"},{"kind":"asn","value":"AS1"},{"kind":"bot_score","value":"80"}]"#.into();
+        if let Err(e) = validate(&ok) { panic!("validate 失败：{e}"); }
+
+        for bad in [
+            r#"[{"kind":"country","value":"CHN"}]"#,
+            r#"[{"kind":"asn","value":"ASX"}]"#,
+            r#"[{"kind":"bot_score","value":"101"}]"#,
+            r#"[{"kind":"planet","value":"mars"}]"#,
+        ] {
+            let mut input = input("block", "/x", "", 0);
+            input.conditions = bad.into();
+            assert!(validate(&input).is_err(), "{bad} 应在保存期被拒绝");
+        }
     }
 }

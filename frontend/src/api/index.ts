@@ -16,6 +16,8 @@ export type SystemInfo = components['schemas']['SystemInfo']
 export type LoginRequest = components['schemas']['LoginRequest']
 export type User = components['schemas']['User']
 export type UserInput = components['schemas']['UserInput']
+export type Page = components['schemas']['Page']
+export type PageInput = components['schemas']['PageInput']
 export type ApiKey = components['schemas']['ApiKey']
 export type ApiKeyCreated = components['schemas']['ApiKeyCreated']
 
@@ -170,6 +172,12 @@ export const api = {
   },
   downloadUrl: (path: string) =>
     `${consoleBase}/api/files/content?path=${encodeURIComponent(path)}`,
+  listPages: () => unwrap(client.GET('/api/pages')),
+  getPage: (id: number) => unwrap(client.GET('/api/pages/{id}', { params: { path: { id } } })),
+  createPage: (body: PageInput) => unwrap(client.POST('/api/pages', { body })),
+  updatePage: (id: number, body: PageInput) =>
+    unwrap(client.PUT('/api/pages/{id}', { params: { path: { id } }, body })),
+  deletePage: (id: number) => unwrap(client.DELETE('/api/pages/{id}', { params: { path: { id } } })),
   clearCache: () => unwrap(client.POST('/api/cache/clear')),
   systemInfo: () => unwrap(client.GET('/api/system/info')),
 }

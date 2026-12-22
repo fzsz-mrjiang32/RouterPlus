@@ -203,6 +203,12 @@ install -m 755 "$PKG_DIR/rp" "$PREFIX/bin/rp"
 rm -rf "$PREFIX/dist.new" && cp -a "$PKG_DIR/dist" "$PREFIX/dist.new"
 rm -rf "$PREFIX/dist" && mv "$PREFIX/dist.new" "$PREFIX/dist"
 cp -a "$PKG_DIR/version.json" "$PREFIX/version.json"
+# 随包地理数据：覆盖升级即可（a14 及更早版本不读它，回滚不需要还原）
+if [ -d "$PKG_DIR/geo" ]; then
+  rm -rf "$PREFIX/bin/geo.new" && cp -a "$PKG_DIR/geo" "$PREFIX/bin/geo.new"
+  rm -rf "$PREFIX/bin/geo" && mv "$PREFIX/bin/geo.new" "$PREFIX/bin/geo"
+  ok "随包地理数据已更新（DB-IP Lite，CC BY 4.0）"
+fi
 start_service
 
 if wait_healthy_for "$NEW_VERSION"; then

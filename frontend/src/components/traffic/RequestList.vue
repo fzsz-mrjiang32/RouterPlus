@@ -41,6 +41,9 @@ function shortTime(ts: number) {
           <span class="mono">{{ row.host }}</span>
           <span class="mono muted">{{ row.ip }}</span>
           <span class="num">{{ row.durationMs }} ms</span>
+          <span v-if="row.country" class="chip">{{ row.country }}</span>
+          <span v-if="row.asn" class="chip mono">AS{{ row.asn }}</span>
+          <span v-if="row.botScore >= 70" class="chip bad" title="爬虫评分">评分 {{ row.botScore }}</span>
           <span v-if="row.cacheStatus === 'hit'" class="chip ok">HIT</span>
           <span v-else-if="row.cacheStatus === 'miss'" class="chip">MISS</span>
           <span v-if="row.blocked" class="chip bad">已拦截</span>

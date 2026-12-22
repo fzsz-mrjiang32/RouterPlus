@@ -74,6 +74,12 @@ struct Ctx {
     /// 可回放的文本请求体
     req_body: String,
     req_body_captured: bool,
+    /// ISO-3166 alpha-2；空 = unknown
+    country: String,
+    /// 自治系统号；0 = unknown
+    asn: i64,
+    /// 爬虫评分 0–100
+    bot_score: i32,
 }
 
 /// 数据面入口：axum 路由的 fallback，处理除管理面以外的全部请求。
@@ -130,6 +136,22 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         .or_else(|| parts.uri.authority().map(|a| a.to_string()))
         .unwrap_or_else(|| host.clone());
 
+    // GeoIP 与爬虫评分：只读本地库，查不到就是 unknown（放行）。
+    // 控制台与管理面不经过这里，环回/私网地址在 geo::skip 里直接跳过。
+    let now = store::now();
+    let geo = st.geo.lookup(ip, now);
+    let (country, asn) = match &geo {
+        Some(info) => (info.country.clone(), info.asn),
+        None => (String::new(), 0),
+    };
+    if let Some(info) = &geo {
+        crate::geo::persist(&st.db, ip, info);
+    } else {
+        // 本地库查不到：投递一次异步补询（不等待、不影响本次放行）
+        st.enrich_geo(ip);
+    }
+    let bot_score = crate::bot::score(&ua);
+
     let mut ctx = Ctx {
         ip,
         method: method.to_string(),
@@ -149,6 +171,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         rule_trace: "[]".into(),
         req_body: String::new(),
         req_body_captured: false,
+        country,
+        asn,
+        bot_score,
     };
 
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
@@ -180,8 +205,13 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         return finish(&st, &ctx, resp, None, true, started, None).await;
     }
 
-    // 2) 站点匹配
-    let site = st.sites.load().match_host(&host, port).cloned();
+    // 2) 站点匹配；Pages 命中时由 Pages 接手（此时规则只按全局作用域评估）
+    let page = st.pages.load().match_host(&host).cloned();
+    let site = if page.is_some() {
+        None
+    } else {
+        st.sites.load().match_host(&host, port).cloned()
+    };
     let site_id = site.as_ref().map(|s| s.id);
 
     // 3) 规则匹配（block / redirect / mock / proxy 改写上游）
@@ -192,6 +222,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         path: &path,
         query: &query,
         ua: &ctx.ua,
+        country: &ctx.country,
+        asn: ctx.asn,
+        bot_score: ctx.bot_score,
     };
     let (winning, mut trace) = rules.trace_with(site_id, method.as_str(), &meta, false);
     let winning = winning.cloned();
@@ -246,6 +279,22 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
             }
             _ => {}
         }
+    }
+
+    // 4.5) Pages：静态文件运行时（只 GET/HEAD，不列目录，SPA 兜底）
+    if let Some(page) = &page {
+        if client_upgrade.is_some() {
+            let resp = text_response(StatusCode::METHOD_NOT_ALLOWED, "Pages 不支持协议升级");
+            return finish(&st, &ctx, resp, None, false, started, None).await;
+        }
+        let root = crate::files::root(&st.cfg.data_dir);
+        let resp = crate::pages::serve(&root, page, &method, &path);
+        let resp = crate::compress::maybe_compress(&st, &parts.headers, resp).await;
+        ctx.compressed = compression_of(&resp);
+        if resp.headers().get("x-compressed").is_some() {
+            st.metrics.inc(&st.metrics.compressed);
+        }
+        return finish(&st, &ctx, resp, None, false, started, None).await;
     }
 
     // 5) 需要站点才能继续
@@ -616,6 +665,9 @@ async fn finish(
         upstream_ms: upstream_ms.unwrap_or(0),
         trace_id: ctx.trace_id.clone(),
         replayed_from: None,
+        country: ctx.country.clone(),
+        asn: ctx.asn,
+        bot_score: ctx.bot_score,
         detail: Some(detail),
     };
     crate::traffic::emit(&st.traffic_tx, &st.metrics, event);

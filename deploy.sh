@@ -93,6 +93,19 @@ cp -a "$PKG_DIR/dist" "$PREFIX/dist.new"
 rm -rf "$PREFIX/dist"
 mv "$PREFIX/dist.new" "$PREFIX/dist"
 cp -a "$PKG_DIR/rp.example.toml" "$PREFIX/rp.example.toml"
+
+# 随包地理数据（DB-IP Lite，CC BY 4.0）：与二进制同级，rp 在配置留空时会自动找到它
+GEO_INSTALLED=0
+if [ -d "$PKG_DIR/geo" ]; then
+  rm -rf "$PREFIX/bin/geo.new"
+  cp -a "$PKG_DIR/geo" "$PREFIX/bin/geo.new"
+  rm -rf "$PREFIX/bin/geo"
+  mv "$PREFIX/bin/geo.new" "$PREFIX/bin/geo"
+  GEO_INSTALLED=1
+  ok "随包地理数据已就位：$PREFIX/bin/geo（DB-IP Lite，CC BY 4.0，见其中的 NOTICE.md）"
+else
+  warn "发布包没有 geo/：地理条件将全部按 unknown 处理（不影响其他功能）"
+fi
 ok "二进制与前端产物已就位（dist/ 为预编译产物）"
 
 # ── 2. 配置（已存在就不覆盖）─────────────────────────────────
@@ -127,6 +140,14 @@ login_lock_max_secs = 1800
 compression_enabled = true
 compression_min_bytes = 1024
 EOF
+  if [ "$GEO_INSTALLED" -eq 1 ]; then
+    cat >> "$PREFIX/rp.toml" <<EOF
+
+# 随包 DB-IP Lite（CC BY 4.0）。置空或删掉 geo 目录 = 全部 unknown（放行）
+geoip_db = "$PREFIX/bin/geo/dbip-country-lite.mmdb"
+geoip_asn_db = "$PREFIX/bin/geo/dbip-asn-lite.mmdb"
+EOF
+  fi
   chmod 600 "$PREFIX/rp.toml"
   ok "已写入（含随机管理员口令：首次启动后看 $PREFIX/data/admin-password）"
 fi

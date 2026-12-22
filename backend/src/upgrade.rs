@@ -306,6 +306,12 @@ fn trace_tunnel(
     tls_version: &str,
 ) {
     st.ws.close(id);
+    // 隧道的地理与评分与普通请求同一套口径（环回/私网自动跳过）
+    let geo = st.geo.lookup(*ip, store::now());
+    let (country, asn) = match geo {
+        Some(info) => (info.country, info.asn),
+        None => (String::new(), 0),
+    };
     let event = TrafficEvent {
         ts: store::now(),
         ip: *ip,
@@ -329,6 +335,9 @@ fn trace_tunnel(
         upstream_ms: 0,
         trace_id: crate::traffic::new_trace_id(),
         replayed_from: None,
+        country,
+        asn,
+        bot_score: crate::bot::score(ua),
         detail: None,
     };
     crate::traffic::emit(&st.traffic_tx, &st.metrics, event);

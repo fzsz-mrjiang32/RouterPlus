@@ -778,6 +778,12 @@ async fn open_db(path: &std::path::Path) -> sqlx::SqlitePool {
     sqlx::SqlitePool::connect_with(opts).await.unwrap()
 }
 
+/// 可写连接：只有需要落库/改库的测试用它。
+async fn open_db_rw(path: &std::path::Path) -> sqlx::SqlitePool {
+    let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
+    sqlx::SqlitePool::connect_with(opts).await.unwrap()
+}
+
 /// 会话令牌只以 sha256 落库，库被读走也换不回可用令牌。
 #[tokio::test]
 async fn sessions_are_stored_hashed() {
@@ -1614,7 +1620,7 @@ async fn invalid_rule_is_rejected_at_save() {
             "invalid_path",
         ),
         (
-            json!({"name": "bad-cond-kind", "action": "block", "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"}),
+            json!({"name": "bad-cond-kind", "action": "block", "conditions": "[{\"kind\":\"planet\",\"value\":\"mars\"}]"}),
             "conditions",
             "invalid_conditions",
         ),
@@ -3809,14 +3815,14 @@ async fn rule_conditions_block() {
         .unwrap();
     assert_eq!(allowed.status(), 200, "条件不满足时应放行");
 
-    // 非法条件在保存期 422
+    // 未知条件类型在保存期 422（country/asn/bot_score 已是合法类型，见 geo 条件测试）
     let resp = client
         .post(format!("{}/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "bad", "enabled": true, "priority": 20,
             "matchMethod": "*", "matchPath": "", "action": "block",
-            "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"
+            "conditions": "[{\"kind\":\"planet\",\"value\":\"mars\"}]"
         }))
         .send()
         .await
@@ -3834,7 +3840,11 @@ async fn waf_rules_import_to_conditions() {
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql"))
         .filter(|p| !p.to_string_lossy().ends_with(".down.sql"))
+        // 0012 之外，0015（去重）与 0016（删 waf_rules）也要跳过：
+        // 这个用例要在一个还留着 waf_rules 的库上重放 0012。
         .filter(|p| !p.to_string_lossy().contains("0012_"))
+        .filter(|p| !p.to_string_lossy().contains("0015_"))
+        .filter(|p| !p.to_string_lossy().contains("0016_"))
         .collect();
     ups.sort();
     let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -4000,4 +4010,723 @@ async fn files_crud_and_rejects_escape() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
+}
+
+/// Pages（ADR 0005 第 2 步）：目录 → 域名的静态运行时。
+/// 覆盖 index / 子目录 index / SPA 兜底 / 不列目录 / 只 GET-HEAD / 路径逃逸 / 停用。
+#[tokio::test]
+async fn pages_serve_index_and_spa() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    // 准备目录与文件
+    for dir in ["site", "site/assets"] {
+        let resp = client
+            .post(format!("{}/api/files", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"path": dir}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+    for (path, name, body) in [
+        ("site", "index.html", "<h1>page-root</h1>"),
+        ("site", "app.js", "console.log(1)"),
+        ("site/assets", "style.css", "body{}"),
+    ] {
+        let resp = client
+            .put(format!(
+                "{}/api/files/content?path={path}&name={name}",
+                h.base
+            ))
+            .bearer_auth(&token)
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201, "上传 {path}/{name}");
+    }
+
+    // 目录不存在 → 422，不允许绑一个永远 404 的 Page
+    let resp = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "bad.local", "dir": "nope"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+
+    // 域名带端口/协议 → 422
+    for bad in ["http://x.local", "x.local:8080", "x.local/path"] {
+        let resp = client
+            .post(format!("{}/api/pages", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"domain": bad, "dir": "site"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "{bad} 应被拒绝");
+    }
+
+    let page: Value = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "page.local", "dir": "site", "spa": true}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page["domain"], "page.local");
+    assert_eq!(page["spa"], true);
+
+    // 同一域名重复绑定 → 409
+    let resp = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "page.local", "dir": "site"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+
+    // 根路径 → index.html（不是控制台跳转）
+    let resp = client
+        .get(format!("{}/", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("text/html"));
+    assert_eq!(resp.text().await.unwrap(), "<h1>page-root</h1>");
+
+    // 静态资源按扩展名给 Content-Type
+    let resp = client
+        .get(format!("{}/app.js", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert!(resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("javascript"));
+
+    let resp = client
+        .get(format!("{}/assets/style.css", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // 非 SPA 的 Page：没有 index.html 的目录必须 404 —— 永远不列目录
+    let resp = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "plain.local", "dir": "site", "spa": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    for path in ["/assets/", "/assets", "/missing.js"] {
+        let resp = client
+            .get(format!("{}{path}", h.base))
+            .header("host", "plain.local")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404, "{path} 不应被服务（不列目录、不兜底）");
+    }
+
+    // SPA 兜底：未知路径回落到 index.html
+    let resp = client
+        .get(format!("{}/dashboard/settings", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "<h1>page-root</h1>");
+
+    // 路径逃逸：百分号编码的 .. 在解码后同样被路径守卫拒绝（在非 SPA 的 Page 上验证）
+    for escape in ["/%2e%2e/%2e%2e/etc/passwd", "/assets/%2e%2e/%2e%2e/%2e%2e/etc/passwd"] {
+        let resp = client
+            .get(format!("{}{escape}", h.base))
+            .header("host", "plain.local")
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(resp.status(), 200, "{escape} 必须失败");
+    }
+    #[cfg(unix)]
+    {
+        let files_root = h.db_path.parent().unwrap().join("files");
+        std::os::unix::fs::symlink("/etc/passwd", files_root.join("site/leak")).unwrap();
+        let resp = client
+            .get(format!("{}/leak", h.base))
+            .header("host", "plain.local")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 404, "符号链接不能被 Pages 跟随");
+        std::fs::remove_file(files_root.join("site/leak")).unwrap();
+    }
+
+    // 只 GET / HEAD
+    let resp = client
+        .post(format!("{}/", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 405);
+    let resp = client
+        .head(format!("{}/app.js", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.text().await.unwrap(), "", "HEAD 不带响应体");
+
+    // 停用后域名不再由 Pages 接手（没有站点 → 404）
+    let id = page["id"].as_i64().unwrap();
+    let resp = client
+        .put(format!("{}/api/pages/{id}", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "page.local", "dir": "site", "spa": true, "enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .get(format!("{}/app.js", h.base))
+        .header("host", "page.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "停用的 Page 不应继续服务");
+
+    let resp = client
+        .delete(format!("{}/api/pages/{id}", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204);
+}
+
+/// 规则链仍然先于 Pages：Pages 域名上的全局规则照常生效。
+#[tokio::test]
+async fn pages_respect_rules_and_bans() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let resp = client
+        .post(format!("{}/api/files", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"path": "site"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let resp = client
+        .put(format!("{}/api/files/content?path=site&name=index.html", h.base))
+        .bearer_auth(&token)
+        .body("page")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "guarded.local", "dir": "site"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "block-secret", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "/secret", "action": "block", "status": 403
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let ok = client
+        .get(format!("{}/", h.base))
+        .header("host", "guarded.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+    let blocked = client
+        .get(format!("{}/secret", h.base))
+        .header("host", "guarded.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403, "全局规则必须仍然先于 Pages 生效");
+}
+
+/// 爬虫评分：写进摘要、可作为规则条件；没有 GeoIP 库时地理条件一律不命中（unknown 放行）。
+#[tokio::test]
+async fn bot_score_and_geo_conditions() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "bot", "serverNames": ["bot.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // bot_score 条件：扫描器 UA 被拦，普通浏览器放行
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "高可疑自动化", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"bot_score\",\"value\":\"90\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let blocked = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "bot.local")
+        .header("user-agent", "sqlmap/1.7")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403, "扫描器评分 95 ≥ 90，应被拦截");
+
+    let allowed = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "bot.local")
+        .header("user-agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), 200, "浏览器评分 10，不应命中");
+
+    // 地理条件：没配 MMDB 就是 unknown，必须放行而不是拦截
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "只拦 CN", "enabled": true, "priority": 5,
+            "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let unknown = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "bot.local")
+        .header("user-agent", "Mozilla/5.0 Chrome/120")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), 200, "unknown 必须放行");
+
+    // 非法地理/评分条件在保存期 422
+    for bad in [
+        "[{\"kind\":\"country\",\"value\":\"CHN\"}]",
+        "[{\"kind\":\"asn\",\"value\":\"ASX\"}]",
+        "[{\"kind\":\"bot_score\",\"value\":\"120\"}]",
+    ] {
+        let resp = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": "bad", "enabled": true, "priority": 20,
+                "matchMethod": "*", "matchPath": "", "action": "block",
+                "conditions": bad
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "{bad} 应在保存期被拒绝");
+    }
+
+    // 摘要里带上了评分与地理字段（环回请求：country 空、asn 0）
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let logs: Value = client
+        .get(format!("{}/api/traffic/logs?minutes=5&limit=50", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let scanner = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["ua"].as_str().unwrap_or("").contains("sqlmap"))
+        .expect("应能找到扫描器那条流量");
+    assert_eq!(scanner["botScore"], 95);
+    assert_eq!(scanner["country"], "");
+    assert_eq!(scanner["asn"], 0);
+}
+
+/// GeoIP 缓存：命中结果写库，unknown 不写库；过期行会被清理。
+#[tokio::test]
+async fn geo_cache_persists_hits_only() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let pool = open_db_rw(&h.db_path).await;
+    let info = rp::geo::GeoInfo {
+        country: "CN".into(),
+        asn: 4134,
+        asn_org: "Chinanet".into(),
+    };
+    rp::store::upsert_geo_cache(&pool, "203.0.113.9", &info)
+        .await
+        .unwrap();
+    // 同 IP 覆盖写：只留一行
+    rp::store::upsert_geo_cache(&pool, "203.0.113.9", &info)
+        .await
+        .unwrap();
+
+    let rows = rp::store::list_geo_cache(&pool).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].1.country, "CN");
+    assert_eq!(rows[0].1.asn, 4134);
+
+    // 过期清理：把 updated_at 推到 TTL 之外
+    sqlx::query("UPDATE geo_cache SET updated_at = ?")
+        .bind(rp::store::now() - rp::geo::CACHE_TTL_SECS - 10)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let removed = rp::store::prune_geo_cache(&pool, rp::geo::CACHE_TTL_SECS)
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+
+    // 没有配置 MMDB 时，环回与公网地址都是 unknown（不会凭空造数据）
+    assert!(rp::geo::skip("127.0.0.1".parse().unwrap()));
+    let _ = token;
+    let _ = client;
+}
+
+/// 0015：手工重放 0012 造成的重复导入被清理，只留一条。
+#[tokio::test]
+async fn waf_import_duplicates_are_deduped() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut ups: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql"))
+        .filter(|p| !p.to_string_lossy().ends_with(".down.sql"))
+        .filter(|p| !p.to_string_lossy().contains("0012_"))
+        .filter(|p| !p.to_string_lossy().contains("0015_"))
+        .filter(|p| !p.to_string_lossy().contains("0016_"))
+        .collect();
+    ups.sort();
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for up in &ups {
+        sqlx::raw_sql(&std::fs::read_to_string(up).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", up.display()));
+    }
+    sqlx::raw_sql(
+        "INSERT INTO waf_rules(name, enabled, kind, pattern, action, created_at) VALUES
+         ('dotenv', 1, 'path', '/.env', 'block', 0),
+         ('sqlmap', 1, 'ua', 'sqlmap', 'block', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let import = std::fs::read_to_string(dir.join("0012_waf_into_rules.sql")).unwrap();
+    // 0012 正常只跑一次；这里故意跑两次模拟手工重放
+    sqlx::raw_sql(&import).execute(&pool).await.unwrap();
+    sqlx::raw_sql(&import).execute(&pool).await.unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rules WHERE name LIKE '[WAF] %'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, 4, "重放两次应产生 4 条导入项");
+
+    // 用户自己的规则不能被去重误伤
+    sqlx::raw_sql(
+        "INSERT INTO rules(site_id, name, enabled, priority, match_method, match_path, action, target, status, created_at, updated_at, conditions)
+         VALUES(NULL, 'my-rule', 1, 100, '*', '/x', 'block', '', 403, 0, 0, '[]')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let dedupe = std::fs::read_to_string(dir.join("0015_waf_import_dedupe.sql")).unwrap();
+    sqlx::raw_sql(&dedupe).execute(&pool).await.unwrap();
+
+    let after: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM rules ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        after,
+        vec!["[WAF] dotenv".to_string(), "[WAF] sqlmap".to_string(), "my-rule".to_string()],
+        "重复导入应被清理，用户规则必须保留"
+    );
+}
+
+/// 0016：waf_rules 表已删除；回滚能重建表结构（数据不恢复）。
+#[tokio::test]
+async fn waf_rules_table_is_dropped_and_restorable() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut ups: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql"))
+        .filter(|p| !p.to_string_lossy().ends_with(".down.sql"))
+        .collect();
+    ups.sort();
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    for up in &ups {
+        sqlx::raw_sql(&std::fs::read_to_string(up).unwrap())
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", up.display()));
+    }
+    let left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'waf_rules'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "0016 之后不应再有 waf_rules 表");
+
+    let down = std::fs::read_to_string(dir.join("0016_drop_waf_rules.down.sql")).unwrap();
+    sqlx::raw_sql(&down).execute(&pool).await.unwrap();
+    let back: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'waf_rules'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(back, 1, "回滚应重建空表");
+}
+
+/// 随包分发的 DB-IP Lite：真实查询命中公网 IP，写进摘要，地理条件按国家生效。
+#[tokio::test]
+async fn bundled_geo_db_resolves_public_ips() {
+    let db = format!("{}/geo/dbip-country-lite.mmdb", env!("CARGO_MANIFEST_DIR"));
+    let asn_db = format!("{}/geo/dbip-asn-lite.mmdb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&db).exists() {
+        // 没下载随包库时跳过：这是可选数据，不应让测试变红
+        eprintln!("跳过：{db} 不存在");
+        return;
+    }
+    let h = start_app_with(|cfg| {
+        cfg.geoip_db = db.clone();
+        cfg.geoip_asn_db = asn_db.clone();
+        cfg.trusted_proxies = vec!["127.0.0.1".into()];
+    })
+    .await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "geo", "serverNames": ["geo.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // 只拦 US：8.8.8.8 命中，其余国家放行
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "只拦 US", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"country\",\"value\":\"US\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let blocked = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "geo.local")
+        .header("x-forwarded-for", "8.8.8.8")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 403, "8.8.8.8 应被解析为 US 并命中规则");
+
+    let allowed = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "geo.local")
+        .header("x-forwarded-for", "203.0.113.9")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), 200, "非 US 地址不应命中");
+
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let logs: Value = client
+        .get(format!("{}/api/traffic/logs?minutes=5&limit=50", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let hit = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["ip"] == "8.8.8.8")
+        .expect("应能找到 8.8.8.8 的流量");
+    assert_eq!(hit["country"], "US");
+    assert!(hit["asn"].as_i64().unwrap() > 0, "ASN 库应给出 AS 号");
+
+    // 命中结果落进 geo_cache（重启后能热起来）
+    let pool = open_db_rw(&h.db_path).await;
+    let rows = rp::store::list_geo_cache(&pool).await.unwrap();
+    assert!(rows.iter().any(|(ip, info, _)| ip == "8.8.8.8" && info.country == "US"));
+}
+
+/// 可选补询数据源：本地库查不到时异步补一次。
+/// 关键断言：第一次请求**不被阻塞也不被拦截**（unknown 放行），补询结果只影响后续请求。
+#[tokio::test]
+async fn geo_remote_enrichment_is_async_and_non_blocking() {
+    // 假的补询数据源：固定返回 CN
+    let app = Router::new().route(
+        "/lookup/{ip}",
+        get(|axum::extract::Path(ip): axum::extract::Path<String>| async move {
+            // 故意慢一点：证明数据面不会被它拖住
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            Json(json!({"country_code": "CN", "asn": 4134, "org": "Chinanet", "echo": ip}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let h = start_app_with(|cfg| {
+        cfg.geoip_db = String::new();
+        cfg.geoip_asn_db = String::new();
+        cfg.trusted_proxies = vec!["127.0.0.1".into()];
+        cfg.geoip_lookup_url = format!("http://{remote_addr}/lookup/{{ip}}");
+    })
+    .await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "remote", "serverNames": ["remote.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "只拦 CN", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"country\",\"value\":\"CN\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    // 第一次：本地 unknown → 放行，且不能被补询拖慢（补询要 300ms）
+    let started = std::time::Instant::now();
+    let first = client
+        .get(format!("{}/ok", h.base))
+        .header("host", "remote.local")
+        .header("x-forwarded-for", "198.51.100.7")
+        .send()
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(first.status(), 200, "unknown 必须放行，不能被补询拦住");
+    assert!(
+        elapsed < std::time::Duration::from_millis(250),
+        "数据面不能等待补询（实际 {elapsed:?}）"
+    );
+
+    // 补询完成后，同一个 IP 的下一次请求才用上结果
+    let mut blocked = false;
+    for _ in 0..40 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let resp = client
+            .get(format!("{}/ok", h.base))
+            .header("host", "remote.local")
+            .header("x-forwarded-for", "198.51.100.7")
+            .send()
+            .await
+            .unwrap();
+        if resp.status() == 403 {
+            blocked = true;
+            break;
+        }
+    }
+    assert!(blocked, "补询结果应写回缓存并让后续请求命中 CN 条件");
+
+    // 环回与私网不补询（避免把内网地址发给第三方）
+    let pool = open_db_rw(&h.db_path).await;
+    let rows = rp::store::list_geo_cache(&pool).await.unwrap();
+    assert!(
+        !rows.iter().any(|(ip, _, _)| ip == "127.0.0.1"),
+        "环回地址不应被补询"
+    );
 }

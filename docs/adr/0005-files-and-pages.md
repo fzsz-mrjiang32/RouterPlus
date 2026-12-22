@@ -1,5 +1,5 @@
 # 0005. 托管文件与 Pages：谨慎恢复
-- 状态：部分实施（a14：文件管理；Pages 待实施）
+- 状态：已实施（a14：文件管理；a15：Pages）
 - 日期：2026-12-18
 - 相关条款：C1（能力真实）、C4（数据迁移）、C7（安全边界）、C9.3（ADR）
 
@@ -35,6 +35,13 @@
 
 ## 分步计划
 
-1. 文件管理：API + 路径安全单测（`../`、绝对路径、symlink、超限）+ 页面；能力 `files.manage`。
-2. Pages：`pages` 表（domain → dir）+ 数据面静态处理 + e2e（index/404/SPA 兜底）+ 页面/域名绑定。
-3. 文档：`docs/files.md`、`docs/pages.md`，并在 README 标明根目录与上限。
+1. 文件管理：API + 路径安全单测（`../`、绝对路径、symlink、超限）+ 页面；能力 `files.manage`。✅ a14
+2. Pages：`pages` 表（domain → dir）+ 数据面静态处理 + e2e（index/404/SPA 兜底）+ 页面/域名绑定。✅ a15
+3. 文档：`docs/files.md`、`docs/pages.md`，并在 README 标明根目录与上限。✅ a15
+
+## 实施补充（a15）
+
+- Page 命中时不再匹配站点；规则链照常先跑，但只评估全局规则。
+- 目录请求只解析成 `index.html`，没有就 404；`spa` 开关决定是否兜底。
+- 路径安全完全复用 `files::safe_rel` / `files::resolve` / `O_NOFOLLOW`。
+- 证书不新增逻辑：Pages 域名复用 `certs` 表与现有 SNI。

@@ -492,12 +492,18 @@ pub struct TrafficInsert {
     pub upstream_ms: i64,
     pub trace_id: String,
     pub replayed_from: Option<i64>,
+    /// ISO-3166 alpha-2；空 = unknown
+    pub country: String,
+    /// 自治系统号；0 = unknown
+    pub asn: i64,
+    /// 爬虫评分 0–100
+    pub bot_score: i64,
 }
 
 pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResult<i64> {
     let res = sqlx::query(
-        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO traffic_logs(ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from, country, asn, bot_score)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(e.ts)
     .bind(&e.ip)
@@ -521,6 +527,9 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
     .bind(e.upstream_ms)
     .bind(&e.trace_id)
     .bind(e.replayed_from)
+    .bind(&e.country)
+    .bind(e.asn)
+    .bind(e.bot_score)
     .execute(pool)
     .await?;
     Ok(res.last_insert_rowid())
@@ -624,7 +633,7 @@ pub struct TrafficFilter {
 
 pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResult<Vec<TrafficLog>> {
     let mut sql = String::from(
-        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from FROM traffic_logs WHERE ts >= ?",
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from, country, asn, bot_score FROM traffic_logs WHERE ts >= ?",
     );
     if f.status.is_some() {
         sql.push_str(" AND status = ?");
@@ -687,6 +696,9 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
             upstream_ms: r.get("upstream_ms"),
             trace_id: r.get("trace_id"),
             replayed_from: r.get("replayed_from"),
+            country: r.get("country"),
+            asn: r.get("asn"),
+            bot_score: r.get("bot_score"),
         })
         .collect())
 }
@@ -694,7 +706,7 @@ pub async fn list_traffic_logs(pool: &SqlitePool, f: &TrafficFilter) -> AppResul
 /// 按 id 取一条流量摘要（回放要按原请求重建）。
 pub async fn get_traffic_log(pool: &SqlitePool, id: i64) -> AppResult<Option<TrafficLog>> {
     let row = sqlx::query(
-        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from FROM traffic_logs WHERE id = ?",
+        "SELECT id, ts, ip, method, host, path, query, status, bytes_in, bytes_out, duration_ms, site_id, blocked, ua, rule_id, ws, proxy_addr, tls_version, cache_status, compressed, upstream_ms, trace_id, replayed_from, country, asn, bot_score FROM traffic_logs WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -723,6 +735,9 @@ pub async fn get_traffic_log(pool: &SqlitePool, id: i64) -> AppResult<Option<Tra
         upstream_ms: r.get("upstream_ms"),
         trace_id: r.get("trace_id"),
         replayed_from: r.get("replayed_from"),
+        country: r.get("country"),
+        asn: r.get("asn"),
+        bot_score: r.get("bot_score"),
     }))
 }
 
@@ -836,6 +851,188 @@ pub async fn prune_traffic(pool: &SqlitePool, retention_days: i64) -> AppResult<
         .execute(pool)
         .await?;
     Ok(())
+}
+
+// ── Pages ─────────────────────────────────────────────────────
+
+fn map_page(r: &SqliteRow) -> Page {
+    Page {
+        id: r.get("id"),
+        domain: r.get("domain"),
+        dir: r.get("dir"),
+        spa: r.get::<i64, _>("spa") != 0,
+        enabled: r.get::<i64, _>("enabled") != 0,
+        created_at: r.get("created_at"),
+        updated_at: r.get("updated_at"),
+    }
+}
+
+const PAGE_COLS: &str = "id, domain, dir, spa, enabled, created_at, updated_at";
+
+pub async fn list_pages(pool: &SqlitePool) -> AppResult<Vec<Page>> {
+    let rows = sqlx::query(&format!("SELECT {PAGE_COLS} FROM pages ORDER BY id DESC"))
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.iter().map(map_page).collect())
+}
+
+pub async fn get_page(pool: &SqlitePool, id: i64) -> AppResult<Option<Page>> {
+    let row = sqlx::query(&format!("SELECT {PAGE_COLS} FROM pages WHERE id = ?"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.as_ref().map(map_page))
+}
+
+/// 域名规范化：小写、去尾点、拒绝端口/协议/路径。
+pub fn normalize_domain(raw: &str) -> Result<String, String> {
+    let raw = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    if raw.is_empty() {
+        return Err("域名不能为空".into());
+    }
+    if raw.len() > 253 {
+        return Err("域名过长".into());
+    }
+    if raw.contains('/') || raw.contains(':') || raw.contains(' ') {
+        return Err("域名只能是主机名：不要带协议、端口或路径".into());
+    }
+    for label in raw.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err("域名包含空段或过长的段".into());
+        }
+        if !label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("域名只能包含字母、数字、- 与 _".into());
+        }
+    }
+    Ok(raw)
+}
+
+pub async fn create_page(pool: &SqlitePool, input: &PageInput) -> AppResult<Page> {
+    let (domain, dir) = validate_page(input)?;
+    let ts = now();
+    let res = sqlx::query(
+        "INSERT INTO pages(domain, dir, spa, enabled, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&domain)
+    .bind(&dir)
+    .bind(input.spa as i64)
+    .bind(input.enabled as i64)
+    .bind(ts)
+    .bind(ts)
+    .execute(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
+            AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
+        }
+        other => other.into(),
+    })?;
+    get_page(pool, res.last_insert_rowid())
+        .await?
+        .ok_or_else(|| AppError::Internal("Page 创建后读不到".into()))
+}
+
+pub async fn update_page(pool: &SqlitePool, id: i64, input: &PageInput) -> AppResult<Page> {
+    let (domain, dir) = validate_page(input)?;
+    let res = sqlx::query(
+        "UPDATE pages SET domain=?, dir=?, spa=?, enabled=?, updated_at=? WHERE id=?",
+    )
+    .bind(&domain)
+    .bind(&dir)
+    .bind(input.spa as i64)
+    .bind(input.enabled as i64)
+    .bind(now())
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
+            AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
+        }
+        other => other.into(),
+    })?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("Page {id} 不存在")));
+    }
+    get_page(pool, id)
+        .await?
+        .ok_or_else(|| AppError::Internal("Page 更新后读不到".into()))
+}
+
+pub async fn delete_page(pool: &SqlitePool, id: i64) -> AppResult<()> {
+    let res = sqlx::query("DELETE FROM pages WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("Page {id} 不存在")));
+    }
+    Ok(())
+}
+
+fn validate_page(input: &PageInput) -> AppResult<(String, String)> {
+    let domain = normalize_domain(&input.domain)
+        .map_err(|e| AppError::invalid("domain", "invalid_domain", e))?;
+    let dir = input.dir.trim().trim_matches('/').to_string();
+    if !dir.is_empty() {
+        crate::files::safe_rel(&dir)
+            .map_err(|e| AppError::invalid("dir", "invalid_dir", e))?;
+    }
+    Ok((domain, dir))
+}
+
+// ── GeoIP 缓存 ────────────────────────────────────────────────
+
+pub async fn list_geo_cache(pool: &SqlitePool) -> AppResult<Vec<(String, crate::geo::GeoInfo, i64)>> {
+    let rows = sqlx::query("SELECT ip, country, asn, asn_org, updated_at FROM geo_cache")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("ip"),
+                crate::geo::GeoInfo {
+                    country: r.get("country"),
+                    asn: r.get("asn"),
+                    asn_org: r.get("asn_org"),
+                },
+                r.get("updated_at"),
+            )
+        })
+        .collect())
+}
+
+pub async fn upsert_geo_cache(
+    pool: &SqlitePool,
+    ip: &str,
+    info: &crate::geo::GeoInfo,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO geo_cache(ip, country, asn, asn_org, source, updated_at) VALUES(?, ?, ?, ?, 'mmdb', ?)
+         ON CONFLICT(ip) DO UPDATE SET country=excluded.country, asn=excluded.asn,
+           asn_org=excluded.asn_org, source=excluded.source, updated_at=excluded.updated_at",
+    )
+    .bind(ip)
+    .bind(&info.country)
+    .bind(info.asn)
+    .bind(&info.asn_org)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 清理超过 TTL 的缓存行；unknown 从不写库，所以这里删掉的就是过期事实。
+pub async fn prune_geo_cache(pool: &SqlitePool, ttl_secs: i64) -> AppResult<u64> {
+    let res = sqlx::query("DELETE FROM geo_cache WHERE updated_at < ?")
+        .bind(now() - ttl_secs)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
 }
 
 // ── 设置 ──────────────────────────────────────────────────────

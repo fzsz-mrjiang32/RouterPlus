@@ -54,7 +54,19 @@ entities:
       - { name: status, type: int, doc: "mock | block 使用的响应状态码" }
       - { name: created_at, type: int }
       - { name: updated_at, type: int }
-      - { name: conditions, type: string, doc: "JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND" }
+      - { name: conditions, type: string, doc: "JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND" }
+
+  - name: Page
+    table: pages
+    doc: "Page：托管文件根下的一个目录 + 一个域名；数据面只服务 GET/HEAD，不列目录。"
+    fields:
+      - { name: id, type: int }
+      - { name: domain, type: string, doc: "小写 Host，不含端口；唯一" }
+      - { name: dir, type: string, doc: "相对 data/files 的目录；空 = 根目录" }
+      - { name: spa, type: bool, doc: "true = 找不到文件时回落到 dir/index.html" }
+      - { name: enabled, type: bool }
+      - { name: created_at, type: int }
+      - { name: updated_at, type: int }
 
   - name: TrafficLog
     table: traffic_logs
@@ -83,6 +95,9 @@ entities:
       - { name: upstream_ms, type: int, doc: "回源耗时（毫秒，不含客户端耗时）" }
       - { name: trace_id, type: string, doc: "单请求追踪号，同时回写 x-trace-id 响应头" }
       - { name: replayed_from, type: "int?", doc: "由哪条流量重放而来；NULL = 原始请求" }
+      - { name: country, type: string, doc: "ISO-3166 alpha-2；空 = unknown（环回/私网/查不到）" }
+      - { name: asn, type: int, doc: "自治系统号；0 = unknown" }
+      - { name: bot_score, type: int, doc: "爬虫评分 0–100（越高越像自动化）" }
 
   - name: TrafficDetail
     table: traffic_detail

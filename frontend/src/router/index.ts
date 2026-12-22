@@ -30,6 +30,7 @@ export const router = createRouter({
         { path: 'certs', redirect: '/sites/0/certs' },
         { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '账号' } },
         { path: 'files', name: 'files', component: () => import('../views/FilesView.vue'), meta: { title: '文件' } },
+        { path: 'pages', name: 'pages', component: () => import('../views/PagesView.vue'), meta: { title: 'Pages' } },
         { path: 'api-keys', name: 'api-keys', component: () => import('../views/ApiKeysView.vue'), meta: { title: 'API Key' } },
         { path: 'settings', redirect: '/sites/0/settings' },
       ],

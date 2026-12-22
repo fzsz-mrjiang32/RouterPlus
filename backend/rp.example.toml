@@ -40,3 +40,9 @@ login_lock_max_secs = 1800
 # ── 压缩 ─────────────────────────────────────────────────────
 compression_enabled = true
 compression_min_bytes = 1024
+
+# ── GeoIP（可选）─────────────────────────────────────────────
+# 本地 MMDB 路径（DB-IP Lite / GeoLite2 均可）；留空或文件不存在 = 全部 unknown（放行）。
+# 也可用环境变量 RP_GEOIP_DB / RP_GEOIP_ASN_DB 覆盖。
+geoip_db = ""
+geoip_asn_db = ""

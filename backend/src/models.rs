@@ -3,7 +3,7 @@ use utoipa::ToSchema;
 
 // 领域类型（Site / Rule / TrafficLog）由 schema/rp.model.yaml 生成，
 // 唯一来源是 yaml；这里只做转发，不允许再手写一份（C2.1）。
-pub use crate::models_gen::{Rule, Site, TrafficDetail, TrafficLog};
+pub use crate::models_gen::{Page, Rule, Site, TrafficDetail, TrafficLog};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +49,22 @@ pub struct RuleInput {
     pub target: String,
     #[serde(default)]
     pub status: i64,
+}
+
+/// Page 绑定：一个域名 → 托管文件根下的一个目录。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInput {
+    /// 主机名（不含协议、端口、路径）
+    pub domain: String,
+    /// 相对 data/files 的目录；空 = 根目录
+    #[serde(default)]
+    pub dir: String,
+    /// 找不到文件时是否回落到 `<dir>/index.html`
+    #[serde(default)]
+    pub spa: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 /// 封禁条目：`target` 是单个 IP 或 CIDR。

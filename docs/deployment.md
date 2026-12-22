@@ -9,6 +9,7 @@ routerplus-neo-2.0.0-a1-linux-x86_64/
 ├── rp                 预编译二进制（数据面 + 管理面 + 静态资源）
 ├── dist/              预编译前端（index.html + assets/）
 ├── version.json       版本与 versionCode（脚本据此判断升级/降级）
+├── geo/               随包地理数据（DB-IP Lite，CC BY 4.0；含 NOTICE.md 与许可全文）
 ├── rp.example.toml    配置样例
 ├── deploy.sh          首次部署
 ├── update.sh          升级 / 回滚
@@ -42,6 +43,7 @@ sudo ./deploy.sh
 2. 校验版本一致：`rp --version` 必须等于 `version.json` 去掉 `neo-` 前缀的值，否则直接失败（防止二进制和版本号对不上）；
 3. 拷 `rp` 到 `<prefix>/bin/rp`，用新 `dist/` 原子替换 `<prefix>/dist`（先写 `dist.new` 再 mv）；
 4. 没有 `<prefix>/rp.toml` 就按参数生成一份（`web_dir` 指向 `<prefix>/dist`，`data_dir` 指向 `<prefix>/data`）；
+   包里有 `geo/` 时一并装到 `<prefix>/bin/geo/`，并在生成的配置里写好 `geoip_db` / `geoip_asn_db`；
 5. 写 `/etc/systemd/system/routerplus.service`（或 `--no-systemd` 时用 pid 文件 + `logs/rp.log`）；
 6. 轮询 `http://127.0.0.1:8081/health` 直到就绪（最多 20 秒），失败则打印日志并退出非 0；
 7. 记录版本：写 `<prefix>/version.json`，追加 `<prefix>/history.log`。

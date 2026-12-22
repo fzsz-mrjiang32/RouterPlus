@@ -1,6 +1,6 @@
 [package]
 name = "rp"
-version = "2.0.0-a14"
+version = "2.0.0-a15"
 edition = "2021"
 description = "RouterPlus++ backend: single binary, modular data plane + admin API"
 license = "GPL-3.0-or-later"
@@ -25,6 +25,8 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "webpki-roots", "ring"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio", "server", "server-auto", "service"] }
 ipnet = "2"
+maxminddb = "0.24"
+percent-encoding = "2"
 libc = "0.2"
 rand = "0.8"
 ring = "0.17"

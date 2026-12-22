@@ -214,7 +214,10 @@ onUnmounted(() => {
     <div class="page-head">
       <div>
         <h2 class="page-title">流量</h2>
-        <div class="page-sub">按请求看细节，按 IP 看来源</div>
+        <div class="page-sub">
+          按请求看细节，按 IP 看来源 · 地理数据
+          <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a>
+        </div>
       </div>
       <div class="row">
         <div class="seg">
@@ -290,6 +293,13 @@ onUnmounted(() => {
               <n-descriptions-item label="追踪号"><span class="mono">{{ detail.traceId || '-' }}</span></n-descriptions-item>
               <n-descriptions-item label="是否拦截">{{ detail.blocked ? '是' : '否' }}</n-descriptions-item>
               <n-descriptions-item label="User-Agent">{{ detail.ua || '-' }}</n-descriptions-item>
+              <n-descriptions-item label="国家 / ASN">
+                {{ detail.country || 'unknown' }}<span v-if="detail.asn"> · AS{{ detail.asn }}</span>
+              </n-descriptions-item>
+              <n-descriptions-item label="爬虫评分">
+                {{ detail.botScore }}
+                <span class="hint">（0–100，只作条件与展示，不单独拦截）</span>
+              </n-descriptions-item>
             </n-descriptions>
 
             <n-card :bordered="false" size="small" class="mt-12px" title="重放这次请求">

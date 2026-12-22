@@ -108,13 +108,13 @@ capabilities:
     since: "neo-2.0.0-a1"
 
   - id: rule.conditions
-    title: 规则触发条件（ip / path / ua / query，AND 求值，trace 记录 condition 跳过）
+    title: 规则触发条件（ip / path / ua / query / country / asn / bot_score，AND 求值，trace 记录 condition 跳过）
     status: implemented
     surface: ["console:site-rules", "rest:/api/rules", "data-plane:rules.conditions"]
     plane: backend/src/rules.rs:pub fn find_with
     e2e: rule_conditions_block
     since: "neo-2.0.0-a12"
-    note: WAF 的四种匹配语义并入规则条件；WAF 页面已移除，API 保留兼容
+    note: WAF 的四种匹配语义并入规则条件；WAF 页面已移除，API 保留兼容；country/asn 在 unknown 时不命中（放行）
 
   - id: rule.order
     title: 规则拖拽排序（按提交顺序重写 priority）
@@ -419,6 +419,34 @@ capabilities:
     since: "neo-2.0.0-a14"
     note: 逐段拒绝 .. 与绝对路径；O_NOFOLLOW；单文件 ≤ 10 MiB；不提供在线编辑
 
+  - id: geo.lookup
+    title: GeoIP（本地 MMDB 查询 + geo_cache 缓存；unknown 放行）
+    status: implemented
+    surface: ["console:traffic", "rest:/api/traffic/logs", "data-plane:geo"]
+    plane: backend/src/geo.rs:pub fn lookup
+    e2e: bundled_geo_db_resolves_public_ips
+    since: "neo-2.0.0-a15"
+    note: 随包 DB-IP Lite（CC BY 4.0，backend/geo）；环回与私网不判定；命中才写 geo_cache（TTL 7 天）
+    # 库缺失时全部 unknown：这不是「降级」而是明确语义，unknown 一律不拦截
+
+  - id: geo.remote
+    title: GeoIP 异步补询（可选数据源；不阻塞、不拦截当前请求）
+    status: implemented
+    surface: ["data-plane:geo.remote"]
+    plane: backend/src/geo.rs:pub async fn fetch_remote
+    e2e: geo_remote_enrichment_is_async_and_non_blocking
+    since: "neo-2.0.0-a15"
+    note: 配置 geoip_lookup_url 才启用；只 spawn，同 IP 去重 + 在途上限 32 + 3 秒超时；失败即 unknown
+
+  - id: bot.score
+    title: 爬虫评分（0–100，写进流量摘要，可作为规则条件）
+    status: implemented
+    surface: ["console:traffic", "rest:/api/traffic/logs", "data-plane:bot_score"]
+    plane: backend/src/bot.rs:pub fn score
+    e2e: bot_score_and_geo_conditions
+    since: "neo-2.0.0-a15"
+    note: 只用 UA 特征打分，不做反向 DNS / ASN 猜测；只作条件与展示，不单独拦截
+
   - id: api.health
     title: 健康检查
     status: implemented
@@ -454,11 +482,13 @@ capabilities:
     replacement: null
 
   - id: pages.runtime
-    title: Pages（文件夹当静态站点挂载）
-    status: retired
-    surface: ["data-plane:pages"]
-    reason: 没有静态站点运行时；需要时用站点回源到外部静态服务
-    replacement: site.crud
+    title: Pages（托管目录挂到域名：index / SPA 兜底 / 不列目录 / 只 GET-HEAD）
+    status: implemented
+    surface: ["console:pages", "rest:/api/pages", "rest:/api/pages/{id}", "data-plane:pages"]
+    plane: backend/src/pages.rs:pub fn serve
+    e2e: pages_serve_index_and_spa
+    since: "neo-2.0.0-a15"
+    note: 路径安全复用 files::safe_rel / O_NOFOLLOW；规则链与封禁先于 Pages 生效；停用后域名不再接手
 
   - id: worker.runtime
     title: Workers（JS 钩子）

@@ -17,6 +17,7 @@ use crate::cache::Cache;
 use crate::config::{Config, RuntimeCfg};
 use crate::error::AppResult;
 use crate::models::Site;
+use crate::pages::PageTable;
 use crate::rules::RuleSet;
 use crate::tls::TlsStore;
 use crate::traffic::TrafficEvent;
@@ -94,6 +95,10 @@ pub struct AppState {
     pub db: SqlitePool,
     pub sites: ArcSwap<SiteTable>,
     pub rules: ArcSwap<RuleSet>,
+    /// Pages 快照（域名 → 目录）：保存后整块替换
+    pub pages: ArcSwap<PageTable>,
+    /// GeoIP 解析器（本地 MMDB + 内存缓存）；没有库时全部 unknown
+    pub geo: Arc<crate::geo::GeoResolver>,
     /// Under Attack 快照（模式 + 白名单），设置页保存后整块替换
     pub attack: ArcSwap<Attack>,
     /// 已签发的挑战 nonce
@@ -177,6 +182,23 @@ impl AppState {
         if let Err(e) = store::encrypt_legacy_cert_keys(&db, &keyring).await {
             tracing::warn!("迁移历史证书私钥失败（继续以只读方式运行）：{e}");
         }
+        // GeoIP：配置留空时用随包分发的库；都没有就降级（全部 unknown），启动后再把 geo_cache 灌进内存
+        let country_db = if cfg.geoip_db.trim().is_empty() {
+            crate::geo::bundled_path("dbip-country-lite.mmdb").unwrap_or_default()
+        } else {
+            cfg.geoip_db.clone()
+        };
+        let asn_db = if cfg.geoip_asn_db.trim().is_empty() {
+            crate::geo::bundled_path("dbip-asn-lite.mmdb").unwrap_or_default()
+        } else {
+            cfg.geoip_asn_db.clone()
+        };
+        let geo = crate::geo::GeoResolver::load(&country_db, &asn_db);
+        match store::list_geo_cache(&db).await {
+            Ok(rows) => geo.warm(rows),
+            Err(e) => tracing::warn!("读取 geo_cache 失败：{e}"),
+        }
+
         let state = Arc::new(Self {
             cfg,
             keyring,
@@ -184,6 +206,8 @@ impl AppState {
             db,
             sites: ArcSwap::from_pointee(SiteTable::default()),
             rules: ArcSwap::from_pointee(RuleSet::default()),
+            pages: ArcSwap::from_pointee(PageTable::default()),
+            geo: Arc::new(geo),
             attack: ArcSwap::from_pointee(attack),
             challenges: ChallengeStore::default(),
             buckets: BucketTable::default(),
@@ -209,6 +233,7 @@ impl AppState {
     pub async fn reload_all(&self) -> AppResult<()> {
         self.reload_sites().await?;
         self.reload_rules().await?;
+        self.reload_pages().await?;
         self.reload_bans().await?;
         self.reload_tls().await?;
         Ok(())
@@ -223,6 +248,12 @@ impl AppState {
     pub async fn reload_rules(&self) -> AppResult<()> {
         let rules = store::list_rules(&self.db).await?;
         self.rules.store(Arc::new(RuleSet::compile(&rules)));
+        Ok(())
+    }
+
+    pub async fn reload_pages(&self) -> AppResult<()> {
+        let pages = store::list_pages(&self.db).await?;
+        self.pages.store(Arc::new(PageTable::compile(&pages)));
         Ok(())
     }
 
@@ -262,6 +293,30 @@ impl AppState {
         self.cache.set_max_entries(next.cache_max_entries);
         self.login_limiter.set_limits(next.login_limits());
         self.runtime.store(Arc::new(next));
+    }
+
+    /// 本地库查不到时，按配置投递一次**异步**补询。
+    ///
+    /// 这里只 spawn：数据面不等待、不阻塞、也不因为补询失败而改变本次请求的结果
+    /// （本次仍是 unknown → 放行）。结果写回内存缓存与 `geo_cache`，下一次请求才用得上。
+    pub fn enrich_geo(self: &Arc<Self>, ip: IpAddr) {
+        let url = self.cfg.geoip_lookup_url.trim().to_string();
+        if url.is_empty() || crate::geo::skip(ip) {
+            return;
+        }
+        if !self.geo.begin_remote(ip) {
+            return;
+        }
+        let st = self.clone();
+        tokio::spawn(async move {
+            let info = crate::geo::fetch_remote(&st.http, &url, ip).await;
+            if let Some(info) = &info {
+                if let Err(e) = store::upsert_geo_cache(&st.db, &ip.to_string(), info).await {
+                    tracing::debug!("补询结果写 geo_cache 失败：{e}");
+                }
+            }
+            st.geo.finish_remote(ip, info, store::now());
+        });
     }
 
     pub fn uptime_secs(&self) -> i64 {

@@ -4,6 +4,7 @@ pub mod bans;
 pub mod certs;
 pub mod files;
 pub mod openapi;
+pub mod pages;
 pub mod rules;
 pub mod sites;
 pub mod system;
@@ -11,7 +12,6 @@ pub mod traffic;
 pub mod users;
 pub mod ws;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -80,6 +80,7 @@ fn resource_of(path: &str) -> Option<&'static str> {
         "traffic" | "stats" | "ws" => "traffic",
         "certs" => "certs",
         "files" => "files",
+        "pages" => "pages",
         "settings" | "cache" => "settings",
         "users" => "users",
         "api-keys" => "apikeys",
@@ -193,10 +194,12 @@ async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Resp
     if path == prefix {
         return Redirect::to(&format!("{prefix}/")).into_response();
     }
-    // 根路径：只有没有站点接手时才跳控制台，否则站点首页必须照常回源
+    // 根路径：站点或 Page 接手时照常服务，只有谁都不接手才跳控制台
     if path == "/" {
         let (host, port) = crate::proxy::host_port_of(req.headers(), req.uri());
-        if st.sites.load().match_host(&host, port).is_some() {
+        if st.sites.load().match_host(&host, port).is_some()
+            || st.pages.load().match_host(&host).is_some()
+        {
             return crate::proxy::handle(State(st), req).await;
         }
         return Redirect::to(&format!("{prefix}/")).into_response();
@@ -255,17 +258,18 @@ async fn serve_console_file(st: &Arc<AppState>, rest: &str) -> Response {
     } else {
         index.clone()
     };
-    let (file, spa) = if file.is_file() {
-        (file, false)
+    // 实际服务的文件（未命中时是 index.html）：Content-Type 必须按它判断
+    let (file, spa, served) = if file.is_file() {
+        (file, false, rel)
     } else {
-        (index.clone(), true)
+        (index.clone(), true, "index.html")
     };
     match tokio::fs::read(&file).await {
         Ok(bytes) => {
             let mut resp = Response::new(Body::from(bytes));
             resp.headers_mut().insert(
                 header::CONTENT_TYPE,
-                HeaderValue::from_static(mime_for(&file)),
+                HeaderValue::from_static(crate::files::mime_for(served)),
             );
             if spa {
                 resp.headers_mut()
@@ -274,23 +278,6 @@ async fn serve_console_file(st: &Arc<AppState>, rest: &str) -> Response {
             resp
         }
         Err(_) => (StatusCode::NOT_FOUND, "页面不存在").into_response(),
-    }
-}
-
-fn mime_for(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" | "map" => "application/json; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "ico" => "image/x-icon",
-        "woff2" => "font/woff2",
-        "woff" => "font/woff",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
     }
 }
 
@@ -354,6 +341,11 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/files/content",
             get(files::download).put(files::upload),
+        )
+        .route("/api/pages", get(pages::list).post(pages::create))
+        .route(
+            "/api/pages/{id}",
+            get(pages::get_one).put(pages::update).delete(pages::delete),
         )
         .route("/metrics", get(system::metrics))
         .route_layer(axum::middleware::from_fn_with_state(

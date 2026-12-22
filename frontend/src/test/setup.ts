@@ -23,3 +23,6 @@ class ResizeObserverStub {
 window.ResizeObserver = ResizeObserverStub
 
 window.scrollTo = vi.fn()
+// jsdom 的 Element 没有 scrollTo/scrollIntoView：Naive UI 的下拉虚拟列表会调用它们
+Element.prototype.scrollTo = vi.fn() as never
+Element.prototype.scrollIntoView = vi.fn() as never

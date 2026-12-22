@@ -24,19 +24,25 @@ const showForm = ref(false)
 const editingId = ref<number | null>(null)
 
 /** mock 响应体的语法；只在本地记忆，不写进规则模型 */
-type CondKind = 'ip' | 'path' | 'ua' | 'query'
+type CondKind = 'ip' | 'path' | 'ua' | 'query' | 'country' | 'asn' | 'bot_score'
 const condRows = ref<{ kind: CondKind; value: string }[]>([])
 const COND_LABELS: Record<CondKind, string> = {
   ip: '来源 IP / CIDR',
   path: '路径包含',
   ua: 'UA 包含',
   query: '查询串包含',
+  country: '国家（ISO 两位）',
+  asn: 'ASN',
+  bot_score: '爬虫评分 ≥',
 }
 const COND_PLACEHOLDER: Record<CondKind, string> = {
   ip: '203.0.113.9 或 10.0.0.0/8',
   path: '/.env',
   ua: 'sqlmap',
   query: 'union select',
+  country: 'CN（unknown 不会命中）',
+  asn: 'AS13335 或 13335',
+  bot_score: '70',
 }
 
 function parseConditions(raw?: string) {

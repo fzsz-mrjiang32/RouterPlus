@@ -57,6 +57,11 @@ use crate::models::*;
         crate::admin::files::upload,
         crate::admin::files::download,
         crate::admin::files::delete,
+        crate::admin::pages::list,
+        crate::admin::pages::get_one,
+        crate::admin::pages::create,
+        crate::admin::pages::update,
+        crate::admin::pages::delete,
         crate::admin::users::list,
         crate::admin::users::create,
         crate::admin::users::update,
@@ -71,6 +76,7 @@ use crate::models::*;
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
         crate::files::FileEntry, crate::admin::files::NewDir,
+        Page, PageInput,
     )),
     modifiers(&SecurityAddon)
 )]

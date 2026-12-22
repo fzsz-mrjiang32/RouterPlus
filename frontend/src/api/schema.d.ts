@@ -283,6 +283,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_pages"];
+        put?: never;
+        post: operations["create_page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_page"];
+        put: operations["update_page"];
+        post?: never;
+        delete: operations["delete_page"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/rules": {
         parameters: {
             query?: never;
@@ -726,6 +758,32 @@ export interface components {
             /** Format: int64 */
             uptimeSecs: number;
         };
+        /** @description Page：托管文件根下的一个目录 + 一个域名；数据面只服务 GET/HEAD，不列目录。 */
+        Page: {
+            /** Format: int64 */
+            createdAt: number;
+            /** @description 相对 data/files 的目录；空 = 根目录 */
+            dir: string;
+            /** @description 小写 Host，不含端口；唯一 */
+            domain: string;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            /** @description true = 找不到文件时回落到 dir/index.html */
+            spa: boolean;
+            /** Format: int64 */
+            updatedAt: number;
+        };
+        /** @description Page 绑定：一个域名 → 托管文件根下的一个目录。 */
+        PageInput: {
+            /** @description 相对 data/files 的目录；空 = 根目录 */
+            dir?: string;
+            /** @description 主机名（不含协议、端口、路径） */
+            domain: string;
+            enabled?: boolean;
+            /** @description 找不到文件时是否回落到 `<dir>/index.html` */
+            spa?: boolean;
+        };
         /** @description 回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。 */
         ReplayResult: {
             /** Format: int64 */
@@ -740,7 +798,7 @@ export interface components {
         Rule: {
             /** @description block | redirect | mock | proxy */
             action: string;
-            /** @description JSON：[{kind,value}]，kind = ip | path | ua | query；与 method/path 是 AND */
+            /** @description JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND */
             conditions: string;
             /** Format: int64 */
             createdAt: number;
@@ -893,7 +951,17 @@ export interface components {
         };
         /** @description 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。 */
         TrafficLog: {
+            /**
+             * Format: int64
+             * @description 自治系统号；0 = unknown
+             */
+            asn: number;
             blocked: boolean;
+            /**
+             * Format: int64
+             * @description 爬虫评分 0–100（越高越像自动化）
+             */
+            botScore: number;
             /** Format: int64 */
             bytesIn: number;
             /** Format: int64 */
@@ -902,6 +970,8 @@ export interface components {
             cacheStatus: string;
             /** @description 边缘压缩算法（gzip / br），未压缩为空 */
             compressed: string;
+            /** @description ISO-3166 alpha-2；空 = unknown（环回/私网/查不到） */
+            country: string;
             /** Format: int64 */
             durationMs: number;
             host: string;
@@ -1519,6 +1589,144 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
                 };
+            };
+        };
+    };
+    list_pages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"][];
+                };
+            };
+        };
+    };
+    create_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 域名或目录不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Page ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Page ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description 域名或目录不合法 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Page ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
