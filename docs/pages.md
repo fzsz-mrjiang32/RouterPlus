@@ -10,6 +10,8 @@
 | `dir` | 相对 `data/files` 的目录；空 = 根目录 | 逐段校验（`..`/绝对路径/控制字符拒绝），且目录必须已存在 |
 | `spa` | 找不到文件时是否回落到 `<dir>/index.html` | — |
 | `enabled` | 停用后域名不再由 Pages 接手 | — |
+| `siteId` | 归属站点；`null` = 全局 | 站点必须存在（不存在 → 422） |
+| `ready`（只读） | 绑定目录存在且含 `index.html` | 计算字段，列表里显式返回 |
 
 管理接口：`GET/POST /api/pages`、`GET/PUT/DELETE /api/pages/{id}`；控制台「Pages」页。
 保存后整块替换快照，下一次请求即生效。
@@ -20,8 +22,8 @@
 封禁闸门 → Under Attack → 站点/Pages 匹配 → 规则链 → Pages 静态文件
 ```
 
-- Pages 命中时**不再匹配站点**：同一域名上既有站点又有 Page 时，Page 优先。
-- 规则链照常先跑，但只评估全局规则（`siteId` 为空的规则）；站点作用域的规则不参与。
+- Pages 命中时**不再匹配站点回源**：同一域名上既有站点又有 Page 时，Page 优先。
+- 规则链照常先跑：Page 绑了站点（`siteId`）就按**该站点 + 全局**规则评估；没绑（全局）只评估全局规则。
 - 封禁、Under Attack、协议升级都在 Pages 之前：Pages 不支持 Upgrade，返回 405。
 
 ## 3. 静态语义
@@ -34,6 +36,7 @@
 - 响应带 `Content-Type`（按扩展名）、`Content-Length` 与 `Cache-Control: public, max-age=0, must-revalidate`；
   边缘压缩照常按 `Accept-Encoding` 协商。
 - 命中不到文件时统一返回 404，不向客户端暴露内部路径细节。
+- 控制台列表每行带「打开」入口；目录不存在或没有 `index.html` 时标「未就绪」，避免看着正常其实永远 404。
 
 ## 4. 与证书的关系
 

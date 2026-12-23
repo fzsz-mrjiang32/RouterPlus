@@ -128,7 +128,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await?;
 
     // 后台任务：流量落库 / 过期清理 / 封禁表定时刷新
-    let writer = rp::traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+    // 流量落库走数据面专用池：慢盘上写不动也不会拖垮控制面（#25）
+    let writer = rp::traffic::spawn_writer(state.writer_db.clone(), rx, state.sample_rate.clone());
     rp::traffic::spawn_maintenance(pool.clone());
     rp::traffic::spawn_ban_reload(state.clone());
     rp::traffic::spawn_housekeeping(state.clone());

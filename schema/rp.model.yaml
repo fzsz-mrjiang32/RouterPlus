@@ -67,6 +67,12 @@ entities:
       - { name: enabled, type: bool }
       - { name: created_at, type: int }
       - { name: updated_at, type: int }
+      - { name: site_id, type: "int?", doc: "NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估" }
+      - name: ready
+        type: bool
+        db: false
+        serde_default: true
+        doc: "绑定目录存在且含 index.html（计算字段，不入库；false 也要显式返回，前端不能靠缺省猜）"
 
   - name: TrafficLog
     table: traffic_logs
@@ -112,3 +118,4 @@ entities:
       - { name: rule_trace, type: string, doc: "JSON：每条被评估规则的 matched / skippedReason / executed / durationUs" }
       - { name: req_body, type: string, doc: "可回放的文本请求体（截断到 capture_max_bytes；二进制为空）" }
       - { name: req_body_captured, type: bool, doc: "请求体是否被采集（区分空体与没采到）" }
+      - { name: geo, type: string, doc: "JSON：{country, asn, asnOrg, unknown, botScore, botComponents:[{label,score}]}" }

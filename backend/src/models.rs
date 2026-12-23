@@ -65,6 +65,9 @@ pub struct PageInput {
     pub spa: bool,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估
+    #[serde(default)]
+    pub site_id: Option<i64>,
 }
 
 /// 封禁条目：`target` 是单个 IP 或 CIDR。

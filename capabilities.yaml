@@ -41,6 +41,15 @@ capabilities:
     e2e: password_change_revokes_other_sessions
     since: "neo-2.0.0-a1"
 
+  - id: auth.session_probe
+    title: 会话探测（永远 200，前端据此决定要不要打 /me）
+    status: implemented
+    surface: ["rest:/api/auth/session"]
+    plane: backend/src/admin/auth.rs:pub async fn session
+    e2e: session_probe_never_401
+    since: "neo-2.0.0-a15"
+    note: 未登录也返回 200 + authenticated=false，避免每次打开控制台都在浏览器里留一条红色 401
+
   - id: auth.session_storage
     title: 会话令牌只存 sha256
     status: implemented
@@ -426,8 +435,17 @@ capabilities:
     plane: backend/src/geo.rs:pub fn lookup
     e2e: bundled_geo_db_resolves_public_ips
     since: "neo-2.0.0-a15"
-    note: 随包 DB-IP Lite（CC BY 4.0，backend/geo）；环回与私网不判定；命中才写 geo_cache（TTL 7 天）
+    note: 随包 DB-IP Lite（CC BY 4.0，backend/geo）；环回与私网不判定；命中才写 geo_cache（TTL 7 天）；unknown 写进证据层与匹配链
     # 库缺失时全部 unknown：这不是「降级」而是明确语义，unknown 一律不拦截
+
+  - id: geo.reload
+    title: MMDB 热重载（换库文件后不必重启）
+    status: implemented
+    surface: ["rest:/api/geo/reload"]
+    plane: backend/src/admin/pages.rs:reload_geo
+    e2e: geo_reload_keeps_lookups_working
+    since: "neo-2.0.0-a15"
+    note: 整块替换解析器快照，并从 geo_cache 重新热身
 
   - id: geo.remote
     title: GeoIP 异步补询（可选数据源；不阻塞、不拦截当前请求）
@@ -445,7 +463,7 @@ capabilities:
     plane: backend/src/bot.rs:pub fn score
     e2e: bot_score_and_geo_conditions
     since: "neo-2.0.0-a15"
-    note: 只用 UA 特征打分，不做反向 DNS / ASN 猜测；只作条件与展示，不单独拦截
+    note: 只用 UA 特征打分，不做反向 DNS / ASN 猜测；只作条件与展示，不单独拦截；分项进证据层，匹配链写明得分与阈值
 
   - id: api.health
     title: 健康检查
@@ -488,7 +506,7 @@ capabilities:
     plane: backend/src/pages.rs:pub fn serve
     e2e: pages_serve_index_and_spa
     since: "neo-2.0.0-a15"
-    note: 路径安全复用 files::safe_rel / O_NOFOLLOW；规则链与封禁先于 Pages 生效；停用后域名不再接手
+    note: 路径安全复用 files::safe_rel / O_NOFOLLOW；规则链与封禁先于 Pages 生效；停用后域名不再接手；可绑站点（按该站点规则链评估），列表带 ready
 
   - id: worker.runtime
     title: Workers（JS 钩子）

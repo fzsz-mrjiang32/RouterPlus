@@ -9,9 +9,15 @@ export const useAuthStore = defineStore('auth', () => {
   const avatar = ref('')
   const ready = ref(false)
 
-  /** 登录态完全由 HttpOnly cookie 决定：直接问后端「我是谁」。 */
+  /**
+   * 登录态完全由 HttpOnly cookie 决定。
+   * 先打会话探测（永远 200）确认有没有会话，再决定要不要打 /me——
+   * 否则每次未登录打开控制台，浏览器都会留一条红色 401（#27）。
+   */
   async function fetchMe() {
     try {
+      const probe = await api.sessionProbe()
+      if (!probe.authenticated) return false
       const me = await api.me()
       username.value = me.username
       role.value = me.role

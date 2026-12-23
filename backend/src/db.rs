@@ -26,6 +26,26 @@ pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
     Ok(pool)
 }
 
+/// 数据面写库专用池：流量落库与 `geo_cache` 用它，和控制面读写的池**物理隔离**。
+///
+/// 慢盘上数据面写库卡住时，控制面（登录、规则、封禁）仍然有连接可用，
+/// 不会再出现「流量一上来面板就登录不上」（#25）。
+pub async fn connect_writer(path: &Path) -> anyhow::Result<SqlitePool> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    Ok(SqlitePoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_with(opts)
+        .await?)
+}
+
 /// 首次启动：没有管理员就建一个。
 /// 口令优先取配置/环境变量，否则生成 16 位随机串写到 `data/admin-password`（0600）。
 pub async fn ensure_admin(

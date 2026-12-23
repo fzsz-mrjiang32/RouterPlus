@@ -538,6 +538,8 @@ pub async fn insert_traffic_log(pool: &SqlitePool, e: &TrafficInsert) -> AppResu
 /// 证据层写入（只在采样命中时调用；`traffic_detail` 与摘要一一对应）。
 pub struct DetailInsert<'a> {
     pub traffic_id: i64,
+    /// 地理与评分分项（JSON）
+    pub geo: &'a str,
     pub req_headers: &'a str,
     pub resp_headers: &'a str,
     pub resp_body: &'a str,
@@ -549,8 +551,8 @@ pub struct DetailInsert<'a> {
 
 pub async fn insert_traffic_detail(pool: &SqlitePool, d: &DetailInsert<'_>) -> AppResult<()> {
     sqlx::query(
-        "INSERT OR REPLACE INTO traffic_detail(traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO traffic_detail(traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at, geo)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(d.traffic_id)
     .bind(d.req_headers)
@@ -561,6 +563,7 @@ pub async fn insert_traffic_detail(pool: &SqlitePool, d: &DetailInsert<'_>) -> A
     .bind(d.req_body)
     .bind(d.req_body_captured as i64)
     .bind(now())
+    .bind(d.geo)
     .execute(pool)
     .await?;
     Ok(())
@@ -568,7 +571,7 @@ pub async fn insert_traffic_detail(pool: &SqlitePool, d: &DetailInsert<'_>) -> A
 
 pub async fn get_traffic_detail(pool: &SqlitePool, id: i64) -> AppResult<Option<TrafficDetail>> {
     let row = sqlx::query(
-        "SELECT traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at
+        "SELECT traffic_id, req_headers, resp_headers, resp_body, timings, rule_trace, req_body, req_body_captured, created_at, geo
          FROM traffic_detail WHERE traffic_id = ?",
     )
     .bind(id)
@@ -584,6 +587,7 @@ pub async fn get_traffic_detail(pool: &SqlitePool, id: i64) -> AppResult<Option<
         req_body: r.get("req_body"),
         req_body_captured: r.get::<i64, _>("req_body_captured") != 0,
         created_at: r.get("created_at"),
+        geo: r.get("geo"),
     }))
 }
 
@@ -864,10 +868,13 @@ fn map_page(r: &SqliteRow) -> Page {
         enabled: r.get::<i64, _>("enabled") != 0,
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
+        site_id: r.get("site_id"),
+        // ready 由 admin 层按文件系统实际情况填（这里先给 false，避免谎报）
+        ready: false,
     }
 }
 
-const PAGE_COLS: &str = "id, domain, dir, spa, enabled, created_at, updated_at";
+const PAGE_COLS: &str = "id, domain, dir, spa, enabled, created_at, updated_at, site_id";
 
 pub async fn list_pages(pool: &SqlitePool) -> AppResult<Vec<Page>> {
     let rows = sqlx::query(&format!("SELECT {PAGE_COLS} FROM pages ORDER BY id DESC"))
@@ -914,7 +921,7 @@ pub async fn create_page(pool: &SqlitePool, input: &PageInput) -> AppResult<Page
     let (domain, dir) = validate_page(input)?;
     let ts = now();
     let res = sqlx::query(
-        "INSERT INTO pages(domain, dir, spa, enabled, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+        "INSERT INTO pages(domain, dir, spa, enabled, created_at, updated_at, site_id) VALUES(?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&domain)
     .bind(&dir)
@@ -922,6 +929,7 @@ pub async fn create_page(pool: &SqlitePool, input: &PageInput) -> AppResult<Page
     .bind(input.enabled as i64)
     .bind(ts)
     .bind(ts)
+    .bind(input.site_id)
     .execute(pool)
     .await
     .map_err(|e| match e {
@@ -937,22 +945,24 @@ pub async fn create_page(pool: &SqlitePool, input: &PageInput) -> AppResult<Page
 
 pub async fn update_page(pool: &SqlitePool, id: i64, input: &PageInput) -> AppResult<Page> {
     let (domain, dir) = validate_page(input)?;
-    let res =
-        sqlx::query("UPDATE pages SET domain=?, dir=?, spa=?, enabled=?, updated_at=? WHERE id=?")
-            .bind(&domain)
-            .bind(&dir)
-            .bind(input.spa as i64)
-            .bind(input.enabled as i64)
-            .bind(now())
-            .bind(id)
-            .execute(pool)
-            .await
-            .map_err(|e| match e {
-                sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
-                    AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
-                }
-                other => other.into(),
-            })?;
+    let res = sqlx::query(
+        "UPDATE pages SET domain=?, dir=?, spa=?, enabled=?, updated_at=?, site_id=? WHERE id=?",
+    )
+    .bind(&domain)
+    .bind(&dir)
+    .bind(input.spa as i64)
+    .bind(input.enabled as i64)
+    .bind(now())
+    .bind(input.site_id)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db) if db.message().contains("UNIQUE") => {
+            AppError::Conflict(format!("域名 `{domain}` 已经绑定到一个 Page"))
+        }
+        other => other.into(),
+    })?;
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Page {id} 不存在")));
     }

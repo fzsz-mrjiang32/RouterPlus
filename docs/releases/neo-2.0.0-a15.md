@@ -44,12 +44,23 @@
 - `rule.conditions` 扩展到 7 种 kind；保存期对 `country` / `asn` / `bot_score` 做字段级校验（422）。
 - 控制台静态资源的 Content-Type 改用与 Pages 共用的 `files::mime_for`，并修正 SPA 兜底时按请求路径给类型的问题。
 
+**走查后修复（同一版本内）**
+
+- 对外端口不再直接挂管理面路由：站点自己的 `/api/*` 归数据面（#22）；`/metrics` 仍需登录。
+- 流量详情显示规则名 / 站点名而不是只有 ID（#23）；匹配链改用纳秒耗时并带条件解释（#24、#19）。
+- 数据面写库改用独立连接池 + 3 秒 acquire_timeout，控制面不再被拖死（#25）。
+- Pages 列表带 `ready` 与「打开」入口，可绑定站点（#20、#26）。
+- 新增 `GET /api/auth/session`（永远 200）与 `POST /api/geo/reload`（MMDB 热重载）（#27、#21）。
+- 证据层新增 `traffic_detail.geo`：地理 unknown 显式标记 + 爬虫评分分项。
+
 ## 2. 迁移步骤
 
 - `0013_pages`：新建 `pages` 表。
 - `0014_geo_and_bot`：`traffic_logs` 追加 `country` / `asn` / `bot_score` 三列（带默认值，旧数据为空/0）；新建 `geo_cache` 表。
 - `0015_waf_import_dedupe`：清理 `[WAF] ` 前缀的重复导入项（保留 id 最小的一条；用户自己的规则不动）。
 - `0016_drop_waf_rules`：**删除 `waf_rules` 表**（数据面/API/界面早已不读它，回滚窗口已确认）。
+- `0017_traffic_detail_geo`：`traffic_detail` 追加 `geo`（证据层的地理与评分分项）。
+- `0018_pages_site_scope`：`pages` 追加 `site_id`（NULL = 全局）。
 - 地理数据随包分发，无需额外步骤；`deploy.sh` / `update.sh` 自动安装。
 - 想要更高精度：把 `geoip_db` / `geoip_asn_db` 指向自己的 MMDB。
 - 删掉 `geo/` 或把两个路径置空：行为与 a14 完全一致（全部 unknown，地理条件不命中）。
@@ -63,6 +74,8 @@ sudo ./update.sh --rollback
 回到 a14。数据库回滚（按版本倒序）：
 
 ```bash
+sqlite3 data/routerplus.db < backend/migrations/0018_pages_site_scope.down.sql
+sqlite3 data/routerplus.db < backend/migrations/0017_traffic_detail_geo.down.sql
 sqlite3 data/routerplus.db < backend/migrations/0016_drop_waf_rules.down.sql
 sqlite3 data/routerplus.db < backend/migrations/0015_waf_import_dedupe.down.sql
 sqlite3 data/routerplus.db < backend/migrations/0014_geo_and_bot.down.sql
@@ -82,4 +95,5 @@ sqlite3 data/routerplus.db < backend/migrations/0013_pages.down.sql
   `backend/geo/` 两个文件并同步 `NOTICE.md` 的校验值。
 - Pages 与站点同域名时 Page 优先，且只评估全局规则；站点作用域的规则对 Pages 域名不生效。
 - Pages 不支持协议升级（405）、不支持 Range、不做目录列举与在线编辑。
-- 前端交互测试从 4 个流程扩到 7 个文件 / 23 条断言，仍没有覆盖率门槛。
+- 前端交互测试从 4 个流程扩到 8 个文件 / 28 条断言，仍没有覆盖率门槛。
+- 爬虫评分仍不做反向 DNS（没有可靠数据源，不制造假信号）；阈值是代码内常量，不可配置。

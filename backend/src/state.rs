@@ -97,8 +97,11 @@ pub struct AppState {
     pub rules: ArcSwap<RuleSet>,
     /// Pages 快照（域名 → 目录）：保存后整块替换
     pub pages: ArcSwap<PageTable>,
-    /// GeoIP 解析器（本地 MMDB + 内存缓存）；没有库时全部 unknown
-    pub geo: Arc<crate::geo::GeoResolver>,
+    /// GeoIP 解析器（本地 MMDB + 内存缓存）；没有库时全部 unknown。
+    /// 用 ArcSwap：MMDB 换了文件可以整块热替换，不需要重启（#21）。
+    pub geo: ArcSwap<crate::geo::GeoResolver>,
+    /// 数据面写库专用池（流量落库 / geo_cache），与控制面隔离（#25）
+    pub writer_db: SqlitePool,
     /// Under Attack 快照（模式 + 白名单），设置页保存后整块替换
     pub attack: ArcSwap<Attack>,
     /// 已签发的挑战 nonce
@@ -198,6 +201,7 @@ impl AppState {
             Ok(rows) => geo.warm(rows),
             Err(e) => tracing::warn!("读取 geo_cache 失败：{e}"),
         }
+        let writer_db = crate::db::connect_writer(&cfg.db_path()).await?;
 
         let state = Arc::new(Self {
             cfg,
@@ -207,7 +211,8 @@ impl AppState {
             sites: ArcSwap::from_pointee(SiteTable::default()),
             rules: ArcSwap::from_pointee(RuleSet::default()),
             pages: ArcSwap::from_pointee(PageTable::default()),
-            geo: Arc::new(geo),
+            geo: ArcSwap::from_pointee(geo),
+            writer_db,
             attack: ArcSwap::from_pointee(attack),
             challenges: ChallengeStore::default(),
             buckets: BucketTable::default(),
@@ -248,6 +253,24 @@ impl AppState {
     pub async fn reload_rules(&self) -> AppResult<()> {
         let rules = store::list_rules(&self.db).await?;
         self.rules.store(Arc::new(RuleSet::compile(&rules)));
+        Ok(())
+    }
+
+    /// 重新打开 MMDB（换了库文件之后调用）：整块替换快照，内存缓存从 geo_cache 重新热起来。
+    pub async fn reload_geo(&self) -> AppResult<()> {
+        let country_db = if self.cfg.geoip_db.trim().is_empty() {
+            crate::geo::bundled_path("dbip-country-lite.mmdb").unwrap_or_default()
+        } else {
+            self.cfg.geoip_db.clone()
+        };
+        let asn_db = if self.cfg.geoip_asn_db.trim().is_empty() {
+            crate::geo::bundled_path("dbip-asn-lite.mmdb").unwrap_or_default()
+        } else {
+            self.cfg.geoip_asn_db.clone()
+        };
+        let geo = crate::geo::GeoResolver::load(&country_db, &asn_db);
+        geo.warm(store::list_geo_cache(&self.db).await?);
+        self.geo.store(Arc::new(geo));
         Ok(())
     }
 
@@ -304,18 +327,19 @@ impl AppState {
         if url.is_empty() || crate::geo::skip(ip) {
             return;
         }
-        if !self.geo.begin_remote(ip) {
+        if !self.geo.load().begin_remote(ip) {
             return;
         }
         let st = self.clone();
         tokio::spawn(async move {
             let info = crate::geo::fetch_remote(&st.http, &url, ip).await;
             if let Some(info) = &info {
-                if let Err(e) = store::upsert_geo_cache(&st.db, &ip.to_string(), info).await {
+                if let Err(e) = store::upsert_geo_cache(&st.writer_db, &ip.to_string(), info).await
+                {
                     tracing::debug!("补询结果写 geo_cache 失败：{e}");
                 }
             }
-            st.geo.finish_remote(ip, info, store::now());
+            st.geo.load().finish_remote(ip, info, store::now());
         });
     }
 

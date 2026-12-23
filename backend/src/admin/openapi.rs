@@ -18,6 +18,7 @@ use crate::models::*;
         crate::admin::auth::login,
         crate::admin::auth::logout,
         crate::admin::auth::me,
+        crate::admin::auth::session,
         crate::admin::auth::change_password,
         crate::admin::auth::set_avatar,
         crate::admin::auth::clear_avatar,
@@ -62,6 +63,7 @@ use crate::models::*;
         crate::admin::pages::create,
         crate::admin::pages::update,
         crate::admin::pages::delete,
+        crate::admin::pages::reload_geo,
         crate::admin::users::list,
         crate::admin::users::create,
         crate::admin::users::update,
@@ -76,7 +78,7 @@ use crate::models::*;
         LoginRequest, LoginResponse, MeResponse, SystemInfo, ChangePasswordRequest,
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
         crate::files::FileEntry, crate::admin::files::NewDir,
-        Page, PageInput,
+        Page, PageInput, crate::admin::auth::SessionProbe,
     )),
     modifiers(&SecurityAddon)
 )]

@@ -186,6 +186,8 @@ mod tests {
                 enabled: true,
                 created_at: 0,
                 updated_at: 0,
+                site_id: None,
+                ready: false,
             },
             Page {
                 id: 2,
@@ -195,6 +197,8 @@ mod tests {
                 enabled: false,
                 created_at: 0,
                 updated_at: 0,
+                site_id: None,
+                ready: false,
             },
         ];
         let table = PageTable::compile(&pages);

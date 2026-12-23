@@ -119,6 +119,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["auth_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bans": {
         parameters: {
             query?: never;
@@ -260,6 +276,23 @@ export interface paths {
         get: operations["download_file"];
         put: operations["upload_file"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/geo/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重新加载 MMDB（换了库文件之后调用）：整块替换解析器快照，不需要重启（#21）。 */
+        post: operations["reload_geo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -769,6 +802,13 @@ export interface components {
             enabled: boolean;
             /** Format: int64 */
             id: number;
+            /** @description 绑定目录存在且含 index.html（计算字段，不入库；false 也要显式返回，前端不能靠缺省猜） */
+            ready?: boolean;
+            /**
+             * Format: int64
+             * @description NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估
+             */
+            siteId?: number | null;
             /** @description true = 找不到文件时回落到 dir/index.html */
             spa: boolean;
             /** Format: int64 */
@@ -781,6 +821,11 @@ export interface components {
             /** @description 主机名（不含协议、端口、路径） */
             domain: string;
             enabled?: boolean;
+            /**
+             * Format: int64
+             * @description NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估
+             */
+            siteId?: number | null;
             /** @description 找不到文件时是否回落到 `<dir>/index.html` */
             spa?: boolean;
         };
@@ -855,6 +900,15 @@ export interface components {
             minute: number;
             /** Format: int64 */
             requests: number;
+        };
+        /**
+         * @description 会话探测：**永远 200**，只回答「现在有没有有效会话」。
+         *
+         *     前端启动时先打这个，再决定要不要打 `/api/auth/me`——否则每次未登录打开控制台，
+         *     浏览器都会留一条红色 401（#27）。
+         */
+        SessionProbe: {
+            authenticated: boolean;
         };
         /** @description 站点：把一组 Host 映射到上游。`server_names` 为空表示兜底站点。 */
         Site: {
@@ -933,6 +987,8 @@ export interface components {
         TrafficDetail: {
             /** Format: int64 */
             createdAt: number;
+            /** @description JSON：{country, asn, asnOrg, unknown, botScore, botComponents:[{label,score}]} */
+            geo: string;
             /** @description 可回放的文本请求体（截断到 capture_max_bytes；二进制为空） */
             reqBody: string;
             /** @description 请求体是否被采集（区分空体与没采到） */
@@ -1254,6 +1310,25 @@ export interface operations {
             };
         };
     };
+    auth_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionProbe"];
+                };
+            };
+        };
+    };
     list_bans: {
         parameters: {
             query?: never;
@@ -1566,6 +1641,30 @@ export interface operations {
             };
             /** @description 路径或大小不合法 */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reload_geo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录 */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

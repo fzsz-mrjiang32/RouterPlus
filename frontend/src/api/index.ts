@@ -73,6 +73,8 @@ export const api = {
     ),
   logout: () => unwrap(client.POST('/api/auth/logout')).finally(() => sessionToken.clear()),
   me: () => unwrap(client.GET('/api/auth/me')),
+  /** 会话探测：永远 200，用它避免未登录时打 /me 留下红色 401（#27） */
+  sessionProbe: () => unwrap(client.GET('/api/auth/session')),
   setAvatar: (dataUrl: string) => unwrap(client.PUT('/api/auth/avatar', { body: { dataUrl } })),
   clearAvatar: () => unwrap(client.DELETE('/api/auth/avatar')),
   changePassword: (body: { currentPassword: string; newPassword: string }) =>
@@ -179,5 +181,6 @@ export const api = {
     unwrap(client.PUT('/api/pages/{id}', { params: { path: { id } }, body })),
   deletePage: (id: number) => unwrap(client.DELETE('/api/pages/{id}', { params: { path: { id } } })),
   clearCache: () => unwrap(client.POST('/api/cache/clear')),
+  reloadGeo: () => unwrap(client.POST('/api/geo/reload')),
   systemInfo: () => unwrap(client.GET('/api/system/info')),
 }

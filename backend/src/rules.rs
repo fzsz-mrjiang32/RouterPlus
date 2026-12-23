@@ -261,6 +261,39 @@ pub struct Condition {
 }
 
 impl Condition {
+    /// 条件不满足时给一句人话解释（进 rule trace 的 note）：
+    /// 未知地理一律写明「unknown 放行」，避免「没拦住」看起来像 bug。
+    fn explain(&self, meta: &RequestMeta<'_>) -> Option<String> {
+        if self.matches(meta) {
+            return None;
+        }
+        Some(match self.kind {
+            ConditionKind::Ip => format!("ip {} 不在 {} 内", meta.ip, self.value),
+            ConditionKind::Path => format!("path 不含 `{}`", self.value),
+            ConditionKind::Ua => format!("ua 不含 `{}`", self.value),
+            ConditionKind::Query => format!("query 不含 `{}`", self.value),
+            ConditionKind::Country => {
+                if meta.country.is_empty() {
+                    format!("country unknown（放行），条件要求 {}", self.value)
+                } else {
+                    format!("country {} ≠ {}", meta.country, self.value)
+                }
+            }
+            ConditionKind::Asn => {
+                if meta.asn == 0 {
+                    format!("asn unknown（放行），条件要求 {}", self.value)
+                } else {
+                    format!("asn {} ≠ {}", meta.asn, self.number.unwrap_or(0))
+                }
+            }
+            ConditionKind::BotScore => format!(
+                "bot_score {} < 阈值 {}",
+                meta.bot_score,
+                self.number.unwrap_or(0)
+            ),
+        })
+    }
+
     fn matches(&self, meta: &RequestMeta<'_>) -> bool {
         match self.kind {
             ConditionKind::Ip => self.net.map(|net| net.contains(&meta.ip)).unwrap_or(false),
@@ -457,30 +490,41 @@ impl RuleSet {
         for r in &self.rules {
             let started = std::time::Instant::now();
             let skip = if !(r.site_id.is_none() || r.site_id == site_id) {
-                Some("site")
+                Some(("site", String::new()))
             } else if !(r.match_method.is_empty()
                 || r.match_method == "*"
                 || r.match_method.eq_ignore_ascii_case(method))
             {
-                Some("method")
+                Some(("method", String::new()))
             } else if !(r.match_path.is_empty()
                 || r.match_path == "*"
                 || path.starts_with(&r.match_path))
             {
-                Some("path")
-            } else if !ignore_conditions && !r.conditions.iter().all(|c| c.matches(meta)) {
-                Some("condition")
+                Some(("path", String::new()))
+            } else if !ignore_conditions {
+                // 条件不满足：记下第一条不满足的条件与实际值（#19 要求 trace 能说明阈值与得分）
+                r.conditions
+                    .iter()
+                    .find_map(|c| c.explain(meta))
+                    .map(|note| ("condition", note))
             } else {
                 None
             };
+            let (reason, note) = match skip {
+                Some((reason, note)) => (reason, note),
+                None => ("", String::new()),
+            };
+            let elapsed = started.elapsed();
             steps.push(TraceStep {
                 rule_id: r.id,
-                matched: skip.is_none(),
-                skipped_reason: skip.unwrap_or("").to_string(),
+                matched: reason.is_empty(),
+                skipped_reason: reason.to_string(),
+                note,
                 executed: false,
-                duration_us: started.elapsed().as_micros() as u64,
+                duration_us: elapsed.as_micros() as u64,
+                duration_ns: elapsed.as_nanos() as u64,
             });
-            if skip.is_none() {
+            if reason.is_empty() {
                 return (Some(r), steps);
             }
         }
@@ -494,10 +538,17 @@ impl RuleSet {
 pub struct TraceStep {
     pub rule_id: i64,
     pub matched: bool,
-    /// 空 = 命中；否则是 site / method / path
+    /// 空 = 命中；否则是 site / method / path / condition
     pub skipped_reason: String,
+    /// 条件不满足时的人话解释（含实际值与阈值；unknown 会写明「放行」）
+    #[serde(default)]
+    pub note: String,
     pub executed: bool,
+    /// 微秒（向下取整；亚微秒的步骤看 duration_ns）
     pub duration_us: u64,
+    /// 纳秒：真实精度，避免所有步骤都显示 0 µs（#24）
+    #[serde(default)]
+    pub duration_ns: u64,
 }
 
 #[cfg(test)]

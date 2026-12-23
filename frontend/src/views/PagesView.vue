@@ -1,22 +1,23 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { NButton, NForm, NFormItem, NInput, NModal, NSpin, NSwitch, useDialog, useMessage } from 'naive-ui'
+import { NButton, NForm, NFormItem, NInput, NModal, NSelect, NSpin, NSwitch, useDialog, useMessage } from 'naive-ui'
 import { Globe, Trash2 } from '@lucide/vue'
-import { api, type Page } from '../api'
+import { api, type Page, type Site } from '../api'
 import { formatTime } from '../utils/format'
 
 const message = useMessage()
 const dialog = useDialog()
 const rows = ref<Page[]>([])
+const sites = ref<Site[]>([])
 const loading = ref(false)
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
 
-const form = reactive({ domain: '', dir: '', spa: false, enabled: true })
+const form = reactive({ domain: '', dir: '', spa: false, enabled: true, siteId: null as number | null })
 
 function resetForm() {
   editingId.value = null
-  Object.assign(form, { domain: '', dir: '', spa: false, enabled: true })
+  Object.assign(form, { domain: '', dir: '', spa: false, enabled: true, siteId: null })
 }
 
 function openCreate() {
@@ -31,6 +32,7 @@ function openEdit(row: Page) {
     dir: row.dir,
     spa: row.spa,
     enabled: row.enabled,
+    siteId: row.siteId ?? null,
   })
   showForm.value = true
 }
@@ -38,7 +40,9 @@ function openEdit(row: Page) {
 async function load() {
   loading.value = true
   try {
-    rows.value = await api.listPages()
+    const [pages, allSites] = await Promise.all([api.listPages(), api.listSites()])
+    rows.value = pages
+    sites.value = allSites
   } catch (e) {
     message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
@@ -64,6 +68,11 @@ async function save() {
   } catch (e) {
     message.error(e instanceof Error ? e.message : '保存失败')
   }
+}
+
+function siteName(id: number | null | undefined) {
+  if (id == null) return '全局'
+  return sites.value.find((s) => s.id === id)?.name ?? `#${id}`
 }
 
 function remove(row: Page) {
@@ -108,9 +117,23 @@ onMounted(load)
           <span class="page-tags">
             <span v-if="row.spa" class="chip">SPA 兜底</span>
             <span class="chip" :class="{ off: !row.enabled }">{{ row.enabled ? '启用' : '停用' }}</span>
+            <span class="chip">{{ siteName(row.siteId) }}</span>
+            <span v-if="row.ready === false" class="chip warn" title="目录不存在或没有 index.html">
+              未就绪
+            </span>
           </span>
           <span class="page-meta mono">{{ formatTime(row.updatedAt).slice(5, 16) }}</span>
           <span class="page-ops">
+            <n-button
+              size="tiny"
+              quaternary
+              tag="a"
+              :href="`http://${row.domain}/`"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              打开
+            </n-button>
             <n-button size="tiny" quaternary @click="openEdit(row)">编辑</n-button>
             <n-button size="tiny" quaternary type="error" @click="remove(row)">
               <template #icon><Trash2 :size="13" /></template>
@@ -131,6 +154,14 @@ onMounted(load)
         </n-form-item>
         <n-form-item label="目录（相对 data/files；留空 = 根目录）">
           <n-input v-model:value="form.dir" placeholder="site" />
+        </n-form-item>
+        <n-form-item label="归属站点（留空 = 全局，只评估全局规则）">
+          <n-select
+            v-model:value="form.siteId"
+            clearable
+            placeholder="全局"
+            :options="sites.map((s) => ({ label: s.name, value: s.id }))"
+          />
         </n-form-item>
         <n-form-item label="SPA 兜底（找不到文件时回落到 index.html）">
           <n-switch v-model:value="form.spa" />
@@ -176,6 +207,7 @@ onMounted(load)
   color: var(--ink-2);
 }
 .chip.off { color: var(--muted); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
 .modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 @media (max-width: 900px) {
   .page-row {

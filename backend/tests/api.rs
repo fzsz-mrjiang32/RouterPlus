@@ -134,7 +134,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         .unwrap();
     let (tx, rx) = traffic::channel(1024);
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await.unwrap();
-    let _writer = traffic::spawn_writer(pool.clone(), rx, state.sample_rate.clone());
+    let _writer = traffic::spawn_writer(state.writer_db.clone(), rx, state.sample_rate.clone());
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -941,7 +941,7 @@ async fn viewer_cannot_write() {
     let resp = client
         .post(format!("{}/api/sites", h.base))
         .bearer_auth(&viewer_token)
-        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .json(&json!({"name": "x", "serverNames": ["x.local"], "upstreamHost": "127.0.0.1"}))
         .send()
         .await
         .unwrap();
@@ -1474,7 +1474,7 @@ async fn api_key_scopes_and_revocation() {
     let resp = client
         .post(format!("{}/api/sites", h.base))
         .bearer_auth(&key)
-        .json(&json!({"name": "x", "upstreamHost": "127.0.0.1"}))
+        .json(&json!({"name": "x", "serverNames": ["x.local"], "upstreamHost": "127.0.0.1"}))
         .send()
         .await
         .unwrap();
@@ -1495,7 +1495,7 @@ async fn api_key_scopes_and_revocation() {
     let resp = client
         .post(format!("{}/api/sites", h.base))
         .bearer_auth(&admin_key)
-        .json(&json!({"name": "via-key", "upstreamHost": "127.0.0.1"}))
+        .json(&json!({"name": "via-key", "serverNames": ["via-key.local"], "upstreamHost": "127.0.0.1"}))
         .send()
         .await
         .unwrap();
@@ -4808,4 +4808,467 @@ async fn geo_burst_does_not_starve_the_control_plane() {
     let pool = open_db_rw(&h.db_path).await;
     let rows = rp::store::list_geo_cache(&pool).await.unwrap();
     assert!(rows.len() <= 200, "geo_cache 不应重复写入同一 IP");
+}
+
+/// #22：对外端口上，站点自己的 `/api/*` 必须走数据面；没人接手的 Host 才算管理面。
+#[tokio::test]
+async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "api-owner", "serverNames": ["api-owner.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // 站点 Host 上的 /api/users：必须是数据面（回源 /ok 之外的路径会 404 或被规则处理），
+    // 绝不能是管理面的 401
+    let resp = client
+        .get(format!("{}/api/users", h.base))
+        .header("host", "api-owner.local")
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(resp.status(), 401, "站点自己的 /api/* 不能被管理面抢走");
+    let body = resp.text().await.unwrap();
+    assert!(
+        !body.contains("unauthorized"),
+        "响应体不应是管理面的未授权错误：{body}"
+    );
+
+    // 管理面仍然可用：没有站点接手这个 Host（127.0.0.1）时，/api/* 照旧是管理面
+    let me: Value = client
+        .get(format!("{}/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["username"], "admin");
+
+    // 控制台前缀下的管理面不受影响
+    let resp = client
+        .get(format!("{}/_console/api/auth/me", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // 公共接口仍然直接可访问
+    assert_eq!(
+        client
+            .get(format!("{}/api/health", h.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    // /metrics 仍然是受保护接口（没有令牌必须 401），只是归属判定与 /api/* 一致
+    assert_eq!(
+        client
+            .get(format!("{}/metrics", h.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        client
+            .get(format!("{}/metrics", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+}
+
+/// #27：会话探测永远 200（未登录也返回 authenticated=false），不再给浏览器留红色 401。
+#[tokio::test]
+async fn session_probe_never_401() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+
+    let anon: Value = client
+        .get(format!("{}/api/auth/session", h.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(anon["authenticated"], false);
+
+    let token = login(&client, &h.base).await;
+    let authed: Value = client
+        .get(format!("{}/api/auth/session", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(authed["authenticated"], true);
+
+    // 失效令牌同样只是 false，不是 401
+    let bogus: Value = client
+        .get(format!("{}/api/auth/session", h.base))
+        .bearer_auth("not-a-token")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bogus["authenticated"], false);
+}
+
+/// #21：MMDB 可以热重载；重载后查询照常工作。
+#[tokio::test]
+async fn geo_reload_keeps_lookups_working() {
+    let db = format!("{}/geo/dbip-country-lite.mmdb", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&db).exists() {
+        eprintln!("跳过：{db} 不存在");
+        return;
+    }
+    let h = start_app_with(|cfg| {
+        cfg.geoip_db = db.clone();
+        cfg.trusted_proxies = vec!["127.0.0.1".into()];
+    })
+    .await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "reload", "serverNames": ["reload.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let resp = client
+        .post(format!("{}/api/geo/reload", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 204, "热重载应成功");
+
+    client
+        .get(format!("{}/ok", h.base))
+        .header("host", "reload.local")
+        .header("x-forwarded-for", "8.8.8.8")
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let logs: Value = client
+        .get(format!("{}/api/traffic/logs?minutes=5&limit=20", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let hit = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["ip"] == "8.8.8.8")
+        .expect("重载后仍应能解析");
+    assert_eq!(hit["country"], "US");
+
+    // 未登录不能重载
+    let resp = client
+        .post(format!("{}/api/geo/reload", h.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 401);
+}
+
+/// #20：Page 绑定站点后，该站点的规则对它生效（不再只评估全局规则）。
+#[tokio::test]
+async fn pages_site_scope_applies_site_rules() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    let site: Value = client
+        .post(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "page-owner", "serverNames": ["owner.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let site_id = site["id"].as_i64().unwrap();
+
+    let resp = client
+        .post(format!("{}/api/files", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"path": "scoped"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+    let resp = client
+        .put(format!(
+            "{}/api/files/content?path=scoped&name=index.html",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .body("scoped-page")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    // 站点作用域的规则：只对这个站点生效
+    let resp = client
+        .post(format!("{}/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "本站点拦截", "siteId": site_id, "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "/secret", "action": "block", "status": 403
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    // 绑到站点
+    let page: Value = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "scoped.local", "dir": "scoped", "siteId": site_id}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page["siteId"], site_id);
+
+    let ok = client
+        .get(format!("{}/", h.base))
+        .header("host", "scoped.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+    let blocked = client
+        .get(format!("{}/secret", h.base))
+        .header("host", "scoped.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        blocked.status(),
+        403,
+        "站点作用域的规则必须对绑定的 Page 生效"
+    );
+
+    // 绑到不存在的站点 → 422
+    let resp = client
+        .post(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"domain": "ghost.local", "dir": "scoped", "siteId": 9999}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 422);
+}
+
+/// #26：列表里带 ready —— 目录里没有 index.html 时必须标出来，而不是让人以为它在服务。
+#[tokio::test]
+async fn pages_list_reports_readiness() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+
+    for dir in ["ready", "bare"] {
+        let resp = client
+            .post(format!("{}/api/files", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"path": dir}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+    let resp = client
+        .put(format!(
+            "{}/api/files/content?path=ready&name=index.html",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .body("ok")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    for (domain, dir) in [("ready.local", "ready"), ("bare.local", "bare")] {
+        let resp = client
+            .post(format!("{}/api/pages", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"domain": domain, "dir": dir}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+
+    let list: Value = client
+        .get(format!("{}/api/pages", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let find = |domain: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["domain"] == domain)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(find("ready.local")["ready"], true);
+    assert_eq!(
+        find("bare.local")["ready"],
+        false,
+        "没有 index.html 必须标记为未就绪"
+    );
+}
+
+/// #19 / #24：证据层带评分分项与地理 unknown；匹配链有纳秒耗时与条件解释。
+#[tokio::test]
+async fn evidence_carries_bot_components_and_trace_notes() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "evidence", "serverNames": ["evidence.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // 两条都带条件、都不该命中的规则：让 trace 里有 condition 解释
+    for (name, conditions) in [
+        ("评分阈值", r#"[{"kind":"bot_score","value":"90"}]"#),
+        ("国家", r#"[{"kind":"country","value":"CN"}]"#),
+    ] {
+        let resp = client
+            .post(format!("{}/api/rules", h.base))
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": name, "enabled": true, "priority": 10,
+                "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+                "conditions": conditions
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+    }
+
+    client
+        .get(format!("{}/ok", h.base))
+        .header("host", "evidence.local")
+        .header(
+            "user-agent",
+            "Mozilla/5.0 (Windows NT 10.0) Chrome/120 Safari/537.36",
+        )
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+
+    let logs: Value = client
+        .get(format!("{}/api/traffic/logs?minutes=5&limit=10", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = logs.as_array().unwrap()[0]["id"].as_i64().unwrap();
+
+    let detail: Value = client
+        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    // 证据层：评分分项 + unknown 显式标记
+    let geo: Value = serde_json::from_str(detail["geo"].as_str().unwrap()).unwrap();
+    assert_eq!(geo["botScore"], 10);
+    assert_eq!(geo["unknown"], true, "环回请求必须显式标成 unknown");
+    let components = geo["botComponents"].as_array().unwrap();
+    assert_eq!(components.len(), 1);
+    assert_eq!(components[0]["score"], 10);
+    assert!(components[0]["label"].as_str().unwrap().contains("浏览器"));
+
+    // 匹配链：条件解释 + 纳秒耗时
+    let trace: Value = serde_json::from_str(detail["ruleTrace"].as_str().unwrap()).unwrap();
+    let steps = trace.as_array().unwrap();
+    assert!(steps.len() >= 2);
+    let score_step = &steps[0];
+    assert_eq!(score_step["skippedReason"], "condition");
+    assert!(
+        score_step["note"]
+            .as_str()
+            .unwrap()
+            .contains("bot_score 10 < 阈值 90"),
+        "note 应说明得分与阈值：{}",
+        score_step["note"]
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["note"].as_str().unwrap_or("").contains("unknown（放行）")),
+        "地理 unknown 必须在 trace 里写明放行"
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["durationNs"].as_u64().unwrap_or(0) > 0),
+        "纳秒耗时不应全为 0（#24）"
+    );
 }

@@ -68,6 +68,11 @@ pub struct Page {
     pub enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估
+    pub site_id: Option<i64>,
+    /// 绑定目录存在且含 index.html（计算字段，不入库；false 也要显式返回，前端不能靠缺省猜）
+    #[serde(default)]
+    pub ready: bool,
 }
 
 /// 流量摘要一条：每条都必须能定位到一次匹配（C6.2）。
@@ -134,4 +139,6 @@ pub struct TrafficDetail {
     pub req_body: String,
     /// 请求体是否被采集（区分空体与没采到）
     pub req_body_captured: bool,
+    /// JSON：{country, asn, asnOrg, unknown, botScore, botComponents:[{label,score}]}
+    pub geo: String,
 }

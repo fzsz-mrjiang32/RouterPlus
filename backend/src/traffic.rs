@@ -61,6 +61,8 @@ pub struct TrafficEvent {
 /// 头与耗时是 JSON 字符串，body 已截断；敏感头在采集时就打码（C7.2）。
 #[derive(Clone, Debug, Default)]
 pub struct DetailPayload {
+    /// 地理与评分分项（JSON）：{country, asn, asnOrg, unknown, botScore, botComponents}
+    pub geo: String,
     pub req_headers: String,
     pub resp_headers: String,
     pub resp_body: String,
@@ -218,6 +220,7 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
                     if let Some(d) = &e.detail {
                         let insert = store::DetailInsert {
                             traffic_id: id,
+                            geo: &d.geo,
                             req_headers: &d.req_headers,
                             resp_headers: &d.resp_headers,
                             resp_body: &d.resp_body,

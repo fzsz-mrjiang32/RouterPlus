@@ -59,6 +59,11 @@ geoip_lookup_url = "https://your-geo-service.example/lookup/{ip}"
 
 不配 `geoip_lookup_url` 时完全不联网。
 
+### 热重载
+
+换了 MMDB 文件之后不用重启：`POST /api/geo/reload`（需要登录）会重新打开两个库、整块替换解析器快照，
+并从 `geo_cache` 重新热身。库打不开时只降级为 unknown，不影响服务。
+
 ### 缓存
 
 - 命中结果先进内存表，再异步写 `geo_cache`（`ip` 主键，TTL 7 天）；启动时把库里的行灌回内存。
@@ -82,6 +87,13 @@ geoip_lookup_url = "https://your-geo-service.example/lookup/{ip}"
 不做反向 DNS、不猜 ASN 归属：没有可靠数据源就不给分，宁可少判也不制造假信号。
 
 评分写进流量摘要（`traffic_logs.bot_score`），在流量列表与详情里展示。
+
+**分项进证据层**：`traffic_detail.geo` 是一段 JSON，除了国家 / ASN / unknown 标记，还带
+`botComponents: [{label, score}]`（例如「扫描器 / 攻击工具 95」），详情里能看到「为什么是这个分」。
+
+**匹配链会解释条件**：条件不满足时，trace 的每一步除了 `skippedReason: "condition"`，还带一句
+`note`（例如 `bot_score 10 < 阈值 90`、`country unknown（放行），条件要求 CN`），
+并且每步耗时用纳秒（`durationNs`），不再出现「全是 0 µs」。
 
 ## 3. 作为规则条件
 

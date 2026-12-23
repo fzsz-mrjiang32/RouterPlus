@@ -20,6 +20,9 @@ const message = useMessage()
 const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
 const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
 const rows = ref<TrafficLog[]>([])
+/** 详情里显示名称而不是光秃秃的 ID（#23） */
+const ruleNames = ref<Record<number, string>>({})
+const siteNames = ref<Record<number, string>>({})
 const loading = ref(false)
 const detail = ref<TrafficLog | null>(null)
 const evidence = ref<TrafficDetail | null>(null)
@@ -98,6 +101,16 @@ async function replay() {
 }
 
 
+async function loadNames() {
+  try {
+    const [rules, sites] = await Promise.all([api.listRules(), api.listSites()])
+    ruleNames.value = Object.fromEntries(rules.map((r) => [r.id, r.name]))
+    siteNames.value = Object.fromEntries(sites.map((s) => [s.id, s.name]))
+  } catch {
+    // 名称只是锦上添花：拉不到就退回显示 ID
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -155,6 +168,25 @@ function headerRows(raw?: string): Array<{ name: string; value: string }> {
     return []
   }
 }
+/** 证据层里的地理与评分分项（后端写入的 JSON） */
+const geoEvidence = computed(() => {
+  const raw = (evidence.value as { geo?: string } | null)?.geo
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as {
+      country?: string
+      asn?: number
+      asnOrg?: string
+      unknown?: boolean
+      botScore?: number
+      botComponents?: Array<{ label: string; score: number }>
+    }
+  } catch {
+    return null
+  }
+})
+const botComponents = computed(() => geoEvidence.value?.botComponents ?? [])
+
 const reqHeaders = computed(() => headerRows(evidence.value?.reqHeaders))
 const respHeaders = computed(() => headerRows(evidence.value?.respHeaders))
 const traceRows = computed(() => {
@@ -172,13 +204,23 @@ const traceRows = computed(() => {
       ruleId: s.ruleId,
       result: s.matched ? '命中' : '跳过',
       reason: s.skippedReason || '—',
+      note: (s as { note?: string }).note ?? '',
       executed: s.executed ? '是' : '否',
       durationUs: s.durationUs,
+      durationNs: (s as { durationNs?: number }).durationNs ?? s.durationUs * 1000,
     }))
   } catch {
     return []
   }
 })
+
+/** 纳秒 → 人读：亚微秒也能看清（#24） */
+function formatDuration(ns: number): string {
+  if (!ns) return '<1 ns'
+  if (ns < 1000) return `${ns} ns`
+  if (ns < 1_000_000) return `${(ns / 1000).toFixed(1)} µs`
+  return `${(ns / 1_000_000).toFixed(2)} ms`
+}
 
 const timings = computed(() => {
   try {
@@ -199,6 +241,7 @@ const wsColumns: any[] = [
 ]
 
 onMounted(() => {
+  loadNames()
   load()
   watch(scopeId, load)
   loadWs()
@@ -279,8 +322,20 @@ onUnmounted(() => {
               <n-descriptions-item label="Host">{{ detail.host }}</n-descriptions-item>
               <n-descriptions-item label="路径">{{ detail.path }}</n-descriptions-item>
               <n-descriptions-item label="查询串">{{ detail.query || '-' }}</n-descriptions-item>
-              <n-descriptions-item label="站点 ID">{{ detail.siteId ?? '-' }}</n-descriptions-item>
-              <n-descriptions-item label="命中规则">{{ detail.ruleId ? `#${detail.ruleId}` : '未命中' }}</n-descriptions-item>
+              <n-descriptions-item label="站点">
+                <template v-if="detail.siteId">
+                  {{ siteNames[detail.siteId] ?? '未知站点' }}
+                  <span class="hint">#{{ detail.siteId }}</span>
+                </template>
+                <template v-else>未归属站点</template>
+              </n-descriptions-item>
+              <n-descriptions-item label="命中规则">
+                <template v-if="detail.ruleId">
+                  {{ ruleNames[detail.ruleId] ?? '未知规则' }}
+                  <span class="hint">#{{ detail.ruleId }}</span>
+                </template>
+                <template v-else>未命中</template>
+              </n-descriptions-item>
               <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket / Upgrade' : 'HTTP' }}</n-descriptions-item>
               <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
               <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>
@@ -299,6 +354,12 @@ onUnmounted(() => {
               <n-descriptions-item label="爬虫评分">
                 {{ detail.botScore }}
                 <span class="hint">（0–100，只作条件与展示，不单独拦截）</span>
+                <div v-if="botComponents.length" class="hint">
+                  分项：
+                  <span v-for="(c, i) in botComponents" :key="i">
+                    {{ c.label }} {{ c.score }}<span v-if="i < botComponents.length - 1"> · </span>
+                  </span>
+                </div>
               </n-descriptions-item>
             </n-descriptions>
 
@@ -357,11 +418,17 @@ onUnmounted(() => {
               :bordered="false"
               :pagination="false"
               :columns="[
-                { title: '规则', key: 'ruleId', width: 80, render: (r: any) => `#${r.ruleId}` },
-                { title: '结果', key: 'result', width: 80 },
-                { title: '跳过原因', key: 'reason', width: 110 },
-                { title: '已执行', key: 'executed', width: 80 },
-                { title: '耗时', key: 'durationUs', render: (r: any) => `${r.durationUs} µs` },
+                {
+                  title: '规则',
+                  key: 'ruleId',
+                  width: 150,
+                  render: (r: any) => `${ruleNames[r.ruleId] ?? '规则'} #${r.ruleId}`,
+                },
+                { title: '结果', key: 'result', width: 70 },
+                { title: '跳过原因', key: 'reason', width: 100 },
+                { title: '说明', key: 'note', ellipsis: { tooltip: true } },
+                { title: '已执行', key: 'executed', width: 70 },
+                { title: '耗时', key: 'durationNs', width: 90, render: (r: any) => formatDuration(r.durationNs) },
               ]"
               :data="traceRows"
             />

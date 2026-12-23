@@ -124,6 +124,29 @@ pub async fn me(
     }))
 }
 
+/// 会话探测：**永远 200**，只回答「现在有没有有效会话」。
+///
+/// 前端启动时先打这个，再决定要不要打 `/api/auth/me`——否则每次未登录打开控制台，
+/// 浏览器都会留一条红色 401（#27）。
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionProbe {
+    pub authenticated: bool,
+}
+
+#[utoipa::path(operation_id = "auth_session", get, path = "/api/auth/session", tag = "auth",
+    responses((status = 200, body = SessionProbe)))]
+pub async fn session(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Json<SessionProbe> {
+    let authenticated = match crate::admin::extract_token(&headers) {
+        Some(token) => match auth::verify_session(&st.db, &token).await {
+            Ok(found) => found.is_some(),
+            Err(_) => false,
+        },
+        None => false,
+    };
+    Json(SessionProbe { authenticated })
+}
+
 const AVATAR_LIMIT: usize = 256 * 1024;
 
 /// 设置头像：只接受 data:image/(png|jpeg|webp|gif);base64, 且解码后 ≤ 256 KiB。

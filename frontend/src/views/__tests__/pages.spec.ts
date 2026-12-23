@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   listPages: vi.fn(),
+  listSites: vi.fn(),
   createPage: vi.fn(),
   updatePage: vi.fn(),
   deletePage: vi.fn(),
@@ -27,6 +28,7 @@ describe('Pages 绑定', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     mocks.listPages.mockResolvedValue([])
+    mocks.listSites.mockResolvedValue([{ id: 1, name: '官网' }])
     mocks.createPage.mockReset()
     mocks.updatePage.mockReset()
     mocks.deletePage.mockReset()

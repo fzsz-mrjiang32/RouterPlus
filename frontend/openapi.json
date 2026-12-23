@@ -212,6 +212,26 @@
         }
       }
     },
+    "/api/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "auth_session",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionProbe"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bans": {
       "get": {
         "tags": [
@@ -594,6 +614,23 @@
           },
           "422": {
             "description": "路径或大小不合法"
+          }
+        }
+      }
+    },
+    "/api/geo/reload": {
+      "post": {
+        "tags": [
+          "geo"
+        ],
+        "summary": "重新加载 MMDB（换了库文件之后调用）：整块替换解析器快照，不需要重启（#21）。",
+        "operationId": "reload_geo",
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "401": {
+            "description": "未登录"
           }
         }
       }
@@ -2146,6 +2183,18 @@
             "type": "integer",
             "format": "int64"
           },
+          "ready": {
+            "type": "boolean",
+            "description": "绑定目录存在且含 index.html（计算字段，不入库；false 也要显式返回，前端不能靠缺省猜）"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估"
+          },
           "spa": {
             "type": "boolean",
             "description": "true = 找不到文件时回落到 dir/index.html"
@@ -2173,6 +2222,14 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "siteId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "NULL = 全局（只评估全局规则）；绑定站点后按该站点的规则链评估"
           },
           "spa": {
             "type": "boolean",
@@ -2352,6 +2409,18 @@
           "requests": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SessionProbe": {
+        "type": "object",
+        "description": "会话探测：**永远 200**，只回答「现在有没有有效会话」。\n\n前端启动时先打这个，再决定要不要打 `/api/auth/me`——否则每次未登录打开控制台，\n浏览器都会留一条红色 401（#27）。",
+        "required": [
+          "authenticated"
+        ],
+        "properties": {
+          "authenticated": {
+            "type": "boolean"
           }
         }
       },
@@ -2565,12 +2634,17 @@
           "createdAt",
           "ruleTrace",
           "reqBody",
-          "reqBodyCaptured"
+          "reqBodyCaptured",
+          "geo"
         ],
         "properties": {
           "createdAt": {
             "type": "integer",
             "format": "int64"
+          },
+          "geo": {
+            "type": "string",
+            "description": "JSON：{country, asn, asnOrg, unknown, botScore, botComponents:[{label,score}]}"
           },
           "reqBody": {
             "type": "string",

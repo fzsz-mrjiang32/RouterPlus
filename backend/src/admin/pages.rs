@@ -32,10 +32,38 @@ fn ensure_dir_exists(st: &AppState, dir: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// 绑定目录是否真的可用：目录存在且含 index.html（否则这个 Page 只会永远 404）。
+fn mark_ready(st: &AppState, page: &mut Page) {
+    let root = files::root(&st.cfg.data_dir);
+    let index = if page.dir.is_empty() {
+        "index.html".to_string()
+    } else {
+        format!("{}/index.html", page.dir.trim_end_matches('/'))
+    };
+    page.ready = files::open_file(&root, &index).is_ok();
+}
+
+/// 绑定的站点必须存在（外键之外再挡一次，给出字段级错误）。
+async fn ensure_site_exists(st: &AppState, site_id: Option<i64>) -> AppResult<()> {
+    let Some(id) = site_id else { return Ok(()) };
+    if store::get_site(&st.db, id).await?.is_none() {
+        return Err(AppError::invalid(
+            "siteId",
+            "site_not_found",
+            format!("站点 {id} 不存在"),
+        ));
+    }
+    Ok(())
+}
+
 #[utoipa::path(operation_id = "list_pages", get, path = "/api/pages", tag = "pages",
     responses((status = 200, body = Vec<Page>)))]
 pub async fn list(State(st): State<Arc<AppState>>) -> AppResult<Json<Vec<Page>>> {
-    Ok(Json(store::list_pages(&st.db).await?))
+    let mut pages = store::list_pages(&st.db).await?;
+    for page in pages.iter_mut() {
+        mark_ready(&st, page);
+    }
+    Ok(Json(pages))
 }
 
 #[utoipa::path(operation_id = "get_page", get, path = "/api/pages/{id}", tag = "pages",
@@ -45,10 +73,11 @@ pub async fn get_one(
     State(st): State<Arc<AppState>>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Page>> {
-    store::get_page(&st.db, id)
+    let mut page = store::get_page(&st.db, id)
         .await?
-        .map(Json)
-        .ok_or_else(|| AppError::NotFound(format!("Page {id} 不存在")))
+        .ok_or_else(|| AppError::NotFound(format!("Page {id} 不存在")))?;
+    mark_ready(&st, &mut page);
+    Ok(Json(page))
 }
 
 #[utoipa::path(operation_id = "create_page", post, path = "/api/pages", tag = "pages",
@@ -59,8 +88,10 @@ pub async fn create(
     Json(input): Json<PageInput>,
 ) -> AppResult<(StatusCode, Json<Page>)> {
     ensure_dir_exists(&st, input.dir.trim().trim_matches('/'))?;
-    let page = store::create_page(&st.db, &input).await?;
+    ensure_site_exists(&st, input.site_id).await?;
+    let mut page = store::create_page(&st.db, &input).await?;
     st.reload_pages().await?;
+    mark_ready(&st, &mut page);
     Ok((StatusCode::CREATED, Json(page)))
 }
 
@@ -74,8 +105,10 @@ pub async fn update(
     Json(input): Json<PageInput>,
 ) -> AppResult<Json<Page>> {
     ensure_dir_exists(&st, input.dir.trim().trim_matches('/'))?;
-    let page = store::update_page(&st.db, id, &input).await?;
+    ensure_site_exists(&st, input.site_id).await?;
+    let mut page = store::update_page(&st.db, id, &input).await?;
     st.reload_pages().await?;
+    mark_ready(&st, &mut page);
     Ok(Json(page))
 }
 
@@ -85,5 +118,13 @@ pub async fn update(
 pub async fn delete(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> AppResult<StatusCode> {
     store::delete_page(&st.db, id).await?;
     st.reload_pages().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// 重新加载 MMDB（换了库文件之后调用）：整块替换解析器快照，不需要重启（#21）。
+#[utoipa::path(operation_id = "reload_geo", post, path = "/api/geo/reload", tag = "geo",
+    responses((status = 204), (status = 401, description = "未登录")))]
+pub async fn reload_geo(State(st): State<Arc<AppState>>) -> AppResult<StatusCode> {
+    st.reload_geo().await?;
     Ok(StatusCode::NO_CONTENT)
 }
