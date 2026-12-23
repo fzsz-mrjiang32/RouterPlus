@@ -98,6 +98,10 @@ curl -fsS http://127.0.0.1:8081/health
 
 `/health` 返回版本与运行时长；`/metrics` 需要登录或 API Key（Prometheus 文本格式）。
 
+管理面（`/api/*`、`/health`、`/metrics`）只在**本地管理端口**（上面这条 `127.0.0.1:8081`）与**控制台前缀**
+（`/_console/health`、`/_console/metrics`）上提供；对外端口的根路径一律归数据面，
+所以外部探活/监控请走控制台前缀，别再打对外端口的 `/health` 或 `/metrics`。
+
 ## 7. 已知限制
 
 - **没有优雅退出**：收到 SIGTERM 时在途请求会被硬断，写队列里的尾部观测可能丢。systemd 单元里 `TimeoutStopSec=15` 只是等进程退出，不做排空。见 [`waivers/0003`](waivers/0003-graceful-shutdown.md)，到期 2027-03-31。

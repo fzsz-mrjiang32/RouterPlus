@@ -204,23 +204,6 @@ async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Resp
         }
         return Redirect::to(&format!("{prefix}/")).into_response();
     }
-    // 根路径 /api/* 与 /metrics：有站点或 Page 接手这个 Host 时，它属于**数据面**；
-    // 谁都不接手（本地管理、探活、还没配站点）才按管理面处理。
-    if path == "/api" || path.starts_with("/api/") || path == "/metrics" {
-        let (host, port) = crate::proxy::host_port_of(req.headers(), req.uri());
-        let data_plane_owns = st.sites.load().match_host(&host, port).is_some()
-            || st.pages.load().match_host(&host).is_some();
-        if data_plane_owns {
-            return crate::proxy::handle(State(st), req).await;
-        }
-        if let Some(api) = st.api_router.get() {
-            return match api.clone().oneshot(req).await {
-                Ok(resp) => resp,
-                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "内部错误").into_response(),
-            };
-        }
-    }
-
     let Some(rest) = path.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
         return crate::proxy::handle(State(st), req).await;
     };
@@ -303,20 +286,12 @@ async fn root_redirect(State(st): State<Arc<AppState>>) -> Redirect {
     Redirect::to(&format!("{}/", st.console_path.load().as_str()))
 }
 
-/// 对外监听端口上**只**挂公共路由：健康检查 / 指标 / OpenAPI / 运行信息。
+/// 对外监听端口上**不挂任何管理面路由**：除控制台前缀外，一切路径都归数据面。
 ///
-/// 受保护的管理面路由不在这里——否则任何站点自己的 `/api/*` 都会被管理面抢走
-/// （见 issue #22）。对外端口的管理面请求统一由 `console_fallback` 分发：
-/// 控制台前缀下的照常处理；根路径 `/api/*` 只在「没有任何站点/Page 接手这个 Host」时才算管理面。
-fn public_routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/health", get(system::health))
-        .route("/api/health", get(system::health))
-        .route("/api/openapi.json", get(openapi::serve))
-        .route("/api/system/info", get(system::info))
-        .route("/api/auth/session", get(auth::session))
-}
-
+/// 否则站点自己的 `/api/*`、`/health`、`/metrics` 都会被管理面抢走（issue #22）。
+///
+/// 管理面只出现在控制台前缀下（`/_console/api/*`、`/_console/health`、`/_console/metrics` …）
+/// 与本地管理端口 `admin_listen`（根路径 `/api/*` 不变，仅本机可达）。
 /// 管理面 + 静态资源路由（不含数据面 fallback），本地管理端口直接用这个。
 fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let protected = Router::new()
@@ -410,5 +385,6 @@ pub fn admin_routes(state: Arc<AppState>) -> Router {
 pub fn router(state: Arc<AppState>) -> Router {
     // 先把管理面 Router 缓存下来，fallback 里才能把 <consolePath>/api/* 分发过去。
     let _ = admin_routes(state.clone());
-    public_routes().fallback(console_fallback).with_state(state)
+    // 对外端口：没有路由表，全部交给 console_fallback 判定（控制台前缀 or 数据面）
+    Router::new().fallback(console_fallback).with_state(state)
 }

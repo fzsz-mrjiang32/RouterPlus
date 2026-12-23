@@ -159,7 +159,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
 
 async fn login(client: &reqwest::Client, base: &str) -> String {
     let resp = client
-        .post(format!("{base}/api/auth/login"))
+        .post(format!("{base}/_console/api/auth/login"))
         .json(&json!({"username": "admin", "password": "test-pass"}))
         .send()
         .await
@@ -175,7 +175,7 @@ async fn health_and_auth_flow() {
     let client = reqwest::Client::new();
 
     let health: Value = client
-        .get(format!("{}/api/health", h.base))
+        .get(format!("{}/_console/api/health", h.base))
         .send()
         .await
         .unwrap()
@@ -187,7 +187,7 @@ async fn health_and_auth_flow() {
 
     // 未登录访问受保护接口 → 401
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .send()
         .await
         .unwrap();
@@ -195,7 +195,7 @@ async fn health_and_auth_flow() {
 
     // 错误口令 → 401
     let resp = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "wrong"}))
         .send()
         .await
@@ -205,7 +205,7 @@ async fn health_and_auth_flow() {
     // 正确口令 → 200 + token，且带 token 可访问
     let token = login(&client, &h.base).await;
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -213,7 +213,7 @@ async fn health_and_auth_flow() {
     assert_eq!(resp.status(), 200);
 
     let me: Value = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -225,14 +225,14 @@ async fn health_and_auth_flow() {
 
     // 登出后同一令牌立即失效（会话是服务端状态，不是只清前端 localStorage）
     let resp = client
-        .post(format!("{}/api/auth/logout", h.base))
+        .post(format!("{}/_console/api/auth/logout", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let resp = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -248,7 +248,7 @@ async fn site_crud_and_proxy_pipeline() {
 
     // 站点
     let site: Value = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "demo",
@@ -290,7 +290,7 @@ async fn site_crud_and_proxy_pipeline() {
         json!({"name": "mock-api", "siteId": site_id, "matchPath": "/mock", "action": "mock", "status": 201, "target": "{\"ok\":true}"}),
     ] {
         let resp = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&rule)
             .send()
@@ -316,7 +316,7 @@ async fn site_crud_and_proxy_pipeline() {
 
     // 规则条件：拦截 .env（WAF 语义已并入规则）
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "dotenv", "action": "block", "status": 403,
@@ -337,7 +337,7 @@ async fn site_crud_and_proxy_pipeline() {
     // 流量：等后台批量落库
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Vec<Value> = client
-        .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+        .get(format!("{}/_console/api/traffic/logs?minutes=5", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -351,7 +351,7 @@ async fn site_crud_and_proxy_pipeline() {
         .any(|l| l["host"] == "test.local" && l["status"] == 200));
 
     let ov: Value = client
-        .get(format!("{}/api/stats/overview?minutes=5", h.base))
+        .get(format!("{}/_console/api/stats/overview?minutes=5", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -370,7 +370,7 @@ async fn cache_and_ban_api() {
     let token = login(&client, &h.base).await;
 
     let _: Value = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "cached",
@@ -412,7 +412,7 @@ async fn cache_and_ban_api() {
 
     // 封禁 API
     let ban: Value = client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "203.0.113.9", "reason": "测试", "ttlSecs": 60}))
         .send()
@@ -424,7 +424,7 @@ async fn cache_and_ban_api() {
     let ban_id = ban["id"].as_i64().unwrap();
 
     let check: Value = client
-        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .get(format!("{}/_console/api/bans/check?ip=203.0.113.9", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -435,14 +435,14 @@ async fn cache_and_ban_api() {
     assert_eq!(check["banned"], true);
 
     let resp = client
-        .delete(format!("{}/api/bans/{ban_id}", h.base))
+        .delete(format!("{}/_console/api/bans/{ban_id}", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let check: Value = client
-        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .get(format!("{}/_console/api/bans/check?ip=203.0.113.9", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -486,7 +486,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
 
     // 系统控制台作为只读兜底站点排第一，不可删除/修改
     let sites: Vec<Value> = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -499,7 +499,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
     assert_eq!(sites[0]["upstreamPath"], "/_console");
     assert_eq!(
         client
-            .delete(format!("{}/api/sites/0", h.base))
+            .delete(format!("{}/_console/api/sites/0", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -509,7 +509,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
     );
     assert_eq!(
         client
-            .put(format!("{}/api/sites/0", h.base))
+            .put(format!("{}/_console/api/sites/0", h.base))
             .bearer_auth(&token)
             .json(&json!({"name": "x", "upstreamHost": "x"}))
             .send()
@@ -521,7 +521,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
 
     // 热改路径：旧路径立刻失效，新路径的页面与 API 都可用
     let saved: Value = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"consolePath": "/_admin"}))
         .send()
@@ -570,7 +570,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
 
     // 非法路径被拒绝，设置保持不变
     let resp = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_admin/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"consolePath": "/api"}))
         .send()
@@ -580,7 +580,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
     let err: Value = resp.json().await.unwrap();
     assert_eq!(err["error"]["field"], "consolePath");
     let settings: Value = client
-        .get(format!("{}/api/settings", h.base))
+        .get(format!("{}/_admin/api/settings", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -593,7 +593,7 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
 
 async fn create_site(client: &reqwest::Client, base: &str, token: &str, body: Value) {
     let resp = client
-        .post(format!("{base}/api/sites"))
+        .post(format!("{base}/_console/api/sites"))
         .bearer_auth(token)
         .json(&body)
         .send()
@@ -743,7 +743,7 @@ async fn console_path_rejects_traversal_and_relative() {
 
     for bad in ["/../etc", "/a/../b", "panel", "/"] {
         let resp = client
-            .put(format!("{}/api/settings", h.base))
+            .put(format!("{}/_console/api/settings", h.base))
             .bearer_auth(&token)
             .json(&json!({ "consolePath": bad }))
             .send()
@@ -760,7 +760,7 @@ async fn console_path_rejects_traversal_and_relative() {
     }
 
     let settings: Value = client
-        .get(format!("{}/api/settings", h.base))
+        .get(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -803,7 +803,7 @@ async fn sessions_are_stored_hashed() {
 
     // 明文令牌依然可用（哈希后比对）
     let resp = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -823,7 +823,7 @@ async fn login_is_rate_limited() {
 
     for _ in 0..3 {
         let resp = client
-            .post(format!("{}/api/auth/login", h.base))
+            .post(format!("{}/_console/api/auth/login", h.base))
             .json(&json!({"username": "admin", "password": "nope"}))
             .send()
             .await
@@ -832,7 +832,7 @@ async fn login_is_rate_limited() {
     }
 
     let resp = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "test-pass"}))
         .send()
         .await
@@ -858,7 +858,7 @@ async fn password_change_revokes_other_sessions() {
     let token_b = login(&client, &h.base).await;
 
     let resp = client
-        .post(format!("{}/api/auth/password", h.base))
+        .post(format!("{}/_console/api/auth/password", h.base))
         .bearer_auth(&token_a)
         .json(&json!({"currentPassword": "test-pass", "newPassword": "test-pass-2"}))
         .send()
@@ -867,7 +867,7 @@ async fn password_change_revokes_other_sessions() {
     assert_eq!(resp.status(), 204);
 
     let me_a = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token_a)
         .send()
         .await
@@ -875,7 +875,7 @@ async fn password_change_revokes_other_sessions() {
     assert_eq!(me_a.status(), 200, "当前会话应保留");
 
     let me_b = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token_b)
         .send()
         .await
@@ -884,7 +884,7 @@ async fn password_change_revokes_other_sessions() {
 
     // 新口令可登录，旧口令不行
     let resp = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "test-pass"}))
         .send()
         .await
@@ -916,7 +916,7 @@ async fn viewer_cannot_write() {
     rw.close().await;
 
     let viewer_token: Value = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "viewer", "password": "viewer-pass"}))
         .send()
         .await
@@ -931,7 +931,7 @@ async fn viewer_cannot_write() {
     );
 
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&viewer_token)
         .send()
         .await
@@ -939,7 +939,7 @@ async fn viewer_cannot_write() {
     assert_eq!(resp.status(), 200, "只读账号可以看");
 
     let resp = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&viewer_token)
         .json(&json!({"name": "x", "serverNames": ["x.local"], "upstreamHost": "127.0.0.1"}))
         .send()
@@ -977,7 +977,7 @@ async fn ban_gate_blocks_loopback_when_exemption_disabled() {
     assert_eq!(resp.status(), 200);
 
     let resp = client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 120}))
         .send()
@@ -1044,7 +1044,7 @@ async fn trusted_proxy_resolves_real_client_ip() {
 
     // 封掉这个「真实 IP」，来自同一代理的请求应被挡
     let resp = client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "9.9.9.9", "method": "status403", "ttlSecs": 120}))
         .send()
@@ -1205,7 +1205,7 @@ async fn upgrade_respects_block_rule() {
     let upstream_port = start_upgrade_upstream().await;
 
     let site: Value = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "ws-block",
@@ -1222,7 +1222,7 @@ async fn upgrade_respects_block_rule() {
         .unwrap();
 
     client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "siteId": site["id"],
@@ -1359,7 +1359,7 @@ async fn user_management_flow() {
     let token = login(&client, &h.base).await;
 
     let created: Value = client
-        .post(format!("{}/api/users", h.base))
+        .post(format!("{}/_console/api/users", h.base))
         .bearer_auth(&token)
         .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
         .send()
@@ -1373,7 +1373,7 @@ async fn user_management_flow() {
 
     // 重名 → 409
     let resp = client
-        .post(format!("{}/api/users", h.base))
+        .post(format!("{}/_console/api/users", h.base))
         .bearer_auth(&token)
         .json(&json!({"username": "alice", "password": "alice-pass", "role": "viewer"}))
         .send()
@@ -1383,7 +1383,7 @@ async fn user_management_flow() {
 
     // alice 能登录、能看、不能写、不能管账号
     let alice: Value = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "alice", "password": "alice-pass"}))
         .send()
         .await
@@ -1395,7 +1395,7 @@ async fn user_management_flow() {
     let alice_token = alice["token"].as_str().unwrap();
 
     let resp = client
-        .get(format!("{}/api/users", h.base))
+        .get(format!("{}/_console/api/users", h.base))
         .bearer_auth(alice_token)
         .send()
         .await
@@ -1404,7 +1404,7 @@ async fn user_management_flow() {
 
     // 不能把最后一个管理员降级
     let resp = client
-        .put(format!("{}/api/users/1", h.base))
+        .put(format!("{}/_console/api/users/1", h.base))
         .bearer_auth(&token)
         .json(&json!({"role": "viewer"}))
         .send()
@@ -1414,7 +1414,7 @@ async fn user_management_flow() {
 
     // 删除 alice
     let resp = client
-        .delete(format!("{}/api/users/{alice_id}", h.base))
+        .delete(format!("{}/_console/api/users/{alice_id}", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1423,7 +1423,7 @@ async fn user_management_flow() {
 
     // 被删账号的会话随之失效（外键 cascade）
     let resp = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(alice_token)
         .send()
         .await
@@ -1439,7 +1439,7 @@ async fn api_key_scopes_and_revocation() {
     let token = login(&client, &h.base).await;
 
     let created: Value = client
-        .post(format!("{}/api/api-keys", h.base))
+        .post(format!("{}/_console/api/api-keys", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "ci", "scopes": ["read"]}))
         .send()
@@ -1465,14 +1465,14 @@ async fn api_key_scopes_and_revocation() {
 
     // read scope：能读、不能写
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 200);
     let resp = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .json(&json!({"name": "x", "serverNames": ["x.local"], "upstreamHost": "127.0.0.1"}))
         .send()
@@ -1482,7 +1482,7 @@ async fn api_key_scopes_and_revocation() {
 
     // admin scope：能写
     let created: Value = client
-        .post(format!("{}/api/api-keys", h.base))
+        .post(format!("{}/_console/api/api-keys", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "ops", "scopes": ["admin"]}))
         .send()
@@ -1493,7 +1493,7 @@ async fn api_key_scopes_and_revocation() {
         .unwrap();
     let admin_key = created["key"].as_str().unwrap().to_string();
     let resp = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&admin_key)
         .json(&json!({"name": "via-key", "serverNames": ["via-key.local"], "upstreamHost": "127.0.0.1"}))
         .send()
@@ -1503,14 +1503,14 @@ async fn api_key_scopes_and_revocation() {
 
     // 吊销后立即失效
     let resp = client
-        .delete(format!("{}/api/api-keys/{key_id}", h.base))
+        .delete(format!("{}/_console/api/api-keys/{key_id}", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .send()
         .await
@@ -1519,7 +1519,7 @@ async fn api_key_scopes_and_revocation() {
 
     // 非法 scope 拒绝
     let resp = client
-        .post(format!("{}/api/api-keys", h.base))
+        .post(format!("{}/_console/api/api-keys", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "bad", "scopes": ["root"]}))
         .send()
@@ -1551,7 +1551,7 @@ async fn metrics_endpoint_reports_counters() {
     .await;
 
     let resp = client
-        .get(format!("{}/metrics", h.base))
+        .get(format!("{}/_console/metrics", h.base))
         .send()
         .await
         .unwrap();
@@ -1567,7 +1567,7 @@ async fn metrics_endpoint_reports_counters() {
     }
     // 一次被规则拦下的请求
     client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "10.9.9.9", "method": "status403"}))
         .send()
@@ -1575,7 +1575,7 @@ async fn metrics_endpoint_reports_counters() {
         .unwrap();
 
     let body = client
-        .get(format!("{}/metrics", h.base))
+        .get(format!("{}/_console/metrics", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1632,7 +1632,7 @@ async fn invalid_rule_is_rejected_at_save() {
     ];
     for (body, field, code) in rule_cases {
         let resp = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&body)
             .send()
@@ -1646,7 +1646,7 @@ async fn invalid_rule_is_rejected_at_save() {
 
     // 合法规则照样能存（校验不能误伤）
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "ok", "action": "block", "matchPath": "/blocked"}))
         .send()
@@ -1664,7 +1664,7 @@ async fn certs_self_signed_list_and_delete() {
 
     // 空域名 → 422（字段级错误，而不是 500 或假成功）
     let resp = client
-        .post(format!("{}/api/certs/self-signed", h.base))
+        .post(format!("{}/_console/api/certs/self-signed", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "  ", "days": 30}))
         .send()
@@ -1675,7 +1675,7 @@ async fn certs_self_signed_list_and_delete() {
     assert_eq!(err["error"]["field"], "domain");
 
     let cert: Value = client
-        .post(format!("{}/api/certs/self-signed", h.base))
+        .post(format!("{}/_console/api/certs/self-signed", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "example.test", "altNames": ["www.example.test"], "days": 30}))
         .send()
@@ -1690,7 +1690,7 @@ async fn certs_self_signed_list_and_delete() {
     let id = cert["id"].as_i64().unwrap();
 
     let list: Vec<Value> = client
-        .get(format!("{}/api/certs", h.base))
+        .get(format!("{}/_console/api/certs", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1701,14 +1701,14 @@ async fn certs_self_signed_list_and_delete() {
     assert_eq!(list.len(), 1);
 
     let resp = client
-        .delete(format!("{}/api/certs/{id}", h.base))
+        .delete(format!("{}/_console/api/certs/{id}", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let list: Vec<Value> = client
-        .get(format!("{}/api/certs", h.base))
+        .get(format!("{}/_console/api/certs", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1727,7 +1727,7 @@ async fn settings_and_cache_admin_flow() {
     let token = login(&client, &h.base).await;
 
     let settings: Value = client
-        .get(format!("{}/api/settings", h.base))
+        .get(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1739,7 +1739,7 @@ async fn settings_and_cache_admin_flow() {
     assert_eq!(settings["trafficSampleRate"], 1.0);
 
     let saved: Value = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"trafficSampleRate": 0.25}))
         .send()
@@ -1751,7 +1751,7 @@ async fn settings_and_cache_admin_flow() {
     assert_eq!(saved["trafficSampleRate"], 0.25);
 
     let reread: Value = client
-        .get(format!("{}/api/settings", h.base))
+        .get(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1763,7 +1763,7 @@ async fn settings_and_cache_admin_flow() {
 
     // 未知键以前被静默忽略：保存显示成功、实际没生效
     let resp = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"unknownKey": 1}))
         .send()
@@ -1775,7 +1775,7 @@ async fn settings_and_cache_admin_flow() {
 
     // 非法值 → 422 + field
     let resp = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"trafficSampleRate": 2.0}))
         .send()
@@ -1786,7 +1786,7 @@ async fn settings_and_cache_admin_flow() {
     assert_eq!(err["error"]["field"], "trafficSampleRate");
 
     let cleared: Value = client
-        .post(format!("{}/api/cache/clear", h.base))
+        .post(format!("{}/_console/api/cache/clear", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1827,7 +1827,7 @@ async fn system_info_reports_runtime_paths() {
     let client = reqwest::Client::new();
 
     let info: Value = client
-        .get(format!("{}/api/system/info", h.base))
+        .get(format!("{}/_console/api/system/info", h.base))
         .send()
         .await
         .unwrap()
@@ -1847,7 +1847,7 @@ async fn openapi_document_matches_routes() {
     let client = reqwest::Client::new();
 
     let doc: Value = client
-        .get(format!("{}/api/openapi.json", h.base))
+        .get(format!("{}/_console/api/openapi.json", h.base))
         .send()
         .await
         .unwrap()
@@ -1902,7 +1902,7 @@ async fn traffic_detail_captures_headers_and_body() {
     for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let logs: Vec<Value> = client
-            .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+            .get(format!("{}/_console/api/traffic/logs?minutes=5", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -1919,7 +1919,7 @@ async fn traffic_detail_captures_headers_and_body() {
     let id = id.expect("应有这条流量的摘要");
 
     let detail: Value = client
-        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .get(format!("{}/_console/api/traffic/{id}/detail", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -1958,7 +1958,7 @@ async fn rule_conditions_can_be_site_scoped() {
     let token = login(&client, &h.base).await;
 
     let a: Value = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "site-a", "serverNames": ["a.local"],
@@ -1983,7 +1983,7 @@ async fn rule_conditions_can_be_site_scoped() {
     .await;
 
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "only-a", "siteId": a_id, "action": "block", "status": 403,
@@ -2042,7 +2042,7 @@ async fn websocket_session_is_visible_while_open() {
     let mut live = None;
     for _ in 0..30 {
         let list: Vec<Value> = client
-            .get(format!("{}/api/ws/sessions", h.base))
+            .get(format!("{}/_console/api/ws/sessions", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -2067,7 +2067,7 @@ async fn websocket_session_is_visible_while_open() {
     let mut bytes = 0i64;
     for _ in 0..20 {
         let list: Vec<Value> = client
-            .get(format!("{}/api/ws/sessions", h.base))
+            .get(format!("{}/_console/api/ws/sessions", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -2091,7 +2091,7 @@ async fn websocket_session_is_visible_while_open() {
     for _ in 0..40 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let logs: Vec<Value> = client
-            .get(format!("{}/api/traffic/logs?minutes=5", h.base))
+            .get(format!("{}/_console/api/traffic/logs?minutes=5", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -2112,7 +2112,7 @@ async fn websocket_session_is_visible_while_open() {
     assert!(log["durationMs"].as_i64().unwrap() >= 0);
 
     let list: Vec<Value> = client
-        .get(format!("{}/api/ws/sessions", h.base))
+        .get(format!("{}/_console/api/ws/sessions", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -2134,7 +2134,7 @@ async fn api_key_scopes_are_fine_grained() {
     let token = login(&client, &h.base).await;
 
     let created: Value = client
-        .post(format!("{}/api/api-keys", h.base))
+        .post(format!("{}/_console/api/api-keys", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "rules-reader", "scopes": ["rules:read"]}))
         .send()
@@ -2147,7 +2147,7 @@ async fn api_key_scopes_are_fine_grained() {
 
     // 能读规则
     let resp = client
-        .get(format!("{}/api/rules", h.base))
+        .get(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&key)
         .send()
         .await
@@ -2156,7 +2156,7 @@ async fn api_key_scopes_are_fine_grained() {
 
     // 不能读站点（不同资源）
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .send()
         .await
@@ -2165,7 +2165,7 @@ async fn api_key_scopes_are_fine_grained() {
 
     // 不能写规则（只读）
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&key)
         .json(&json!({"name": "x", "action": "block", "matchPath": "/x"}))
         .send()
@@ -2175,7 +2175,7 @@ async fn api_key_scopes_are_fine_grained() {
 
     // write 隐含 read
     let created: Value = client
-        .post(format!("{}/api/api-keys", h.base))
+        .post(format!("{}/_console/api/api-keys", h.base))
         .bearer_auth(&token)
         .json(&json!({"name": "site-writer", "scopes": ["sites:write"]}))
         .send()
@@ -2186,14 +2186,14 @@ async fn api_key_scopes_are_fine_grained() {
         .unwrap();
     let key = created["key"].as_str().unwrap().to_string();
     let resp = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 200, "sites:write 应包含读");
     let resp = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&key)
         .json(&json!({"name": "k", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port}))
         .send()
@@ -2230,7 +2230,7 @@ async fn stats_series_reports_buckets() {
     for _ in 0..40 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let s: Value = client
-            .get(format!("{}/api/stats/series?minutes=10", h.base))
+            .get(format!("{}/_console/api/stats/series?minutes=10", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -2308,7 +2308,7 @@ async fn settings_hot_reload() {
         let token = token.clone();
         async move {
             client
-                .put(format!("{base}/api/settings"))
+                .put(format!("{base}/_console/api/settings"))
                 .bearer_auth(&token)
                 .json(&patch)
                 .send()
@@ -2329,7 +2329,7 @@ async fn settings_hot_reload() {
 
     // 默认放行环回：封了也照常回源
     let resp = client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "127.0.0.1", "method": "status403", "ttlSecs": 600}))
         .send()
@@ -2354,7 +2354,7 @@ async fn settings_hot_reload() {
     .await;
     assert_eq!(resp.status(), 200);
     let wrong: Value = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "wrong-pass"}))
         .send()
         .await
@@ -2364,7 +2364,7 @@ async fn settings_hot_reload() {
         .unwrap();
     assert!(wrong["error"].is_object(), "第一次错口令应当被拒");
     let locked = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "test-pass"}))
         .send()
         .await
@@ -2408,7 +2408,7 @@ async fn settings_hot_reload() {
 
     let token2 = login(&client, &base2).await;
     let settings: Value = client
-        .get(format!("{base2}/api/settings"))
+        .get(format!("{base2}/_console/api/settings"))
         .bearer_auth(&token2)
         .send()
         .await
@@ -2477,7 +2477,7 @@ async fn traffic_trace_explains_route() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=trace.local&limit=50",
+            "{}/_console/api/traffic/logs?minutes=10&host=trace.local&limit=50",
             h.base
         ))
         .bearer_auth(&token)
@@ -2516,7 +2516,10 @@ async fn traffic_trace_explains_route() {
 
     // 证据层的耗时能对上摘要里的上游耗时
     let detail: Value = client
-        .get(format!("{}/api/traffic/{}/detail", h.base, miss["id"]))
+        .get(format!(
+            "{}/_console/api/traffic/{}/detail",
+            h.base, miss["id"]
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -2552,7 +2555,7 @@ async fn under_attack_challenges_unknown_clients() {
         let token = token.clone();
         async move {
             client
-                .put(format!("{base}/api/settings"))
+                .put(format!("{base}/_console/api/settings"))
                 .bearer_auth(&token)
                 .json(&body)
                 .send()
@@ -2639,7 +2642,7 @@ async fn under_attack_ratelimits_bursts() {
     .await;
 
     let resp = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"runtime": {"underAttack": "ratelimit", "underAttackRps": 1}}))
         .send()
@@ -2672,7 +2675,7 @@ async fn under_attack_ratelimits_bursts() {
 
     // 白名单路径直接放行：即使桶已空
     let resp = client
-        .put(format!("{}/api/settings", h.base))
+        .put(format!("{}/_console/api/settings", h.base))
         .bearer_auth(&token)
         .json(&json!({"attackWhitelist": ["path:/ok"]}))
         .send()
@@ -2698,7 +2701,7 @@ async fn ban_kernel_degrades_without_root() {
     let token = login(&client, &h.base).await;
 
     let resp = client
-        .post(format!("{}/api/bans", h.base))
+        .post(format!("{}/_console/api/bans", h.base))
         .bearer_auth(&token)
         .json(&json!({"target": "203.0.113.9", "method": "status403", "ttlSecs": 600}))
         .send()
@@ -2707,7 +2710,7 @@ async fn ban_kernel_degrades_without_root() {
     assert_eq!(resp.status(), 201);
 
     let text = client
-        .get(format!("{}/metrics", h.base))
+        .get(format!("{}/_console/metrics", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -2729,7 +2732,7 @@ async fn ban_kernel_degrades_without_root() {
 
     // 用户态封禁不受影响：封禁条目仍然能被查询到
     let check: Value = client
-        .get(format!("{}/api/bans/check?ip=203.0.113.9", h.base))
+        .get(format!("{}/_console/api/bans/check?ip=203.0.113.9", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -2748,7 +2751,7 @@ async fn mock_body_rejects_invalid_json() {
     let token = login(&client, &h.base).await;
 
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "坏 JSON", "enabled": true, "priority": 10,
@@ -2763,7 +2766,7 @@ async fn mock_body_rejects_invalid_json() {
     assert_eq!(err["error"]["field"], "target");
 
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "好 JSON", "enabled": true, "priority": 10,
@@ -2777,7 +2780,7 @@ async fn mock_body_rejects_invalid_json() {
 
     // 纯文本 mock 不受 JSON 校验影响
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "纯文本", "enabled": true, "priority": 20,
@@ -2819,7 +2822,7 @@ async fn replay_records_result() {
 
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=replay.local&limit=20",
+            "{}/_console/api/traffic/logs?minutes=10&host=replay.local&limit=20",
             h.base
         ))
         .bearer_auth(&token)
@@ -2839,7 +2842,10 @@ async fn replay_records_result() {
     let original_id = original["id"].as_i64().unwrap();
 
     let replayed: Value = client
-        .post(format!("{}/api/traffic/{original_id}/replay", h.base))
+        .post(format!(
+            "{}/_console/api/traffic/{original_id}/replay",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -2859,7 +2865,7 @@ async fn replay_records_result() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=replay.local&limit=20",
+            "{}/_console/api/traffic/logs?minutes=10&host=replay.local&limit=20",
             h.base
         ))
         .bearer_auth(&token)
@@ -2889,7 +2895,7 @@ async fn rule_order_updates_priority() {
     let mut ids = Vec::new();
     for name in ["第一条", "第二条", "第三条"] {
         let rule: Value = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&json!({
                 "name": name, "enabled": true, "priority": 100,
@@ -2905,7 +2911,7 @@ async fn rule_order_updates_priority() {
     }
 
     let list: Value = client
-        .put(format!("{}/api/rules/order", h.base))
+        .put(format!("{}/_console/api/rules/order", h.base))
         .bearer_auth(&token)
         .json(&json!([ids[2], ids[0], ids[1]]))
         .send()
@@ -2936,7 +2942,7 @@ async fn rule_order_updates_priority() {
     assert_eq!(priorities, vec![10, 20, 30], "priority 按位置重写");
 
     let resp = client
-        .put(format!("{}/api/rules/order", h.base))
+        .put(format!("{}/_console/api/rules/order", h.base))
         .bearer_auth(&token)
         .json(&json!([ids[0], 999_999]))
         .send()
@@ -2944,7 +2950,7 @@ async fn rule_order_updates_priority() {
         .unwrap();
     assert_eq!(resp.status(), 404);
     let after: Value = client
-        .get(format!("{}/api/rules", h.base))
+        .get(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -2983,7 +2989,7 @@ async fn traffic_logs_and_series_filter_by_site() {
         .await;
     }
     let sites: Value = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3023,7 +3029,7 @@ async fn traffic_logs_and_series_filter_by_site() {
 
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&limit=50&site_id={a}",
+            "{}/_console/api/traffic/logs?minutes=10&limit=50&site_id={a}",
             h.base
         ))
         .bearer_auth(&token)
@@ -3039,7 +3045,7 @@ async fn traffic_logs_and_series_filter_by_site() {
 
     let series: Value = client
         .get(format!(
-            "{}/api/stats/series?minutes=10&site_id={a}",
+            "{}/_console/api/stats/series?minutes=10&site_id={a}",
             h.base
         ))
         .bearer_auth(&token)
@@ -3059,7 +3065,7 @@ async fn traffic_logs_and_series_filter_by_site() {
 
     let all: Value = client
         .get(format!(
-            "{}/api/stats/series?minutes=10&site_id={b}",
+            "{}/_console/api/stats/series?minutes=10&site_id={b}",
             h.base
         ))
         .bearer_auth(&token)
@@ -3092,7 +3098,7 @@ async fn mock_content_type_matches_body() {
     ];
     for (path, body, _) in cases {
         let rule: Value = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&json!({
                 "name": path, "enabled": true, "priority": 10,
@@ -3158,7 +3164,7 @@ async fn cache_skips_precompressed_upstream() {
     }
 
     let ov: Value = client
-        .get(format!("{}/api/stats/overview?minutes=5", h.base))
+        .get(format!("{}/_console/api/stats/overview?minutes=5", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3174,7 +3180,7 @@ async fn cache_skips_precompressed_upstream() {
 async fn forwarded_proto_requires_trusted_proxy() {
     let cookie_secure = |client: reqwest::Client, base: String| async move {
         let resp = client
-            .post(format!("{base}/api/auth/login"))
+            .post(format!("{base}/_console/api/auth/login"))
             .header("x-forwarded-proto", "https")
             .json(&json!({"username": "admin", "password": "test-pass"}))
             .send()
@@ -3222,7 +3228,7 @@ async fn trace_records_skipped_reason() {
     .await;
     // 一条方法不匹配，一条路径不匹配
     client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "method miss", "enabled": true, "priority": 10,
@@ -3232,7 +3238,7 @@ async fn trace_records_skipped_reason() {
         .await
         .unwrap();
     client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "path miss", "enabled": true, "priority": 20,
@@ -3251,7 +3257,7 @@ async fn trace_records_skipped_reason() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=trace-skip.local&limit=10",
+            "{}/_console/api/traffic/logs?minutes=10&host=trace-skip.local&limit=10",
             h.base
         ))
         .bearer_auth(&token)
@@ -3263,7 +3269,7 @@ async fn trace_records_skipped_reason() {
         .unwrap();
     let id = logs[0]["id"].as_i64().unwrap();
     let detail: Value = client
-        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .get(format!("{}/_console/api/traffic/{id}/detail", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3315,7 +3321,7 @@ async fn replay_preserves_text_body() {
 
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=body.local&limit=10",
+            "{}/_console/api/traffic/logs?minutes=10&host=body.local&limit=10",
             h.base
         ))
         .bearer_auth(&token)
@@ -3327,7 +3333,7 @@ async fn replay_preserves_text_body() {
         .unwrap();
     let id = logs[0]["id"].as_i64().unwrap();
     let replayed: Value = client
-        .post(format!("{}/api/traffic/{id}/replay", h.base))
+        .post(format!("{}/_console/api/traffic/{id}/replay", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3340,7 +3346,7 @@ async fn replay_preserves_text_body() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=body.local&limit=10",
+            "{}/_console/api/traffic/logs?minutes=10&host=body.local&limit=10",
             h.base
         ))
         .bearer_auth(&token)
@@ -3386,7 +3392,7 @@ async fn replay_rejects_uncaptured_body() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     let logs: Value = client
         .get(format!(
-            "{}/api/traffic/logs?minutes=10&host=bin.local&limit=10",
+            "{}/_console/api/traffic/logs?minutes=10&host=bin.local&limit=10",
             h.base
         ))
         .bearer_auth(&token)
@@ -3398,7 +3404,7 @@ async fn replay_rejects_uncaptured_body() {
         .unwrap();
     let id = logs[0]["id"].as_i64().unwrap();
     let resp = client
-        .post(format!("{}/api/traffic/{id}/replay", h.base))
+        .post(format!("{}/_console/api/traffic/{id}/replay", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3445,7 +3451,7 @@ async fn sigterm_drains() {
     let mut ready = false;
     for _ in 0..100 {
         if client
-            .get(format!("{base}/api/health"))
+            .get(format!("{base}/_console/api/health"))
             .send()
             .await
             .is_ok()
@@ -3560,7 +3566,7 @@ async fn cert_private_key_encrypted_at_rest() {
     let client = reqwest::Client::new();
     let token = login(&client, &h.base).await;
     let resp = client
-        .post(format!("{}/api/certs/self-signed", h.base))
+        .post(format!("{}/_console/api/certs/self-signed", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "enc.local", "altNames": [], "days": 30}))
         .send()
@@ -3581,7 +3587,7 @@ async fn cert_private_key_encrypted_at_rest() {
 
     // 列表接口没有私钥字段
     let certs: Value = client
-        .get(format!("{}/api/certs", h.base))
+        .get(format!("{}/_console/api/certs", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3632,7 +3638,7 @@ async fn traffic_ips_summarize_clients() {
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
 
     let all: Value = client
-        .get(format!("{}/api/traffic/ips?minutes=10", h.base))
+        .get(format!("{}/_console/api/traffic/ips?minutes=10", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3652,7 +3658,7 @@ async fn traffic_ips_summarize_clients() {
     assert!(me["blocked"].as_i64().unwrap() >= 0);
 
     let sites: Value = client
-        .get(format!("{}/api/sites", h.base))
+        .get(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3669,7 +3675,10 @@ async fn traffic_ips_summarize_clients() {
         .as_i64()
         .unwrap();
     let scoped: Value = client
-        .get(format!("{}/api/traffic/ips?minutes=10&site_id={a}", h.base))
+        .get(format!(
+            "{}/_console/api/traffic/ips?minutes=10&site_id={a}",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -3696,7 +3705,7 @@ async fn avatar_is_stored_server_side() {
     let data_url = format!("data:image/png;base64,{png}");
 
     let resp = client
-        .put(format!("{}/api/auth/avatar", h.base))
+        .put(format!("{}/_console/api/auth/avatar", h.base))
         .bearer_auth(&token)
         .json(&json!({ "dataUrl": data_url }))
         .send()
@@ -3705,7 +3714,7 @@ async fn avatar_is_stored_server_side() {
     assert_eq!(resp.status(), 204);
 
     let me: Value = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3725,7 +3734,7 @@ async fn avatar_is_stored_server_side() {
 
     // 非法 MIME → 422
     let resp = client
-        .put(format!("{}/api/auth/avatar", h.base))
+        .put(format!("{}/_console/api/auth/avatar", h.base))
         .bearer_auth(&token)
         .json(&json!({ "dataUrl": "data:text/plain;base64,aGk=" }))
         .send()
@@ -3736,7 +3745,7 @@ async fn avatar_is_stored_server_side() {
     // 超过 256 KiB → 422
     let big = "A".repeat(400 * 1024);
     let resp = client
-        .put(format!("{}/api/auth/avatar", h.base))
+        .put(format!("{}/_console/api/auth/avatar", h.base))
         .bearer_auth(&token)
         .json(&json!({ "dataUrl": format!("data:image/png;base64,{big}") }))
         .send()
@@ -3746,14 +3755,14 @@ async fn avatar_is_stored_server_side() {
 
     // 清除
     let resp = client
-        .delete(format!("{}/api/auth/avatar", h.base))
+        .delete(format!("{}/_console/api/auth/avatar", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let me: Value = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3781,7 +3790,7 @@ async fn rule_conditions_block() {
     )
     .await;
     let rule: Value = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "扫描器", "enabled": true, "priority": 10,
@@ -3817,7 +3826,7 @@ async fn rule_conditions_block() {
 
     // 未知条件类型在保存期 422（country/asn/bot_score 已是合法类型，见 geo 条件测试）
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "bad", "enabled": true, "priority": 20,
@@ -3896,7 +3905,7 @@ async fn files_crud_and_rejects_escape() {
     let token = login(&client, &h.base).await;
 
     let resp = client
-        .post(format!("{}/api/files", h.base))
+        .post(format!("{}/_console/api/files", h.base))
         .bearer_auth(&token)
         .json(&json!({"path": "docs"}))
         .send()
@@ -3906,7 +3915,7 @@ async fn files_crud_and_rejects_escape() {
 
     let resp = client
         .put(format!(
-            "{}/api/files/content?path=docs&name=hello.txt",
+            "{}/_console/api/files/content?path=docs&name=hello.txt",
             h.base
         ))
         .bearer_auth(&token)
@@ -3917,7 +3926,7 @@ async fn files_crud_and_rejects_escape() {
     assert_eq!(resp.status(), 201);
 
     let list: Value = client
-        .get(format!("{}/api/files?path=docs", h.base))
+        .get(format!("{}/_console/api/files?path=docs", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -3932,7 +3941,10 @@ async fn files_crud_and_rejects_escape() {
         .any(|e| e["name"] == "hello.txt" && e["dir"] == false));
 
     let body = client
-        .get(format!("{}/api/files/content?path=docs/hello.txt", h.base))
+        .get(format!(
+            "{}/_console/api/files/content?path=docs/hello.txt",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -3945,7 +3957,7 @@ async fn files_crud_and_rejects_escape() {
     // 路径穿越 / 绝对路径
     for bad in ["../etc/passwd", "/etc/passwd", "docs/../../x"] {
         let resp = client
-            .get(format!("{}/api/files?path={bad}", h.base))
+            .get(format!("{}/_console/api/files?path={bad}", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -3959,14 +3971,17 @@ async fn files_crud_and_rejects_escape() {
     {
         std::os::unix::fs::symlink("/etc", files_root.join("escape")).unwrap();
         let resp = client
-            .get(format!("{}/api/files/content?path=escape/passwd", h.base))
+            .get(format!(
+                "{}/_console/api/files/content?path=escape/passwd",
+                h.base
+            ))
             .bearer_auth(&token)
             .send()
             .await
             .unwrap();
         assert_eq!(resp.status(), 422, "不能通过符号链接读文件");
         let root_list: Value = client
-            .get(format!("{}/api/files", h.base))
+            .get(format!("{}/_console/api/files", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -3986,7 +4001,7 @@ async fn files_crud_and_rejects_escape() {
     let big = vec![b'a'; 10 * 1024 * 1024 + 1];
     let resp = client
         .put(format!(
-            "{}/api/files/content?path=docs&name=big.bin",
+            "{}/_console/api/files/content?path=docs&name=big.bin",
             h.base
         ))
         .bearer_auth(&token)
@@ -3997,14 +4012,14 @@ async fn files_crud_and_rejects_escape() {
     assert_eq!(resp.status(), 422);
 
     let resp = client
-        .delete(format!("{}/api/files?path=docs/hello.txt", h.base))
+        .delete(format!("{}/_console/api/files?path=docs/hello.txt", h.base))
         .bearer_auth(&token)
         .send()
         .await
         .unwrap();
     assert_eq!(resp.status(), 204);
     let resp = client
-        .delete(format!("{}/api/files?path=docs", h.base))
+        .delete(format!("{}/_console/api/files?path=docs", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -4023,7 +4038,7 @@ async fn pages_serve_index_and_spa() {
     // 准备目录与文件
     for dir in ["site", "site/assets"] {
         let resp = client
-            .post(format!("{}/api/files", h.base))
+            .post(format!("{}/_console/api/files", h.base))
             .bearer_auth(&token)
             .json(&json!({"path": dir}))
             .send()
@@ -4038,7 +4053,7 @@ async fn pages_serve_index_and_spa() {
     ] {
         let resp = client
             .put(format!(
-                "{}/api/files/content?path={path}&name={name}",
+                "{}/_console/api/files/content?path={path}&name={name}",
                 h.base
             ))
             .bearer_auth(&token)
@@ -4051,7 +4066,7 @@ async fn pages_serve_index_and_spa() {
 
     // 目录不存在 → 422，不允许绑一个永远 404 的 Page
     let resp = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "bad.local", "dir": "nope"}))
         .send()
@@ -4062,7 +4077,7 @@ async fn pages_serve_index_and_spa() {
     // 域名带端口/协议 → 422
     for bad in ["http://x.local", "x.local:8080", "x.local/path"] {
         let resp = client
-            .post(format!("{}/api/pages", h.base))
+            .post(format!("{}/_console/api/pages", h.base))
             .bearer_auth(&token)
             .json(&json!({"domain": bad, "dir": "site"}))
             .send()
@@ -4072,7 +4087,7 @@ async fn pages_serve_index_and_spa() {
     }
 
     let page: Value = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "page.local", "dir": "site", "spa": true}))
         .send()
@@ -4086,7 +4101,7 @@ async fn pages_serve_index_and_spa() {
 
     // 同一域名重复绑定 → 409
     let resp = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "page.local", "dir": "site"}))
         .send()
@@ -4137,7 +4152,7 @@ async fn pages_serve_index_and_spa() {
 
     // 非 SPA 的 Page：没有 index.html 的目录必须 404 —— 永远不列目录
     let resp = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "plain.local", "dir": "site", "spa": false}))
         .send()
@@ -4211,7 +4226,7 @@ async fn pages_serve_index_and_spa() {
     // 停用后域名不再由 Pages 接手（没有站点 → 404）
     let id = page["id"].as_i64().unwrap();
     let resp = client
-        .put(format!("{}/api/pages/{id}", h.base))
+        .put(format!("{}/_console/api/pages/{id}", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "page.local", "dir": "site", "spa": true, "enabled": false}))
         .send()
@@ -4227,7 +4242,7 @@ async fn pages_serve_index_and_spa() {
     assert_eq!(resp.status(), 404, "停用的 Page 不应继续服务");
 
     let resp = client
-        .delete(format!("{}/api/pages/{id}", h.base))
+        .delete(format!("{}/_console/api/pages/{id}", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -4243,7 +4258,7 @@ async fn pages_respect_rules_and_bans() {
     let token = login(&client, &h.base).await;
 
     let resp = client
-        .post(format!("{}/api/files", h.base))
+        .post(format!("{}/_console/api/files", h.base))
         .bearer_auth(&token)
         .json(&json!({"path": "site"}))
         .send()
@@ -4252,7 +4267,7 @@ async fn pages_respect_rules_and_bans() {
     assert_eq!(resp.status(), 201);
     let resp = client
         .put(format!(
-            "{}/api/files/content?path=site&name=index.html",
+            "{}/_console/api/files/content?path=site&name=index.html",
             h.base
         ))
         .bearer_auth(&token)
@@ -4263,7 +4278,7 @@ async fn pages_respect_rules_and_bans() {
     assert_eq!(resp.status(), 201);
 
     let resp = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "guarded.local", "dir": "site"}))
         .send()
@@ -4272,7 +4287,7 @@ async fn pages_respect_rules_and_bans() {
     assert_eq!(resp.status(), 201);
 
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "block-secret", "enabled": true, "priority": 10,
@@ -4318,7 +4333,7 @@ async fn bot_score_and_geo_conditions() {
 
     // bot_score 条件：扫描器 UA 被拦，普通浏览器放行
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "高可疑自动化", "enabled": true, "priority": 10,
@@ -4353,7 +4368,7 @@ async fn bot_score_and_geo_conditions() {
 
     // 地理条件：没配 MMDB 就是 unknown，必须放行而不是拦截
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "只拦 CN", "enabled": true, "priority": 5,
@@ -4380,7 +4395,7 @@ async fn bot_score_and_geo_conditions() {
         "[{\"kind\":\"bot_score\",\"value\":\"120\"}]",
     ] {
         let resp = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&json!({
                 "name": "bad", "enabled": true, "priority": 20,
@@ -4396,7 +4411,10 @@ async fn bot_score_and_geo_conditions() {
     // 摘要里带上了评分与地理字段（环回请求：country 空、asn 0）
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     let logs: Value = client
-        .get(format!("{}/api/traffic/logs?minutes=5&limit=50", h.base))
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&limit=50",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -4595,7 +4613,7 @@ async fn bundled_geo_db_resolves_public_ips() {
 
     // 只拦 US：8.8.8.8 命中，其余国家放行
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "只拦 US", "enabled": true, "priority": 10,
@@ -4627,7 +4645,10 @@ async fn bundled_geo_db_resolves_public_ips() {
 
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     let logs: Value = client
-        .get(format!("{}/api/traffic/logs?minutes=5&limit=50", h.base))
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&limit=50",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -4692,7 +4713,7 @@ async fn geo_remote_enrichment_is_async_and_non_blocking() {
     .await;
 
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "只拦 CN", "enabled": true, "priority": 10,
@@ -4791,7 +4812,7 @@ async fn geo_burst_does_not_starve_the_control_plane() {
     // 控制面必须立刻可用
     let started = std::time::Instant::now();
     let resp = client
-        .post(format!("{}/api/auth/login", h.base))
+        .post(format!("{}/_console/api/auth/login", h.base))
         .json(&json!({"username": "admin", "password": "test-pass"}))
         .send()
         .await
@@ -4842,9 +4863,9 @@ async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
         "响应体不应是管理面的未授权错误：{body}"
     );
 
-    // 管理面仍然可用：没有站点接手这个 Host（127.0.0.1）时，/api/* 照旧是管理面
+    // 管理面只在控制台前缀下（本地管理端口另有根路径 /api/*，仅本机可达）
     let me: Value = client
-        .get(format!("{}/api/auth/me", h.base))
+        .get(format!("{}/_console/api/auth/me", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -4853,6 +4874,16 @@ async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
         .await
         .unwrap();
     assert_eq!(me["username"], "admin");
+
+    // 根路径 /api/* 永远归数据面：没有任何站点接手时也不是管理面（不返回 401，而是数据面的 404）
+    let resp = client
+        .get(format!("{}/api/sites", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(resp.status(), 401, "根路径 /api/* 不应再是管理面");
+    assert_eq!(resp.status(), 404, "没有站点接手时应是数据面的 404");
 
     // 控制台前缀下的管理面不受影响
     let resp = client
@@ -4866,7 +4897,7 @@ async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
     // 公共接口仍然直接可访问
     assert_eq!(
         client
-            .get(format!("{}/api/health", h.base))
+            .get(format!("{}/_console/api/health", h.base))
             .send()
             .await
             .unwrap()
@@ -4876,7 +4907,7 @@ async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
     // /metrics 仍然是受保护接口（没有令牌必须 401），只是归属判定与 /api/* 一致
     assert_eq!(
         client
-            .get(format!("{}/metrics", h.base))
+            .get(format!("{}/_console/metrics", h.base))
             .send()
             .await
             .unwrap()
@@ -4885,7 +4916,7 @@ async fn site_api_paths_are_not_shadowed_by_the_admin_api() {
     );
     assert_eq!(
         client
-            .get(format!("{}/metrics", h.base))
+            .get(format!("{}/_console/metrics", h.base))
             .bearer_auth(&token)
             .send()
             .await
@@ -4902,7 +4933,7 @@ async fn session_probe_never_401() {
     let client = reqwest::Client::new();
 
     let anon: Value = client
-        .get(format!("{}/api/auth/session", h.base))
+        .get(format!("{}/_console/api/auth/session", h.base))
         .send()
         .await
         .unwrap()
@@ -4913,7 +4944,7 @@ async fn session_probe_never_401() {
 
     let token = login(&client, &h.base).await;
     let authed: Value = client
-        .get(format!("{}/api/auth/session", h.base))
+        .get(format!("{}/_console/api/auth/session", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -4925,7 +4956,7 @@ async fn session_probe_never_401() {
 
     // 失效令牌同样只是 false，不是 401
     let bogus: Value = client
-        .get(format!("{}/api/auth/session", h.base))
+        .get(format!("{}/_console/api/auth/session", h.base))
         .bearer_auth("not-a-token")
         .send()
         .await
@@ -4963,7 +4994,7 @@ async fn geo_reload_keeps_lookups_working() {
     .await;
 
     let resp = client
-        .post(format!("{}/api/geo/reload", h.base))
+        .post(format!("{}/_console/api/geo/reload", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -4979,7 +5010,10 @@ async fn geo_reload_keeps_lookups_working() {
         .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
     let logs: Value = client
-        .get(format!("{}/api/traffic/logs?minutes=5&limit=20", h.base))
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&limit=20",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -4997,7 +5031,7 @@ async fn geo_reload_keeps_lookups_working() {
 
     // 未登录不能重载
     let resp = client
-        .post(format!("{}/api/geo/reload", h.base))
+        .post(format!("{}/_console/api/geo/reload", h.base))
         .send()
         .await
         .unwrap();
@@ -5012,7 +5046,7 @@ async fn pages_site_scope_applies_site_rules() {
     let token = login(&client, &h.base).await;
 
     let site: Value = client
-        .post(format!("{}/api/sites", h.base))
+        .post(format!("{}/_console/api/sites", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "page-owner", "serverNames": ["owner.local"],
@@ -5027,7 +5061,7 @@ async fn pages_site_scope_applies_site_rules() {
     let site_id = site["id"].as_i64().unwrap();
 
     let resp = client
-        .post(format!("{}/api/files", h.base))
+        .post(format!("{}/_console/api/files", h.base))
         .bearer_auth(&token)
         .json(&json!({"path": "scoped"}))
         .send()
@@ -5036,7 +5070,7 @@ async fn pages_site_scope_applies_site_rules() {
     assert_eq!(resp.status(), 201);
     let resp = client
         .put(format!(
-            "{}/api/files/content?path=scoped&name=index.html",
+            "{}/_console/api/files/content?path=scoped&name=index.html",
             h.base
         ))
         .bearer_auth(&token)
@@ -5048,7 +5082,7 @@ async fn pages_site_scope_applies_site_rules() {
 
     // 站点作用域的规则：只对这个站点生效
     let resp = client
-        .post(format!("{}/api/rules", h.base))
+        .post(format!("{}/_console/api/rules", h.base))
         .bearer_auth(&token)
         .json(&json!({
             "name": "本站点拦截", "siteId": site_id, "enabled": true, "priority": 10,
@@ -5061,7 +5095,7 @@ async fn pages_site_scope_applies_site_rules() {
 
     // 绑到站点
     let page: Value = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "scoped.local", "dir": "scoped", "siteId": site_id}))
         .send()
@@ -5093,7 +5127,7 @@ async fn pages_site_scope_applies_site_rules() {
 
     // 绑到不存在的站点 → 422
     let resp = client
-        .post(format!("{}/api/pages", h.base))
+        .post(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .json(&json!({"domain": "ghost.local", "dir": "scoped", "siteId": 9999}))
         .send()
@@ -5111,7 +5145,7 @@ async fn pages_list_reports_readiness() {
 
     for dir in ["ready", "bare"] {
         let resp = client
-            .post(format!("{}/api/files", h.base))
+            .post(format!("{}/_console/api/files", h.base))
             .bearer_auth(&token)
             .json(&json!({"path": dir}))
             .send()
@@ -5121,7 +5155,7 @@ async fn pages_list_reports_readiness() {
     }
     let resp = client
         .put(format!(
-            "{}/api/files/content?path=ready&name=index.html",
+            "{}/_console/api/files/content?path=ready&name=index.html",
             h.base
         ))
         .bearer_auth(&token)
@@ -5133,7 +5167,7 @@ async fn pages_list_reports_readiness() {
 
     for (domain, dir) in [("ready.local", "ready"), ("bare.local", "bare")] {
         let resp = client
-            .post(format!("{}/api/pages", h.base))
+            .post(format!("{}/_console/api/pages", h.base))
             .bearer_auth(&token)
             .json(&json!({"domain": domain, "dir": dir}))
             .send()
@@ -5143,7 +5177,7 @@ async fn pages_list_reports_readiness() {
     }
 
     let list: Value = client
-        .get(format!("{}/api/pages", h.base))
+        .get(format!("{}/_console/api/pages", h.base))
         .bearer_auth(&token)
         .send()
         .await
@@ -5190,7 +5224,7 @@ async fn evidence_carries_bot_components_and_trace_notes() {
         ("国家", r#"[{"kind":"country","value":"CN"}]"#),
     ] {
         let resp = client
-            .post(format!("{}/api/rules", h.base))
+            .post(format!("{}/_console/api/rules", h.base))
             .bearer_auth(&token)
             .json(&json!({
                 "name": name, "enabled": true, "priority": 10,
@@ -5216,7 +5250,10 @@ async fn evidence_carries_bot_components_and_trace_notes() {
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
 
     let logs: Value = client
-        .get(format!("{}/api/traffic/logs?minutes=5&limit=10", h.base))
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&limit=10",
+            h.base
+        ))
         .bearer_auth(&token)
         .send()
         .await
@@ -5227,7 +5264,7 @@ async fn evidence_carries_bot_components_and_trace_notes() {
     let id = logs.as_array().unwrap()[0]["id"].as_i64().unwrap();
 
     let detail: Value = client
-        .get(format!("{}/api/traffic/{id}/detail", h.base))
+        .get(format!("{}/_console/api/traffic/{id}/detail", h.base))
         .bearer_auth(&token)
         .send()
         .await

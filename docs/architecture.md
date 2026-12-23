@@ -142,5 +142,5 @@ CI 配置见 `.github/workflows/ci.yml`（六道闸 + 上述检查）。能力�
 | API Key | ✅ `npk_` 前缀、库里只存哈希、`admin`/`read` scope、有效期、最近使用时间 |
 | 登录限速 | ✅ IP + 账号双维度，指数退避锁定，429 + `Retry-After` |
 | 可信反代 / 真实客户端 IP | ✅ `trusted_proxies` 网段内的 `X-Forwarded-For` 才采信 |
-| Prometheus 指标 | ✅ `GET /metrics`（需鉴权） |
+| Prometheus 指标 | ✅ `GET /metrics`（需鉴权；仅管理端口与 `/_console/metrics`） |
 | 改写步骤链 / Pages / Workers / 集群 | ⛔ 本版不提供（`capabilities.yaml` 里为 `retired`，界面无入口） |
