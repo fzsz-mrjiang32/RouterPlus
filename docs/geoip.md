@@ -74,7 +74,7 @@ geoip_lookup_url = "https://your-geo-service.example/lookup/{ip}"
 
 `bot.rs::score(ua)` → 0–100，越高越像自动化。只用 UA 特征打分：
 
-| 特征 | 分数 |
+| 特征 | 默认分数（runtime 可配置） |
 | --- | --- |
 | 扫描器 / 攻击工具（sqlmap、nikto、nmap、nuclei…） | 95 |
 | 无头浏览器 / 自动化框架（HeadlessChrome、Puppeteer、Selenium…） | 80 |
@@ -83,6 +83,11 @@ geoip_lookup_url = "https://your-geo-service.example/lookup/{ip}"
 | 搜索引擎 / 社交预览爬虫（Googlebot、Bingbot、Slackbot…） | 40 |
 | 认不出来的 UA | 30 |
 | 浏览器（`Mozilla/5.0` + Chrome/Firefox/Safari/Edge） | 10 |
+
+**档位可配置（#19）**：这七个分数是各类 UA 的评分档位，进 runtime 设置
+（`botScoreEmpty` / `botScoreScanner` / `botScoreHeadless` / `botScoreClient` /
+`botScoreCrawler` / `botScoreBrowser` / `botScoreUnknown`，0–100，保存期校验，
+见 `docs/settings.md`）。保存即生效：改档位就能让同一条 `bot_score` 规则对同一个请求翻转判定。
 
 不做反向 DNS、不猜 ASN 归属：没有可靠数据源就不给分，宁可少判也不制造假信号。
 

@@ -4433,6 +4433,100 @@ async fn bot_score_and_geo_conditions() {
     assert_eq!(scanner["asn"], 0);
 }
 
+/// 评分档位可配置（#19 验收项）：改 runtime 设置后，同一请求的判定翻转。
+#[tokio::test]
+async fn bot_score_threshold_is_runtime_configurable() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "botcfg", "serverNames": ["botcfg.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    // 规则：评分 ≥ 70 就拦。爬虫档默认 40 分，Googlebot 不会被它命中。
+    let resp = client
+        .post(format!("{}/_console/api/rules", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "name": "拦自动化", "enabled": true, "priority": 10,
+            "matchMethod": "*", "matchPath": "", "action": "block", "status": 403,
+            "conditions": "[{\"kind\":\"bot_score\",\"value\":\"70\"}]"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201);
+
+    let googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+    let hit = |client: reqwest::Client, base: String| {
+        let ua = googlebot.to_string();
+        async move {
+            client
+                .get(format!("{base}/ok"))
+                .header("host", "botcfg.local")
+                .header("user-agent", ua)
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    assert_eq!(
+        hit(client.clone(), h.base.clone()).await,
+        200,
+        "爬虫档默认 40 分，不到 70"
+    );
+
+    // 把爬虫档提到 90：同一个请求、同一条规则，判定翻转成拦截
+    let resp = client
+        .put(format!("{}/_console/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"runtime": {"botScoreCrawler": 90}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["runtime"]["botScoreCrawler"], 90);
+    assert_eq!(
+        hit(client.clone(), h.base.clone()).await,
+        403,
+        "爬虫档 90 ≥ 70，翻转成拦截"
+    );
+
+    // 调回默认：又翻转回放行
+    let resp = client
+        .put(format!("{}/_console/api/settings", h.base))
+        .bearer_auth(&token)
+        .json(&json!({"runtime": {"botScoreCrawler": 40}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(hit(client.clone(), h.base.clone()).await, 200);
+
+    // 保存期校验：0–100 之外的档位整体拒绝，当前设置不变
+    for bad in [101u32, 9999] {
+        let resp = client
+            .put(format!("{}/_console/api/settings", h.base))
+            .bearer_auth(&token)
+            .json(&json!({"runtime": {"botScoreCrawler": bad}}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "档位 {bad} 越界应被拒绝");
+    }
+    assert_eq!(hit(client, h.base).await, 200, "拒绝的保存不改变判定");
+}
+
 /// GeoIP 缓存：命中结果写库，unknown 不写库；过期行会被清理。
 #[tokio::test]
 async fn geo_cache_persists_hits_only() {

@@ -263,6 +263,14 @@ pub struct RuntimeCfg {
     pub under_attack: String,
     /// ratelimit 模式下每 IP 每秒补充的令牌数（突发为 3 倍）
     pub under_attack_rps: u32,
+    /// 爬虫评分档位：空 UA / 扫描器 / 无头浏览器 / HTTP 客户端 / 爬虫 / 浏览器 / 未识别
+    pub bot_score_empty: u32,
+    pub bot_score_scanner: u32,
+    pub bot_score_headless: u32,
+    pub bot_score_client: u32,
+    pub bot_score_crawler: u32,
+    pub bot_score_browser: u32,
+    pub bot_score_unknown: u32,
 }
 
 /// 字段上限：证据采集 1 MiB、单条响应体 16 MiB、缓存 65536 个变体，足够覆盖单机场景，
@@ -273,9 +281,12 @@ const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_LOGIN_ATTEMPTS: u64 = 100;
 const MAX_LOGIN_WINDOW: u64 = 86_400;
 const MAX_LOCK_SECS: u64 = 86_400;
+/// 爬虫评分档位上限：评分本身是 0–100，档位越界没有任何意义
+const MAX_BOT_SCORE: u64 = 100;
 
 impl RuntimeCfg {
     pub fn from_config(cfg: &Config) -> Self {
+        let bot = crate::bot::ScoreConfig::default();
         Self {
             capture_max_bytes: cfg.capture_max_bytes,
             cache_max_entries: cfg.cache_max_entries,
@@ -287,6 +298,13 @@ impl RuntimeCfg {
             login_lock_max_secs: cfg.login_lock_max_secs,
             under_attack: "off".into(),
             under_attack_rps: 5,
+            bot_score_empty: bot.empty as u32,
+            bot_score_scanner: bot.scanner as u32,
+            bot_score_headless: bot.headless as u32,
+            bot_score_client: bot.client as u32,
+            bot_score_crawler: bot.crawler as u32,
+            bot_score_browser: bot.browser as u32,
+            bot_score_unknown: bot.unknown as u32,
         }
     }
 
@@ -302,6 +320,13 @@ impl RuntimeCfg {
             "loginLockMaxSecs": self.login_lock_max_secs,
             "underAttack": self.under_attack,
             "underAttackRps": self.under_attack_rps,
+            "botScoreEmpty": self.bot_score_empty,
+            "botScoreScanner": self.bot_score_scanner,
+            "botScoreHeadless": self.bot_score_headless,
+            "botScoreClient": self.bot_score_client,
+            "botScoreCrawler": self.bot_score_crawler,
+            "botScoreBrowser": self.bot_score_browser,
+            "botScoreUnknown": self.bot_score_unknown,
         })
     }
 
@@ -367,9 +392,37 @@ impl RuntimeCfg {
                     next.under_attack_rps =
                         int_field("runtime.underAttackRps", value, 1, 10_000)? as u32;
                 }
+                "botScoreEmpty" => {
+                    next.bot_score_empty =
+                        int_field("runtime.botScoreEmpty", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreScanner" => {
+                    next.bot_score_scanner =
+                        int_field("runtime.botScoreScanner", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreHeadless" => {
+                    next.bot_score_headless =
+                        int_field("runtime.botScoreHeadless", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreClient" => {
+                    next.bot_score_client =
+                        int_field("runtime.botScoreClient", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreCrawler" => {
+                    next.bot_score_crawler =
+                        int_field("runtime.botScoreCrawler", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreBrowser" => {
+                    next.bot_score_browser =
+                        int_field("runtime.botScoreBrowser", value, 0, MAX_BOT_SCORE)? as u32;
+                }
+                "botScoreUnknown" => {
+                    next.bot_score_unknown =
+                        int_field("runtime.botScoreUnknown", value, 0, MAX_BOT_SCORE)? as u32;
+                }
                 other => {
                     return Err(AppError::BadRequest(format!(
-                        "未知运行参数 `{other}`：可用键：captureMaxBytes、cacheMaxEntries、cacheMaxBodyBytes、banAllowLoopback、loginMaxAttempts、loginWindowSecs、loginLockSecs、loginLockMaxSecs、underAttack、underAttackRps"
+                        "未知运行参数 `{other}`：可用键：captureMaxBytes、cacheMaxEntries、cacheMaxBodyBytes、banAllowLoopback、loginMaxAttempts、loginWindowSecs、loginLockSecs、loginLockMaxSecs、underAttack、underAttackRps、botScoreEmpty、botScoreScanner、botScoreHeadless、botScoreClient、botScoreCrawler、botScoreBrowser、botScoreUnknown"
                     )))
                 }
             }
@@ -407,6 +460,19 @@ impl RuntimeCfg {
             window: std::time::Duration::from_secs(self.login_window_secs.max(1)),
             lock_base: std::time::Duration::from_secs(self.login_lock_secs.max(1)),
             lock_max: std::time::Duration::from_secs(self.login_lock_max_secs.max(1)),
+        }
+    }
+
+    /// 爬虫评分档位快照：数据面每次打分都从 runtime 取，保存即生效（#19）。
+    pub fn bot_scores(&self) -> crate::bot::ScoreConfig {
+        crate::bot::ScoreConfig {
+            empty: self.bot_score_empty.min(MAX_BOT_SCORE as u32) as i32,
+            scanner: self.bot_score_scanner.min(MAX_BOT_SCORE as u32) as i32,
+            headless: self.bot_score_headless.min(MAX_BOT_SCORE as u32) as i32,
+            client: self.bot_score_client.min(MAX_BOT_SCORE as u32) as i32,
+            crawler: self.bot_score_crawler.min(MAX_BOT_SCORE as u32) as i32,
+            browser: self.bot_score_browser.min(MAX_BOT_SCORE as u32) as i32,
+            unknown: self.bot_score_unknown.min(MAX_BOT_SCORE as u32) as i32,
         }
     }
 }
@@ -453,5 +519,24 @@ mod tests {
         assert!(validate_console_path("/System").is_err());
         assert!(validate_console_path("/a b").is_err());
         assert!(validate_console_path("/a//b").is_err());
+    }
+
+    #[test]
+    fn bot_score_thresholds_are_runtime_configurable() {
+        let rt = RuntimeCfg::from_config(&Config::default());
+        assert_eq!(rt.bot_scores().crawler, 40);
+        assert_eq!(rt.bot_scores().scanner, 95);
+
+        // 改档位即生效（同一快照里只有这一个字段被改）
+        let next = rt
+            .merge_json(&json!({"botScoreCrawler": 90, "botScoreBrowser": 5}))
+            .unwrap();
+        assert_eq!(next.bot_scores().crawler, 90);
+        assert_eq!(next.bot_scores().browser, 5);
+        assert_eq!(next.bot_scores().scanner, 95);
+
+        // 越界整体拒绝：不做「一半生效」
+        assert!(rt.merge_json(&json!({"botScoreScanner": 101})).is_err());
+        assert!(rt.merge_json(&json!({"botScoreScanner": -1})).is_err());
     }
 }

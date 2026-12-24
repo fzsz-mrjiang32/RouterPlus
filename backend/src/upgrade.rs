@@ -337,7 +337,7 @@ fn trace_tunnel(
         replayed_from: None,
         country,
         asn,
-        bot_score: crate::bot::score(ua),
+        bot_score: crate::bot::score(ua, &st.rt().bot_scores()),
         detail: None,
     };
     crate::traffic::emit(&st.traffic_tx, &st.metrics, event);

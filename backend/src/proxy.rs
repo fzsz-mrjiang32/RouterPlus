@@ -157,7 +157,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         // 本地库查不到：投递一次异步补询（不等待、不影响本次放行）
         st.enrich_geo(ip);
     }
-    let (bot_score, bot_components) = crate::bot::score_with_components(&ua);
+    let (bot_score, bot_components) = crate::bot::score_with_components(&ua, &st.rt().bot_scores());
 
     let mut ctx = Ctx {
         ip,

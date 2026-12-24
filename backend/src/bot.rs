@@ -76,6 +76,42 @@ const CRAWLERS: &[&str] = &[
 
 const BROWSERS: &[&str] = &["chrome/", "firefox/", "safari/", "edg/", "opr/", "trident/"];
 
+/// 各类别 UA 的评分档位：runtime 可配置（设置页保存，保存期校验 0–100）。
+///
+/// 默认值就是原来的代码内常量；调整档位即可让同一条 `bot_score` 规则
+/// 对同一请求翻转判定（#19 验收项：bounded inputs and thresholds in runtime configuration）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScoreConfig {
+    /// 空 UA
+    pub empty: i32,
+    /// 扫描器 / 攻击工具
+    pub scanner: i32,
+    /// 无头浏览器 / 自动化框架
+    pub headless: i32,
+    /// 通用 HTTP 客户端
+    pub client: i32,
+    /// 搜索引擎 / 社交预览爬虫
+    pub crawler: i32,
+    /// 浏览器
+    pub browser: i32,
+    /// 未识别的 UA
+    pub unknown: i32,
+}
+
+impl Default for ScoreConfig {
+    fn default() -> Self {
+        Self {
+            empty: 60,
+            scanner: 95,
+            headless: 80,
+            client: 70,
+            crawler: 40,
+            browser: 10,
+            unknown: 30,
+        }
+    }
+}
+
 /// 一个评分分项：为什么是这个分。
 #[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
 pub struct Component {
@@ -86,41 +122,41 @@ pub struct Component {
 }
 
 /// 打分并给出分项：分项进证据层，规则 trace 与详情都能解释「为什么是这个分」。
-pub fn score_with_components(ua: &str) -> (i32, Vec<Component>) {
-    let (score, label) = classify(ua);
+pub fn score_with_components(ua: &str, cfg: &ScoreConfig) -> (i32, Vec<Component>) {
+    let (score, label) = classify(ua, cfg);
     (score, vec![Component { label, score }])
 }
 
 /// 给一个 UA 打分：越高越像自动化。
-pub fn score(ua: &str) -> i32 {
-    classify(ua).0
+pub fn score(ua: &str, cfg: &ScoreConfig) -> i32 {
+    classify(ua, cfg).0
 }
 
 /// 返回 (分数, 命中的特征类别)；分项与总分一一对应，便于解释。
-fn classify(ua: &str) -> (i32, &'static str) {
+fn classify(ua: &str, cfg: &ScoreConfig) -> (i32, &'static str) {
     let ua = ua.trim();
     if ua.is_empty() {
         // 没有 UA：脚本或被裁剪过的客户端，比普通浏览器可疑得多
-        return (60, "空 UA");
+        return (cfg.empty, "空 UA");
     }
     let lower = ua.to_ascii_lowercase();
     if SCANNERS.iter().any(|s| lower.contains(s)) {
-        return (95, "扫描器 / 攻击工具");
+        return (cfg.scanner, "扫描器 / 攻击工具");
     }
     if HEADLESS.iter().any(|s| lower.contains(s)) {
-        return (80, "无头浏览器 / 自动化框架");
+        return (cfg.headless, "无头浏览器 / 自动化框架");
     }
     if CLIENTS.iter().any(|s| lower.contains(s)) {
-        return (70, "通用 HTTP 客户端");
+        return (cfg.client, "通用 HTTP 客户端");
     }
     if CRAWLERS.iter().any(|s| lower.contains(s)) {
-        return (40, "搜索引擎 / 预览爬虫");
+        return (cfg.crawler, "搜索引擎 / 预览爬虫");
     }
     if lower.starts_with("mozilla/") && BROWSERS.iter().any(|b| lower.contains(b)) {
-        return (10, "浏览器");
+        return (cfg.browser, "浏览器");
     }
     // 认不出来：不冒充「正常浏览器」，给中性偏可疑
-    (30, "未识别的 UA")
+    (cfg.unknown, "未识别的 UA")
 }
 
 #[cfg(test)]
@@ -129,39 +165,57 @@ mod tests {
 
     #[test]
     fn known_signals() {
-        assert_eq!(score(""), 60);
-        assert_eq!(score("sqlmap/1.7"), 95);
-        assert_eq!(score("Mozilla/5.0 (X11) HeadlessChrome/120"), 80);
-        assert_eq!(score("curl/8.4.0"), 70);
+        let cfg = ScoreConfig::default();
+        assert_eq!(score("", &cfg), 60);
+        assert_eq!(score("sqlmap/1.7", &cfg), 95);
+        assert_eq!(score("Mozilla/5.0 (X11) HeadlessChrome/120", &cfg), 80);
+        assert_eq!(score("curl/8.4.0", &cfg), 70);
         assert_eq!(
-            score("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+            score(
+                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+                &cfg
+            ),
             40
         );
         assert_eq!(
-            score("Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120 Safari/537.36"),
+            score(
+                "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+                &cfg
+            ),
             10
         );
-        assert_eq!(score("weird-thing/1.0"), 30);
+        assert_eq!(score("weird-thing/1.0", &cfg), 30);
     }
 
     #[test]
     fn components_explain_the_score() {
-        let (score, parts) = score_with_components("sqlmap/1.7");
+        let cfg = ScoreConfig::default();
+        let (score, parts) = score_with_components("sqlmap/1.7", &cfg);
         assert_eq!(score, 95);
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].label, "扫描器 / 攻击工具");
         assert_eq!(parts[0].score, 95);
 
-        let (score, parts) = score_with_components("");
+        let (score, parts) = score_with_components("", &cfg);
         assert_eq!(score, 60);
         assert_eq!(parts[0].label, "空 UA");
     }
 
     #[test]
     fn score_stays_in_range_and_is_case_insensitive() {
+        let cfg = ScoreConfig::default();
         for ua in ["SQLMAP", "CURL/8", "Mozilla/5.0 Firefox/120", ""] {
-            let s = score(ua);
+            let s = score(ua, &cfg);
             assert!((0..=100).contains(&s), "{ua} → {s}");
         }
+    }
+
+    #[test]
+    fn thresholds_come_from_config_not_constants() {
+        // 同一 UA，换一档评分就变：判定跟着配置走，不跟代码走（#19）
+        let mut cfg = ScoreConfig::default();
+        assert_eq!(score("Googlebot/2.1", &cfg), 40);
+        cfg.crawler = 90;
+        assert_eq!(score("Googlebot/2.1", &cfg), 90);
     }
 }

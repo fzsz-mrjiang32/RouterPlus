@@ -38,6 +38,13 @@ const runtime = reactive<RuntimeSettings>({
   loginWindowSecs: 300,
   loginLockSecs: 60,
   loginLockMaxSecs: 1800,
+  botScoreEmpty: 60,
+  botScoreScanner: 95,
+  botScoreHeadless: 80,
+  botScoreClient: 70,
+  botScoreCrawler: 40,
+  botScoreBrowser: 10,
+  botScoreUnknown: 30,
 })
 
 const captureOff = computed(() => runtime.captureMaxBytes === 0)
@@ -228,6 +235,64 @@ onMounted(load)
           >保存登录限速</n-button>
         </n-form-item>
       </n-form>
+    </n-card>
+
+    <n-card :bordered="false" size="small" title="爬虫评分" class="section">
+      <n-form label-placement="left" label-width="104" :show-feedback="false">
+        <n-grid :cols="1" :x-gap="12" responsive="screen" item-responsive>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="空 UA">
+              <n-input-number v-model:value="runtime.botScoreEmpty" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="扫描器">
+              <n-input-number v-model:value="runtime.botScoreScanner" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="无头浏览器">
+              <n-input-number v-model:value="runtime.botScoreHeadless" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="HTTP 客户端">
+              <n-input-number v-model:value="runtime.botScoreClient" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="爬虫">
+              <n-input-number v-model:value="runtime.botScoreCrawler" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="浏览器">
+              <n-input-number v-model:value="runtime.botScoreBrowser" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+          <n-grid-item span="1 s:1">
+            <n-form-item label="未识别">
+              <n-input-number v-model:value="runtime.botScoreUnknown" :min="0" :max="100" class="grow" />
+            </n-form-item>
+          </n-grid-item>
+        </n-grid>
+        <n-form-item label=" ">
+          <n-button
+            size="small"
+            type="primary"
+            :loading="saving === 'botscore'"
+            @click="saveRuntime(
+              [
+                'botScoreEmpty', 'botScoreScanner', 'botScoreHeadless',
+                'botScoreClient', 'botScoreCrawler', 'botScoreBrowser', 'botScoreUnknown',
+              ],
+              '爬虫评分已生效',
+              'botscore',
+            )"
+          >保存爬虫评分</n-button>
+        </n-form-item>
+      </n-form>
+      <div class="hint">各类 UA 的评分档位（0–100）；规则条件「爬虫评分 ≥ 阈值」按此分判定，保存即生效。</div>
     </n-card>
 
     <n-card :bordered="false" size="small" title="Under Attack" class="section">

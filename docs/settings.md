@@ -23,6 +23,17 @@
 | `loginLockMaxSecs` | 1800 | 1 ~ 86400 | 锁定时长上限，不得小于 `loginLockSecs` |
 | `underAttack` | off | off / challenge / ratelimit | Under Attack 模式：关闭 / 挑战页 / 按 IP 限速 |
 | `underAttackRps` | 5 | 1 ~ 10000 | 限速模式下每 IP 每秒补充的令牌数（突发 = 3 倍） |
+| `botScoreEmpty` | 60 | 0 ~ 100 | 空 UA 的爬虫评分档位 |
+| `botScoreScanner` | 95 | 0 ~ 100 | 扫描器 / 攻击工具 UA 的评分档位 |
+| `botScoreHeadless` | 80 | 0 ~ 100 | 无头浏览器 / 自动化框架 UA 的评分档位 |
+| `botScoreClient` | 70 | 0 ~ 100 | 通用 HTTP 客户端（curl、wget 等）的评分档位 |
+| `botScoreCrawler` | 40 | 0 ~ 100 | 搜索引擎 / 社交预览爬虫（Googlebot 等）的评分档位 |
+| `botScoreBrowser` | 10 | 0 ~ 100 | 浏览器 UA 的评分档位 |
+| `botScoreUnknown` | 30 | 0 ~ 100 | 未识别 UA 的评分档位 |
+
+爬虫评分的档位就是「这个类别的 UA 打几分」：规则条件 `bot_score ≥ 阈值` 与证据层都按当前档位打分，
+改档位保存即生效——同一条规则对同一个请求可能因此翻转判定（例如把爬虫档从 40 提到 90 后，
+`bot_score ≥ 70` 的规则会开始拦截 Googlebot）。语义见 `docs/geoip.md`。
 
 ## Under Attack
 

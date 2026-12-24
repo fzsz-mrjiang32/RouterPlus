@@ -457,13 +457,13 @@ capabilities:
     note: 配置 geoip_lookup_url 才启用；只 spawn，同 IP 去重 + 在途上限 32 + 3 秒超时；失败即 unknown
 
   - id: bot.score
-    title: 爬虫评分（0–100，写进流量摘要，可作为规则条件）
+    title: 爬虫评分（0–100，写进流量摘要，可作为规则条件，档位 runtime 可配置）
     status: implemented
-    surface: ["console:traffic", "rest:/api/traffic/logs", "data-plane:bot_score"]
+    surface: ["console:traffic", "rest:/api/traffic/logs", "rest:/api/settings", "data-plane:bot_score"]
     plane: backend/src/bot.rs:pub fn score
-    e2e: bot_score_and_geo_conditions
+    e2e: bot_score_threshold_is_runtime_configurable
     since: "neo-2.0.0-a15"
-    note: 只用 UA 特征打分，不做反向 DNS / ASN 猜测；只作条件与展示，不单独拦截；分项进证据层，匹配链写明得分与阈值
+    note: 只用 UA 特征打分，不做反向 DNS / ASN 猜测；只作条件与展示，不单独拦截；分项进证据层，匹配链写明得分与阈值；七档评分（botScore*）进 runtime 设置，保存即生效（#19）
 
   - id: api.health
     title: 健康检查

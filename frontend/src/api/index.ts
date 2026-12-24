@@ -31,6 +31,13 @@ export interface RuntimeSettings {
   loginWindowSecs: number
   loginLockSecs: number
   loginLockMaxSecs: number
+  botScoreEmpty: number
+  botScoreScanner: number
+  botScoreHeadless: number
+  botScoreClient: number
+  botScoreCrawler: number
+  botScoreBrowser: number
+  botScoreUnknown: number
 }
 
 interface ApiResult<T> {
