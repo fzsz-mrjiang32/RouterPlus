@@ -52,6 +52,8 @@ pub struct Rule {
     pub updated_at: i64,
     /// JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND
     pub conditions: String,
+    /// JSON：[{target,op,name,value}] 有序步骤；target = req.header | req.path | resp.header | resp.status，语义见 ADR 0006
+    pub rewrite: String,
 }
 
 /// Page：托管文件根下的一个目录 + 一个域名；数据面只服务 GET/HEAD，不列目录。

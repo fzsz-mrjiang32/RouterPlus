@@ -493,11 +493,13 @@ capabilities:
   # ── 明确未交付的能力（界面/路由上不存在，文档与 release note 也不承诺）──
   # 这些不是「以后再说」，而是「当前版本没有」——按 §10 的下线定义登记。
   - id: rule.rewrite.steps
-    title: 改写步骤链（请求头/体/响应头/体逐步改写）
-    status: retired
-    surface: ["data-plane:rules.rewrite_chain"]
-    reason: rewrite 版只做四种终止动作；改写链没有数据面实现，界面也不提供
-    replacement: null
+    title: 改写步骤链（req.header / req.path / resp.header / resp.status，有序、保存期校验、trace 可解释）
+    status: implemented
+    surface: ["console:site-rules", "rest:/api/rules", "data-plane:rules.rewrite_chain"]
+    plane: backend/src/rewrite.rs:pub fn apply_request
+    e2e: rewrite_steps_request_and_response
+    since: "neo-2.0.0-a15"
+    note: ADR 0006；只对 proxy 动作生效；逐跳头与框架自管头保存期拒绝；resp.body / req.query 刻意不做（见 ADR「刻意不做」清单）
 
   - id: pages.runtime
     title: Pages（托管目录挂到域名：index / SPA 兜底 / 不列目录 / 只 GET-HEAD）

@@ -20,6 +20,7 @@ pub mod pages;
 pub mod procstat;
 pub mod proxy;
 pub mod ratelimit;
+pub mod rewrite;
 pub mod rules;
 pub mod state;
 pub mod store;

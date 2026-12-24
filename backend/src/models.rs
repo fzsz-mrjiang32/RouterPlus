@@ -33,6 +33,9 @@ pub struct RuleInput {
     /// JSON 数组：[{kind:"ip|path|ua|query", value:"..."}]
     #[serde(default = "default_conditions")]
     pub conditions: String,
+    /// 改写步骤链（ADR 0006）：[{target,op,name,value}]，只对 proxy 生效
+    #[serde(default)]
+    pub rewrite: String,
     pub site_id: Option<i64>,
     pub name: String,
     #[serde(default = "default_true")]

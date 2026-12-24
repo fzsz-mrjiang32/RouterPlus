@@ -88,6 +88,18 @@ async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
             }),
         )
         .route("/echo-body", post(|body: String| async move { body }))
+        // 带标记头的响应，用于验证响应改写步骤（#17）
+        .route(
+            "/stamped",
+            get(|| async {
+                let mut resp = (StatusCode::OK, "stamped").into_response();
+                resp.headers_mut()
+                    .insert("x-mark", HeaderValue::from_static("original"));
+                resp.headers_mut()
+                    .insert("x-dropme", HeaderValue::from_static("yes"));
+                resp
+            }),
+        )
         .route(
             "/echo",
             get(|headers: HeaderMap| async move {
@@ -4525,6 +4537,244 @@ async fn bot_score_threshold_is_runtime_configurable() {
         assert_eq!(resp.status(), 422, "档位 {bad} 越界应被拒绝");
     }
     assert_eq!(hit(client, h.base).await, 200, "拒绝的保存不改变判定");
+}
+
+/// 改写步骤链（#17 / ADR 0006）：请求改写、路径替换、响应改写、trace 可解释。
+#[tokio::test]
+async fn rewrite_steps_request_and_response() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    create_site(
+        &client,
+        &h.base,
+        &token,
+        json!({
+            "name": "rw", "serverNames": ["rw.local"],
+            "upstreamScheme": "http", "upstreamHost": "127.0.0.1", "upstreamPort": h.upstream_port
+        }),
+    )
+    .await;
+
+    let create = |client: reqwest::Client, body: Value| {
+        let base = h.base.clone();
+        let token = token.clone();
+        async move {
+            client
+                .post(format!("{base}/_console/api/rules"))
+                .bearer_auth(&token)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    // 规则 1：/api → / 回源，带请求头改写 + 响应状态改写
+    let resp = create(
+        client.clone(),
+        json!({
+            "name": "rw-api", "enabled": true, "priority": 10,
+            "matchMethod": "GET", "matchPath": "/api", "action": "proxy", "target": "",
+            "rewrite": r#"[
+                {"target": "req.header", "op": "set", "name": "x-auth-user", "value": "alice"},
+                {"target": "req.header", "op": "remove", "name": "cookie"},
+                {"target": "req.path", "op": "replacePrefix", "value": "/"},
+                {"target": "resp.status", "op": "set", "value": "201"}
+            ]"#
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), 201, "带改写链的规则应创建成功");
+
+    // /api/echo 改写前缀后打到上游 /echo：路径替换生效（不替换会 404）
+    let echo = client
+        .get(format!("{}/api/echo", h.base))
+        .header("host", "rw.local")
+        .header("cookie", "session=secret")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(echo.status(), 201, "resp.status 改写生效：201 而非 200");
+    assert_ne!(
+        echo.headers()
+            .get("x-auth-user")
+            .map(|v| v.to_str().unwrap()),
+        Some("alice"),
+        "改的是上游请求头，不是响应头"
+    );
+    let body_text = echo.text().await.unwrap();
+    let headers: Value = serde_json::from_str(&body_text)
+        .unwrap_or_else(|e| panic!("上游回显应可解析：{e}，body={body_text:?}"));
+    assert_eq!(headers["x-auth-user"], "alice", "请求头改写后到达上游");
+    assert!(headers.get("cookie").is_none(), "请求头删除后不应到达上游");
+
+    // 规则 2：/stamp 响应头改写
+    let resp = create(
+        client.clone(),
+        json!({
+            "name": "rw-stamp", "enabled": true, "priority": 10,
+            "matchMethod": "GET", "matchPath": "/stamp", "action": "proxy", "target": "",
+            "rewrite": r#"[
+                {"target": "req.path", "op": "replacePrefix", "value": "/stamped"},
+                {"target": "resp.header", "op": "set", "name": "x-mark", "value": "rewritten"},
+                {"target": "resp.header", "op": "remove", "name": "x-dropme"}
+            ]"#
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+
+    let stamped = client
+        .get(format!("{}/stamp", h.base))
+        .header("host", "rw.local")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stamped.status(), 200);
+    assert_eq!(stamped.headers().get("x-mark").unwrap(), "rewritten");
+    assert!(
+        stamped.headers().get("x-dropme").is_none(),
+        "响应头删除生效"
+    );
+
+    // 保存期校验：未知目标 / 受保护头 / 前缀缺失一律 422
+    for bad in [
+        json!({"name":"bad1","matchMethod":"*","matchPath":"/x","action":"proxy",
+               "rewrite":r#"[{"target":"req.body","op":"set","value":"x"}]"#}),
+        json!({"name":"bad2","matchMethod":"*","matchPath":"/x","action":"proxy",
+               "rewrite":r#"[{"target":"req.header","op":"set","name":"host","value":"evil"}]"#}),
+        json!({"name":"bad3","matchMethod":"*","matchPath":"","action":"proxy",
+               "rewrite":r#"[{"target":"req.path","op":"replacePrefix","value":"/v2"}]"#}),
+        json!({"name":"bad4","matchMethod":"*","matchPath":"/x","action":"proxy",
+               "rewrite":r#"[{"target":"resp.status","op":"set","value":"999"}]"#}),
+    ] {
+        let resp = create(client.clone(), bad.clone()).await;
+        assert_eq!(resp.status(), 422, "非法改写步骤应被拒绝：{bad}");
+    }
+
+    // trace 可解释：匹配链里能看到应用与跳过的改写
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&host=rw.local&limit=50",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let rows = logs.as_array().unwrap();
+    let echo_row = rows
+        .iter()
+        .find(|r| r["path"] == "/api/echo")
+        .unwrap_or_else(|| panic!("找不到 /api/echo 的流量：{rows:?}"));
+    let detail: Value = client
+        .get(format!(
+            "{}/_console/api/traffic/{}/detail",
+            h.base, echo_row["id"]
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let trace: Value = serde_json::from_str(detail["ruleTrace"].as_str().unwrap()).unwrap();
+    let winner = trace
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["matched"] == true)
+        .unwrap_or_else(|| panic!("没有命中步骤：{trace}"));
+    let rewrite_notes: Vec<&str> = winner["rewrite"]
+        .as_array()
+        .expect("命中步骤要带改写 note")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        rewrite_notes
+            .iter()
+            .any(|n| n.contains("req.path /api* → /*")),
+        "路径替换要写进 trace：{rewrite_notes:?}"
+    );
+    assert!(
+        rewrite_notes
+            .iter()
+            .any(|n| n.contains("x-auth-user = alice")),
+        "请求头改写要写进 trace：{rewrite_notes:?}"
+    );
+
+    // 非 proxy 动作的改写不静默：trace 写明跳过原因
+    let resp = create(
+        client.clone(),
+        json!({
+            "name": "rw-blocked", "enabled": true, "priority": 5,
+            "matchMethod": "GET", "matchPath": "/deny", "action": "block", "status": 403,
+            "rewrite": r#"[{"target": "req.header", "op": "set", "name": "x-nope", "value": "1"}]"#
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    client
+        .get(format!("{}/deny", h.base))
+        .header("host", "rw.local")
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let logs: Value = client
+        .get(format!(
+            "{}/_console/api/traffic/logs?minutes=5&host=rw.local&limit=50",
+            h.base
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let deny_row = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == "/deny")
+        .unwrap();
+    let detail: Value = client
+        .get(format!(
+            "{}/_console/api/traffic/{}/detail",
+            h.base, deny_row["id"]
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let trace: Value = serde_json::from_str(detail["ruleTrace"].as_str().unwrap()).unwrap();
+    let winner = trace
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["matched"] == true)
+        .unwrap();
+    let notes: Vec<&str> = winner["rewrite"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert!(
+        notes.iter().any(|n| n.contains("跳过：动作 block 不回源")),
+        "block 动作的改写要写明跳过：{notes:?}"
+    );
 }
 
 /// GeoIP 缓存：命中结果写库，unknown 不写库；过期行会被清理。

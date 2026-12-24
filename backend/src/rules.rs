@@ -48,6 +48,8 @@ pub fn validate(input: &RuleInput) -> Result<(), AppError> {
         ));
     }
     validate_conditions(&input.conditions)?;
+    crate::rewrite::validate(&input.rewrite, input.match_path.trim())
+        .map_err(|e| AppError::invalid("rewrite", "invalid_rewrite", e))?;
     let target = input.target.trim();
     match input.action.as_str() {
         "redirect" if !(target.is_empty() || is_url(target) || target.starts_with('/')) => {
@@ -235,6 +237,8 @@ pub struct CompiledRule {
     pub status: u16,
     /// 额外条件（AND）：ip / path / ua / query
     pub conditions: Vec<Condition>,
+    /// 改写步骤链（ADR 0006）：按数组顺序执行，只对 proxy 生效
+    pub rewrite: Vec<crate::rewrite::Step>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -403,6 +407,7 @@ impl RuleSet {
                     target: r.target.clone(),
                     status: r.status.clamp(0, 999) as u16,
                     conditions: parse_conditions(&r.conditions),
+                    rewrite: crate::rewrite::parse(&r.rewrite, r.match_path.trim()),
                 })
             })
             .collect();
@@ -523,6 +528,7 @@ impl RuleSet {
                 executed: false,
                 duration_us: elapsed.as_micros() as u64,
                 duration_ns: elapsed.as_nanos() as u64,
+                rewrite: Vec::new(),
             });
             if reason.is_empty() {
                 return (Some(r), steps);
@@ -549,6 +555,9 @@ pub struct TraceStep {
     /// 纳秒：真实精度，避免所有步骤都显示 0 µs（#24）
     #[serde(default)]
     pub duration_ns: u64,
+    /// 命中规则的改写步骤结果（ADR 0006）：应用 / 跳过 + 原因
+    #[serde(default)]
+    pub rewrite: Vec<String>,
 }
 
 #[cfg(test)]
@@ -575,6 +584,7 @@ mod tests {
             target: String::new(),
             status: 0,
             conditions: "[]".into(),
+            rewrite: "[]".into(),
             created_at: 0,
             updated_at: 0,
         }
@@ -665,6 +675,7 @@ mod tests {
             target: target.into(),
             status,
             conditions: "[]".into(),
+            rewrite: "[]".into(),
         }
     }
 

@@ -55,6 +55,7 @@ entities:
       - { name: created_at, type: int }
       - { name: updated_at, type: int }
       - { name: conditions, type: string, doc: "JSON：[{kind,value}]，kind = ip | path | ua | query | country | asn | bot_score；与 method/path 是 AND" }
+      - { name: rewrite, type: string, doc: "JSON：[{target,op,name,value}] 有序步骤；target = req.header | req.path | resp.header | resp.status，语义见 ADR 0006" }
 
   - name: Page
     table: pages

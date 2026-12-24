@@ -18,8 +18,8 @@
 头像、按 IP 流量、文件管理，**外加 a15 的 Pages、GeoIP（MMDB 随包 + 热重载）、爬虫评分**。
 控制台真人走查发现的 #22–#27 已全部修复并关闭；**对外端口的管理面已完全收进控制台前缀**
 （根路径 `/api/*`、`/health`、`/metrics` 一律归数据面）。
-仍未做：#17 改写步骤链、#18 ACME（都是 `retired` 功能，要做先写 ADR）、
-#19 剩下的「评分阈值可配置」（反向 DNS 刻意不做，没有可靠数据源）。
+本轮新增：#19 评分档位 runtime 可配置、#17 改写步骤链（ADR 0006）、#20/#21 关闭。
+仍未做：#18 ACME（`retired`，要做先写 ADR）；反向 DNS 刻意不做（没有可靠数据源）。
 
 ---
 
@@ -158,7 +158,8 @@ capabilities.yaml            66 条能力（56 implemented / 10 retired）
 | `files.manage` | implemented | `files_crud_and_rejects_escape` |
 | `profile.avatar` | implemented | `avatar_is_stored_server_side` |
 | `waf.crud` / `waf.save_validation` / `waf.site_scope` | **retired** | replacement = `rule.conditions` |
-| `rule.rewrite.steps` / `worker.runtime` / `cluster.sync` / `managed_files` / `ota.apply` / `graphql.compat` / `cert.acme` | retired | 见 YAML reason（#17 = `rule.rewrite.steps`，#18 = `cert.acme`） |
+| `worker.runtime` / `cluster.sync` / `managed_files` / `ota.apply` / `graphql.compat` / `cert.acme` | retired | 见 YAML reason（#18 = `cert.acme`） |
+| `rule.rewrite.steps` | **implemented**（ADR 0006） | `rewrite_steps_request_and_response` |
 
 契约要点（违反即回退）：
 - 新能力必须 `implemented` + `plane`（文件:符号）+ `e2e`；没有假成功；
@@ -240,12 +241,9 @@ Issue 状态（2026-12-24）：
 - 已关闭：#2–#16（历史，逐条证据见 `docs/releases/neo-2.0.0-a8.md`）、**#22–#27（本轮，每条评论带提交号）**。
   #22 先按「Host 归属」关了一次（`46be2e5`），随后被 `cac069f` 的严格版取代并补了评论——**以严格版为准**。
 - 仍 open：
-  - **#17 改写步骤链**、**#18 ACME**：都是 `capabilities.yaml` 里明确 `retired` 的功能，不是缺陷；
-    要做必须先写 ADR（能力状态 `retired → planned → implemented`），再按「迁移 → 数据面 → e2e」推进。
-  - **#19 爬虫评分**：本轮补了分项证据 + 匹配链 note；**还差「阈值 runtime 可配置」**；
-    反向 DNS 刻意不做（没有可靠数据源，不制造假信号）——如果要做，先在 issue 里确认数据源。
-  - **#20 Pages / #21 GeoIP**：实现与评论都已补齐（站点作用域、`ready`、热重载、unknown 记录），
-    等确认后可直接关闭。
+  - **#17 改写步骤链**：已交付（ADR 0006 + 迁移 0019 + 数据面 + 界面 + e2e），待确认后关闭。
+  - **#19 爬虫评分**：已交付（七档评分进 runtime 设置，`bot_score_threshold_is_runtime_configurable`），已关闭。
+  - **#20 Pages / #21 GeoIP**：实现与评论已补齐，确认后可直接关闭。
 
 ---
 
@@ -254,28 +252,13 @@ Issue 状态（2026-12-24）：
 > Pages（`pages.runtime`）与 GeoIP + 爬虫评分（`geo.*` / `bot.score`）已在 a15 实现并转 `implemented`，
 > 设计依据仍是 `docs/adr/0005-files-and-pages.md` 与 `docs/adr/0004-rule-conditions-geo.md`。
 
-### 9.1 #19 评分阈值可配置（建议先做，改动小）
-
-- 现状：阈值是 `backend/src/bot.rs` 里的常量；匹配链 `note` 已写明「得分 vs 阈值」。
-- 待做：阈值进 runtime 设置（`schema/rp.model.yaml` → `cargo xtask model gen` → RuntimeCfg → 设置页 + 保存期校验），
-  e2e 覆盖「改阈值后同一请求的判定翻转」；能力/文档同步。
-- **反向 DNS 刻意不做**：没有可靠数据源，不想制造假信号。要做先在 issue 里确认数据源与缓存策略。
-
-### 9.2 #17 改写步骤链（`rule.rewrite.steps`，retired）
-
-- 现状：rewrite 版只做四种终止动作；改写链没有数据面实现，界面也不提供。
-- 要做：先写 ADR（步骤模型、全序与优先级、trace 怎么表达、与 Pages / 缓存 / 回源的交互），能力状态按契约
-  `retired → planned（带 issue）→ implemented`，再按「迁移 → 数据面 → e2e → 界面」推进。
-
-### 9.3 #18 ACME（`cert.acme`，retired）
+### 9.1 #18 ACME（`cert.acme`，retired）
 
 - 现状：证书走 `cert.tls`（自签 + 手动上传），私钥 AES-256-GCM 存 `data/keyring.key`。
 - 要做：先写 ADR（签发 / 续期 / 私钥落盘 / 失败退避 / 速率限制 / 回滚），再实现；注意沙箱通常不能联网，
   e2e 要用本地假 ACME 服务，别依赖真实 Let's Encrypt。
 
-### 9.4 收尾与其他
-
-- **#20 Pages / #21 GeoIP**：实现与评论已补齐，确认后可直接关闭。
+### 9.2 收尾与其他
 - 回放不支持二进制 / 分块请求体（会 422，明确拒绝）。
 - 前端交互测试 8 个 spec / 28 条，但没有覆盖率门槛（waiver 0004 已关闭）。
 - `docs/main-port-plan.md` 是历史计划文档，**不要当成现状**；现状以本文与 `docs/architecture.md` 为准。
@@ -361,6 +344,7 @@ cargo xtask openapi gen && (cd frontend && pnpm gen:api)
 - `docs/release-process.md` —— 版本号、迁移 up/down 约定、release note 四段
 - `docs/main-port-plan.md` —— **历史**计划文档，不要当现状
 - `docs/adr/0001-engineering-gates.md`、`0002-rule-order-priority-first.md`
-- `docs/adr/0004-rule-conditions-geo.md` —— Geo / 评分（已实施，剩阈值可配置）
+- `docs/adr/0004-rule-conditions-geo.md` —— Geo / 评分（已实施，含 runtime 档位）
 - `docs/adr/0005-files-and-pages.md` —— Pages 设计（已实施）
+- `docs/adr/0006-rule-rewrite-steps.md` —— 改写步骤链设计（已实施）
 - `docs/releases/neo-2.0.0-a*.md` —— 每个版本的变更/迁移/回滚/已知问题（a15 含 #22 破坏性变更）

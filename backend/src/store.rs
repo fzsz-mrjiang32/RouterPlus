@@ -153,12 +153,13 @@ fn map_rule(r: &SqliteRow) -> Rule {
         target: r.get("target"),
         status: r.get("status"),
         conditions: r.get("conditions"),
+        rewrite: r.get("rewrite"),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
     }
 }
 
-const RULE_COLS: &str = "id, site_id, name, enabled, priority, match_method, match_path, action, target, status, conditions, created_at, updated_at";
+const RULE_COLS: &str = "id, site_id, name, enabled, priority, match_method, match_path, action, target, status, conditions, rewrite, created_at, updated_at";
 
 pub async fn list_rules(pool: &SqlitePool) -> AppResult<Vec<Rule>> {
     let rows = sqlx::query(&format!(
@@ -181,8 +182,8 @@ pub async fn create_rule(pool: &SqlitePool, input: &RuleInput) -> AppResult<Rule
     validate_rule(input)?;
     let ts = now();
     let res = sqlx::query(
-        "INSERT INTO rules(site_id, name, enabled, priority, match_method, match_path, action, target, status, conditions, created_at, updated_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO rules(site_id, name, enabled, priority, match_method, match_path, action, target, status, conditions, rewrite, created_at, updated_at)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(input.site_id)
     .bind(input.name.trim())
@@ -194,6 +195,7 @@ pub async fn create_rule(pool: &SqlitePool, input: &RuleInput) -> AppResult<Rule
     .bind(&input.target)
     .bind(input.status)
     .bind(&input.conditions)
+    .bind(&input.rewrite)
     .bind(ts)
     .bind(ts)
     .execute(pool)
@@ -207,7 +209,7 @@ pub async fn create_rule(pool: &SqlitePool, input: &RuleInput) -> AppResult<Rule
 pub async fn update_rule(pool: &SqlitePool, id: i64, input: &RuleInput) -> AppResult<Rule> {
     validate_rule(input)?;
     let res = sqlx::query(
-        "UPDATE rules SET site_id=?, name=?, enabled=?, priority=?, match_method=?, match_path=?, action=?, target=?, status=?, conditions=?, updated_at=? WHERE id=?",
+        "UPDATE rules SET site_id=?, name=?, enabled=?, priority=?, match_method=?, match_path=?, action=?, target=?, status=?, conditions=?, rewrite=?, updated_at=? WHERE id=?",
     )
     .bind(input.site_id)
     .bind(input.name.trim())
@@ -219,6 +221,7 @@ pub async fn update_rule(pool: &SqlitePool, id: i64, input: &RuleInput) -> AppRe
     .bind(&input.target)
     .bind(input.status)
     .bind(&input.conditions)
+    .bind(&input.rewrite)
     .bind(now())
     .bind(id)
     .execute(pool)

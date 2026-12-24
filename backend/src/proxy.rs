@@ -95,7 +95,7 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     } else {
         None
     };
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
 
     let peer = parts
         .extensions
@@ -246,10 +246,30 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
             last.executed = true;
         }
     }
-    // 只保留前 50 步，避免规则很多时把证据层撑大
-    let bounded: Vec<_> = trace.into_iter().take(50).collect();
-    ctx.rule_trace = serde_json::to_string(&bounded).unwrap_or_else(|_| "[]".into());
-    if let Some(rule) = winning {
+    // 改写步骤（ADR 0006）：只对 proxy 生效。生效前暂不落 trace——
+    // 应用/跳过的结果要等执行点才知道；其他动作在这里就把「跳过」写清楚。
+    let pending_rewrite = winning
+        .as_ref()
+        .filter(|r| r.action == Action::Proxy && !r.rewrite.is_empty())
+        .cloned();
+    if pending_rewrite.is_none() {
+        let notes = match winning.as_ref().filter(|r| !r.rewrite.is_empty()) {
+            Some(r) => r
+                .rewrite
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{}（跳过：动作 {} 不回源）",
+                        s.describe(),
+                        rule_action_name(r.action)
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        ctx.rule_trace = trace_with_rewrite(&mut trace, notes);
+    }
+    if let Some(rule) = &winning {
         ctx.rule_id = Some(rule.id);
         match rule.action {
             Action::Block => {
@@ -296,6 +316,12 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
 
     // 4.5) Pages：静态文件运行时（只 GET/HEAD，不列目录，SPA 兜底）
     if let Some(page) = &page {
+        if let Some(rule) = &pending_rewrite {
+            ctx.rule_trace = trace_with_rewrite(
+                &mut trace,
+                skipped_rewrite_notes(rule, "Pages 接管，改写不适用"),
+            );
+        }
         if client_upgrade.is_some() {
             let resp = text_response(StatusCode::METHOD_NOT_ALLOWED, "Pages 不支持协议升级");
             return finish(&st, &ctx, resp, None, false, started, None).await;
@@ -312,19 +338,48 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
 
     // 5) 需要站点才能继续
     let Some(site) = site else {
+        if let Some(rule) = &pending_rewrite {
+            ctx.rule_trace =
+                trace_with_rewrite(&mut trace, skipped_rewrite_notes(rule, "没有站点，不回源"));
+        }
         let resp = text_response(StatusCode::NOT_FOUND, "未匹配到站点");
         return finish(&st, &ctx, resp, None, false, started, None).await;
     };
 
     // 6) 协议升级：交给隧道模块，缓存/压缩都不参与
     if let Some(up) = client_upgrade {
+        if let Some(rule) = &pending_rewrite {
+            ctx.rule_trace = trace_with_rewrite(
+                &mut trace,
+                skipped_rewrite_notes(rule, "协议升级不执行改写"),
+            );
+        }
         st.metrics.inc(&st.metrics.upgrades);
         let resp = crate::upgrade::tunnel(&st, &parts, &site, up, ip, &ctx.ua).await;
         return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
     }
 
+    // 6.5) 请求改写（ADR 0006）：在缓存查找与回源之前，改写后的路径参与缓存键与上游 URL
+    let mut eff_path = path.clone();
+    let mut resp_pending: Vec<crate::rewrite::Step> = Vec::new();
+    let mut rewrite_notes: Vec<String> = Vec::new();
+    if let Some(rule) = &pending_rewrite {
+        let outcome = crate::rewrite::apply_request(
+            &rule.rewrite,
+            &path,
+            rule.match_path.trim(),
+            &mut parts.headers,
+        );
+        if let Some(p) = outcome.new_path {
+            eff_path = p;
+        }
+        resp_pending = outcome.pending;
+        rewrite_notes = outcome.notes;
+        ctx.rule_trace = trace_with_rewrite(&mut trace, rewrite_notes.clone());
+    }
+
     // 7) 响应缓存（仅匿名 GET、站点开启缓存）
-    let cache_key = format!("{}|{}|{}", host, path, query);
+    let cache_key = format!("{}|{}|{}", host, eff_path, query);
     let cacheable_req = method == Method::GET
         && site.cache_enabled
         && !parts.headers.contains_key(header::AUTHORIZATION)
@@ -349,9 +404,9 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     ctx.req_body = req_body;
     ctx.req_body_captured = req_body_captured;
     let base = upstream_override.unwrap_or_else(|| site_base(&site));
-    let upstream_url = join_upstream(&base, &path, &query);
+    let upstream_url = join_upstream(&base, &eff_path, &query);
     let upstream_started = Instant::now();
-    let resp = match forward(
+    let mut resp = match forward(
         &st,
         &parts.method,
         &parts.headers,
@@ -366,13 +421,34 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         Err(e) => {
             st.metrics.inc(&st.metrics.upstream_errors);
             tracing::warn!("回源失败 {upstream_url}：{e}");
+            if let Some(rule) = &pending_rewrite {
+                let mut notes = rewrite_notes;
+                notes.extend(
+                    rule.rewrite
+                        .iter()
+                        .filter(|s| {
+                            matches!(
+                                s,
+                                crate::rewrite::Step::RespHeader { .. }
+                                    | crate::rewrite::Step::RespStatus { .. }
+                            )
+                        })
+                        .map(|s| format!("{}（跳过：回源失败）", s.describe())),
+                );
+                ctx.rule_trace = trace_with_rewrite(&mut trace, notes);
+            }
             let resp = text_response(StatusCode::BAD_GATEWAY, "upstream_error");
             return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
         }
     };
 
     let upstream_ms = upstream_started.elapsed().as_millis() as u64;
-    // 9) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
+    // 9) 响应改写（ADR 0006）：在写缓存与压缩之前，缓存里存的是改写后的响应
+    if !resp_pending.is_empty() {
+        rewrite_notes.extend(crate::rewrite::apply_response(&resp_pending, &mut resp));
+        ctx.rule_trace = trace_with_rewrite(&mut trace, rewrite_notes);
+    }
+    // 10) 可缓存的 200 响应：缓冲 + 写缓存（只在 Content-Length 已知且不超上限时做，避免截断流）
     let (mut resp, bytes_out) =
         maybe_cache(&st, &site, cacheable_req, &cache_key, resp, &parts.headers).await;
     if cacheable_req {
@@ -879,6 +955,34 @@ fn text_response(status: StatusCode, msg: &str) -> Response<Body> {
         body,
     )
         .into_response()
+}
+
+/// 序列化匹配链：只保留前 50 步，改写 note 挂到命中的那一步（ADR 0006）。
+fn trace_with_rewrite(trace: &mut Vec<crate::rules::TraceStep>, notes: Vec<String>) -> String {
+    trace.truncate(50);
+    if let Some(last) = trace.last_mut() {
+        if last.matched {
+            last.rewrite = notes;
+        }
+    }
+    serde_json::to_string(trace).unwrap_or_else(|_| "[]".into())
+}
+
+/// 改写没有执行时的整链「跳过」note：要么生效要么给原因，不静默失败。
+fn skipped_rewrite_notes(rule: &crate::rules::CompiledRule, reason: &str) -> Vec<String> {
+    rule.rewrite
+        .iter()
+        .map(|s| format!("{}（跳过：{reason}）", s.describe()))
+        .collect()
+}
+
+fn rule_action_name(action: crate::rules::Action) -> &'static str {
+    match action {
+        crate::rules::Action::Block => "block",
+        crate::rules::Action::Redirect => "redirect",
+        crate::rules::Action::Mock => "mock",
+        crate::rules::Action::Proxy => "proxy",
+    }
 }
 
 #[cfg(test)]

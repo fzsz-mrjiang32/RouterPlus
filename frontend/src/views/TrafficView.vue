@@ -200,15 +200,20 @@ const traceRows = computed(() => {
       executed: boolean
       durationUs: number
     }>
-    return list.map((s) => ({
-      ruleId: s.ruleId,
-      result: s.matched ? '命中' : '跳过',
-      reason: s.skippedReason || '—',
-      note: (s as { note?: string }).note ?? '',
-      executed: s.executed ? '是' : '否',
-      durationUs: s.durationUs,
-      durationNs: (s as { durationNs?: number }).durationNs ?? s.durationUs * 1000,
-    }))
+    return list.map((s) => {
+      const rewrite = (s as { rewrite?: string[] }).rewrite ?? []
+      const note = (s as { note?: string }).note ?? ''
+      return {
+        ruleId: s.ruleId,
+        result: s.matched ? '命中' : '跳过',
+        reason: s.skippedReason || '—',
+        // 改写步骤结果（ADR 0006）：挂一行人话，改写永不静默失败
+        note: rewrite.length ? [...rewrite, ...(note ? [note] : [])].join('；') : note,
+        executed: s.executed ? '是' : '否',
+        durationUs: s.durationUs,
+        durationNs: (s as { durationNs?: number }).durationNs ?? s.durationUs * 1000,
+      }
+    })
   } catch {
     return []
   }

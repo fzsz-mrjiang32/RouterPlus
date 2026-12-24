@@ -45,6 +45,71 @@ const COND_PLACEHOLDER: Record<CondKind, string> = {
   bot_score: '70',
 }
 
+/** 改写步骤（ADR 0006）：有序数组，只对 proxy 生效；保存时序列化成 JSON 字符串 */
+type RewriteTarget = 'req.header' | 'req.path' | 'resp.header' | 'resp.status'
+const rewriteRows = ref<{ target: string; op: string; name: string; value: string }[]>([])
+const REWRITE_TARGETS: Record<string, string> = {
+  'req.header': '请求头',
+  'req.path': '路径前缀',
+  'resp.header': '响应头',
+  'resp.status': '响应状态码',
+}
+const REWRITE_VALUE_PLACEHOLDER: Record<string, string> = {
+  'req.header': '新值',
+  'req.path': '/v2（替换路径前缀）',
+  'resp.header': '新值',
+  'resp.status': '503',
+}
+
+function parseRewrite(raw?: string) {
+  try {
+    const list = JSON.parse(raw ?? '[]') as {
+      target: RewriteTarget
+      op?: string
+      name?: string
+      value?: string
+    }[]
+    return Array.isArray(list)
+      ? list.map((s) => ({
+          target: String(s.target),
+          op: s.op === 'remove' ? 'remove' : 'set',
+          name: s.name ?? '',
+          value: s.value ?? '',
+        }))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function addRewrite() {
+  rewriteRows.value.push({ target: 'req.header', op: 'set', name: '', value: '' })
+}
+
+function removeRewrite(index: number) {
+  rewriteRows.value.splice(index, 1)
+}
+
+function moveRewrite(index: number, delta: number) {
+  const target = index + delta
+  if (target < 0 || target >= rewriteRows.value.length) return
+  const [moved] = rewriteRows.value.splice(index, 1)
+  rewriteRows.value.splice(target, 0, moved)
+}
+
+/** 序列化：req.path / resp.status 不带 name；set 必须有值 */
+function serializeRewrite(): string {
+  return JSON.stringify(
+    rewriteRows.value
+      .filter((s: { target: string; name: string }) => (s.target === 'req.header' || s.target === 'resp.header' ? !!s.name.trim() : true))
+      .map((s: { target: string; op: string; name: string; value: string }) =>
+        s.target === 'req.header' || s.target === 'resp.header'
+          ? { target: s.target, op: s.op === 'remove' ? 'remove' : 'set', name: s.name.trim(), value: s.value.trim() }
+          : { target: s.target, op: s.target === 'req.path' ? 'replacePrefix' : 'set', value: s.value.trim() },
+      ),
+  )
+}
+
 function parseConditions(raw?: string) {
   try {
     const list = JSON.parse(raw ?? '[]') as { kind: CondKind; value: string }[]
@@ -75,6 +140,7 @@ const form = reactive<RuleInput>({
   action: 'block',
   target: '',
   status: 0,
+  rewrite: '[]',
 })
 
 /** CodeEditor 需要确定的字符串；RuleInput.target 在类型上是可选的 */
@@ -97,9 +163,10 @@ function resetForm() {
   Object.assign(form, {
     siteId: localScope.value, name: '', enabled: true, priority: 100,
     matchMethod: '*', matchPath: '', action: 'block', target: '', status: 0,
-    conditions: '[]',
+    conditions: '[]', rewrite: '[]',
   })
   condRows.value = []
+  rewriteRows.value = []
 }
 
 function openCreate() {
@@ -121,6 +188,7 @@ function openEdit(row: Rule) {
   mockLang.value = detectLang(row.target)
   mockInvalid.value = false
   condRows.value = parseConditions(row.conditions)
+  rewriteRows.value = parseRewrite(row.rewrite)
   Object.assign(form, {
     siteId: row.siteId, name: row.name, enabled: row.enabled, priority: row.priority,
     matchMethod: row.matchMethod, matchPath: row.matchPath, action: row.action,
@@ -164,6 +232,7 @@ async function save() {
     .map((c) => ({ kind: c.kind, value: c.value.trim() }))
     .filter((c) => c.value)
   form.conditions = JSON.stringify(conditions)
+  form.rewrite = serializeRewrite()
   try {
     if (editingId.value == null) {
       await api.createRule({ ...form })
@@ -405,6 +474,39 @@ onMounted(load)
           <n-form-item v-if="form.action === 'proxy'" label="上游地址">
             <n-input v-model:value="form.target" placeholder="http://127.0.0.1:9000" />
           </n-form-item>
+          <n-form-item v-if="form.action === 'proxy'" label="改写步骤（可选，按顺序执行，回源前改请求、回源后改响应）">
+            <div class="w-full stack">
+              <div v-for="(step, index) in rewriteRows" :key="index" class="cond-row">
+                <span class="step-no mono">{{ index + 1 }}</span>
+                <n-select
+                  v-model:value="step.target"
+                  class="w-130px"
+                  :options="(Object.keys(REWRITE_TARGETS) as RewriteTarget[]).map((k) => ({ label: REWRITE_TARGETS[k], value: k }))"
+                />
+                <n-select
+                  v-if="step.target === 'req.header' || step.target === 'resp.header'"
+                  v-model:value="step.op"
+                  class="w-90px"
+                  :options="[
+                    { label: '设置', value: 'set' },
+                    { label: '删除', value: 'remove' },
+                  ]"
+                />
+                <n-input
+                  v-if="step.target === 'req.header' || step.target === 'resp.header'"
+                  v-model:value="step.name"
+                  placeholder="头名（如 x-auth-user）"
+                  class="w-180px"
+                />
+                <n-input v-model:value="step.value" :placeholder="REWRITE_VALUE_PLACEHOLDER[step.target]" class="grow" />
+                <n-button size="tiny" quaternary :disabled="index === 0" @click="moveRewrite(index, -1)">↑</n-button>
+                <n-button size="tiny" quaternary :disabled="index === rewriteRows.length - 1" @click="moveRewrite(index, 1)">↓</n-button>
+                <n-button quaternary type="error" @click="removeRewrite(index)">删除</n-button>
+              </div>
+              <n-button size="small" dashed @click="addRewrite">+ 添加改写步骤</n-button>
+              <div class="hint">host / content-length / 逐跳头等受保护头会在保存时被拒绝；路径前缀替换要求规则已填路径前缀。</div>
+            </div>
+          </n-form-item>
           <n-form-item label="触发条件（可选，全部满足才命中）">
             <div class="w-full stack">
               <div v-for="(cond, index) in condRows" :key="index" class="cond-row">
@@ -452,6 +554,7 @@ onMounted(load)
 .rule-ops { display: flex; justify-content: flex-end; gap: var(--sp-1); margin-top: var(--sp-1); }
 .cond-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; }
 .cond-row .grow { flex: 1; min-width: 0; }
+.step-no { width: 18px; text-align: center; color: var(--muted); font-size: var(--fs-sm); }
 @media (max-width: 640px) {
   .cond-row { flex-wrap: wrap; }
   .cond-row :deep(.n-select) { width: 100%; }

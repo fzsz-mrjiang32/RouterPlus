@@ -74,7 +74,21 @@ priority 升序 → 路径前缀更长者优先 → id 升序
 | `mock` | 直接返回 `target` 作为 body | `status` 在 200–599 用它，否则 200 | 响应体原文 |
 | `proxy` | 改写上游为 `target` | — | http(s) URL；空 = 沿用站点上游 |
 
-终止型动作只出现在动作链末尾——当前每条规则只有一个动作，因此天然满足「终止后不再变换」；改写步骤链（`rewrite`）未实现，见 `capabilities.yaml` 的 `rule.rewrite.steps`（`retired`）。
+终止型动作只出现在动作链末尾——当前每条规则只有一个动作，因此天然满足「终止后不再变换」。
+
+### 4.1 改写步骤链（`rewrite`，ADR 0006）
+
+命中的规则可以带一条**有序改写链**，只对 `action = proxy` 生效：
+
+- 请求步骤（`req.header` set/remove、`req.path` replacePrefix）在**缓存查找与回源之前**执行：
+  改写后的路径参与缓存键与上游 URL，不会串缓存；
+- 响应步骤（`resp.header` set/remove、`resp.status` set）在**回源返回后、写缓存与压缩之前**执行：
+  缓存里存的就是改写后的响应；
+- `block` / `redirect` / `mock`、Pages、协议升级、未匹配站点：不执行，trace 写明「跳过 + 原因」；
+- 逐跳头与框架自管头（host / content-length / connection / x-compressed 等）保存期拒绝；
+- `resp.body` 与 `req.query` 刻意不做（ADR 0006「刻意不做」清单）。
+
+每一步的结果进匹配链 trace（`TraceStep.rewrite`），应用或跳过都有人话解释。
 
 ## 5. 保存期校验（C3.3）
 
@@ -90,6 +104,7 @@ priority 升序 → 路径前缀更长者优先 → id 升序
 | `redirect` 目标既不是站内路径也不是 http(s) URL | `target` | `invalid_target` |
 | `proxy` 目标不是 http(s) URL | `target` | `invalid_target` |
 | `mock` 的 `status` 不在 200–599（且非 0） | `status` | `invalid_status` |
+| `rewrite` 步骤非法：未知 target/op、受保护头、value 越界、`req.path` 缺路径前缀 | `rewrite` | `invalid_rewrite` |
 
 运行期不再「静默丢弃」规则：`RuleSet::compile` 里的 `filter_map` 只用于防御历史数据，新写入的数据必须通过上述校验。
 
@@ -101,5 +116,6 @@ priority 升序 → 路径前缀更长者优先 → id 升序
 
 | 版本 | 变更 |
 | --- | --- |
+| 0.4.0 | 新增改写步骤链（ADR 0006，#17）：req.header / req.path / resp.header / resp.status |
 | 0.3.0 | 排序改为 priority 优先（ADR 0002）；新增保存期校验与字段级 422 |
 | 0.2.0 | 首版：四种终止动作 + 前缀匹配 |

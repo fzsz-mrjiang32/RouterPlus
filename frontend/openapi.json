@@ -2279,7 +2279,8 @@
           "status",
           "createdAt",
           "updatedAt",
-          "conditions"
+          "conditions",
+          "rewrite"
         ],
         "properties": {
           "action": {
@@ -2316,6 +2317,10 @@
             "type": "integer",
             "format": "int64",
             "description": "升序优先（数值小的先匹配），C3.1"
+          },
+          "rewrite": {
+            "type": "string",
+            "description": "JSON：[{target,op,name,value}] 有序步骤；target = req.header | req.path | resp.header | resp.status，语义见 ADR 0006"
           },
           "siteId": {
             "type": [
@@ -2368,6 +2373,10 @@
           "priority": {
             "type": "integer",
             "format": "int64"
+          },
+          "rewrite": {
+            "type": "string",
+            "description": "改写步骤链（ADR 0006）：[{target,op,name,value}]，只对 proxy 生效"
           },
           "siteId": {
             "type": [

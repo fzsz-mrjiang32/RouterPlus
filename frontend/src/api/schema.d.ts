@@ -860,6 +860,8 @@ export interface components {
              * @description 升序优先（数值小的先匹配），C3.1
              */
             priority: number;
+            /** @description JSON：[{target,op,name,value}] 有序步骤；target = req.header | req.path | resp.header | resp.status，语义见 ADR 0006 */
+            rewrite: string;
             /**
              * Format: int64
              * @description NULL = 全局规则
@@ -885,6 +887,8 @@ export interface components {
             name: string;
             /** Format: int64 */
             priority?: number;
+            /** @description 改写步骤链（ADR 0006）：[{target,op,name,value}]，只对 proxy 生效 */
+            rewrite?: string;
             /** Format: int64 */
             siteId?: number | null;
             /** Format: int64 */
