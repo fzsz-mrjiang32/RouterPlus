@@ -42,4 +42,4 @@
 外部也拿不到 `/api/system/info` 这类运行信息。
 
 ⚠️ 运维注意：探活与监控请指向**管理端口**（`http://127.0.0.1:<admin_port>/health`）或控制台前缀
-（`/_console/health`、`/_console/metrics`）；对外端口根路径的 `/health`、`/metrics` 已不再由 RouterPlus 应答。
+（`/_console/health`、`/_console/metrics`）；对外端口根路径的 `/health`、`/metrics` 已不再由 RouterPlus 应答。根路径 `/` 同样一律数据面：无站点命中即 404，不重定向到控制台（避免向前缀扫描泄露控制台位置）。

@@ -194,16 +194,8 @@ async fn console_fallback(State(st): State<Arc<AppState>>, req: Request) -> Resp
     if path == prefix {
         return Redirect::to(&format!("{prefix}/")).into_response();
     }
-    // 根路径：站点或 Page 接手时照常服务，只有谁都不接手才跳控制台
-    if path == "/" {
-        let (host, port) = crate::proxy::host_port_of(req.headers(), req.uri());
-        if st.sites.load().match_host(&host, port).is_some()
-            || st.pages.load().match_host(&host).is_some()
-        {
-            return crate::proxy::handle(State(st), req).await;
-        }
-        return Redirect::to(&format!("{prefix}/")).into_response();
-    }
+    // 根路径：一律走数据面。有站点/Page 就服务，谁都不接手就是数据面的 404——
+    // 不再 302 跳控制台：对没配站点的主机，重定向会把控制台前缀位置泄露给任何扫描器。
     let Some(rest) = path.strip_prefix(&prefix).and_then(|s| s.strip_prefix('/')) else {
         return crate::proxy::handle(State(st), req).await;
     };

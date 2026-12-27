@@ -485,14 +485,14 @@ async fn console_path_is_configurable_and_system_site_is_immutable() {
         .unwrap();
     assert_eq!(resp.status(), 200);
 
-    // 根路径跳到当前前缀
+    // 根路径不再跳控制台：无站点命中就是数据面 404（不泄露前缀位置）
     let no_redirect = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
     let resp = no_redirect.get(&h.base).send().await.unwrap();
-    assert_eq!(resp.status(), 303);
-    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+    assert_eq!(resp.status(), 404);
+    assert!(resp.headers().get("location").is_none());
 
     let token = login(&client, &h.base).await;
 
@@ -646,15 +646,15 @@ async fn site_root_is_proxied_instead_of_redirected() {
     assert_eq!(resp.status(), 200, "站点首页不应被控制台跳转接管");
     assert_eq!(resp.text().await.unwrap(), "root");
 
-    // 没有站点接手 → 仍然跳控制台
+    // 没有站点接手 → 数据面 404（不 302 跳控制台：避免向前缀扫描泄露控制台位置）
     let resp = client
         .get(format!("{}/", h.base))
         .header("host", "unknown.local")
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 303);
-    assert_eq!(resp.headers().get("location").unwrap(), "/_console/");
+    assert_eq!(resp.status(), 404);
+    assert!(resp.headers().get("location").is_none(), "不能有跳转头");
 }
 
 /// `Vary` 不同的变体不能互相串味。
