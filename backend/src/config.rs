@@ -15,7 +15,8 @@ pub struct Config {
     pub listen: String,
     /// 数据面 TLS 监听；空串/缺省 = 关闭
     pub tls_listen: String,
-    /// 管理面监听（默认只绑环回）
+    /// 管理面监听；**默认空 = 关闭**（#22 之后管理面全走控制台前缀，
+    /// 独立端口只是本机排障的可选项，且只能绑环回）
     pub admin_listen: String,
     /// 数据目录（SQLite、初始口令、证书）
     pub data_dir: PathBuf,
@@ -65,7 +66,7 @@ impl Default for Config {
         Self {
             listen: "0.0.0.0:8080".into(),
             tls_listen: "0.0.0.0:8443".into(),
-            admin_listen: "127.0.0.1:8081".into(),
+            admin_listen: String::new(),
             data_dir: PathBuf::from("./data"),
             web_dir: PathBuf::from("../frontend/dist"),
             traffic_sample_rate: 0.05,
@@ -164,8 +165,19 @@ impl Config {
         Ok(self.listen.parse()?)
     }
 
-    pub fn admin_addr(&self) -> anyhow::Result<SocketAddr> {
-        Ok(self.admin_listen.parse()?)
+    /// 管理面地址；空 = 关闭（默认）。非环回地址直接拒绝启动：
+    /// 管理面独立端口一旦对外，等于把管理 API 挂回公网（#22 的教训）。
+    pub fn admin_addr(&self) -> anyhow::Result<Option<SocketAddr>> {
+        if self.admin_listen.trim().is_empty() {
+            return Ok(None);
+        }
+        let addr: SocketAddr = self.admin_listen.parse()?;
+        if !addr.ip().is_loopback() {
+            anyhow::bail!(
+                "admin_listen 只允许绑环回地址（收到 {addr}）；管理面请走控制台前缀 /_console/"
+            );
+        }
+        Ok(Some(addr))
     }
 
     pub fn tls_addr(&self) -> Option<SocketAddr> {
@@ -519,6 +531,25 @@ mod tests {
         assert!(validate_console_path("/System").is_err());
         assert!(validate_console_path("/a b").is_err());
         assert!(validate_console_path("/a//b").is_err());
+    }
+
+    #[test]
+    fn admin_port_is_disabled_by_default_and_loopback_only() {
+        let cfg = Config::default();
+        assert_eq!(cfg.admin_listen, "", "管理面独立端口默认关闭");
+        assert!(cfg.admin_addr().unwrap().is_none());
+
+        // 显式打开只允许环回
+        let ok = Config {
+            admin_listen: "127.0.0.1:8081".into(),
+            ..Config::default()
+        };
+        assert!(ok.admin_addr().is_ok());
+        let bad = Config {
+            admin_listen: "0.0.0.0:8081".into(),
+            ..Config::default()
+        };
+        assert!(bad.admin_addr().is_err(), "非环回地址必须拒绝启动");
     }
 
     #[test]

@@ -185,6 +185,18 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         bot_components,
     };
 
+    // 0.5) ACME HTTP-01 挑战（ADR 0007）：在封禁闸门之前应答——
+    // 校验器可能来自任何 IP，挑战路径不能被误伤；token 只在订单生命周期内有效。
+    if let Some(token) = path
+        .strip_prefix("/.well-known/acme-challenge/")
+        .filter(|t| !t.is_empty() && !t.contains('/'))
+    {
+        if let Some(ka) = st.acme_challenges.load().get(token) {
+            let resp = text_response(StatusCode::OK, ka);
+            return finish(&st, &ctx, resp, None, false, started, None).await;
+        }
+    }
+
     // 1) 封禁闸门（默认放行环回，可用 ban_allow_loopback=false 关掉）
     let loopback_exempt = is_loopback(ip) && st.rt().ban_allow_loopback;
     if !loopback_exempt {

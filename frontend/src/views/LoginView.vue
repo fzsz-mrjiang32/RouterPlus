@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NForm, NFormItem, NInput, useMessage } from 'naive-ui'
 import { LockKeyhole, UserRound } from '@lucide/vue'
-import BrandMark from '../components/BrandMark.vue'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -39,7 +38,7 @@ async function submit() {
 
     <section class="login-card">
       <header class="login-head">
-        <BrandMark :size="40" />
+        <img src="/icon-512.png" alt="RouterPlus" width="40" height="40" style="border-radius: 10px" />
         <div>
           <h1 class="login-title">RouterPlus</h1>
           <p class="login-sub">自托管流量控制台</p>

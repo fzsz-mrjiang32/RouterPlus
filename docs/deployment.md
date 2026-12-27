@@ -1,30 +1,33 @@
 # 部署与升级
 
-面向 **neo 线**的发布包：一个预编译的 `rp` 二进制 + 已构建的 `dist/` + `version.json` + 两个脚本。目标机不需要 Rust、Node 或 pnpm。
+面向 **neo 线**的发布包：一个预编译的 `rp` 二进制 + `rp-storm` 压测工具 + 已构建的 `dist/` + `geo/` + `version.json` + **一个**部署脚本。目标机不需要 Rust、Node 或 pnpm。
 
 ## 1. 发布包里有什么
 
 ```
-routerplus-neo-2.0.0-a1-linux-x86_64/
-├── rp                 预编译二进制（数据面 + 管理面 + 静态资源）
+routerplus-neo-2.0.0-a16-linux-x86_64/
+├── rp                 预编译二进制（数据面 + 控制台 + ACME）
+├── rp-storm           DDoS 演练 / 压测工具（上线前自测 Under Attack）
 ├── dist/              预编译前端（index.html + assets/）
 ├── version.json       版本与 versionCode（脚本据此判断升级/降级）
 ├── geo/               随包地理数据（DB-IP Lite，CC BY 4.0；含 NOTICE.md 与许可全文）
 ├── rp.example.toml    配置样例
-├── deploy.sh          首次部署
-├── update.sh          升级 / 回滚
+├── rpctl.sh           一体化部署工具（TUI 菜单；自动判断新装 / 升级 / 回滚）
 ├── SHA256SUMS         包内所有文件的哈希清单
 └── README.md          本仓库 README 的快照
 ```
 
-没有 `dist/index.html` 的包不允许部署——脚本第一步就会拒绝，避免「装上去打开是空白页」。
+没有 `dist/index.html` 的包不允许部署——脚本第一步就会拒绝。
 
-## 2. 第一次部署
+## 2. 第一次部署 / 升级（同一个脚本，自动判断）
 
 ```bash
-tar -xzf routerplus-neo-2.0.0-a1-linux-x86_64.tar.gz
-cd routerplus-neo-2.0.0-a1-linux-x86_64
-sudo ./deploy.sh
+tar -xzf routerplus-neo-2.0.0-a16-linux-x86_64.tar.gz
+cd routerplus-neo-2.0.0-a16-linux-x86_64
+sudo ./rpctl.sh            # TUI 菜单；已安装则走升级流程
+sudo ./rpctl.sh install    # 免菜单直接执行
+sudo ./rpctl.sh rollback   # 回滚到上一版本
+sudo ./rpctl.sh status     # 状态 + 健康检查
 ```
 
 默认行为：
@@ -34,23 +37,35 @@ sudo ./deploy.sh
 | 安装目录 | `/opt/routerplus` | `--prefix DIR` |
 | HTTP 监听 | `0.0.0.0:8080` | `--port N` |
 | HTTPS 监听 | `0.0.0.0:8443` | `--tls-port N` / `--no-tls` |
-| 管理面（仅本机） | `127.0.0.1:8081` | `--admin-port N` |
-| 托管方式 | systemd（需要 root） | `--no-systemd` |
+| 控制台前缀 | `/_console` | `--console /path` |
+| 管理面独立端口 | **关闭**（默认） | 配置里手工加 `admin_listen`（仅环回） |
+| 运行身份 | `rpplus:rpplus` 系统用户（shell=nologin） | 自动创建 |
+| 托管方式 | systemd（需要 root） | `--no-systemd`（setcap + su 运行） |
 
-脚本做的事，按顺序：
+脚本做的事：校验包 → 创建 `rpplus` 用户 → 落盘二进制/前端 → 生成 `rp.toml`（**不写 admin_listen**）→ 写加固的 systemd 单元 → 启动 → 用 `<console>/health` 探活；升级先备份 `.prev`，失败自动回滚，全程记 `history.log`。
 
-1. 校验包完整性（`sha256sum -c SHA256SUMS`）；
-2. 校验版本一致：`rp --version` 必须等于 `version.json` 去掉 `neo-` 前缀的值，否则直接失败（防止二进制和版本号对不上）；
-3. 拷 `rp` 到 `<prefix>/bin/rp`，用新 `dist/` 原子替换 `<prefix>/dist`（先写 `dist.new` 再 mv）；
-4. 没有 `<prefix>/rp.toml` 就按参数生成一份（`web_dir` 指向 `<prefix>/dist`，`data_dir` 指向 `<prefix>/data`）；
-   包里有 `geo/` 时一并装到 `<prefix>/bin/geo/`，并在生成的配置里写好 `geoip_db` / `geoip_asn_db`；
-5. 写 `/etc/systemd/system/routerplus.service`（或 `--no-systemd` 时用 pid 文件 + `logs/rp.log`）；
-6. 轮询 `http://127.0.0.1:8081/health` 直到就绪（最多 20 秒），失败则打印日志并退出非 0；
-7. 记录版本：写 `<prefix>/version.json`，追加 `<prefix>/history.log`。
+### 安全模型（生产默认）
 
-首次登录：`<prefix>/data/admin-password`（0600）里是随机口令，或部署前在 `rp.toml` 里设置 `admin_password`。控制台在 `http://<host>:8080/_console`。
+* 专用 `rpplus/rpplus` 系统用户运行，shell 为 nologin——进程被 RCE 也拿不到可登录的 shell；
+* systemd `AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN`：能绑 80/443 特权端口、能做 nftables 内核封禁，**除此之外没有任何 root 权限**（`CapabilityBoundingSet` 同步收窄）；
+* `NoNewPrivileges` / `ProtectSystem=strict` / `PrivateTmp` / `PrivateDevices` / `ReadWritePaths=<data>`——文件系统被改只可能发生在数据目录；
+* 管理面独立端口**默认关闭**，管理面只走对外端口的控制台前缀（`/_console/...`），探活走 `/_console/health`；`admin_listen` 只允许绑环回，配了公网地址会拒绝启动。
 
-## 3. 升级
+### ACME（Let's Encrypt）
+
+控制台 → 证书 → 「ACME 签发」，填域名与邮箱即可（HTTP-01，签发是后台任务）。
+也可以调 `POST /_console/api/certs/acme`：`{domain, email, directoryUrl?}`，
+`directoryUrl` 缺省指向 Let's Encrypt 生产环境（测试请传 staging）。详见 `docs/adr/0007-acme-letsencrypt.md`。
+
+### 上线前的 DDoS 演练
+
+```bash
+./rp-storm --url http://127.0.0.1:8080/ --conns 200 --secs 20   # 压自己的数据面
+```
+
+开 Under Attack（challenge / ratelimit）后再压一轮，确认挑战与限速按预期生效。
+
+
 
 ```bash
 # 在**新**版本的发布包目录里

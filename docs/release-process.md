@@ -12,7 +12,7 @@
 
 规则：
 
-- 产品版本 = `neo-` + 语义化版本；两处必须能对上，`deploy.sh` / `update.sh` 会用 `rp --version` 校验（对不上直接拒绝部署）。
+- 产品版本 = `neo-` + 语义化版本；两处必须能对上，`rpctl.sh` 会用 `rp --version` 校验（对不上直接拒绝部署）。
 - `versionCode` 每次发布**至少 +1**，不参与语义；`2.0.0-a1 = 201`（上一代 `2.0.0-b3 = 117`，所以 neo 能覆盖升级）。
 - 预发布用 `-aN`（alpha）、`-bN`（beta）、`-rcN`；正式版去掉后缀。
 - `channel` 字段：`pre-release` / `stable`，发布脚本与 release note 都按它写。
@@ -44,7 +44,7 @@ mkdir -p release/$NAME/dist
 cp backend/target/release/rp release/$NAME/
 cp -a frontend/dist/. release/$NAME/dist/
 cp -a backend/geo release/$NAME/geo          # 随包 DB-IP Lite（CC BY 4.0，含 NOTICE 与许可全文）
-cp version.json backend/rp.example.toml deploy.sh update.sh README.md release/$NAME/
+cp version.json backend/rp.example.toml rpctl.sh README.md release/$NAME/
 (cd release/$NAME && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
 tar -C release -czf release/$NAME.tar.gz $NAME
 
@@ -55,7 +55,7 @@ tar -C release -czf release/$NAME.tar.gz $NAME
 git tag -a neo-2.0.0-a1 -m "neo-2.0.0-a1 (pre-release)"
 ```
 
-`deploy.sh` / `update.sh` / `version.json` 必须一起进包：少了脚本没法部署，少了 `version.json` 脚本会拒绝执行。
+`rpctl.sh` / `rpctl.sh` / `version.json` 必须一起进包：少了脚本没法部署，少了 `version.json` 脚本会拒绝执行。
 
 ## 3. release note 四段（缺段即不发版，C9.8）
 
@@ -71,7 +71,7 @@ git tag -a neo-2.0.0-a1 -m "neo-2.0.0-a1 (pre-release)"
 - [ ] `pnpm build` 通过，`frontend/openapi.json` 与后端一致
 - [ ] 发布包含 `geo/`（两个 MMDB + `NOTICE.md` + `LICENSE-CC-BY-4.0.txt`），且 SHA256SUMS 覆盖它们
 - [ ] `version.json` / `Cargo.toml` / `package.json` 三处版本一致
-- [ ] 在预发环境跑一次 `deploy.sh` → `update.sh` → `update.sh --rollback`（C9.5 回滚演练），把耗时写进 release note
+- [ ] 在预发环境跑一次 `rpctl.sh` → `rpctl.sh` → `rpctl.sh --rollback`（C9.5 回滚演练），把耗时写进 release note
 - [ ] release note 四段齐全
 
 ## 5. 与旧版本的关系

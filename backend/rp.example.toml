@@ -8,8 +8,9 @@
 # 数据面（对外）：HTTP 与 TLS 监听；tls_listen 置空关闭 TLS
 listen = "0.0.0.0:8080"
 tls_listen = "0.0.0.0:8443"
-# 管理面（默认只绑本机，便于本机排障与健康检查）
-admin_listen = "127.0.0.1:8081"
+# 管理面独立端口：默认关闭；管理面全部走对外端口的控制台前缀（/_console/...）。
+# 只在本机排障需要独立探活时才打开，且必须绑环回（例如 "127.0.0.1:8081"）。
+# admin_listen = "127.0.0.1:8081"
 
 # 数据目录：SQLite（routerplus.db）、初始口令（admin-password）
 data_dir = "./data"

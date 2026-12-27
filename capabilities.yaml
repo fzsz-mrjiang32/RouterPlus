@@ -498,7 +498,7 @@ capabilities:
     surface: ["console:site-rules", "rest:/api/rules", "data-plane:rules.rewrite_chain"]
     plane: backend/src/rewrite.rs:pub fn apply_request
     e2e: rewrite_steps_request_and_response
-    since: "neo-2.0.0-a15"
+    since: "neo-2.0.0-a16"
     note: ADR 0006；只对 proxy 动作生效；逐跳头与框架自管头保存期拒绝；resp.body / req.query 刻意不做（见 ADR「刻意不做」清单）
 
   - id: pages.runtime
@@ -573,8 +573,10 @@ capabilities:
     replacement: api.openapi
 
   - id: cert.acme
-    title: ACME 自动签发
-    status: retired
-    surface: ["data-plane:certs.acme"]
-    reason: 只支持自签与上传 PEM；自动签发未实现
-    replacement: cert.tls
+    title: ACME 自动签发（Let's Encrypt，HTTP-01，后台任务 + 状态查询，落库即热重载）
+    status: implemented
+    surface: ["rest:/api/certs/acme", "console:site-certs", "data-plane:certs.acme"]
+    plane: backend/src/acme.rs:pub async fn start_issue
+    e2e: acme_issues_certificate_via_http01
+    since: "neo-2.0.0-a16"
+    note: ADR 0007；只做 HTTP-01（TLS-ALPN 不做）；directoryUrl 可指向 staging/本地服务器；到期自动续期留待后续（状态接口已带 expires_at）

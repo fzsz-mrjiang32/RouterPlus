@@ -1,3 +1,4 @@
+pub mod acme;
 pub mod admin;
 pub mod attack;
 pub mod auth;

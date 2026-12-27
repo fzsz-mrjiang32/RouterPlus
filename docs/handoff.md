@@ -197,7 +197,7 @@ capabilities.yaml            66 条能力（56 implemented / 10 retired）
   谁都不接手就是数据面的 **404**（不是管理面的 401）。外部拿不到 `/api/system/info`。
 - **写 e2e 必须走 `/_console/api/...`**（本轮把 192 处调用全改了）。新加用例别再打根路径 `/api/*`，
   否则测的是数据面。例外：故意验证「站点自己的 `/api/*` 不被抢走」时用根路径 + 站点 Host。
-- ⚠️ **破坏性变更**：外部探活/监控要改指管理端口（`deploy.sh` / `update.sh` 本来就用
+- ⚠️ **破坏性变更**：外部探活/监控要改指管理端口（`rpctl.sh` / `rpctl.sh` 本来就用
   `127.0.0.1:<admin_port>/health`）或控制台前缀（`/_console/health`、`/_console/metrics`）。
 
 ---
@@ -288,7 +288,7 @@ Issue 状态（2026-12-24）：
    跑完把 `frontend/openapi.json` 与 `frontend/src/api/schema.d.ts` 拷回仓库（它们是门禁校验对象）。
 6. **破坏性变更（#22）**：对外端口根路径的 `/api/*`、`/health`、`/metrics` 不再由 RouterPlus 应答；
    探活 / 监控走管理端口或 `/_console/*`。发布说明必须带这条（已写进 a15 release note）。
-7. 发布：`deploy.sh` / `update.sh`（两者都探 `127.0.0.1:<admin_port>/health`，不受 #22 影响）；
+7. 发布：`rpctl.sh` / `rpctl.sh`（两者都探 `127.0.0.1:<admin_port>/health`，不受 #22 影响）；
    `version.json` 的 `versionCode` 只增；只发布 `linux-x86_64`。
 8. 每次发布前：`cargo xtask check` 6/6、`cargo test`、`pnpm test`、`pnpm build`；
    release note 四段；回滚演练记录进 release note（C9.5）。

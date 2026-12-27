@@ -168,20 +168,34 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     });
 
     // 本地管理端口：只有管理面，不代理流量
-    let admin_addr: SocketAddr = cfg.admin_addr()?;
-    let admin_app = admin::admin_routes(state.clone());
-    let admin_shutdown = shutdown_tx.subscribe();
-    let admin_task = tokio::spawn(async move {
-        let listener = tokio::net::TcpListener::bind(admin_addr).await?;
-        tracing::info!("管理面监听 http://{admin_addr}（仅本机）");
-        axum::serve(
-            listener,
-            admin_app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(wait_shutdown(admin_shutdown))
-        .await?;
-        Ok::<(), anyhow::Error>(())
-    });
+    // 本地管理端口：默认关闭（#22 之后管理面全走控制台前缀）。
+    // 显式配置且只绑环回时才开，供本机排障用；对外端口永远没有管理面路由。
+    let admin_task = match cfg.admin_addr()? {
+        Some(addr) if addr.ip().is_loopback() => {
+            let admin_app = admin::admin_routes(state.clone());
+            let admin_shutdown = shutdown_tx.subscribe();
+            Some(tokio::spawn(async move {
+                let listener = tokio::net::TcpListener::bind(addr).await?;
+                tracing::info!("管理面监听 http://{addr}（仅本机，可选）");
+                axum::serve(
+                    listener,
+                    admin_app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(wait_shutdown(admin_shutdown))
+                .await?;
+                Ok::<(), anyhow::Error>(())
+            }))
+        }
+        Some(addr) => {
+            return Err(anyhow::anyhow!(
+                "admin_listen 只允许绑环回地址（收到 {addr}）；管理面请走控制台前缀 /_console/"
+            ));
+        }
+        None => {
+            tracing::info!("管理面独立端口未启用：管理面只通过控制台前缀访问");
+            None
+        }
+    };
 
     // 可选 TLS 监听（同一套路由；SNI 证书热更新）
     let tls_task = match cfg.tls_addr() {
@@ -202,7 +216,9 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
 
     let graceful = async {
         let _ = http.await;
-        let _ = admin_task.await;
+        if let Some(task) = admin_task {
+            let _ = task.await;
+        }
         if let Some(task) = tls_task {
             let _ = task.await;
         }

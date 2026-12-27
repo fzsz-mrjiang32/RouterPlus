@@ -332,6 +332,10 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/stats/series", get(traffic::series))
         .route("/api/certs", get(certs::list).post(certs::upload))
         .route("/api/certs/self-signed", post(certs::self_signed))
+        .route(
+            "/api/certs/acme",
+            post(crate::acme::start_issue).get(crate::acme::status),
+        )
         .route("/api/certs/{id}", axum::routing::delete(certs::delete))
         .route(
             "/api/settings",

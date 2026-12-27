@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ChevronRight } from '@lucide/vue'
-import BrandMark from '../components/BrandMark.vue'
 import type { NavGroup } from './nav'
 
 defineProps<{
@@ -19,7 +18,7 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
 <template>
   <aside class="side">
     <div class="brand">
-      <BrandMark :size="32" />
+      <img src="/logo-96.png" alt="RouterPlus" width="32" height="32" class="brand-logo" />
       <div class="brand-text">
         <div class="brand-name">RouterPlus</div>
         <div class="brand-ver mono">{{ version ? `v${version.replace(/^neo-/, '')}` : '控制台' }}</div>
@@ -84,6 +83,7 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   padding: 0 var(--sp-2) var(--sp-5);
 }
 
+.brand-logo { border-radius: 8px; display: block; }
 .brand-name {
   font-size: var(--fs-lg);
   font-weight: 700;

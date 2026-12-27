@@ -3426,6 +3426,355 @@ async fn replay_rejects_uncaptured_body() {
     assert_eq!(err["error"]["code"], "body_not_captured");
 }
 
+/// 本地假 ACME 服务器（ADR 0007）：实现 RFC 8555 最小闭环，供 e2e 验证整条签发链。
+/// 不校验 JWS 签名（那不是被测对象）；每个响应都带 Replay-Nonce。
+struct FakeAcme {
+    domain: std::sync::Mutex<String>,
+    challenge_ready: std::sync::atomic::AtomicBool,
+    finalized: std::sync::atomic::AtomicBool,
+    base: String,
+}
+
+fn b64url_decode(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s.trim_end_matches('=').replace('-', "+").replace('_', "/"))
+        .ok()
+}
+
+fn acme_resp(status: StatusCode, ct: &str, body: String) -> axum::response::Response {
+    let mut resp = (status, [(axum::http::header::CONTENT_TYPE, ct)], body).into_response();
+    resp.headers_mut().insert(
+        axum::http::HeaderName::from_static("replay-nonce"),
+        HeaderValue::from_static("fake-nonce"),
+    );
+    resp
+}
+
+fn acme_resp_json(status: StatusCode, value: Value) -> axum::response::Response {
+    acme_resp(
+        status,
+        "application/json",
+        serde_json::to_string(&value).unwrap(),
+    )
+}
+
+async fn fake_acme_post(State(fa): State<Arc<FakeAcme>>, body: String) -> axum::response::Response {
+    // 解 JWS：protected.url 决定行为，payload 是 base64url（POST-as-GET 为空串）
+    let jws: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let url = jws["protected"]
+        .as_str()
+        .and_then(b64url_decode)
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|p| p["url"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let payload: Value = jws["payload"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .and_then(b64url_decode)
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
+
+    let path = url.trim_start_matches(&fa.base);
+    let ready = fa.challenge_ready.load(std::sync::atomic::Ordering::SeqCst);
+    let order_json = |status: &str, cert: Option<&str>| {
+        let mut v = json!({
+            "status": status,
+            "identifiers": [{"type": "dns", "value": fa.domain.lock().unwrap().clone()}],
+            "authorizations": [format!("{}/authz/1", fa.base)],
+            "finalize": format!("{}/finalize/1", fa.base),
+        });
+        if let Some(c) = cert {
+            v["certificate"] = json!(format!("{}/{}", fa.base, c));
+        }
+        v
+    };
+
+    match path {
+        "/new-account" => {
+            let mut resp = acme_resp_json(StatusCode::CREATED, json!({"status": "valid"}));
+            resp.headers_mut().insert(
+                axum::http::header::LOCATION,
+                HeaderValue::from_str(&format!("{}/acct/1", fa.base)).unwrap(),
+            );
+            resp
+        }
+        "/new-order" => {
+            if let Some(d) = payload["identifiers"][0]["value"].as_str() {
+                *fa.domain.lock().unwrap() = d.to_string();
+            }
+            let mut resp = acme_resp_json(StatusCode::CREATED, order_json("pending", None));
+            resp.headers_mut().insert(
+                axum::http::header::LOCATION,
+                HeaderValue::from_str(&format!("{}/order/1", fa.base)).unwrap(),
+            );
+            resp
+        }
+        "/authz/1" => acme_resp_json(
+            StatusCode::OK,
+            json!({
+                "status": if ready { "valid" } else { "pending" },
+                "identifier": {"type": "dns", "value": fa.domain.lock().unwrap().clone()},
+                "challenges": [{
+                    "type": "http-01",
+                    "url": format!("{}/chal/1", fa.base),
+                    "token": "fake-token-42",
+                    "status": if ready { "valid" } else { "pending" },
+                }],
+            }),
+        ),
+        "/chal/1" => {
+            fa.challenge_ready
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            acme_resp_json(
+                StatusCode::OK,
+                json!({"type": "http-01", "url": format!("{}/chal/1", fa.base), "token": "fake-token-42", "status": "pending"}),
+            )
+        }
+        "/order/1" => {
+            let finalized = fa.finalized.load(std::sync::atomic::Ordering::SeqCst);
+            acme_resp_json(
+                StatusCode::OK,
+                if finalized {
+                    order_json("valid", Some("cert/1"))
+                } else if ready {
+                    order_json("ready", None)
+                } else {
+                    order_json("pending", None)
+                },
+            )
+        }
+        "/finalize/1" => {
+            fa.finalized
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            acme_resp_json(StatusCode::OK, order_json("valid", Some("cert/1")))
+        }
+        "/cert/1" => {
+            let domain = fa.domain.lock().unwrap().clone();
+            let params = rcgen::CertificateParams::new(vec![domain]).unwrap();
+            let key = rcgen::KeyPair::generate().unwrap();
+            let cert = params.self_signed(&key).unwrap();
+            acme_resp(
+                StatusCode::OK,
+                "application/pem-certificate-chain",
+                cert.pem(),
+            )
+        }
+        _ => acme_resp_json(
+            StatusCode::NOT_FOUND,
+            json!({"type": "about:blank", "detail": "not found"}),
+        ),
+    }
+}
+
+async fn start_fake_acme() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let dir_base = base.clone();
+    let app = Router::new()
+        .route(
+            "/directory",
+            get(move || {
+                let base = dir_base.clone();
+                async move {
+                    Json(json!({
+                        "newNonce": format!("{base}/new-nonce"),
+                        "newAccount": format!("{base}/new-account"),
+                        "newOrder": format!("{base}/new-order"),
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/new-nonce",
+            get(|| async {
+                let mut resp = (StatusCode::OK, "").into_response();
+                resp.headers_mut().insert(
+                    axum::http::HeaderName::from_static("replay-nonce"),
+                    HeaderValue::from_static("fake-nonce"),
+                );
+                resp
+            }),
+        )
+        .fallback(fake_acme_post)
+        .with_state(Arc::new(FakeAcme {
+            domain: std::sync::Mutex::new("acme-e2e.dev".into()),
+            challenge_ready: std::sync::atomic::AtomicBool::new(false),
+            finalized: std::sync::atomic::AtomicBool::new(false),
+            base: base.clone(),
+        }));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("{base}/directory")
+}
+
+/// ACME 签发（ADR 0007 / #18）：HTTP-01 全链路——挑战应答、签发、落库、TLS 热重载。
+#[tokio::test]
+async fn acme_issues_certificate_via_http01() {
+    let h = start_app().await;
+    let client = reqwest::Client::new();
+    let token = login(&client, &h.base).await;
+    let directory = start_fake_acme().await;
+    // 挑战路径先 404（还没有订单）
+    let resp = client
+        .get(format!(
+            "{}/.well-known/acme-challenge/fake-token-42",
+            h.base
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404);
+
+    // 发起签发：202 + 后台任务
+    let resp = client
+        .post(format!("{}/_console/api/certs/acme", h.base))
+        .bearer_auth(&token)
+        .json(&json!({
+            "domain": "acme-e2e.dev",
+            "email": "ops@routerplus.dev",
+            "directoryUrl": directory,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 202, "签发是后台任务");
+
+    // 轮询状态直到 ok（假服务器即时校验，应在几秒内完成）
+    let mut ok = false;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let status: Value = client
+            .get(format!("{}/_console/api/certs/acme", h.base))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        match status["state"].as_str().unwrap_or_default() {
+            "ok" => {
+                ok = true;
+                break;
+            }
+            "failed" => panic!("签发失败：{status}"),
+            _ => {}
+        }
+    }
+    assert!(ok, "签发应在 20 秒内完成");
+
+    // 证书落库：certs 列表里有 acme.local
+    let certs: Value = client
+        .get(format!("{}/_console/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        certs
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["domain"] == "acme-e2e.dev"),
+        "签发的证书应出现在证书列表：{certs}"
+    );
+
+    // 挑战表已清空：token 不再应答
+    let resp = client
+        .get(format!(
+            "{}/.well-known/acme-challenge/fake-token-42",
+            h.base
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 404, "订单结束后挑战路径应 404");
+
+    // 保存期校验：非法域名 / 邮箱 422
+    for bad in [
+        json!({"domain": "not a domain", "email": "a@b.com", "directoryUrl": directory}),
+        json!({"domain": "ok.example", "email": "nope", "directoryUrl": directory}),
+        json!({"domain": "ok.example", "email": "a@b.com", "directoryUrl": "ftp://x"}),
+    ] {
+        let resp = client
+            .post(format!("{}/_console/api/certs/acme", h.base))
+            .bearer_auth(&token)
+            .json(&bad)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 422, "{bad}");
+    }
+}
+
+/// 管理面独立端口默认关闭：配置里不写 admin_listen，控制台前缀照常可用。
+#[tokio::test]
+async fn admin_port_disabled_by_default() {
+    use std::process::{Command, Stdio};
+
+    fn free_port() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let cfg = format!(
+        "listen = \"127.0.0.1:{port}\"\ntls_listen = \"\"\ndata_dir = \"{}\"\nweb_dir = \"{}\"\nadmin_password = \"test-pass\"\ntraffic_sample_rate = 1.0\n",
+        dir.path().join("data").display(),
+        dir.path().join("web").display()
+    );
+    std::fs::create_dir_all(dir.path().join("web")).unwrap();
+    let cfg_path = dir.path().join("rp.toml");
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rp"))
+        .arg("serve")
+        .arg("--config")
+        .arg(&cfg_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("启动 rp 失败");
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::new();
+    let mut ready = false;
+    for _ in 0..100 {
+        if client
+            .get(format!("{base}/_console/api/health"))
+            .send()
+            .await
+            .is_ok()
+        {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(ready, "实例应在 10 秒内就绪");
+    // 控制台前缀的探活与管理面接口都可用（管理面走前缀，不靠独立端口）
+    let resp = client
+        .get(format!("{base}/_console/health"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let resp = client
+        .get(format!("{base}/_console/api/auth/session"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// #5：SIGTERM 后停止 accept、排空队列；在途观测不能丢。
 #[tokio::test]
 async fn sigterm_drains() {
