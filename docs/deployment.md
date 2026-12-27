@@ -19,7 +19,21 @@ routerplus-neo-2.0.0-a16-linux-x86_64/
 
 没有 `dist/index.html` 的包不允许部署——脚本第一步就会拒绝。
 
-## 2. 第一次部署 / 升级（同一个脚本，自动判断）
+## 2. 最快上手（rpvm，一条命令）
+
+不想碰脚本细节的话，用版本管理器（装完自带 `rpvm` 命令）：
+
+```bash
+# 一键安装（下载 + 校验 + rpplus 用户 + systemd 加固，一条命令全包）
+curl -fsSL https://raw.githubusercontent.com/fzsz-mrjiang32/RouterPlus/main/rpvm.sh | sudo sh -s -- install
+
+# 之后升级 / 回滚 / 状态 / 卸载
+rpvm update
+rpvm rollback
+rpvm status
+```
+
+## 3. 第一次部署 / 升级（发布包 + rpctl.sh）
 
 ```bash
 tar -xzf routerplus-neo-2.0.0-a16-linux-x86_64.tar.gz
