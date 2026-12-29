@@ -249,6 +249,12 @@ fn set_status(st: &Arc<AppState>, state: &str, domain: &str, message: &str) {
 /// 每小时检查一次；证书剩余 30 天时开始续期。
 pub fn spawn_renewal_worker(st: Arc<AppState>) {
     tokio::spawn(async move {
+        if let Err(e) = crate::store::recover_interrupted_acme_renewals(&st.db).await {
+            tracing::error!("恢复中断的 ACME 续期状态失败：{e}");
+        }
+        if let Err(e) = renew_due(&st, crate::store::now()).await {
+            tracing::error!("ACME 启动续期扫描失败：{e}");
+        }
         let mut interval = tokio::time::interval(Duration::from_secs(RENEW_POLL_SECS));
         loop {
             interval.tick().await;
@@ -405,25 +411,19 @@ async fn issue(st: &Arc<AppState>, input: &AcmeInput) -> anyhow::Result<crate::m
 
     // 5) 落库 + 热重载
     let expires_at = cert_not_after(&cert_pem)?;
-    let cert = crate::store::insert_cert(
+    let cert = crate::store::save_acme_certificate(
         &st.db,
         &st.keyring,
-        &domain,
-        &[],
-        &cert_pem,
-        &key_pem,
-        Some(expires_at),
-    )
-    .await?;
-    crate::store::upsert_acme_renewal(
-        &st.db,
         &crate::store::AcmeRenewalConfig {
             domain: domain.clone(),
             email: input.email.trim().to_string(),
             directory_url: directory,
-            cert_id: cert.id,
+            cert_id: 0,
             attempts: 0,
         },
+        &cert_pem,
+        &key_pem,
+        expires_at,
     )
     .await?;
     st.reload_tls().await?;

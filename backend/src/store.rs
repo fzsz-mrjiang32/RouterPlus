@@ -393,7 +393,47 @@ pub struct AcmeRenewalConfig {
     pub attempts: i64,
 }
 
-pub async fn upsert_acme_renewal(pool: &SqlitePool, renewal: &AcmeRenewalConfig) -> AppResult<()> {
+pub async fn save_acme_certificate(
+    pool: &SqlitePool,
+    keys: &crate::crypto::Keyring,
+    renewal: &AcmeRenewalConfig,
+    cert_pem: &str,
+    key_pem: &str,
+    expires_at: i64,
+) -> AppResult<Cert> {
+    let mut tx = pool.begin().await?;
+    let existing: Option<i64> =
+        sqlx::query_scalar("SELECT cert_id FROM acme_renewals WHERE domain = ?")
+            .bind(&renewal.domain)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let cert_id = if let Some(id) = existing {
+        sqlx::query(
+            "UPDATE certs SET alt_names = '[]', cert_pem = ?, key_pem = ?, expires_at = ?, created_at = ?
+             WHERE id = ?",
+        )
+        .bind(cert_pem)
+        .bind(keys.encrypt(key_pem))
+        .bind(expires_at)
+        .bind(now())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        id
+    } else {
+        sqlx::query(
+            "INSERT INTO certs(domain, alt_names, cert_pem, key_pem, expires_at, created_at)
+             VALUES(?, '[]', ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(&renewal.domain)
+        .bind(cert_pem)
+        .bind(keys.encrypt(key_pem))
+        .bind(expires_at)
+        .bind(now())
+        .fetch_one(&mut *tx)
+        .await?
+        .get("id")
+    };
     sqlx::query(
         "INSERT INTO acme_renewals(domain, email, directory_url, cert_id, state, message, attempts, retry_at, updated_at)
          VALUES(?, ?, ?, ?, 'ok', '证书有效，等待自动续期窗口', 0, NULL, ?)
@@ -406,11 +446,17 @@ pub async fn upsert_acme_renewal(pool: &SqlitePool, renewal: &AcmeRenewalConfig)
     .bind(&renewal.domain)
     .bind(&renewal.email)
     .bind(&renewal.directory_url)
-    .bind(renewal.cert_id)
+    .bind(cert_id)
     .bind(now())
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    let row =
+        sqlx::query("SELECT id, domain, alt_names, expires_at, created_at FROM certs WHERE id = ?")
+            .bind(cert_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(map_cert(&row))
 }
 
 pub async fn due_acme_renewals(
@@ -424,6 +470,7 @@ pub async fn due_acme_renewals(
          JOIN certs c ON c.id = r.cert_id
          WHERE c.expires_at IS NOT NULL AND c.expires_at <= ?
            AND (r.retry_at IS NULL OR r.retry_at <= ?)
+           AND r.state != 'running'
          ORDER BY c.expires_at, r.domain",
     )
     .bind(before)
@@ -473,6 +520,19 @@ pub async fn mark_acme_renewal_running(pool: &SqlitePool, domain: &str) -> AppRe
     .execute(pool)
     .await?;
     Ok(())
+}
+
+pub async fn recover_interrupted_acme_renewals(pool: &SqlitePool) -> AppResult<u64> {
+    let result = sqlx::query(
+        "UPDATE acme_renewals SET state = 'failed',
+         message = '服务重启时续期任务中断；已安排重试',
+         retry_at = ?, updated_at = ? WHERE state = 'running'",
+    )
+    .bind(now())
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
 }
 
 pub async fn list_acme_renewals(pool: &SqlitePool) -> AppResult<Vec<crate::models::AcmeRenewal>> {

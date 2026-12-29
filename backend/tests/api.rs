@@ -3741,7 +3741,7 @@ async fn acme_issues_certificate_via_http01() {
         .unwrap();
     assert_eq!(
         renewed.as_array().unwrap().len(),
-        2,
+        1,
         "到期窗口内应自动续期：{renewal_status}"
     );
 
@@ -3780,7 +3780,7 @@ async fn acme_issues_certificate_via_http01() {
         .unwrap();
     assert_eq!(
         still_active.as_array().unwrap().len(),
-        2,
+        1,
         "失败续期不得替换有效证书"
     );
 
