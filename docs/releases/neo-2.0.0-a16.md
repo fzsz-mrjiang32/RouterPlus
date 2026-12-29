@@ -8,7 +8,7 @@
 
 | 能力 | 变化 | 说明 |
 | --- | --- | --- |
-| `cert.acme` | **retired → implemented** | Let's Encrypt ACME v2 自动签发（HTTP-01，ADR 0007）。`POST /_console/api/certs/acme` 后台签发，`GET /_console/api/certs/acme` 查状态；成功落 `certs` 表并热重载 TLS。`directoryUrl` 可指向 staging / 本地服务器。到期自动续期留待后续（状态已带 expires_at） |
+| `cert.acme` | **retired → implemented** | Let's Encrypt ACME v2 签发与自动续期（HTTP-01，ADR 0007）。到期前 30 天续期，失败指数退避并通过证书页 / API 展示持久化状态。 |
 | `rule.rewrite.steps` | **retired → implemented** | 改写步骤链（ADR 0006，#17）：req.header set/remove、req.path replacePrefix、resp.header set/remove、resp.status set；只对 proxy 生效；保存期校验（逐跳头/自管头拒绝）；trace 逐步可解释；规则编辑器带有序步骤行 |
 | `bot.score` | 增强（#19） | 七档评分（空 UA/扫描器/无头/客户端/爬虫/浏览器/未识别）进 runtime 设置，保存即生效；同一规则对同一请求可翻转判定 |
 | 管理面暴露 | **收紧（安全默认）** | `admin_listen` **默认关闭**且只允许绑环回（配置了公网地址拒绝启动）；管理面只走控制台前缀，探活走 `<console>/health` |
@@ -42,7 +42,7 @@ sqlite3 data/routerplus.db < backend/migrations/0019_rule_rewrite.down.sql   # �
 
 ## 4. 已知问题
 
-- ACME 只做按需签发，**没有到期自动续期**（状态接口已带 expires_at，续期只是定时器包一层，下一版补）。
+- ACME 自动续期跟踪仅覆盖通过 ACME 签发的证书；手动上传与自签证书不纳入续期计划。
 - ACME 只支持 HTTP-01：通配符域名（需 DNS-01）与 TLS-ALPN 刻意不做（ADR 0007）。
 - `resp.body` / `req.query` 改写刻意不做（ADR 0006「刻意不做」清单）。
 - 前端交互测试无覆盖率门槛（waiver 0004 已关闭，维持）。

@@ -22,6 +22,7 @@ struct Harness {
     upstream_port: u16,
     upstream_hits: Arc<AtomicUsize>,
     db_path: std::path::PathBuf,
+    state: Arc<AppState>,
     /// 数据目录：重启类测试要拿住它，不能让它跟着 Harness 一起被删
     dir: Arc<tempfile::TempDir>,
 }
@@ -150,7 +151,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = rp::app(state);
+    let app = rp::app(state.clone());
     tokio::spawn(async move {
         axum::serve(
             listener,
@@ -165,6 +166,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         upstream_port: upstream_addr.port(),
         upstream_hits: hits,
         db_path: cfg.db_path(),
+        state,
         dir: Arc::new(dir),
     }
 }
@@ -3500,6 +3502,10 @@ async fn fake_acme_post(State(fa): State<Arc<FakeAcme>>, body: String) -> axum::
             resp
         }
         "/new-order" => {
+            fa.challenge_ready
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            fa.finalized
+                .store(false, std::sync::atomic::Ordering::SeqCst);
             if let Some(d) = payload["identifiers"][0]["value"].as_str() {
                 *fa.domain.lock().unwrap() = d.to_string();
             }
@@ -3684,6 +3690,17 @@ async fn acme_issues_certificate_via_http01() {
             .any(|c| c["domain"] == "acme-e2e.dev"),
         "签发的证书应出现在证书列表：{certs}"
     );
+    let account_file = std::fs::read_dir(h.state.cfg.data_dir.join("acme"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let credentials = std::fs::read_to_string(account_file).unwrap();
+    assert!(
+        credentials.starts_with("enc:v1:"),
+        "ACME 账户凭据必须加密落盘"
+    );
 
     // 挑战表已清空：token 不再应答
     let resp = client
@@ -3695,6 +3712,77 @@ async fn acme_issues_certificate_via_http01() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 404, "订单结束后挑战路径应 404");
+
+    let pool = db::connect(&h.db_path).await.unwrap();
+    let renewal_now = rp::store::now();
+    sqlx::query("UPDATE certs SET expires_at = ? WHERE domain = 'acme-e2e.dev'")
+        .bind(renewal_now + 29 * 24 * 60 * 60)
+        .execute(&pool)
+        .await
+        .unwrap();
+    rp::acme::renew_due(&h.state, renewal_now).await.unwrap();
+    let renewed: Value = client
+        .get(format!("{}/_console/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let renewal_status: Value = client
+        .get(format!("{}/_console/api/certs/acme/renewals", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        renewed.as_array().unwrap().len(),
+        2,
+        "到期窗口内应自动续期：{renewal_status}"
+    );
+
+    sqlx::query(
+        "UPDATE acme_renewals SET directory_url = 'http://127.0.0.1:1/directory' WHERE domain = 'acme-e2e.dev'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE certs SET expires_at = ? WHERE id = (SELECT cert_id FROM acme_renewals WHERE domain = 'acme-e2e.dev')")
+        .bind(renewal_now + 29 * 24 * 60 * 60)
+        .execute(&pool)
+        .await
+        .unwrap();
+    rp::acme::renew_due(&h.state, renewal_now).await.unwrap();
+    let status: Value = client
+        .get(format!("{}/_console/api/certs/acme/renewals", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status[0]["state"], "failed");
+    assert_eq!(status[0]["attempts"], 1);
+    assert!(status[0]["retryAt"].as_i64().unwrap() > renewal_now);
+    let still_active: Value = client
+        .get(format!("{}/_console/api/certs", h.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        still_active.as_array().unwrap().len(),
+        2,
+        "失败续期不得替换有效证书"
+    );
 
     // 保存期校验：非法域名 / 邮箱 422
     for bad in [

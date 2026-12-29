@@ -217,6 +217,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certs/acme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 当前签发状态（需登录）。 */
+        get: operations["get_acme_status"];
+        put?: never;
+        /** 发起签发：入参校验通过后 spawn 后台任务，立即返回 202。 */
+        post: operations["start_acme_issue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certs/acme/renewals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 自动续期队列状态（需登录）；不返回账户邮箱、目录 URL 或私钥。 */
+        get: operations["list_acme_renewals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certs/self-signed": {
         parameters: {
             query?: never;
@@ -622,6 +657,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcmeInput: {
+            /** @description ACME directory URL；留空 = Let's Encrypt 生产环境 */
+            directoryUrl?: string;
+            /** @description 要签发的主域名（小写 Host，不含端口） */
+            domain: string;
+            /** @description 联系邮箱（Let's Encrypt 要求，到期提醒也发这里） */
+            email: string;
+        };
+        /** @description 持久化的 ACME 自动续期状态；不包含邮箱、账户或私钥信息。 */
+        AcmeRenewal: {
+            /** Format: int64 */
+            attempts: number;
+            domain: string;
+            /** Format: int64 */
+            expiresAt?: number | null;
+            message: string;
+            /** Format: int64 */
+            retryAt?: number | null;
+            state: string;
+            /** Format: int64 */
+            updatedAt: number;
+        };
+        AcmeStatus: {
+            domain: string;
+            message: string;
+            state: string;
+            /** Format: int64 */
+            ts: number;
+        };
         /** @description 外部系统用的长期密钥（库里只存哈希，明文只在创建时返回一次） */
         ApiKey: {
             /** Format: int64 */
@@ -1473,6 +1537,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Cert"];
+                };
+            };
+        };
+    };
+    get_acme_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeStatus"];
+                };
+            };
+        };
+    };
+    start_acme_issue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcmeInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeStatus"];
+                };
+            };
+            /** @description Invalid ACME request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_acme_renewals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeRenewal"][];
                 };
             };
         };

@@ -12,13 +12,17 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::time::Duration;
 
+use crate::models::AcmeRenewal;
 use crate::state::AppState;
 
 /// Let's Encrypt 生产环境；测试与预发显式传 staging / 本地假服务器。
 pub const DEFAULT_DIRECTORY: &str = "https://acme-v02.api.letsencrypt.org/directory";
+const RENEW_BEFORE_SECS: i64 = 30 * 24 * 60 * 60;
+const RENEW_POLL_SECS: u64 = 60 * 60;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AcmeInput {
     /// 要签发的主域名（小写 Host，不含端口）
@@ -122,7 +126,11 @@ fn validate(input: &AcmeInput) -> Result<(), String> {
     if let Some(url) =
         (!input.directory_url.trim().is_empty()).then_some(input.directory_url.trim())
     {
-        if !url.starts_with("http") {
+        let parsed = reqwest::Url::parse(url);
+        if !parsed
+            .as_ref()
+            .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some())
+        {
             return Err("directoryUrl 必须是 http(s) URL".into());
         }
     }
@@ -130,6 +138,17 @@ fn validate(input: &AcmeInput) -> Result<(), String> {
 }
 
 /// 发起签发：入参校验通过后 spawn 后台任务，立即返回 202。
+#[utoipa::path(
+    operation_id = "start_acme_issue",
+    post,
+    path = "/api/certs/acme",
+    tag = "certs",
+    request_body = AcmeInput,
+    responses(
+        (status = 202, body = AcmeStatus),
+        (status = 422, description = "Invalid ACME request")
+    )
+)]
 pub async fn start_issue(
     State(st): State<Arc<AppState>>,
     Json(input): Json<AcmeInput>,
@@ -142,20 +161,21 @@ pub async fn start_issue(
         ));
     }
     let domain = input.domain.trim().to_ascii_lowercase();
-    let (cur_state, cur_domain) = {
-        let s = st.acme_status.load();
-        (s.state.clone(), s.domain.clone())
-    };
-    if cur_state == "running" {
-        return Err(crate::error::AppError::invalid(
-            "domain",
-            "invalid_value",
-            format!("已有签发任务在跑（{cur_domain}）：等它结束或失败后再试"),
-        ));
-    }
+    let guard = st
+        .acme_issuance_lock
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| {
+            crate::error::AppError::invalid(
+                "domain",
+                "invalid_value",
+                "已有 ACME 签发或续期任务在运行，请稍后重试",
+            )
+        })?;
     set_status(&st, "running", &domain, "已提交，正在连接 ACME 服务器");
     let task = st.clone();
     tokio::spawn(async move {
+        let _guard = guard;
         match issue(&task, &input).await {
             Ok(cert) => set_status(
                 &task,
@@ -173,8 +193,29 @@ pub async fn start_issue(
 }
 
 /// 当前签发状态（需登录）。
+#[utoipa::path(
+    operation_id = "get_acme_status",
+    get,
+    path = "/api/certs/acme",
+    tag = "certs",
+    responses((status = 200, body = AcmeStatus))
+)]
 pub async fn status(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(status_json(&st))
+}
+
+/// 自动续期队列状态（需登录）；不返回账户邮箱、目录 URL 或私钥。
+#[utoipa::path(
+    operation_id = "list_acme_renewals",
+    get,
+    path = "/api/certs/acme/renewals",
+    tag = "certs",
+    responses((status = 200, body = Vec<AcmeRenewal>))
+)]
+pub async fn renewals(
+    State(st): State<Arc<AppState>>,
+) -> crate::error::AppResult<Json<Vec<AcmeRenewal>>> {
+    Ok(Json(crate::store::list_acme_renewals(&st.db).await?))
 }
 
 fn status_json(st: &Arc<AppState>) -> Value {
@@ -187,7 +228,8 @@ fn status_json(st: &Arc<AppState>) -> Value {
     })
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct AcmeStatus {
     pub state: String,
     pub domain: String,
@@ -202,6 +244,67 @@ fn set_status(st: &Arc<AppState>, state: &str, domain: &str, message: &str) {
         message: message.into(),
         ts: crate::store::now(),
     }));
+}
+
+/// 每小时检查一次；证书剩余 30 天时开始续期。
+pub fn spawn_renewal_worker(st: Arc<AppState>) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(RENEW_POLL_SECS));
+        loop {
+            interval.tick().await;
+            if let Err(e) = renew_due(&st, crate::store::now()).await {
+                tracing::error!("ACME 自动续期扫描失败：{e}");
+            }
+        }
+    });
+}
+
+/// 执行当前到期窗口内可重试的续期任务；公开给集成测试使用。
+pub async fn renew_due(st: &Arc<AppState>, now: i64) -> anyhow::Result<()> {
+    let due =
+        crate::store::due_acme_renewals(&st.db, now.saturating_add(RENEW_BEFORE_SECS), now).await?;
+    for renewal in due {
+        let Ok(_guard) = st.acme_issuance_lock.clone().try_lock_owned() else {
+            break;
+        };
+        let input = AcmeInput {
+            domain: renewal.domain.clone(),
+            email: renewal.email.clone(),
+            directory_url: renewal.directory_url.clone(),
+        };
+        set_status(
+            st,
+            "running",
+            &renewal.domain,
+            "证书进入续期窗口，正在自动续期",
+        );
+        crate::store::mark_acme_renewal_running(&st.db, &renewal.domain).await?;
+        match issue(st, &input).await {
+            Ok(cert) => set_status(
+                st,
+                "ok",
+                &renewal.domain,
+                &format!("自动续期成功：证书 #{} 已启用 TLS", cert.id),
+            ),
+            Err(e) => {
+                let attempts = renewal.attempts.saturating_add(1);
+                let exponent = attempts.saturating_sub(1).clamp(0, 5) as u32;
+                let retry_delay = 3600_i64.saturating_mul(1_i64 << exponent).min(24 * 3600);
+                let message = format!("自动续期失败；保留当前证书并将在退避后重试：{e}");
+                crate::store::fail_acme_renewal(
+                    &st.db,
+                    &renewal.domain,
+                    attempts,
+                    now.saturating_add(retry_delay),
+                    &message,
+                )
+                .await?;
+                tracing::warn!("ACME 自动续期失败（{}）：{e}", renewal.domain);
+                set_status(st, "failed", &renewal.domain, &message);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 完整签发流程：账户 → 订单 → HTTP-01 → finalize → 落库 → 热重载。
@@ -219,10 +322,14 @@ async fn issue(st: &Arc<AppState>, input: &AcmeInput) -> anyhow::Result<crate::m
     // 1) 账户：凭据落 data/acme/account.json，复用而不是每次注册
     let acme_dir = st.cfg.data_dir.join("acme");
     tokio::fs::create_dir_all(&acme_dir).await?;
-    let cred_path = acme_dir.join("account.json");
+    let cred_path = account_path(&acme_dir, &directory);
     let http: Box<dyn instant_acme::HttpClient> = Box::new(PlainHttpClient(reqwest::Client::new()));
     let account = if cred_path.exists() {
-        let raw = tokio::fs::read_to_string(&cred_path).await?;
+        let stored = tokio::fs::read_to_string(&cred_path).await?;
+        let raw = st.keyring.decrypt(&stored);
+        if !stored.starts_with("enc:v1:") {
+            write_account_credentials(&cred_path, &st.keyring, &raw).await?;
+        }
         let creds: instant_acme::AccountCredentials = serde_json::from_str(&raw)?;
         Account::builder_with_http(http)
             .from_credentials(creds)
@@ -241,7 +348,7 @@ async fn issue(st: &Arc<AppState>, input: &AcmeInput) -> anyhow::Result<crate::m
             )
             .await
             .map_err(|e| anyhow::anyhow!("注册 ACME 账户：{e}"))?;
-        tokio::fs::write(&cred_path, serde_json::to_string(&creds)?).await?;
+        write_account_credentials(&cred_path, &st.keyring, &serde_json::to_string(&creds)?).await?;
         account
     };
 
@@ -297,7 +404,7 @@ async fn issue(st: &Arc<AppState>, input: &AcmeInput) -> anyhow::Result<crate::m
     }));
 
     // 5) 落库 + 热重载
-    let expires_at = cert_not_after(&cert_pem).ok();
+    let expires_at = cert_not_after(&cert_pem)?;
     let cert = crate::store::insert_cert(
         &st.db,
         &st.keyring,
@@ -305,21 +412,62 @@ async fn issue(st: &Arc<AppState>, input: &AcmeInput) -> anyhow::Result<crate::m
         &[],
         &cert_pem,
         &key_pem,
-        expires_at,
+        Some(expires_at),
+    )
+    .await?;
+    crate::store::upsert_acme_renewal(
+        &st.db,
+        &crate::store::AcmeRenewalConfig {
+            domain: domain.clone(),
+            email: input.email.trim().to_string(),
+            directory_url: directory,
+            cert_id: cert.id,
+            attempts: 0,
+        },
     )
     .await?;
     st.reload_tls().await?;
     Ok(cert)
 }
 
+fn account_path(acme_dir: &std::path::Path, directory: &str) -> std::path::PathBuf {
+    if directory == DEFAULT_DIRECTORY {
+        return acme_dir.join("account.json");
+    }
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(directory.as_bytes());
+    let suffix: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    acme_dir.join(format!("account-{suffix}.json"))
+}
+
+async fn write_account_credentials(
+    path: &std::path::Path,
+    keyring: &crate::crypto::Keyring,
+    credentials: &str,
+) -> anyhow::Result<()> {
+    tokio::fs::write(path, keyring.encrypt(credentials)).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
+    }
+    Ok(())
+}
+
 /// 从证书链第一张读 not_after（Unix 秒）；解析不了不影响落库。
 fn cert_not_after(cert_pem: &str) -> anyhow::Result<i64> {
-    let (first, _) = cert_pem
+    let first = cert_pem
+        .split_once("-----BEGIN CERTIFICATE-----")
+        .map(|(_, rest)| rest)
+        .ok_or_else(|| anyhow::anyhow!("证书链里没有 PEM 证书"))?
         .split_once("-----END CERTIFICATE-----")
-        .ok_or_else(|| anyhow::anyhow!("证书链里没有 PEM 证书"))?;
-    let first = format!("{first}-----END CERTIFICATE-----");
+        .map(|(body, _)| body)
+        .ok_or_else(|| anyhow::anyhow!("证书链里的 PEM 证书不完整"))?;
+    let body: String = first.chars().filter(|c| !c.is_whitespace()).collect();
+    use base64::Engine;
+    let der = base64::engine::general_purpose::STANDARD.decode(body)?;
     use x509_parser::prelude::*;
-    let (_, cert) = parse_x509_certificate(first.as_bytes())?;
+    let (_, cert) = parse_x509_certificate(&der)?;
     Ok(cert.validity().not_after.timestamp())
 }
 

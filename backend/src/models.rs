@@ -120,6 +120,19 @@ pub struct Cert {
     pub created_at: i64,
 }
 
+/// 持久化的 ACME 自动续期状态；不包含邮箱、账户或私钥信息。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AcmeRenewal {
+    pub domain: String,
+    pub state: String,
+    pub message: String,
+    pub attempts: i64,
+    pub retry_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CertUpload {

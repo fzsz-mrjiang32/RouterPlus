@@ -19,7 +19,7 @@
 控制台真人走查发现的 #22–#27 已全部修复并关闭；**对外端口的管理面已完全收进控制台前缀**
 （根路径 `/api/*`、`/health`、`/metrics` 一律归数据面）。
 本轮新增：#19 评分档位 runtime 可配置、#17 改写步骤链（ADR 0006）、#20/#21 关闭。
-仍未做：#18 ACME（`retired`，要做先写 ADR）；反向 DNS 刻意不做（没有可靠数据源）。
+仍未做：反向 DNS（没有可靠数据源）；ACME 签发与续期已按 ADR 0007 实施。
 
 ---
 
@@ -252,11 +252,9 @@ Issue 状态（2026-12-24）：
 > Pages（`pages.runtime`）与 GeoIP + 爬虫评分（`geo.*` / `bot.score`）已在 a15 实现并转 `implemented`，
 > 设计依据仍是 `docs/adr/0005-files-and-pages.md` 与 `docs/adr/0004-rule-conditions-geo.md`。
 
-### 9.1 #18 ACME（`cert.acme`，retired）
-
-- 现状：证书走 `cert.tls`（自签 + 手动上传），私钥 AES-256-GCM 存 `data/keyring.key`。
-- 要做：先写 ADR（签发 / 续期 / 私钥落盘 / 失败退避 / 速率限制 / 回滚），再实现；注意沙箱通常不能联网，
-  e2e 要用本地假 ACME 服务，别依赖真实 Let's Encrypt。
+### 9.1 ACME（`cert.acme`，implemented）
+- ACME HTTP-01 签发、到期前 30 天自动续期、失败指数退避与持久化续期状态见 ADR 0007。
+- 续期状态通过证书控制台及 `GET /api/certs/acme/renewals` 查看；e2e 使用本地假 ACME 服务。
 
 ### 9.2 收尾与其他
 - 回放不支持二进制 / 分块请求体（会 422，明确拒绝）。

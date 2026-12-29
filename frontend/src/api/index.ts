@@ -8,6 +8,8 @@ export type RuleInput = components['schemas']['RuleInput']
 export type Ban = components['schemas']['Ban']
 export type BanInput = components['schemas']['BanInput']
 export type Cert = components['schemas']['Cert']
+export type AcmeRenewal = components['schemas']['AcmeRenewal']
+export type AcmeStatus = components['schemas']['AcmeStatus']
 export type TrafficLog = components['schemas']['TrafficLog']
 export type TrafficDetail = components['schemas']['TrafficDetail']
 export type WsSessionInfo = components['schemas']['WsSessionInfo']
@@ -136,6 +138,10 @@ export const api = {
 
   // 证书
   listCerts: () => unwrap(client.GET('/api/certs')),
+  listAcmeRenewals: () => unwrap(client.GET('/api/certs/acme/renewals')),
+  acmeStatus: () => unwrap(client.GET('/api/certs/acme')),
+  startAcme: (body: { domain: string; email: string; directoryUrl?: string }) =>
+    unwrap(client.POST('/api/certs/acme', { body })),
   uploadCert: (body: { domain: string; altNames: string[]; certPem: string; keyPem: string }) =>
     unwrap(client.POST('/api/certs', { body: body as never })),
   selfSigned: (body: { domain: string; altNames: string[]; days: number }) =>

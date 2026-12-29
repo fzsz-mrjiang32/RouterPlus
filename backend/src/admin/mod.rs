@@ -328,6 +328,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/certs/acme",
             post(crate::acme::start_issue).get(crate::acme::status),
         )
+        .route("/api/certs/acme/renewals", get(crate::acme::renewals))
         .route("/api/certs/{id}", axum::routing::delete(certs::delete))
         .route(
             "/api/settings",

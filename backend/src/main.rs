@@ -133,6 +133,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     rp::traffic::spawn_maintenance(pool.clone());
     rp::traffic::spawn_ban_reload(state.clone());
     rp::traffic::spawn_housekeeping(state.clone());
+    rp::acme::spawn_renewal_worker(state.clone());
 
     let (version, code) = {
         #[derive(serde::Deserialize)]

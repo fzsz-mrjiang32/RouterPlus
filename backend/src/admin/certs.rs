@@ -73,6 +73,7 @@ pub async fn self_signed(
 #[utoipa::path(operation_id = "delete_cert", delete, path = "/api/certs/{id}", tag = "certs", params(("id" = i64, Path, description = "证书 ID")), responses((status = 204)))]
 pub async fn delete(State(st): State<Arc<AppState>>, Path(id): Path<i64>) -> AppResult<StatusCode> {
     store::delete_cert(&st.db, id).await?;
+    store::remove_acme_renewal_for_cert(&st.db, id).await?;
     st.reload_tls().await?;
     Ok(StatusCode::NO_CONTENT)
 }

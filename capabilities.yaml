@@ -573,10 +573,10 @@ capabilities:
     replacement: api.openapi
 
   - id: cert.acme
-    title: ACME 自动签发（Let's Encrypt，HTTP-01，后台任务 + 状态查询，落库即热重载）
+    title: ACME 签发与自动续期（HTTP-01、状态持久化、失败退避）
     status: implemented
-    surface: ["rest:/api/certs/acme", "console:site-certs", "data-plane:certs.acme"]
+    surface: ["rest:/api/certs/acme", "rest:/api/certs/acme/renewals", "console:site-certs", "data-plane:certs.acme"]
     plane: backend/src/acme.rs:pub async fn start_issue
     e2e: acme_issues_certificate_via_http01
     since: "neo-2.0.0-a16"
-    note: ADR 0007；只做 HTTP-01（TLS-ALPN 不做）；directoryUrl 可指向 staging/本地服务器；到期自动续期留待后续（状态接口已带 expires_at）
+    note: ADR 0007；只做 HTTP-01（TLS-ALPN 不做）；到期前 30 天自动续期，失败指数退避并持久化；directoryUrl 可指向 staging/本地服务器

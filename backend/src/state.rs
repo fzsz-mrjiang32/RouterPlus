@@ -110,6 +110,8 @@ pub struct AppState {
     pub acme_challenges: ArcSwap<crate::acme::ChallengeMap>,
     /// ACME 签发任务状态（最近一次）
     pub acme_status: ArcSwap<crate::acme::AcmeStatus>,
+    /// 串行化手动签发与自动续期，避免同一账户并发订单。
+    pub acme_issuance_lock: Arc<tokio::sync::Mutex<()>>,
     /// 每 IP 的限速令牌桶
     pub buckets: BucketTable,
     /// 内核态封禁同步器（nft feature；失败只降级）
@@ -221,6 +223,7 @@ impl AppState {
             challenges: ChallengeStore::default(),
             acme_challenges: ArcSwap::from_pointee(Default::default()),
             acme_status: ArcSwap::from_pointee(Default::default()),
+            acme_issuance_lock: Arc::new(tokio::sync::Mutex::new(())),
             buckets: BucketTable::default(),
             kernel_bans: crate::nft::KernelBans::new(),
             bans: ArcSwap::from_pointee(BanTable::default()),

@@ -405,6 +405,83 @@
         }
       }
     },
+    "/api/certs/acme": {
+      "get": {
+        "tags": [
+          "certs"
+        ],
+        "summary": "当前签发状态（需登录）。",
+        "operationId": "get_acme_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "certs"
+        ],
+        "summary": "发起签发：入参校验通过后 spawn 后台任务，立即返回 202。",
+        "operationId": "start_acme_issue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcmeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid ACME request"
+          }
+        }
+      }
+    },
+    "/api/certs/acme/renewals": {
+      "get": {
+        "tags": [
+          "certs"
+        ],
+        "summary": "自动续期队列状态（需登录）；不返回账户邮箱、目录 URL 或私钥。",
+        "operationId": "list_acme_renewals",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AcmeRenewal"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/certs/self-signed": {
       "post": {
         "tags": [
@@ -1634,6 +1711,95 @@
   },
   "components": {
     "schemas": {
+      "AcmeInput": {
+        "type": "object",
+        "required": [
+          "domain",
+          "email"
+        ],
+        "properties": {
+          "directoryUrl": {
+            "type": "string",
+            "description": "ACME directory URL；留空 = Let's Encrypt 生产环境"
+          },
+          "domain": {
+            "type": "string",
+            "description": "要签发的主域名（小写 Host，不含端口）"
+          },
+          "email": {
+            "type": "string",
+            "description": "联系邮箱（Let's Encrypt 要求，到期提醒也发这里）"
+          }
+        }
+      },
+      "AcmeRenewal": {
+        "type": "object",
+        "description": "持久化的 ACME 自动续期状态；不包含邮箱、账户或私钥信息。",
+        "required": [
+          "domain",
+          "state",
+          "message",
+          "attempts",
+          "updatedAt"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retryAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AcmeStatus": {
+        "type": "object",
+        "required": [
+          "state",
+          "domain",
+          "message",
+          "ts"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ApiKey": {
         "type": "object",
         "description": "外部系统用的长期密钥（库里只存哈希，明文只在创建时返回一次）",

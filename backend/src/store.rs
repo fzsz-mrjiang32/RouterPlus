@@ -384,6 +384,129 @@ pub async fn list_certs(pool: &SqlitePool) -> AppResult<Vec<Cert>> {
     Ok(rows.iter().map(map_cert).collect())
 }
 
+#[derive(Debug, Clone)]
+pub struct AcmeRenewalConfig {
+    pub domain: String,
+    pub email: String,
+    pub directory_url: String,
+    pub cert_id: i64,
+    pub attempts: i64,
+}
+
+pub async fn upsert_acme_renewal(pool: &SqlitePool, renewal: &AcmeRenewalConfig) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO acme_renewals(domain, email, directory_url, cert_id, state, message, attempts, retry_at, updated_at)
+         VALUES(?, ?, ?, ?, 'ok', '证书有效，等待自动续期窗口', 0, NULL, ?)
+         ON CONFLICT(domain) DO UPDATE SET
+           email = excluded.email, directory_url = excluded.directory_url,
+           cert_id = excluded.cert_id, state = 'ok',
+           message = '证书有效，等待自动续期窗口', attempts = 0,
+           retry_at = NULL, updated_at = excluded.updated_at",
+    )
+    .bind(&renewal.domain)
+    .bind(&renewal.email)
+    .bind(&renewal.directory_url)
+    .bind(renewal.cert_id)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn due_acme_renewals(
+    pool: &SqlitePool,
+    before: i64,
+    now: i64,
+) -> AppResult<Vec<AcmeRenewalConfig>> {
+    let rows = sqlx::query(
+        "SELECT r.domain, r.email, r.directory_url, r.cert_id, r.attempts
+         FROM acme_renewals r
+         JOIN certs c ON c.id = r.cert_id
+         WHERE c.expires_at IS NOT NULL AND c.expires_at <= ?
+           AND (r.retry_at IS NULL OR r.retry_at <= ?)
+         ORDER BY c.expires_at, r.domain",
+    )
+    .bind(before)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| AcmeRenewalConfig {
+            domain: r.get("domain"),
+            email: r.get("email"),
+            directory_url: r.get("directory_url"),
+            cert_id: r.get("cert_id"),
+            attempts: r.get("attempts"),
+        })
+        .collect())
+}
+
+pub async fn fail_acme_renewal(
+    pool: &SqlitePool,
+    domain: &str,
+    attempts: i64,
+    retry_at: i64,
+    message: &str,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE acme_renewals SET state = 'failed', message = ?, attempts = ?,
+         retry_at = ?, updated_at = ? WHERE domain = ?",
+    )
+    .bind(message)
+    .bind(attempts)
+    .bind(retry_at)
+    .bind(now())
+    .bind(domain)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn mark_acme_renewal_running(pool: &SqlitePool, domain: &str) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE acme_renewals SET state = 'running', message = '自动续期正在运行',
+         updated_at = ? WHERE domain = ?",
+    )
+    .bind(now())
+    .bind(domain)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn list_acme_renewals(pool: &SqlitePool) -> AppResult<Vec<crate::models::AcmeRenewal>> {
+    let rows = sqlx::query(
+        "SELECT r.domain, r.state, r.message, r.attempts, r.retry_at,
+                c.expires_at, r.updated_at
+         FROM acme_renewals r
+         JOIN certs c ON c.id = r.cert_id
+         ORDER BY r.domain",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| crate::models::AcmeRenewal {
+            domain: r.get("domain"),
+            state: r.get("state"),
+            message: r.get("message"),
+            attempts: r.get("attempts"),
+            retry_at: r.get("retry_at"),
+            expires_at: r.get("expires_at"),
+            updated_at: r.get("updated_at"),
+        })
+        .collect())
+}
+
+pub async fn remove_acme_renewal_for_cert(pool: &SqlitePool, cert_id: i64) -> AppResult<()> {
+    sqlx::query("DELETE FROM acme_renewals WHERE cert_id = ?")
+        .bind(cert_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub struct CertPem {
     pub domain: String,
     pub cert_pem: String,

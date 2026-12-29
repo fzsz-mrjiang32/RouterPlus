@@ -70,6 +70,8 @@ sudo ./rpctl.sh status     # 状态 + 健康检查
 控制台 → 证书 → 「ACME 签发」，填域名与邮箱即可（HTTP-01，签发是后台任务）。
 也可以调 `POST /_console/api/certs/acme`：`{domain, email, directoryUrl?}`，
 `directoryUrl` 缺省指向 Let's Encrypt 生产环境（测试请传 staging）。详见 `docs/adr/0007-acme-letsencrypt.md`。
+成功签发的证书会在到期前 30 天自动续期；控制台续期表和
+`GET /_console/api/certs/acme/renewals` 展示续期状态与失败重试时间。
 
 ### 上线前的 DDoS 演练
 
