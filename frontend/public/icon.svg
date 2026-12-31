@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!--
+    RouterPlus 产品图标 · R 字标
+    结构：深蓝渐变圆角方底 + 白色几何 R + 腿端品牌蓝加号
+    色板：底 #16244F→#0A1028，字 #FFFFFF，加号 #5B8CFF（品牌蓝 #2f5cf6 的亮阶）
+    网格：512，外边距 >= 72，笔画统一 54 / 44，端点全圆头
+  -->
+  <defs>
+    <linearGradient id="rp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16244F"/>
+      <stop offset="1" stop-color="#0A1028"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#rp-bg)"/>
+  <g stroke="#FFFFFF" stroke-width="54" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M 160 118 V 372"/>
+    <path d="M 160 118 H 240 A 82 82 0 0 1 240 282 H 160"/>
+    <path d="M 232 282 L 296 348"/>
+  </g>
+  <g fill="#5B8CFF">
+    <rect x="308" y="372" width="92" height="44" rx="22"/>
+    <rect x="332" y="348" width="44" height="92" rx="22"/>
+  </g>
+</svg>
