@@ -140,3 +140,15 @@ cargo run --manifest-path xtask/Cargo.toml -- check    # 七道门禁（含 disc
 cd frontend && pnpm test                               # 16 文件 / 52 条，0 失败
 cd frontend && pnpm build                              # vue-tsc + vite 构建通过
 ```
+
+## 9. CI 验证结论
+
+推送后的 GitHub Actions 实际运行记录（`ci.yml`，run 52973555204 / 52974955911）：
+
+| 提交 | 结果 | 说明 |
+| --- | --- | --- |
+| `0323b1f`（a17 主体） | backend 失败 / frontend 通过 | 两个独立问题：rustfmt 漂移与 clippy 两条告警（`forward` 参数过多、编译期断言的 `&&` 链触发 redundant_comparisons）；e2e `traffic_trace_explains_route` 在 2 核 runner 上时序偶发 |
+| `eb444d6`（门禁修复） | backend 仍失败 | fmt / clippy / 七道门禁 / 单测全过；仅剩 e2e 时序偶发 |
+| `46744df`（落库等待改造） | **全绿** | 根因是测试用固定 `sleep(700ms)` 等流量落库，而 writer 每 300ms 才 flush 一次；2 核 runner 上 flush 可能晚于查询。改为 `WriterHandle::wait_idle` 两轮排空确认（详见 `wait_traffic` 注释），10 处等落库等待全部替换 |
+
+经验已写入 `docs/REPO-DISCIPLINE.md` 的时间断言规则：等后台批量落库必须用队列排空句柄，不许用墙钟猜测；这是本仓库第三处同族问题（前两处：geo_burst 的 2s 绝对阈值、采样测试的概率断言）。
