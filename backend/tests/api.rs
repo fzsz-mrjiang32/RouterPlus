@@ -24,6 +24,8 @@ struct Harness {
     db_path: std::path::PathBuf,
     /// 数据目录：重启类测试要拿住它，不能让它跟着 Harness 一起被删
     dir: Arc<tempfile::TempDir>,
+    /// 流量写入任务的排空手柄：等落库用它，不用墙钟猜测
+    writer: rp::traffic::WriterHandle,
 }
 
 async fn start_upstream() -> (SocketAddr, Arc<AtomicUsize>) {
@@ -177,7 +179,7 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         .unwrap();
     let (tx, rx) = traffic::channel(1024);
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await.unwrap();
-    let _writer = traffic::spawn_writer(state.writer_db.clone(), rx, state.sample_rate.clone());
+    let writer = traffic::spawn_writer(state.writer_db.clone(), rx, state.sample_rate.clone());
     drop(_boot);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -198,7 +200,21 @@ async fn start_app_with(tweak: impl FnOnce(&mut Config)) -> Harness {
         upstream_hits: hits,
         db_path: cfg.db_path(),
         dir: Arc::new(dir),
+        writer,
     }
+}
+
+/// 等流量明细 / 聚合落库：用 writer 的 pending 计数代替墙钟猜测。
+///
+/// 固定 `sleep(700ms)` 在 2 核 CI 上会偶发晚于 300ms 的 flush 周期
+/// （traffic_trace_explains_route 在 #58/#59 两次 CI 上就是这么挂的）。
+/// 两轮确认：第一轮等批次排空；第二轮过一个 flush 周期后再确认，
+/// 覆盖「emit 后 writer 尚未 recv、pending 还没 +1」的假完成窗口。
+async fn wait_traffic(h: &Harness) {
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let _ = h.writer.wait_idle(std::time::Duration::from_secs(5)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(320)).await;
+    let _ = h.writer.wait_idle(std::time::Duration::from_secs(1)).await;
 }
 
 async fn login(client: &reqwest::Client, base: &str) -> String {
@@ -379,7 +395,7 @@ async fn site_crud_and_proxy_pipeline() {
     assert_eq!(resp.status(), 403);
 
     // 流量：等后台批量落库
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Vec<Value> = client
         .get(format!("{}/_console/api/traffic/logs?minutes=5", h.base))
         .bearer_auth(&token)
@@ -2960,7 +2976,7 @@ async fn traffic_trace_explains_route() {
     assert_ne!(trace_miss, trace_hit, "每次请求都要有自己的追踪号");
 
     // 落库是批量的，等一轮写入
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Value = client
         .get(format!(
             "{}/_console/api/traffic/logs?minutes=10&host=trace.local&limit=50",
@@ -3370,7 +3386,7 @@ async fn replay_records_result() {
         .await
         .unwrap();
     assert_eq!(resp.status(), 200);
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
 
     let logs: Value = client
         .get(format!(
@@ -3414,7 +3430,7 @@ async fn replay_records_result() {
     );
     assert!(h.upstream_hits.load(Ordering::SeqCst) > hits_before);
 
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Value = client
         .get(format!(
             "{}/_console/api/traffic/logs?minutes=10&host=replay.local&limit=20",
@@ -3577,7 +3593,7 @@ async fn traffic_logs_and_series_filter_by_site() {
             .await
             .unwrap();
     }
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
 
     let logs: Value = client
         .get(format!(
@@ -3806,7 +3822,7 @@ async fn trace_records_skipped_reason() {
         .send()
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Value = client
         .get(format!(
             "{}/_console/api/traffic/logs?minutes=10&host=trace-skip.local&limit=10",
@@ -3869,7 +3885,7 @@ async fn replay_preserves_text_body() {
         .await
         .unwrap();
     assert_eq!(resp.text().await.unwrap(), "hello-body");
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
 
     let logs: Value = client
         .get(format!(
@@ -3895,7 +3911,7 @@ async fn replay_preserves_text_body() {
         .unwrap();
     assert_eq!(replayed["status"], 200);
 
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Value = client
         .get(format!(
             "{}/_console/api/traffic/logs?minutes=10&host=body.local&limit=10",
@@ -3941,7 +3957,7 @@ async fn replay_rejects_uncaptured_body() {
         .send()
         .await
         .unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
     let logs: Value = client
         .get(format!(
             "{}/_console/api/traffic/logs?minutes=10&host=bin.local&limit=10",
@@ -4630,7 +4646,7 @@ async fn traffic_ips_summarize_clients() {
             .await
             .unwrap();
     }
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    wait_traffic(&h).await;
 
     let all: Value = client
         .get(format!("{}/_console/api/traffic/ips?minutes=10", h.base))
