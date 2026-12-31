@@ -45,3 +45,18 @@ pub fn app(state: Arc<AppState>) -> Router {
 pub fn admin_only(state: Arc<AppState>) -> Router {
     admin::admin_routes(state)
 }
+
+/// 编译期常量用的前缀判断（标准库的 `starts_with` 目前不是 const fn）。
+pub const fn const_starts_with(haystack: &[u8], prefix: &[u8]) -> bool {
+    if haystack.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < prefix.len() {
+        if haystack[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

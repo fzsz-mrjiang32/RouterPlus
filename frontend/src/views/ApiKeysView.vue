@@ -2,28 +2,40 @@
 import { h, onMounted, reactive, ref } from 'vue'
 import {
   NAlert, NButton, NCard, NCheckbox, NDataTable, NForm, NFormItem, NInput, NInputNumber,
-  NSpace, NTag, useDialog, useMessage,
+  NSpace, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import ResponsiveTable from '../components/ResponsiveTable.vue'
+import { useConfirmDanger } from '../components/ConfirmDanger.vue'
 import { api, type ApiKey } from '../api'
 import { formatRemain, formatTime } from '../utils/format'
+import { useUiStore } from '../stores/ui'
 
 const message = useMessage()
-const dialog = useDialog()
+const ui = useUiStore()
+const confirmDanger = useConfirmDanger()
 const rows = ref<ApiKey[]>([])
 const loading = ref(false)
 const freshKey = ref('')
 
-const RESOURCES = ['sites', 'rules', 'waf', 'bans', 'traffic', 'certs', 'settings']
+/** 与后端 admin/apikeys.rs::RESOURCES 对齐（含账号与密钥自身） */
+const RESOURCES = ['sites', 'rules', 'bans', 'traffic', 'certs', 'settings', 'users', 'apikeys']
 const RESOURCE_LABEL: Record<string, string> = {
   sites: '站点',
   rules: '规则',
-  waf: 'WAF',
   bans: '封禁',
   traffic: '流量',
   certs: '证书',
   settings: '设置',
+  users: '账号',
+  apikeys: 'API Key',
+}
+
+function scopeLabel(scope: string): string {
+  if (scope === 'admin') return '全部读写'
+  if (scope === 'read') return '全部只读'
+  const [res, level] = scope.split(':')
+  return `${RESOURCE_LABEL[res] ?? res} · ${level === 'write' ? '写' : '读'}`
 }
 
 /** 勾选矩阵：写权限隐含读，取消写时如果读还勾着就降级为读。 */
@@ -65,6 +77,7 @@ async function load() {
 }
 
 async function create() {
+  if (!ui.canWrite) return
   if (!form.name.trim()) return message.warning('请输入名称')
   if (!form.scopes.length) return message.warning('至少选择一个 scope')
   try {
@@ -82,19 +95,16 @@ async function create() {
 }
 
 function remove(row: ApiKey) {
-  dialog.warning({
+  confirmDanger({
     title: '吊销密钥',
-    content: `确认吊销「${row.name}」？使用它的调用会立即 401。`,
+    objectName: row.name,
+    intro: `吊销「${row.name}」？`,
     positiveText: '吊销',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await api.deleteApiKey(row.id)
-        message.success('已吊销')
-        await load()
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : '吊销失败')
-      }
+    impacts: ['使用这把密钥的调用会立即 401，且不能撤销。'],
+    onConfirm: async () => {
+      await api.deleteApiKey(row.id)
+      message.success('已吊销')
+      await load()
     },
   })
 }
@@ -116,7 +126,7 @@ const columns: DataTableColumns<ApiKey> = [
     key: 'scopes',
     width: 150,
     render: (r) => h(NSpace, { size: 4 }, () =>
-      r.scopes.map((s) => h(NTag, { size: 'small', bordered: false, type: s === 'admin' ? 'info' : 'default' }, () => s)),
+      r.scopes.map((s) => h(NTag, { size: 'small', bordered: false, type: s === 'admin' ? 'info' : 'default' }, () => scopeLabel(s))),
     ),
   },
   { title: '最近使用', key: 'lastUsedAt', width: 180, render: (r) => (r.lastUsedAt ? formatTime(r.lastUsedAt) : '从未') },
@@ -126,7 +136,7 @@ const columns: DataTableColumns<ApiKey> = [
     title: '操作',
     key: 'actions',
     width: 90,
-    render: (r) => h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '吊销'),
+    render: (r) => h(NButton, { size: 'tiny', quaternary: true, type: 'error', disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => remove(r) }, () => '吊销'),
   },
 ]
 
@@ -151,7 +161,7 @@ onMounted(load)
     </n-alert>
 
     <n-card :bordered="false" size="small" class="mb-12px">
-      <n-form inline label-placement="left" :show-feedback="false">
+      <n-form inline label-placement="left" :show-feedback="false" :disabled="!ui.canWrite">
         <n-form-item label="名称">
           <n-input v-model:value="form.name" placeholder="例如 ci-deploy" class="w-180px" />
         </n-form-item>
@@ -183,7 +193,13 @@ onMounted(load)
       </n-form>
     </n-card>
 
-    <ResponsiveTable :columns="columns" :data="rows" :loading="loading">
+    <ResponsiveTable
+      :columns="columns"
+      :data="rows"
+      :loading="loading"
+      empty-title="还没有 API Key"
+      empty-description="在上方填名称、勾选权限后生成密钥；明文只显示一次。"
+    >
       <template #card="{ row }">
         <div class="list-card">
           <div class="list-top">
@@ -191,14 +207,14 @@ onMounted(load)
             <span class="mono hint">{{ row.prefix }}</span>
           </div>
           <div class="row">
-            <n-tag v-for="s in row.scopes" :key="s" size="small" :bordered="false">{{ s }}</n-tag>
+            <n-tag v-for="s in row.scopes" :key="s" size="small" :bordered="false">{{ scopeLabel(s) }}</n-tag>
           </div>
           <div class="hint">
             有效期 {{ row.expiresAt ? formatRemain(row.expiresAt) : '永久' }} · 最近使用
             {{ row.lastUsedAt ? formatTime(row.lastUsedAt) : '从未' }}
           </div>
           <div class="list-ops" @click.stop>
-            <n-button size="tiny" quaternary type="error" @click="remove(row)">吊销</n-button>
+            <n-button v-if="ui.canWrite" size="tiny" quaternary type="error" @click="remove(row)">吊销</n-button>
           </div>
         </div>
       </template>

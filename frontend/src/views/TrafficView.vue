@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useLatest } from '../composables/useLatest'
+import { useUiStore } from '../stores/ui'
 import {
   NButton, NCard, NDataTable, NDrawer, NDrawerContent, NDescriptions, NDescriptionsItem,
   NInput, NInputNumber, NModal, NSelect, NSpace, NSpin, NTabPane, NTabs, NTag, useMessage,
@@ -16,6 +18,29 @@ import { formatBytes, formatTime, statusType } from '../utils/format'
 
 const route = useRoute()
 const message = useMessage()
+const ui = useUiStore()
+const latest = useLatest()
+
+/** 把 mode 与筛选写进 hash query，刷新后条件不丢（PRD P1-3） */
+function queryFromHash(): URLSearchParams {
+  const hash = window.location.hash
+  const q = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : ''
+  return new URLSearchParams(q)
+}
+function persistQuery() {
+  const p = new URLSearchParams()
+  p.set('mode', mode.value)
+  p.set('minutes', String(filter.minutes))
+  if (filter.host) p.set('host', filter.host)
+  if (filter.ip) p.set('ip', filter.ip)
+  if (filter.path) p.set('path', filter.path)
+  if (filter.status) p.set('status', String(filter.status))
+  const next = `#${route.path}?${p.toString()}`
+  if (window.location.hash !== next) window.history.replaceState(null, '', next)
+}
+const saved = queryFromHash()
+const initialMode = saved.get('mode') === 'ips' ? 'ips' : 'requests'
+const initialMinutes = Number(saved.get('minutes')) || 60
 /** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
 const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
 const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
@@ -32,10 +57,18 @@ const evidenceLoading = ref(false)
 const ws = ref<WsSessionInfo[]>([])
 let wsTimer: number | undefined
 
-const filter = reactive<TrafficFilters>({ minutes: 60, status: null, host: '', ip: '', path: '' })
-const drawerWidth = computed(() => (window.innerWidth < 900 ? '100%' : 640))
+const filter = reactive<TrafficFilters>({
+  minutes: initialMinutes,
+  status: saved.get('status') ? Number(saved.get('status')) : null,
+  host: saved.get('host') ?? '',
+  ip: saved.get('ip') ?? '',
+  path: saved.get('path') ?? '',
+})
+const viewportWidth = ref(window.innerWidth)
+const drawerWidth = computed(() => (viewportWidth.value < 900 ? '100%' : Math.min(640, viewportWidth.value - 48)))
+const onResize = () => (viewportWidth.value = window.innerWidth)
 type Mode = 'requests' | 'ips'
-const mode = ref<Mode>('requests')
+const mode = ref<Mode>(initialMode)
 const ips = ref<IpSummary[]>([])
 const ipsLoading = ref(false)
 const banShow = ref(false)
@@ -58,6 +91,7 @@ async function loadIps() {
 
 function switchMode(next: Mode) {
   mode.value = next
+  persistQuery()
   if (next === 'ips') loadIps()
 }
 
@@ -78,6 +112,7 @@ function viewIp(ip: string) {
 
 function onFilterApply(next: TrafficFilters) {
   Object.assign(filter, next)
+  persistQuery()
   load()
 }
 
@@ -112,13 +147,14 @@ async function loadNames() {
 }
 
 async function load() {
+  const id = latest.nextId()
   loading.value = true
   try {
     if (mode.value === 'ips') {
       await loadIps()
       return
     }
-    rows.value = await api.listLogs({
+    const list = await api.listLogs({
       minutes: filter.minutes,
       limit: 200,
       site_id: localScope.value ?? undefined,
@@ -127,10 +163,11 @@ async function load() {
       ip: filter.ip.trim() || undefined,
       path: filter.path.trim() || undefined,
     })
+    if (latest.isLatest(id)) rows.value = list
   } catch (e) {
-    message.error(e instanceof Error ? e.message : '加载失败')
+    if (latest.isLatest(id)) message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
-    loading.value = false
+    if (latest.isLatest(id)) loading.value = false
   }
 }
 
@@ -219,6 +256,14 @@ const traceRows = computed(() => {
   }
 })
 
+/** 缓存状态中文化（PRD §7.5 #15） */
+function cacheLabel(status?: string | null): string {
+  if (status === 'hit') return '命中缓存'
+  if (status === 'miss') return '未命中'
+  if (status === 'expired') return '缓存过期'
+  return '不走缓存'
+}
+
 /** 纳秒 → 人读：亚微秒也能看清（#24） */
 function formatDuration(ns: number): string {
   if (!ns) return '<1 ns'
@@ -246,15 +291,17 @@ const wsColumns: any[] = [
 ]
 
 onMounted(() => {
+  window.addEventListener('resize', onResize)
   loadNames()
   load()
-  watch(scopeId, load)
   loadWs()
   wsTimer = window.setInterval(loadWs, 2000)
 })
 onUnmounted(() => {
+  window.removeEventListener('resize', onResize)
   if (wsTimer) window.clearInterval(wsTimer)
 })
+watch(scopeId, load)
 </script>
 
 <template>
@@ -341,13 +388,13 @@ onUnmounted(() => {
                 </template>
                 <template v-else>未命中</template>
               </n-descriptions-item>
-              <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket / Upgrade' : 'HTTP' }}</n-descriptions-item>
+              <n-descriptions-item label="类型">{{ detail.ws ? 'WebSocket 长连接' : 'HTTP' }}</n-descriptions-item>
               <n-descriptions-item label="请求 / 响应字节">{{ formatBytes(detail.bytesIn) }} / {{ formatBytes(detail.bytesOut) }}</n-descriptions-item>
               <n-descriptions-item label="耗时">{{ detail.durationMs }} ms</n-descriptions-item>
               <n-descriptions-item label="入口地址">{{ detail.proxyAddr || '-' }}</n-descriptions-item>
               <n-descriptions-item label="TLS">{{ detail.tlsVersion || '明文 HTTP' }}</n-descriptions-item>
               <n-descriptions-item label="缓存 / 压缩">
-                {{ detail.cacheStatus || 'bypass' }}<span v-if="detail.compressed"> · {{ detail.compressed }}</span>
+                {{ cacheLabel(detail.cacheStatus) }}<span v-if="detail.compressed"> · {{ detail.compressed }}</span>
               </n-descriptions-item>
               <n-descriptions-item label="回源耗时">{{ detail.upstreamMs ?? 0 }} ms</n-descriptions-item>
               <n-descriptions-item label="追踪号"><span class="mono">{{ detail.traceId || '-' }}</span></n-descriptions-item>
@@ -370,7 +417,7 @@ onUnmounted(() => {
 
             <n-card :bordered="false" size="small" class="mt-12px" title="重放这次请求">
               <div class="row">
-                <n-button size="small" :loading="replayBusy" @click="replay">按原请求再发一次</n-button>
+                <n-button size="small" :loading="replayBusy" :disabled="!ui.canWrite" title="只读账号不能修改" @click="replay">按原请求再发一次</n-button>
                 <span v-if="replayResult" class="hint">
                   → {{ replayResult.status }} · {{ replayResult.durationMs }} ms · trace
                   <span class="mono">{{ replayResult.traceId }}</span>
@@ -379,7 +426,7 @@ onUnmounted(() => {
               </div>
             </n-card>
 
-            <n-button class="mt-12px" type="error" secondary @click="openBan(detail.ip)">
+            <n-button v-if="ui.canWrite" class="mt-12px" type="error" secondary @click="openBan(detail.ip)">
               封禁这个 IP
             </n-button>
           </n-tab-pane>
@@ -394,7 +441,7 @@ onUnmounted(() => {
               :data="reqHeaders"
             />
             <div class="section-label mt-10px">请求体</div>
-            <div class="hint">请求体暂未采集（GET 无体；POST 体在下一版按 tap 采集）</div>
+            <div class="hint">这条请求没有保存请求体。只有开了「证据采集」且响应体在上限内时才会存。</div>
           </n-tab-pane>
 
           <n-tab-pane name="resp" tab="响应">
@@ -416,7 +463,7 @@ onUnmounted(() => {
           </n-tab-pane>
 
           <n-tab-pane name="trace" tab="匹配链">
-            <div class="section-label">按优先级逐条评估；跳过原因：site / method / path / condition</div>
+            <div class="section-label">按顺序逐条试；没跑的原因：站点不匹配、方法不匹配、路径不匹配、条件不满足</div>
             <n-data-table
               v-if="traceRows.length"
               size="small"

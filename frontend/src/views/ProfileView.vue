@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { NAlert, NButton, NCard, NColorPicker, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NRadioButton, NRadioGroup, NSelect, NSpace, NTag, useMessage } from 'naive-ui'
-import { useThemeStore } from '../stores/theme'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NForm, NFormItem, NInput, NTag, useMessage } from 'naive-ui'
 import { api } from '../api'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 const message = useMessage()
-const themeStore = useThemeStore()
 const me = ref<{ username: string; role: string; avatar?: string } | null>(null)
 const avatarInput = ref<HTMLInputElement | null>(null)
 const initial = computed(() => (auth.username || 'A').slice(0, 1).toUpperCase())
+const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
 
 async function onAvatarPicked(event: Event) {
   const input = event.target as HTMLInputElement
@@ -46,20 +45,9 @@ async function clearAvatar() {
     auth.avatar = ''
     message.success('头像已移除')
   } catch (e) {
-    message.error(e instanceof Error ? e.message : '操作失败')
+    message.error(e instanceof Error ? e.message : '移除失败')
   }
 }
-const form = reactive({ currentPassword: '', newPassword: '', confirm: '' })
-
-/** 主色为空 = 跟随品牌令牌；选择器需要显示实际颜色，所以读一次计算值 */
-const primaryModel = computed({
-  get: () =>
-    themeStore.primary ||
-    getComputedStyle(document.documentElement).getPropertyValue('--brand').trim(),
-  set: (v: string) => {
-    themeStore.primary = v
-  },
-})
 
 async function load() {
   try {
@@ -91,9 +79,9 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h2 class="page-title">个人资料</h2>
-        <div class="page-sub">当前账号、角色与口令</div>
+        <div class="page-sub">当前账号、角色、头像与口令；外观在「设置 → 外观」</div>
       </div>
-      <n-button tertiary @click="router.push('/')">返回概览</n-button>
+      <n-button tertiary @click="router.push({ name: 'dashboard' })">返回概览</n-button>
     </div>
 
     <n-card :bordered="false" size="small" class="mb-12px">
@@ -104,31 +92,19 @@ onMounted(load)
             {{ me?.role === 'admin' ? '管理员（可写）' : '只读' }}
           </n-tag>
         </n-descriptions-item>
+        <n-descriptions-item label="头像">
+          <div class="row">
+            <img v-if="auth.avatar" :src="auth.avatar" alt="头像" class="avatar-img" />
+            <span v-else class="avatar-letter">{{ initial }}</span>
+            <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden @change="onAvatarPicked" />
+            <n-button size="tiny" @click="avatarInput?.click()">上传头像</n-button>
+            <n-button v-if="auth.avatar" size="tiny" quaternary @click="clearAvatar">移除</n-button>
+          </div>
+        </n-descriptions-item>
         <n-descriptions-item label="会话">
-          服务端会话（令牌只存哈希）；改口令会吊销其它设备
+          登录状态存在服务端，改口令后其它设备要重新登录
         </n-descriptions-item>
       </n-descriptions>
-    </n-card>
-
-    <n-card :bordered="false" size="small" title="外观" class="mb-12px">
-      <n-space align="center">
-        <span class="text-13px">主题</span>
-        <n-radio-group v-model:value="themeStore.mode" size="small">
-          <n-radio-button value="light">浅色</n-radio-button>
-          <n-radio-button value="dark">深色</n-radio-button>
-          <n-radio-button value="auto">跟随系统</n-radio-button>
-        </n-radio-group>
-        <span class="hint">本机与服务端双写</span>
-      </n-space>
-      <n-space align="center" class="mt-10px">
-        <span class="text-13px">主色</span>
-        <n-color-picker v-model:value="primaryModel" :show-alpha="false" class="w-140px" />
-        <n-button text type="primary" @click="themeStore.primary = ''">恢复默认</n-button>
-        <span class="text-13px">圆角</span>
-        <n-select v-model:value="themeStore.radius" class="w-110px" :options="[{ label: '小', value: 'small' }, { label: '中', value: 'medium' }, { label: '大', value: 'large' }]" />
-        <span class="text-13px">按钮尺寸</span>
-        <n-select v-model:value="themeStore.buttonSize" class="w-110px" :options="[{ label: '紧凑', value: 'tiny' }, { label: '标准', value: 'small' }, { label: '宽大', value: 'medium' }]" />
-      </n-space>
     </n-card>
 
     <n-card :bordered="false" size="small" title="修改口令">
@@ -136,7 +112,7 @@ onMounted(load)
         <n-form-item label="当前口令"><n-input v-model:value="form.currentPassword" type="password" show-password-on="click" /></n-form-item>
         <n-form-item label="新口令"><n-input v-model:value="form.newPassword" type="password" show-password-on="click" /></n-form-item>
         <n-form-item label="确认新口令"><n-input v-model:value="form.confirm" type="password" show-password-on="click" /></n-form-item>
-        <n-space justify="end"><n-button type="primary" @click="submit">保存</n-button></n-space>
+        <div class="row"><n-button type="primary" @click="submit">保存</n-button></div>
       </n-form>
     </n-card>
 
@@ -145,3 +121,19 @@ onMounted(load)
     </n-alert>
   </div>
 </template>
+
+<style scoped>
+.mb-12px { margin-bottom: var(--sp-3); }
+.mt-12px { margin-top: var(--sp-3); }
+.avatar-img { width: 36px; height: 36px; border-radius: var(--r-pill); object-fit: cover; }
+.avatar-letter {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 700;
+}
+</style>

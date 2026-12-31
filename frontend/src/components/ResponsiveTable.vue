@@ -1,7 +1,8 @@
 <script setup lang="ts">
-/** 桌面表格 / 手机卡片两套渲染；render 函数（按钮、标签）在卡片里同样生效。 */
-import { computed, defineComponent, h, onMounted, onUnmounted, ref } from 'vue'
+/** 桌面表格 / 手机卡片两套渲染；单元格用渲染函数直接返回 vnode，不重复 defineComponent。 */
+import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { NDataTable } from 'naive-ui'
+import EmptyState from './EmptyState.vue'
 
 const props = withDefaults(defineProps<{
   columns: any[]
@@ -10,10 +11,16 @@ const props = withDefaults(defineProps<{
   maxHeight?: number
   rowKey?: string
   rowProps?: (row: any) => Record<string, unknown>
+  emptyTitle?: string
+  emptyDescription?: string
+  emptyAction?: { label: string; onClick: () => void }
 }>(), {
   loading: false,
   maxHeight: 560,
+  emptyTitle: '这里还没有内容',
+  emptyDescription: '',
 })
+
 const emit = defineEmits<{ (e: 'row-click', row: any): void }>()
 
 const isMobile = ref(false)
@@ -28,9 +35,17 @@ const opsColumn = computed(() => props.columns.find((c) => c.key === 'ops' || c.
 
 function cell(col: any, row: any) {
   const out = col.render ? col.render(row) : row[col.key]
-  return defineComponent({
-    render: () => (out && typeof out === 'object' ? out : h('span', null, out == null || out === '' ? '—' : String(out))),
-  })
+  return out && typeof out === 'object'
+    ? out
+    : h('span', null, out == null || out === '' ? '—' : String(out))
+}
+
+function emptyProps() {
+  return {
+    title: props.emptyTitle,
+    description: props.emptyDescription,
+    actions: props.emptyAction ? [props.emptyAction] : [],
+  }
 }
 </script>
 
@@ -43,18 +58,22 @@ function cell(col: any, row: any) {
     :bordered="false"
     :max-height="maxHeight"
     :row-props="(row: any) => ({ style: 'cursor:pointer', onClick: () => emit('row-click', row), ...(props.rowProps?.(row) ?? {}) })"
-  />
+  >
+    <template #empty>
+      <EmptyState v-bind="emptyProps()" />
+    </template>
+  </n-data-table>
   <div v-else class="cards">
     <div v-for="(row, i) in data" :key="row[rowKey ?? 'id'] ?? i" class="card" @click="emit('row-click', row)">
       <slot name="card" :row="row">
-      <div v-for="col in bodyColumns" :key="col.key" class="line">
-        <span class="k">{{ col.title }}</span>
-        <span class="v"><component :is="cell(col, row)" /></span>
-      </div>
-      <div v-if="opsColumn" class="ops" @click.stop><component :is="cell(opsColumn, row)" /></div>
+        <div v-for="col in bodyColumns" :key="col.key" class="line">
+          <span class="k">{{ col.title }}</span>
+          <span class="v">{{ cell(col, row) }}</span>
+        </div>
+        <div v-if="opsColumn" class="ops" @click.stop>{{ cell(opsColumn, row) }}</div>
       </slot>
     </div>
-    <div v-if="!data.length" class="empty">暂无数据</div>
+    <EmptyState v-if="!data.length" v-bind="emptyProps()" />
   </div>
 </template>
 

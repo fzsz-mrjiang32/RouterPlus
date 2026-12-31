@@ -2,15 +2,27 @@
 import { ChevronRight } from '@lucide/vue'
 import type { NavGroup } from './nav'
 
-defineProps<{
-  groups: NavGroup[]
-  activeKey: string
-  inSite: boolean
-  isGlobalScope: boolean
-  scopeName: string
-  scopeMeta: string
-  version: string
-}>()
+withDefaults(
+  defineProps<{
+    groups: NavGroup[]
+    activeKey: string
+    inSite?: boolean
+    isGlobalScope?: boolean
+    scopeName?: string
+    scopeMeta?: string
+    version?: string
+    /** 只有 /_console/health 探活成功才为 true；探不到就不显示运行态（§6 #30） */
+    healthOk?: boolean
+  }>(),
+  {
+    inSite: false,
+    isGlobalScope: false,
+    scopeName: '',
+    scopeMeta: '',
+    version: '',
+    healthOk: false,
+  },
+)
 
 defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
 </script>
@@ -57,9 +69,9 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
       </template>
     </nav>
 
-    <div class="side-foot">
+    <div v-if="healthOk" class="side-foot">
       <span class="side-dot" aria-hidden="true" />
-      <span>数据面运行中</span>
+      <span>运行中</span>
     </div>
   </aside>
 </template>
@@ -114,14 +126,8 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 
-.back:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
-
-.back-icon {
-  transform: rotate(180deg);
-}
+.back:hover { color: var(--ink); background: var(--hover); }
+.back-icon { transform: rotate(180deg); }
 
 .scope {
   display: flex;
@@ -145,15 +151,8 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   letter-spacing: 0.02em;
 }
 
-.scope-badge.global {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
-.scope-text {
-  min-width: 0;
-}
-
+.scope-badge.global { background: var(--warn-soft); color: var(--warn); }
+.scope-text { min-width: 0; }
 .scope-name {
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -162,7 +161,6 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
 .scope-meta {
   font-size: var(--fs-2xs);
   color: var(--muted);
@@ -171,12 +169,7 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   text-overflow: ellipsis;
 }
 
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow-y: auto;
-}
+.nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
 
 .nav-label {
   padding: var(--sp-3) var(--sp-3) var(--sp-1);
@@ -205,17 +198,8 @@ defineEmits<{ (e: 'select', key: string): void; (e: 'back'): void }>()
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
-.nav-item:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-.nav-item.active {
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-weight: 600;
-}
-
+.nav-item:hover { background: var(--hover); color: var(--ink); }
+.nav-item.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .nav-item.active::before {
   content: '';
   position: absolute;

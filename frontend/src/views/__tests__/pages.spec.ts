@@ -4,6 +4,8 @@ import { flushPromises } from '@vue/test-utils'
 const mocks = vi.hoisted(() => ({
   listPages: vi.fn(),
   listSites: vi.fn(),
+  listCerts: vi.fn(),
+  systemInfo: vi.fn(),
   createPage: vi.fn(),
   updatePage: vi.fn(),
   deletePage: vi.fn(),
@@ -29,6 +31,8 @@ describe('Pages 绑定', () => {
     document.body.innerHTML = ''
     mocks.listPages.mockResolvedValue([])
     mocks.listSites.mockResolvedValue([{ id: 1, name: '官网' }])
+    mocks.listCerts.mockResolvedValue([])
+    mocks.systemInfo.mockResolvedValue({ version: 'neo-2.0.0-a17', tlsListen: '' })
     mocks.createPage.mockReset()
     mocks.updatePage.mockReset()
     mocks.deletePage.mockReset()
@@ -48,7 +52,10 @@ describe('Pages 绑定', () => {
   it('没有绑定时给出可操作的空状态，而不是空白', async () => {
     await mountView(PagesView)
     await flushPromises()
-    expect(document.body.textContent).toContain('还没有 Page')
+    expect(document.body.textContent).toContain('还没有页面。上传一个 index.html，再把它绑到域名上。')
+    const labels = [...document.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
+    expect(labels).toContain('上传页面')
+    expect(labels).toContain('去文件')
   })
 
   it('域名为空时不发请求，直接提示用户', async () => {

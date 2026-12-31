@@ -124,6 +124,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     db::ensure_admin(&pool, &cfg.data_dir, Some(&cfg.admin_password)).await?;
 
     const TRAFFIC_QUEUE: usize = 4096;
+    // 编译期不变量：事件队列容量为 0 会让 `try_send` 永远失败，所有流量明细静默丢失。
+    const _: () = assert!(TRAFFIC_QUEUE > 0, "流量事件队列容量必须为正");
     let (tx, rx) = rp::traffic::channel(TRAFFIC_QUEUE);
     let state = AppState::new(cfg.clone(), pool.clone(), tx).await?;
 

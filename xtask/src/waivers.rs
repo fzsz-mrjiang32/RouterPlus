@@ -60,6 +60,52 @@ pub fn check(repo: &Repo) -> Report {
     rep
 }
 
+/// 读取纪律门禁的已登记豁免：`discipline_rules` + `discipline_paths` 头字段。
+///
+/// 只有同时满足下面条件才生效：
+/// 1. 豁免文件本身有效（有 `violates` / `expires` 且未到期，不含 M1 / C7）；
+/// 2. 显式列出规则编号与适用路径，避免「一张万能豁免」把整个仓库放行。
+pub fn discipline_exemptions(repo: &crate::Repo) -> Vec<(String, String)> {
+    let today = days_since_epoch();
+    let mut out = Vec::new();
+    for file in scan::files(&repo.root, "docs/waivers", "md") {
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if name == "README.md" {
+            continue;
+        }
+        let src = scan::read(&file);
+        let (Some(violates), Some(expires)) = (field(&src, "violates:"), field(&src, "expires:"))
+        else {
+            continue;
+        };
+        let Some(deadline) = parse_date(&expires) else {
+            continue;
+        };
+        if deadline < today || violates.contains("M1") || violates.contains("C7") {
+            continue;
+        }
+        let Some(rules) = field(&src, "discipline_rules:") else {
+            continue;
+        };
+        let Some(paths) = field(&src, "discipline_paths:") else {
+            continue;
+        };
+        for rule in rules.split(',') {
+            for path in paths.split(',') {
+                let (r, p) = (rule.trim(), path.trim());
+                if !r.is_empty() && !p.is_empty() {
+                    out.push((r.to_string(), p.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// 只在文件头部（frontmatter）里找字段，避免正文里出现同名文字就算数。
 fn field(src: &str, key: &str) -> Option<String> {
     src.lines()

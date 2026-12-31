@@ -1,5 +1,5 @@
 import type { components } from './schema'
-import { authHeaders, client, consoleBase, sessionToken } from './client'
+import { authHeaders, client, consoleBase, redirectToLogin, sessionToken } from './client'
 
 export type Site = components['schemas']['Site']
 export type SiteInput = components['schemas']['SiteInput']
@@ -57,6 +57,7 @@ function messageOf(error: unknown, status: number): string {
     // 字段级错误把字段名带上，用户能直接知道改哪一格（C3.3）
     return err.field ? `${err.message}（${err.field}）` : err.message
   }
+  if (status === 404) return '这个对象已经不存在了，刷新列表后再试'
   return `请求失败（${status}）`
 }
 
@@ -67,6 +68,24 @@ export async function unwrap<T>(p: Promise<ApiResult<T>>): Promise<T> {
     throw new Error(messageOf(error, response.status))
   }
   return data as T
+}
+
+/** 没有进 openapi.json 的已上线接口（ACME / 探活）走同一套鉴权与错误口径。 */
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const resp = await fetch(`${consoleBase}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(),
+      ...(init.headers as Record<string, string> | undefined),
+    },
+  })
+  if (resp.status === 401) redirectToLogin()
+  const body = await resp.json().catch(() => null)
+  if (!resp.ok) {
+    throw new Error(messageOf(body, resp.status))
+  }
+  return body as T
 }
 
 export const api = {
@@ -94,6 +113,8 @@ export const api = {
   updateSite: (id: number, body: SiteInput) =>
     unwrap(client.PUT('/api/sites/{id}', { params: { path: { id } }, body })),
   deleteSite: (id: number) => unwrap(client.DELETE('/api/sites/{id}', { params: { path: { id } } })),
+  siteReadiness: (id: number) =>
+    unwrap(client.GET('/api/sites/{id}/readiness', { params: { path: { id } } })),
 
   // 规则
   listRules: () => unwrap(client.GET('/api/rules')),
@@ -141,6 +162,14 @@ export const api = {
   selfSigned: (body: { domain: string; altNames: string[]; days: number }) =>
     unwrap(client.POST('/api/certs/self-signed', { body })),
   deleteCert: (id: number) => unwrap(client.DELETE('/api/certs/{id}', { params: { path: { id } } })),
+  /** ACME HTTP-01 签发：发起点是异步任务，用 acmeStatus 查进度（没有到期自动续期） */
+  acmeIssue: (body: { domain: string; email: string; directoryUrl?: string }) =>
+    apiFetch<{ state: string; message?: string }>('/api/certs/acme', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  acmeStatus: () =>
+    apiFetch<{ state: string; domain: string; message: string; ts: number }>('/api/certs/acme'),
 
   // 账号与密钥
   listUsers: () => unwrap(client.GET('/api/users')),
@@ -190,4 +219,6 @@ export const api = {
   clearCache: () => unwrap(client.POST('/api/cache/clear')),
   reloadGeo: () => unwrap(client.POST('/api/geo/reload')),
   systemInfo: () => unwrap(client.GET('/api/system/info')),
+  /** 公开探活接口 `/_console/health`：只用它驱动侧栏运行态，探不到就不显示 */
+  probeHealth: () => apiFetch<{ ok: boolean; version?: string }>('/health'),
 }

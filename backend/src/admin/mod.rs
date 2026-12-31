@@ -163,10 +163,17 @@ pub async fn require_auth(
             )));
         }
     } else {
-        // 只读账号：除改自己口令/登出之外，写操作一律 403
+        // 只读账号：除「改自己口令 / 登出 / 换自己的头像」之外，写操作一律 403。
+        // 这里是显式白名单而不是 `/api/auth/` 前缀：前缀放宽会在以后往这个前缀下
+        // 加管理员语义的写接口时，把 viewer 自动放进去（S-12）。
+        let path = req.uri().path();
+        let self_service = matches!(
+            path,
+            "/api/auth/logout" | "/api/auth/password" | "/api/auth/avatar"
+        );
         let read_only_ok = req.method() == axum::http::Method::GET
             || req.method() == axum::http::Method::HEAD
-            || req.uri().path().starts_with("/api/auth/");
+            || self_service;
         if role != "admin" && !read_only_ok {
             return Err(AppError::Forbidden("只读账号不能执行写操作".into()));
         }
@@ -299,6 +306,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/sites/{id}",
             get(sites::get_one).put(sites::update).delete(sites::delete),
         )
+        .route("/api/sites/{id}/readiness", get(sites::readiness))
         .route("/api/rules", get(rules::list).post(rules::create))
         .route("/api/rules/order", axum::routing::put(rules::reorder))
         .route(
@@ -351,6 +359,10 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             get(pages::get_one).put(pages::update).delete(pages::delete),
         )
         .route("/metrics", get(system::metrics))
+        // 运行期信息与 API schema 都只给登录后的人看（S-06）：未登录就能拿到
+        // dataDir 绝对路径、三个监听地址和全部路由语义，等于把侦察资料直接送出去
+        .route("/api/openapi.json", get(openapi::serve))
+        .route("/api/system/info", get(system::info))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             require_auth,
@@ -360,9 +372,7 @@ fn base_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/health", get(system::health))
         .route("/api/health", get(system::health))
         .route("/api/auth/login", post(auth::login))
-        .route("/api/auth/session", get(auth::session))
-        .route("/api/openapi.json", get(openapi::serve))
-        .route("/api/system/info", get(system::info));
+        .route("/api/auth/session", get(auth::session));
 
     Router::new().merge(public).merge(protected)
 }

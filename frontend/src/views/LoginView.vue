@@ -14,7 +14,15 @@ const username = ref('admin')
 const password = ref('')
 const loading = ref(false)
 
+/** redirect 可能是数组（重复参数），取第一项且只放行站内绝对路径（§6 #32） */
+function safeRedirect(): string {
+  const raw = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect
+  const text = typeof raw === 'string' ? raw : ''
+  return text.startsWith('/') && !text.startsWith('//') ? text : '/dashboard'
+}
+
 async function submit() {
+  if (loading.value) return
   if (!password.value) {
     message.warning('请输入口令')
     return
@@ -23,7 +31,7 @@ async function submit() {
   try {
     await auth.login(username.value, password.value)
     message.success('登录成功')
-    router.push(String(route.query.redirect || '/dashboard'))
+    router.push(safeRedirect())
   } catch (e) {
     message.error(e instanceof Error ? e.message : '登录失败')
   } finally {
@@ -41,10 +49,11 @@ async function submit() {
         <img src="/icon-512.png" alt="RouterPlus" width="40" height="40" style="border-radius: 10px" />
         <div>
           <h1 class="login-title">RouterPlus</h1>
-          <p class="login-sub">自托管流量控制台</p>
+          <p class="login-sub">本地部署的建站控制台</p>
         </div>
       </header>
 
+      <!-- 单一提交入口：n-form 的 submit.prevent，密码框不再挂 keyup.enter -->
       <n-form label-placement="top" size="large" @submit.prevent="submit">
         <n-form-item label="用户名">
           <n-input v-model:value="username" placeholder="admin" autocomplete="username">
@@ -58,7 +67,6 @@ async function submit() {
             autocomplete="current-password"
             show-password-on="click"
             placeholder="管理员口令"
-            @keyup.enter="submit"
           >
             <template #prefix><LockKeyhole :size="15" /></template>
           </n-input>
@@ -85,7 +93,6 @@ async function submit() {
   overflow: hidden;
 }
 
-/* 一层很淡的品牌光晕：给纯色背景一点纵深，不抢表单注意力 */
 .login-glow {
   position: absolute;
   width: 720px;
@@ -106,13 +113,7 @@ async function submit() {
   box-shadow: var(--shadow-2);
 }
 
-.login-head {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  margin-bottom: var(--sp-5);
-}
-
+.login-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-5); }
 .login-title {
   margin: 0;
   font-size: var(--fs-2xl);
@@ -121,17 +122,8 @@ async function submit() {
   color: var(--ink);
   line-height: 1.15;
 }
-
-.login-sub {
-  margin: 2px 0 0;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-.login-submit {
-  margin-top: var(--sp-2);
-}
-
+.login-sub { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.login-submit { margin-top: var(--sp-2); }
 .login-foot {
   margin-top: var(--sp-5);
   padding-top: var(--sp-4);

@@ -33,7 +33,8 @@ fn ensure_dir_exists(st: &AppState, dir: &str) -> AppResult<()> {
 }
 
 /// 绑定目录是否真的可用：目录存在且含 index.html（否则这个 Page 只会永远 404）。
-fn mark_ready(st: &AppState, page: &mut Page) {
+/// `pub(crate)`：站点 readiness 也用它判定 `page_ready`，两处不各写一份（T04）。
+pub(crate) fn mark_ready(st: &AppState, page: &mut Page) {
     let root = files::root(&st.cfg.data_dir);
     let index = if page.dir.is_empty() {
         "index.html".to_string()

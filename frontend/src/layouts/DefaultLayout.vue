@@ -5,17 +5,22 @@ import { useRoute, useRouter } from 'vue-router'
 import AppDock from './AppDock.vue'
 import AppSidebar from './AppSidebar.vue'
 import AppTopbar from './AppTopbar.vue'
-import { dockKeys, GLOBAL_GROUPS, siteGroups } from './nav'
+import { dockKeys, MORE_ITEM, moreExtras, useNavGroups } from './nav'
 import { useSecurityStore } from '../stores/security'
+import { useSitesStore } from '../stores/sites'
 import { useThemeStore } from '../stores/theme'
+import { useUiStore } from '../stores/ui'
 import { api, type Site } from '../api'
 
 const route = useRoute()
 const router = useRouter()
 const theme = useThemeStore()
+const ui = useUiStore()
 const security = useSecurityStore()
+const sitesStore = useSitesStore()
 
 const version = ref('')
+const healthOk = ref(false)
 
 /** 站点作用域（Cloudflare 式的「进入某个域名」）：路由里有 sites/:id 就算。 */
 const siteId = computed(() => {
@@ -27,14 +32,16 @@ const siteId = computed(() => {
 const inSite = computed(() => siteId.value !== null)
 const isGlobalScope = computed(() => siteId.value === 0)
 const site = ref<Site | null>(null)
-const sites = ref<Site[]>([])
+const sites = computed(() => sitesStore.userSites)
 
-const groups = computed(() => (inSite.value ? siteGroups(isGlobalScope.value) : GLOBAL_GROUPS))
+const groups = computed(() => useNavGroups(inSite.value, isGlobalScope.value))
 const activeKey = computed(() => String(route.name ?? 'dashboard'))
 const dockItems = computed(() => {
   const keys = dockKeys(inSite.value, isGlobalScope.value)
-  return groups.value.flatMap((g) => g.items).filter((i) => keys.includes(i.key))
+  const all = [...groups.value.flatMap((g) => g.items), MORE_ITEM]
+  return keys.map((k) => all.find((i) => i.key === k)).filter((i): i is NonNullable<typeof i> => !!i)
 })
+const extras = computed(() => moreExtras(inSite.value, isGlobalScope.value))
 
 const scopeName = computed(() =>
   isGlobalScope.value ? '全局配置' : site.value?.name ?? (siteId.value ? `站点 #${siteId.value}` : ''),
@@ -53,11 +60,9 @@ const pageTitle = computed(() => {
 })
 
 async function loadSite() {
-  try {
-    sites.value = (await api.listSites()).filter((s) => !s.system)
-  } catch {
-    sites.value = []
-  }
+  sitesStore.refreshAll().catch(() => {
+    /* 侧栏与顶栏是辅助信息，真正的数据加载由各视图负责 */
+  })
   if (!siteId.value || isGlobalScope.value) {
     site.value = null
     return
@@ -69,35 +74,50 @@ async function loadSite() {
   }
 }
 
-async function loadVersion() {
+async function loadRuntime() {
   try {
-    version.value = (await api.systemInfo()).version
+    const sys = await api.systemInfo()
+    version.value = sys.version
   } catch {
     version.value = ''
+  }
+  try {
+    const h = await api.probeHealth()
+    healthOk.value = h.ok === true
+  } catch {
+    // 探不到就不显示运行态，绝不画静态绿点（§6 #30）
+    healthOk.value = false
   }
 }
 
 function go(key: string) {
+  if (key === 'profile') return router.push({ name: 'profile' })
+  if (key === 'settings') return router.push({ name: 'settings' })
+  if (key === 'global-config') return router.push({ name: 'site-rules', params: { id: '0' } })
   if (inSite.value) router.push({ name: key, params: { id: String(siteId.value) } })
   else router.push({ name: key })
 }
 
 const attackLabel = computed(() =>
-  security.mode === 'challenge' ? '挑战模式' : security.mode === 'ratelimit' ? '限速模式' : '',
+  security.mode === 'challenge' ? '访客要先通过校验' : security.mode === 'ratelimit' ? '按 IP 限速' : '',
 )
 
 let securityTimer: number | undefined
+let healthTimer: number | undefined
 
 onMounted(() => {
   theme.loadRemote()
   security.load()
-  // 别的管理员可能刚开了攻击模式：半分钟同步一次状态，横幅不至于滞后太久
   securityTimer = window.setInterval(() => security.load(), 30_000)
-  loadVersion()
+  healthTimer = window.setInterval(() => {
+    api.probeHealth().then((h) => (healthOk.value = h.ok === true)).catch(() => (healthOk.value = false))
+  }, 15_000)
+  loadRuntime()
   loadSite()
 })
 onUnmounted(() => {
   if (securityTimer) window.clearInterval(securityTimer)
+  if (healthTimer) window.clearInterval(healthTimer)
 })
 watch(siteId, loadSite)
 </script>
@@ -113,6 +133,7 @@ watch(siteId, loadSite)
       :scope-name="scopeName"
       :scope-meta="scopeMeta"
       :version="version"
+      :health-ok="healthOk"
       @select="go"
       @back="router.push({ name: 'sites' })"
     />
@@ -120,8 +141,8 @@ watch(siteId, loadSite)
     <div class="main">
       <div v-if="security.mode !== 'off'" class="attack-banner">
         <ShieldAlert :size="14" :stroke-width="2" />
-        <span>Under Attack 已开启 · {{ attackLabel }}</span>
-        <button type="button" @click="router.push({ name: 'site-settings', params: { id: '0' } })">调整</button>
+        <span>应急防护已开启 · {{ attackLabel }}</span>
+        <button type="button" @click="router.push({ name: 'settings' })">调整</button>
       </div>
       <AppTopbar
         :in-site="inSite"
@@ -135,7 +156,13 @@ watch(siteId, loadSite)
       </main>
     </div>
 
-    <AppDock :items="dockItems" :active-key="activeKey" @select="go" />
+    <AppDock
+      :items="dockItems"
+      :groups="groups"
+      :extras="extras"
+      :active-key="activeKey"
+      @select="go"
+    />
   </div>
 </template>
 
@@ -145,19 +172,10 @@ watch(siteId, loadSite)
   grid-template-columns: var(--side-w) minmax(0, 1fr);
   min-height: 100vh;
 }
+.main { min-width: 0; display: flex; flex-direction: column; }
+.content { flex: 1; min-width: 0; }
 
-.main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.content {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 全站横幅：状态一直在，提醒「现在处于攻击模式」 */
+/* 全站横幅：状态一直在，提醒「现在处于防护中」 */
 .attack-banner {
   display: flex;
   align-items: center;
@@ -168,7 +186,6 @@ watch(siteId, loadSite)
   font-size: var(--fs-sm);
   border-bottom: 1px solid var(--line-soft);
 }
-
 .attack-banner button {
   margin-left: auto;
   border: 0;
@@ -182,11 +199,7 @@ watch(siteId, loadSite)
 }
 
 @media (max-width: 900px) {
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .side {
-    display: none;
-  }
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; }
 }
 </style>

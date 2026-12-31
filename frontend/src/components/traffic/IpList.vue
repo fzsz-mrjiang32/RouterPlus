@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { NButton, NSpin } from 'naive-ui'
 import { Ban, Eye } from '@lucide/vue'
+import EmptyState from '../EmptyState.vue'
+import { useUiStore } from '../../stores/ui'
 import { formatBytes, formatTime } from '../../utils/format'
 
 export interface IpSummary {
@@ -16,6 +18,7 @@ export interface IpSummary {
 
 defineProps<{ rows: IpSummary[]; loading?: boolean }>()
 const emit = defineEmits<{ (e: 'ban', ip: string): void; (e: 'view', ip: string): void }>()
+const ui = useUiStore()
 </script>
 
 <template>
@@ -46,13 +49,13 @@ const emit = defineEmits<{ (e: 'ban', ip: string): void; (e: 'view', ip: string)
             <template #icon><Eye :size="14" /></template>
             流量
           </n-button>
-          <n-button size="small" quaternary type="error" @click="emit('ban', row.ip)">
+          <n-button v-if="ui.canWrite" size="small" quaternary type="error" title="只读账号不能修改" @click="emit('ban', row.ip)">
             <template #icon><Ban :size="14" /></template>
             封禁
           </n-button>
         </span>
       </div>
-      <div v-if="!rows.length && !loading" class="empty">这个时间范围内没有客户端</div>
+      <EmptyState v-if="!rows.length && !loading" title="这个时间范围内没有客户端" />
     </div>
   </n-spin>
 </template>

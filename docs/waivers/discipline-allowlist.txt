@@ -1,0 +1,6 @@
+# discipline check 白名单（格式：规则编号:路径前缀，路径前缀以 `*` 结尾表示目录）
+# 只用于「日志/证据原文」与「技术精度例外」；每条都必须写清理由，且不得豁免 M1/C7。
+#
+# 证据层展示的是请求/响应里的原始值，不能把上游发来的 `hit`/`miss`/`block` 等
+# 原文改写成中文，否则证据就失真了（02-architecture §3.6 / PRD §7.6）。
+D-UI-ENUM:frontend/src/components/traffic/*

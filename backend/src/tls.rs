@@ -71,11 +71,45 @@ impl ResolvesServerCert for TlsStore {
     }
 }
 
+/// 某个 Host 是否被这组证书域名覆盖（精确命中或 `*.x` 通配，与 SNI 解析同口径）。
+///
+/// 通配 `*.example.com` 只覆盖一级子域（`a.example.com`），不覆盖 `example.com`
+/// 本身，也不覆盖多级；证书侧的 `*.example.com` 与站点侧的 `*.example.com`
+/// 互为通配时也算命中（`*.a.com` 站点 + `a.a.com` 证书）。
+pub fn matches(host: &str, cert_domains: &[String]) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let covers = |cert: &str| -> bool {
+        let cert = cert.trim().trim_end_matches('.').to_ascii_lowercase();
+        if cert.is_empty() {
+            return false;
+        }
+        if cert == host {
+            return true;
+        }
+        // 证书是通配：*.example.com 覆盖 a.example.com
+        if let Some(rest) = cert.strip_prefix("*.") {
+            if let Some((_, host_rest)) = host.split_once('.') {
+                return host_rest == rest;
+            }
+        }
+        // 站点是通配：站点写 *.example.com，给 a.example.com 签的证书也算这个站点的
+        if let Some(rest) = host.strip_prefix("*.") {
+            if let Some((_, cert_rest)) = cert.split_once('.') {
+                return cert_rest == rest;
+            }
+        }
+        false
+    };
+    cert_domains.iter().any(|d| covers(d))
+}
+
 /// SNI 解析器：每次握手从运行状态取最新证书快照，上传/删除证书后无需重启监听。
 pub struct StateResolver {
     pub state: Arc<crate::state::AppState>,
 }
-
 impl fmt::Debug for StateResolver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StateResolver").finish()
@@ -141,4 +175,30 @@ pub fn server_config(resolver: Arc<dyn ResolvesServerCert>) -> Arc<rustls::Serve
         .with_no_client_auth()
         .with_cert_resolver(resolver);
     Arc::new(cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doms(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn matches_exact_and_wildcard_domains() {
+        let exact = doms(&["demo.local"]);
+        assert!(matches("demo.local", &exact));
+        assert!(matches("DEMO.local.", &exact), "大小写与尾点不影响命中");
+        assert!(!matches("other.local", &exact));
+
+        let wildcard = doms(&["*.example.com"]);
+        assert!(matches("a.example.com", &wildcard), "通配覆盖一级子域");
+        assert!(!matches("example.com", &wildcard), "通配不覆盖 apex");
+        assert!(!matches("a.b.example.com", &wildcard), "通配不覆盖多级");
+
+        // 站点写通配，证书是具体域名：算这个站点的证书
+        assert!(matches("*.example.com", &doms(&["a.example.com"])));
+        assert!(!matches("demo.local", &doms(&[])));
+    }
 }

@@ -1074,6 +1074,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Host 已被别的站点占用"
           }
         }
       }
@@ -1146,6 +1149,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Host 已被别的站点占用"
           }
         }
       },
@@ -1169,6 +1175,43 @@
         "responses": {
           "204": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/api/sites/{id}/readiness": {
+      "get": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "站点就绪度（T04）：把「配置是否自洽」与「最近有没有请求」一次性给出，\n建站向导第 4 步、站点概览、首屏待办条三处共用同一份判定。",
+        "description": "注意措辞：0 请求只能说明「最近没有访问记录」，不能写成「站点不通」。",
+        "operationId": "site_readiness",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "站点 ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "站点不存在"
           }
         }
       }
@@ -2234,6 +2277,75 @@
           "spa": {
             "type": "boolean",
             "description": "找不到文件时是否回落到 `<dir>/index.html`"
+          }
+        }
+      },
+      "Readiness": {
+        "type": "object",
+        "description": "站点就绪度：配置是否自洽 + 最近有没有请求（`GET /api/sites/{id}/readiness`）。",
+        "required": [
+          "items",
+          "sample"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadinessItem"
+            }
+          },
+          "sample": {
+            "$ref": "#/components/schemas/ReadinessSample"
+          }
+        }
+      },
+      "ReadinessItem": {
+        "type": "object",
+        "description": "站点就绪度检查的一条（T04）：`key` 是稳定的机器可读键（前端按它排版），\n`status` 是 ok / warn / fail，`message` 是给人看的一句话。",
+        "required": [
+          "key",
+          "status",
+          "message"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "host_unique | upstream_valid | cert_present | tls_listen | page_ready | enabled"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "ok | warn | fail"
+          }
+        }
+      },
+      "ReadinessSample": {
+        "type": "object",
+        "description": "最近访问情况：只有数据支持才说「有请求」，0 请求不等于不通。",
+        "required": [
+          "requests24h",
+          "status5xx"
+        ],
+        "properties": {
+          "lastRequestAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "最近一次请求的 Unix 秒；没有记录时为 null"
+          },
+          "requests24h": {
+            "type": "integer",
+            "format": "int64",
+            "description": "最近 24 小时的请求数"
+          },
+          "status5xx": {
+            "type": "integer",
+            "format": "int64",
+            "description": "最近 24 小时的 5xx 条数"
           }
         }
       },

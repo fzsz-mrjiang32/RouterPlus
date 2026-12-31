@@ -6,11 +6,15 @@ import {
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import ResponsiveTable from '../components/ResponsiveTable.vue'
+import { useConfirmDanger } from '../components/ConfirmDanger.vue'
 import { api, type User } from '../api'
 import { formatTime } from '../utils/format'
+import { useUiStore } from '../stores/ui'
 
 const message = useMessage()
 const dialog = useDialog()
+const ui = useUiStore()
+const confirmDanger = useConfirmDanger()
 const rows = ref<User[]>([])
 const loading = ref(false)
 
@@ -33,6 +37,7 @@ async function load() {
 }
 
 async function add() {
+  if (!ui.canWrite) return
   if (!form.username.trim()) return message.warning('请输入用户名')
   if (form.password.length < 8) return message.warning('口令至少 8 位')
   try {
@@ -51,6 +56,7 @@ async function add() {
 }
 
 function resetPassword(row: User) {
+  if (!ui.canWrite) return
   let next = ''
   dialog.info({
     title: `重置 ${row.username} 的口令`,
@@ -78,6 +84,7 @@ function resetPassword(row: User) {
 }
 
 function toggleRole(row: User) {
+  if (!ui.canWrite) return
   const next = row.role === 'admin' ? 'viewer' : 'admin'
   dialog.warning({
     title: '调整角色',
@@ -97,19 +104,14 @@ function toggleRole(row: User) {
 }
 
 function remove(row: User) {
-  dialog.warning({
+  confirmDanger({
     title: '删除账号',
-    content: `确认删除 ${row.username}？其会话会立即失效。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await api.deleteUser(row.id)
-        message.success('已删除')
-        await load()
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : '删除失败')
-      }
+    objectName: row.username,
+    impacts: ['这个账号的会话会立即失效，且不能撤销。'],
+    onConfirm: async () => {
+      await api.deleteUser(row.id)
+      message.success('已删除')
+      await load()
     },
   })
 }
@@ -131,9 +133,9 @@ const columns: DataTableColumns<User> = [
     title: '操作',
     key: 'actions',
     render: (r) => h(NSpace, { size: 4 }, () => [
-      h(NButton, { size: 'tiny', quaternary: true, onClick: () => resetPassword(r) }, () => '重置口令'),
-      h(NButton, { size: 'tiny', quaternary: true, onClick: () => toggleRole(r) }, () => (r.role === 'admin' ? '降为只读' : '设为管理员')),
-      h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
+      h(NButton, { size: 'tiny', quaternary: true, disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => resetPassword(r) }, () => '重置口令'),
+      h(NButton, { size: 'tiny', quaternary: true, disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => toggleRole(r) }, () => (r.role === 'admin' ? '降为只读' : '设为管理员')),
+      h(NButton, { size: 'tiny', quaternary: true, type: 'error', disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => remove(r) }, () => '删除'),
     ]),
   },
 ]
@@ -151,7 +153,7 @@ onMounted(load)
     </div>
 
     <n-card :bordered="false" size="small" class="mb-12px">
-      <n-form inline label-placement="left" :show-feedback="false">
+      <n-form inline label-placement="left" :show-feedback="false" :disabled="!ui.canWrite">
         <n-form-item label="用户名">
           <n-input v-model:value="form.username" placeholder="字母/数字/-_. " class="w-180px" />
         </n-form-item>
@@ -167,7 +169,13 @@ onMounted(load)
       </n-form>
     </n-card>
 
-    <ResponsiveTable :columns="columns" :data="rows" :loading="loading">
+    <ResponsiveTable
+      :columns="columns"
+      :data="rows"
+      :loading="loading"
+      empty-title="还没有账号"
+      empty-description="在上方添加管理员或只读账号。"
+    >
       <template #card="{ row }">
         <div class="list-card">
           <div class="list-top">

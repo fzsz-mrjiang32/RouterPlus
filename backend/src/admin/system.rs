@@ -12,6 +12,15 @@ use crate::state::AppState;
 use crate::store;
 
 /// 产品版本：编译期从仓库根 version.json 注入（改版本号需重新构建）。
+// 编译期不变量：version.json 的 version 字段必须非空，/health 与系统信息不能报空版本。
+const _: () = assert!(
+    crate::const_starts_with(
+        include_str!("../../../version.json").as_bytes(),
+        b"{\n  \"version\": \"neo-",
+    ),
+    "version.json 的 version 必须非空且带 neo- 前缀"
+);
+
 fn product_version() -> (String, i64) {
     #[derive(serde::Deserialize)]
     struct V {

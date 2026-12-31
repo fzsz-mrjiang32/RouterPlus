@@ -39,6 +39,18 @@ pub enum AppError {
     BadGateway(String),
     #[error("{0}")]
     Conflict(String),
+    /// 409：Host 冲突（T04）——错误体多带一个 `conflict: {kind, id, name}`，
+    /// 前端可以指名「被谁占着」而不是只给一句「保存失败」。
+    #[error("{message}")]
+    HostConflict {
+        /// 出问题的字段（前端标红的落点）
+        field: &'static str,
+        /// site | page
+        kind: &'static str,
+        id: i64,
+        name: String,
+        message: String,
+    },
     /// 410：能力已下线，message 里带迁移指引（§10）
     #[error("{message}")]
     Gone {
@@ -60,6 +72,23 @@ impl AppError {
         AppError::Validation {
             field,
             code,
+            message: message.into(),
+        }
+    }
+
+    /// Host 冲突（T04）：`kind` 是占用者的种类（site / page），`id`/`name` 指名占用者。
+    pub fn host_conflict(
+        field: &'static str,
+        kind: &'static str,
+        id: i64,
+        name: &str,
+        message: impl Into<String>,
+    ) -> Self {
+        AppError::HostConflict {
+            field,
+            kind,
+            id,
+            name: name.to_string(),
             message: message.into(),
         }
     }
@@ -108,6 +137,17 @@ impl AppError {
                 None,
             ),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone(), None, None),
+            AppError::HostConflict {
+                field,
+                message,
+                ..
+            } => (
+                StatusCode::CONFLICT,
+                "host_conflict",
+                message.clone(),
+                Some(*field),
+                None,
+            ),
             AppError::Gone {
                 capability,
                 message,
@@ -178,6 +218,13 @@ impl IntoResponse for AppError {
         }
         if let Some(capability) = capability {
             err.insert("capability".into(), json!(capability));
+        }
+        // Host 冲突：把占用者一起给出来，前端能直接写「已被站点 demo(#3) 占用」
+        if let AppError::HostConflict { kind, id, name, .. } = &self {
+            err.insert(
+                "conflict".into(),
+                json!({ "kind": kind, "id": id, "name": name }),
+            );
         }
         let mut resp = (status, Json(json!({ "error": err }))).into_response();
         if let AppError::TooManyRequests(secs, _) = &self {

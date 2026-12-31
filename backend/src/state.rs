@@ -26,6 +26,11 @@ use crate::{store, tls};
 
 pub type HttpClient = Client<HttpsConnector<HttpConnector>, axum::body::Body>;
 
+/// Host 归一化：去尾点 + 小写。`find_host` 与冲突检测共用同一套规则（T04）。
+pub fn normalize_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 /// 站点表：按 Host 精确 / 通配 / 兜底匹配。
 #[derive(Clone, Debug, Default)]
 pub struct SiteTable {
@@ -37,6 +42,42 @@ impl SiteTable {
         Self {
             sites: sites.iter().filter(|s| s.enabled).cloned().collect(),
         }
+    }
+
+    /// 编译全量站点（含停用的）：只用于冲突检测——停用的站点仍然占着它的 Host，
+    /// 不然「先停用再新建」就会变成静默接管。
+    pub fn compile_all(sites: &[Site]) -> Self {
+        Self {
+            sites: sites.to_vec(),
+        }
+    }
+
+    /// Host 冲突检测：`names` 是候选站点要占用的 Host 列表，`except` 是它自己的 id
+    /// （更新时不能跟自己冲突）。归一化规则与 `find_host` 完全一致（去尾点 + 小写），
+    /// 通配符 `*.x` 只跟 `*.x` 撞——「通配 + 精确」是合法组合，不算冲突。
+    pub fn conflicts(&self, names: &[String], except: Option<i64>) -> Vec<(i64, String)> {
+        let wanted: Vec<String> = names
+            .iter()
+            .map(|n| normalize_host(n))
+            .filter(|n| !n.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for site in &self.sites {
+            if except.is_some_and(|id| id == site.id) {
+                continue;
+            }
+            let taken = site
+                .server_names
+                .iter()
+                .any(|n| wanted.iter().any(|w| w == &normalize_host(n)));
+            if taken && !hits.iter().any(|(id, _)| *id == site.id) {
+                hits.push((site.id, site.name.clone()));
+            }
+        }
+        hits
     }
 
     pub fn len(&self) -> usize {
@@ -58,7 +99,7 @@ impl SiteTable {
     }
 
     fn find_host(&self, host: &str, port: Option<u16>) -> Option<&Site> {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = normalize_host(host);
         let port_ok = |s: &Site| match port {
             None => true,
             Some(p) => s.listen_port.is_none() || s.listen_port == Some(p as i64),
@@ -414,4 +455,61 @@ pub fn tls_server_config(state: &Arc<AppState>) -> Arc<rustls::ServerConfig> {
     tls::server_config(Arc::new(tls::StateResolver {
         state: state.clone(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(id: i64, name: &str, enabled: bool, names: &[&str]) -> crate::models::Site {
+        crate::models::Site {
+            id,
+            name: name.into(),
+            enabled,
+            listen_port: None,
+            server_names: names.iter().map(|s| s.to_string()).collect(),
+            upstream_scheme: "http".into(),
+            upstream_host: "127.0.0.1".into(),
+            upstream_port: 80,
+            upstream_path: String::new(),
+            cache_enabled: false,
+            cache_ttl: 0,
+            created_at: 0,
+            updated_at: 0,
+            system: false,
+        }
+    }
+
+    /// T04：冲突检测与 `find_host` 用同一套归一化规则，且排除自身、保留停用站点占的 Host。
+    #[test]
+    fn conflicts_normalizes_hosts_and_excludes_self() {
+        let table = SiteTable::compile_all(&[
+            site(1, "demo", true, &["demo.local"]),
+            site(2, "off", false, &["off.local"]),
+            site(3, "wild", true, &["*.a.local"]),
+        ]);
+        assert_eq!(
+            table.conflicts(&["DEMO.local.".into()], None),
+            vec![(1, "demo".into())],
+            "大小写与尾点必须归一化"
+        );
+        assert_eq!(
+            table.conflicts(&["off.local".into()], None),
+            vec![(2, "off".into())],
+            "停用站点仍占着 Host"
+        );
+        assert_eq!(
+            table.conflicts(&["demo.local".into()], Some(1)),
+            Vec::<(i64, String)>::new(),
+            "更新自己不算冲突"
+        );
+        assert_eq!(
+            table.conflicts(
+                &["a.a.local".into(), "*.a.local".into(), "".into()],
+                None
+            ),
+            vec![(3, "wild".into())],
+            "精确与通配是合法组合，只有同名通配才冲突，空 Host 忽略"
+        );
+    }
 }

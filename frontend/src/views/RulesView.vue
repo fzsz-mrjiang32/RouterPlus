@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import {
   NButton, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal,
-  NSelect, NSpace, NSwitch, NTag, useMessage, useDialog,
+  NSelect, NSpace, NSwitch, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { GripVertical } from '@lucide/vue'
@@ -10,13 +10,18 @@ import { useRoute } from 'vue-router'
 import { api, type Rule, type RuleInput, type Site } from '../api'
 import CodeEditor, { type CodeLanguage } from '../components/CodeEditor.vue'
 import ResponsiveTable from '../components/ResponsiveTable.vue'
+import { useConfirmDanger } from '../components/ConfirmDanger.vue'
+import { useUiStore } from '../stores/ui'
+import { useLatest } from '../composables/useLatest'
 
 const route = useRoute()
 const message = useMessage()
 /** 站点作用域：/sites/:id/... 时只看这个站点的配置 */
 const scopeId = computed(() => (route.params.id === undefined ? null : Number(route.params.id)))
 const localScope = computed(() => (scopeId.value === null || scopeId.value === 0 ? null : scopeId.value))
-const dialog = useDialog()
+const ui = useUiStore()
+const confirmDanger = useConfirmDanger()
+const latest = useLatest()
 const rows = ref<Rule[]>([])
 const sites = ref<Site[]>([])
 const loading = ref(false)
@@ -152,11 +157,14 @@ const mockBody = computed({
 })
 
 const actionOptions = [
-  { label: 'block（403 拦截）', value: 'block' },
-  { label: 'redirect（跳转）', value: 'redirect' },
-  { label: 'mock（直接回包）', value: 'mock' },
-  { label: 'proxy（改写上游）', value: 'proxy' },
+  { label: '拦截', value: 'block' },
+  { label: '跳转', value: 'redirect' },
+  { label: '直接返回', value: 'mock' },
+  { label: '改写上游', value: 'proxy' },
 ]
+const ACTION_LABELS: Record<string, string> = {
+  block: '拦截', redirect: '跳转', mock: '直接返回', proxy: '改写上游',
+}
 
 function resetForm() {
   editingId.value = null
@@ -198,22 +206,25 @@ function openEdit(row: Rule) {
 }
 
 async function load() {
+  const id = latest.nextId()
   loading.value = true
   try {
     const [allRules, allSites] = await Promise.all([api.listRules(), api.listSites()])
+    if (!latest.isLatest(id)) return
     sites.value = allSites
     // 站点作用域里也要列出全局规则：它们对这个站点同样生效，看不到会误以为「这个站点没有规则」
     rows.value = scopeId.value === null
       ? allRules
       : allRules.filter((r) => r.siteId === null || r.siteId === scopeId.value)
   } catch (e) {
-    message.error(e instanceof Error ? e.message : '加载失败')
+    if (latest.isLatest(id)) message.error(e instanceof Error ? e.message : '加载失败')
   } finally {
-    loading.value = false
+    if (latest.isLatest(id)) loading.value = false
   }
 }
 
 async function save() {
+  if (!ui.canWrite) return
   // 保存期校验：JSON 模式必须先解析通过；后端还会再校验一次（422 + field）
   if (form.action === 'mock' && mockLang.value === 'json') {
     const text = mockBody.value.trim()
@@ -249,19 +260,14 @@ async function save() {
 }
 
 function remove(row: Rule) {
-  dialog.warning({
+  confirmDanger({
     title: '删除规则',
-    content: `确认删除「${row.name}」？`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await api.deleteRule(row.id)
-        message.success('已删除')
-        await load()
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : '删除失败')
-      }
+    objectName: row.name,
+    impacts: ['删除后这条规则立即停止生效，且不能撤销。'],
+    onConfirm: async () => {
+      await api.deleteRule(row.id)
+      message.success('已删除')
+      await load()
     },
   })
 }
@@ -275,6 +281,7 @@ function siteName(id: number | null | undefined) {
 const dragId = ref<number | null>(null)
 
 async function dropOn(target: Rule) {
+  if (!ui.canWrite) return
   const from = dragId.value
   dragId.value = null
   if (from == null || from === target.id) return
@@ -297,7 +304,7 @@ async function dropOn(target: Rule) {
 }
 
 async function move(row: Rule, delta: number) {
-  if (locked(row)) return
+  if (locked(row) || !ui.canWrite) return
   const list = [...rows.value]
   const index = list.findIndex((r) => r.id === row.id)
   const target = index + delta
@@ -357,7 +364,7 @@ const columns: DataTableColumns<Rule> = [
     title: '动作',
     key: 'action',
     width: 90,
-    render: (r) => h(NTag, { size: 'small', bordered: false, type: r.action === 'block' ? 'error' : 'info' }, () => r.action),
+    render: (r) => h(NTag, { size: 'small', bordered: false, type: r.action === 'block' ? 'error' : 'info' }, () => ACTION_LABELS[r.action] ?? r.action),
   },
   {
     title: '条件',
@@ -365,7 +372,7 @@ const columns: DataTableColumns<Rule> = [
     width: 170,
     render: (r) => {
       const list = parseConditions(r.conditions)
-      return list.length ? list.map((c) => `${c.kind}~${c.value}`).join(' · ') : '—'
+      return list.length ? list.map((c) => `${COND_LABELS[c.kind] ?? c.kind} ${c.value}`).join(' · ') : '—'
     },
   },
   { title: '目标', key: 'target', ellipsis: { tooltip: true }, render: (r) => r.target || '-' },
@@ -381,13 +388,14 @@ const columns: DataTableColumns<Rule> = [
     width: 130,
     render: (r) =>
       h(NSpace, { size: 'small' }, () => [
-        h(NButton, { size: 'small', quaternary: true, onClick: () => openEdit(r) }, () => '编辑'),
-        h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '删除'),
+        h(NButton, { size: 'small', quaternary: true, disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => openEdit(r) }, () => '编辑'),
+        h(NButton, { size: 'small', quaternary: true, type: 'error', disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => remove(r) }, () => '删除'),
       ]),
   },
 ]
 
 onMounted(load)
+watch(scopeId, load)
 </script>
 
 <template>
@@ -397,7 +405,7 @@ onMounted(load)
         <h2 class="page-title">规则</h2>
         <div class="page-sub">方法 + 路径前缀命中后执行动作；更长前缀优先，同长度按优先级升序</div>
       </div>
-      <n-button type="primary" @click="openCreate">新建规则</n-button>
+      <n-button type="primary" :disabled="!ui.canWrite" title="只读账号不能修改" @click="openCreate">新建规则</n-button>
     </div>
 
     <ResponsiveTable :columns="columns" :data="rows" :loading="loading" :row-props="rowProps">
@@ -411,7 +419,7 @@ onMounted(load)
           </div>
           <div class="rule-path mono">{{ row.matchMethod }} {{ row.matchPath || '*' }}</div>
           <div class="rule-meta">
-            <span class="hint">{{ row.action }} · 优先级 {{ row.priority }}</span>
+            <span class="hint">{{ ACTION_LABELS[row.action] ?? row.action }} · 优先级 {{ row.priority }}</span>
             <span v-if="parseConditions(row.conditions).length" class="hint">
               条件 {{ parseConditions(row.conditions).length }}
             </span>
@@ -420,8 +428,8 @@ onMounted(load)
           <div class="rule-ops" @click.stop>
             <n-button size="tiny" quaternary :disabled="locked(row) || rows[0]?.id === row.id" @click="move(row, -1)">上移</n-button>
             <n-button size="tiny" quaternary :disabled="locked(row) || rows[rows.length - 1]?.id === row.id" @click="move(row, 1)">下移</n-button>
-            <n-button size="tiny" quaternary @click="openEdit(row)">编辑</n-button>
-            <n-button size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
+            <n-button size="tiny" quaternary :disabled="!ui.canWrite" title="只读账号不能修改" @click="openEdit(row)">编辑</n-button>
+            <n-button v-if="ui.canWrite" size="tiny" quaternary type="error" @click="remove(row)">删除</n-button>
           </div>
         </div>
       </template>

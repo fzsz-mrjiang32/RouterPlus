@@ -59,6 +59,10 @@ pub struct Config {
     /// 留空 = 只查本地库（unknown 就放行，不联网）。
     #[serde(default)]
     pub geoip_lookup_url: String,
+    /// ACME `directoryUrl` 是否允许指向内网/环回地址（默认 false，S-05）。
+    /// 只有本地 staging / 内网 ACME 服务才需要打开；打开等于允许认证用户打内网。
+    #[serde(default)]
+    pub acme_allow_private_directory: bool,
 }
 
 impl Default for Config {
@@ -87,6 +91,7 @@ impl Default for Config {
             geoip_db: String::new(),
             geoip_asn_db: String::new(),
             geoip_lookup_url: String::new(),
+            acme_allow_private_directory: false,
         }
     }
 }
@@ -158,6 +163,10 @@ impl Config {
         }
         if let Some(v) = var("RP_GEOIP_LOOKUP_URL") {
             self.geoip_lookup_url = v;
+        }
+        if let Some(v) = var("RP_ACME_ALLOW_PRIVATE_DIRECTORY").and_then(|v| v.parse::<bool>().ok())
+        {
+            self.acme_allow_private_directory = v;
         }
     }
 
@@ -295,6 +304,19 @@ const MAX_LOGIN_WINDOW: u64 = 86_400;
 const MAX_LOCK_SECS: u64 = 86_400;
 /// 爬虫评分档位上限：评分本身是 0–100，档位越界没有任何意义
 const MAX_BOT_SCORE: u64 = 100;
+
+// 编译期不变量：采集/缓存/登录限速/评分上限必须为正且量纲自洽。
+// 防的是「把上限改成 0 让所有写入静默失效」和「缓存体上限小于单请求采集上限」这类
+// 测试查不出来、用户立刻感觉到的退化。
+const _: () = assert!(
+    MAX_CAPTURE_BYTES > 0 && MAX_CAPTURE_BYTES <= MAX_BODY_BYTES,
+    "单请求采集上限必须为正且不超过缓存体上限"
+);
+const _: () = assert!(
+    MAX_CACHE_ENTRIES > 0 && MAX_BODY_BYTES > 0 && MAX_LOGIN_ATTEMPTS > 0
+        && MAX_LOGIN_WINDOW > 0 && MAX_LOCK_SECS > 0 && MAX_BOT_SCORE == 100,
+    "运行期上限必须为正，评分上限量纲必须是 0..=100"
+);
 
 impl RuntimeCfg {
     pub fn from_config(cfg: &Config) -> Self {
@@ -550,6 +572,15 @@ mod tests {
             ..Config::default()
         };
         assert!(bad.admin_addr().is_err(), "非环回地址必须拒绝启动");
+    }
+
+    #[test]
+    fn acme_directory_defaults_to_public_only() {
+        let cfg = Config::default();
+        assert!(
+            !cfg.acme_allow_private_directory,
+            "默认不允许 directoryUrl 指向内网（S-05）"
+        );
     }
 
     #[test]

@@ -447,6 +447,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sites/{id}/readiness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 站点就绪度（T04）：把「配置是否自洽」与「最近有没有请求」一次性给出，
+         *     建站向导第 4 步、站点概览、首屏待办条三处共用同一份判定。
+         * @description 注意措辞：0 请求只能说明「最近没有访问记录」，不能写成「站点不通」。
+         */
+        get: operations["site_readiness"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats/overview": {
         parameters: {
             query?: never;
@@ -828,6 +849,40 @@ export interface components {
             siteId?: number | null;
             /** @description 找不到文件时是否回落到 `<dir>/index.html` */
             spa?: boolean;
+        };
+        /** @description 站点就绪度：配置是否自洽 + 最近有没有请求（`GET /api/sites/{id}/readiness`）。 */
+        Readiness: {
+            items: components["schemas"]["ReadinessItem"][];
+            sample: components["schemas"]["ReadinessSample"];
+        };
+        /**
+         * @description 站点就绪度检查的一条（T04）：`key` 是稳定的机器可读键（前端按它排版），
+         *     `status` 是 ok / warn / fail，`message` 是给人看的一句话。
+         */
+        ReadinessItem: {
+            /** @description host_unique | upstream_valid | cert_present | tls_listen | page_ready | enabled */
+            key: string;
+            message: string;
+            /** @description ok | warn | fail */
+            status: string;
+        };
+        /** @description 最近访问情况：只有数据支持才说「有请求」，0 请求不等于不通。 */
+        ReadinessSample: {
+            /**
+             * Format: int64
+             * @description 最近一次请求的 Unix 秒；没有记录时为 null
+             */
+            lastRequestAt?: number | null;
+            /**
+             * Format: int64
+             * @description 最近 24 小时的请求数
+             */
+            requests24h: number;
+            /**
+             * Format: int64
+             * @description 最近 24 小时的 5xx 条数
+             */
+            status5xx: number;
         };
         /** @description 回放结果：新请求的真实状态 + 追踪号 + 来源流量 id。 */
         ReplayResult: {
@@ -2049,6 +2104,13 @@ export interface operations {
                     "application/json": components["schemas"]["Site"];
                 };
             };
+            /** @description Host 已被别的站点占用 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_site: {
@@ -2097,6 +2159,13 @@ export interface operations {
                     "application/json": components["schemas"]["Site"];
                 };
             };
+            /** @description Host 已被别的站点占用 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     delete_site: {
@@ -2112,6 +2181,35 @@ export interface operations {
         requestBody?: never;
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    site_readiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 站点 ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Readiness"];
+                };
+            };
+            /** @description 站点不存在 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

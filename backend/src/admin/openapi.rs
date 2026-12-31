@@ -27,6 +27,7 @@ use crate::models::*;
         crate::admin::sites::create,
         crate::admin::sites::update,
         crate::admin::sites::delete,
+        crate::admin::sites::readiness,
         crate::admin::rules::list,
         crate::admin::rules::get_one,
         crate::admin::rules::create,
@@ -79,6 +80,7 @@ use crate::models::*;
         User, UserInput, UserUpdate, ApiKey, ApiKeyInput, ApiKeyCreated,
         crate::files::FileEntry, crate::admin::files::NewDir,
         Page, PageInput, crate::admin::auth::SessionProbe,
+        Readiness, ReadinessItem, ReadinessSample,
     )),
     modifiers(&SecurityAddon)
 )]

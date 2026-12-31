@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { darkTheme } from 'naive-ui'
 import { api } from '../api'
+import { useUiStore } from './ui'
 
 export type ThemeMode = 'light' | 'dark' | 'auto'
 export type Radius = 'small' | 'medium' | 'large'
@@ -26,7 +27,12 @@ export const useThemeStore = defineStore('theme', () => {
 
   const savedMode = (localStorage.getItem('rp_theme') as ThemeMode | null) ?? 'auto'
   const mode = ref<ThemeMode>(savedMode)
-  const systemDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+  const media = window.matchMedia?.('(prefers-color-scheme: dark)')
+  const systemDark = ref(media?.matches ?? false)
+  // auto 模式下跟随系统切换深色（§6 #23）
+  media?.addEventListener?.('change', (e: MediaQueryListEvent) => {
+    systemDark.value = e.matches
+  })
 
   const radius = ref<Radius>((localStorage.getItem('rp_radius') as Radius) || 'medium')
   const buttonSize = ref<'tiny' | 'small' | 'medium' | 'large'>(
@@ -130,6 +136,8 @@ export const useThemeStore = defineStore('theme', () => {
   watch([mode, primary, radius, buttonSize], () => {
     if (saveTimer) window.clearTimeout(saveTimer)
     saveTimer = window.setTimeout(() => {
+      // viewer 只读账号不发任何 PUT（PRD P0-7）
+      if (!useUiStore().canWrite) return
       const ui = {
         mode: mode.value,
         primary: primary.value,

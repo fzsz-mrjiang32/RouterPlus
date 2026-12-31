@@ -2,15 +2,18 @@
 import { h, onMounted, reactive, ref } from 'vue'
 import {
   NButton, NCard, NDataTable, NForm, NFormItem, NInput, NInputNumber, NModal, NSelect,
-  NSpace, NTag, useMessage, useDialog,
+  NSpace, NTag, useMessage,
 } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { api, type Ban } from '../api'
 import ResponsiveTable from '../components/ResponsiveTable.vue'
+import { useConfirmDanger } from '../components/ConfirmDanger.vue'
 import { formatRemain, formatTime } from '../utils/format'
+import { useUiStore } from '../stores/ui'
 
 const message = useMessage()
-const dialog = useDialog()
+const ui = useUiStore()
+const confirmDanger = useConfirmDanger()
 const rows = ref<Ban[]>([])
 const loading = ref(false)
 const showBan = ref(false)
@@ -20,8 +23,8 @@ const checkIp = ref('')
 const checkResult = ref<{ banned: boolean; ip: string } | null>(null)
 
 const methodOptions = [
-  { label: 'status403（返回 403）', value: 'status403' },
-  { label: 'drop（直接断开）', value: 'drop' },
+  { label: '直接返回 403', value: 'status403' },
+  { label: '掐断连接', value: 'drop' },
 ]
 
 async function load() {
@@ -36,6 +39,7 @@ async function load() {
 }
 
 async function addBan() {
+  if (!ui.canWrite) return
   if (!form.target.trim()) {
     message.warning('请输入 IP 或 CIDR')
     return
@@ -58,25 +62,25 @@ async function addBan() {
 }
 
 function remove(row: Ban) {
-  dialog.warning({
+  confirmDanger({
     title: '解封',
-    content: `确认解封 ${row.target}？`,
+    objectName: row.target,
+    intro: `解封「${row.target}」？`,
     positiveText: '解封',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        await api.deleteBan(row.id)
-        message.success('已解封')
-        await load()
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : '解封失败')
-      }
+    impacts: ['解封后这个 IP 或网段会立即恢复访问，且不能撤销。'],
+    onConfirm: async () => {
+      await api.deleteBan(row.id)
+      message.success('已解封')
+      await load()
     },
   })
 }
 
 async function check() {
-  if (!checkIp.value.trim()) return
+  if (!checkIp.value.trim()) {
+    message.warning('先填一个 IP')
+    return
+  }
   try {
     checkResult.value = await api.checkBan(checkIp.value.trim())
   } catch (e) {
@@ -86,7 +90,7 @@ async function check() {
 
 const columns: DataTableColumns<Ban> = [
   { title: '目标', key: 'target', width: 170, render: (r) => h('span', { class: 'mono' }, r.target) },
-  { title: '方式', key: 'method', width: 110, render: (r) => (r.method === 'drop' ? 'drop（断开）' : '403（拦截）') },
+  { title: '方式', key: 'method', width: 110, render: (r) => (r.method === 'drop' ? '掐断连接' : '直接返回 403') },
   { title: '原因', key: 'reason', ellipsis: { tooltip: true } },
   { title: '命中', key: 'hits', width: 80, align: 'right' },
   { title: '封禁时间', key: 'createdAt', width: 160, render: (r) => formatTime(r.createdAt) },
@@ -95,7 +99,7 @@ const columns: DataTableColumns<Ban> = [
     title: '操作',
     key: 'actions',
     width: 80,
-    render: (r) => h(NButton, { size: 'small', quaternary: true, type: 'error', onClick: () => remove(r) }, () => '解封'),
+    render: (r) => h(NButton, { size: 'small', quaternary: true, type: 'error', disabled: !ui.canWrite, title: ui.canWrite ? '' : '只读账号不能修改', onClick: () => remove(r) }, () => '解封'),
   },
 ]
 
@@ -107,9 +111,9 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h2 class="page-title">封禁</h2>
-        <div class="page-sub">按单个 IP 或 CIDR 封禁；环回地址永远放行</div>
+        <div class="page-sub">按 IP 或网段封禁；本机地址永远不封</div>
       </div>
-      <n-button type="primary" @click="showBan = true">新建封禁</n-button>
+      <n-button type="primary" :disabled="!ui.canWrite" title="只读账号不能修改" @click="showBan = true">新建封禁</n-button>
     </div>
 
     <n-modal v-model:show="showBan" preset="card" title="新建封禁" class="form-modal">
@@ -146,6 +150,21 @@ onMounted(load)
       </n-space>
     </n-card>
 
-    <ResponsiveTable :columns="columns" :data="rows" :loading="loading" />
+    <ResponsiveTable
+      :columns="columns"
+      :data="rows"
+      :loading="loading"
+      empty-title="还没有封禁"
+      empty-description="封禁按 IP 或网段生效；本机地址永远不封。"
+    />
   </div>
 </template>
+
+<style scoped>
+.mb-12px { margin-bottom: var(--sp-3); }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+@media (max-width: 640px) {
+  .modal-actions { flex-direction: column-reverse; }
+  .modal-actions > * { width: 100%; }
+}
+</style>

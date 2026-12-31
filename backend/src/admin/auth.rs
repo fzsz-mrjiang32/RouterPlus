@@ -19,6 +19,13 @@ use crate::store;
 
 const SESSION_TTL_SECS: i64 = 7 * 86400;
 
+// 编译期不变量：会话 TTL 为正且不超过 30 天，防「改 0 秒导致永远登不上」或
+// 「改成超大值导致失效会话长期有效」。
+const _: () = assert!(
+    SESSION_TTL_SECS > 0 && SESSION_TTL_SECS <= 30 * 86400,
+    "会话 TTL 必须在 1 秒..=30 天之间"
+);
+
 /// 登录：限速 → 校验口令 → 建会话 → 写 HttpOnly cookie（HTTPS 下带 Secure）。
 #[utoipa::path(operation_id = "auth_login", post, path = "/api/auth/login", tag = "auth", request_body = LoginRequest, responses((status = 200, body = LoginResponse)))]
 pub async fn login(

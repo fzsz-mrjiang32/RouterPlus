@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import { Inbox } from '@lucide/vue'
+import EmptyState from './EmptyState.vue'
 import { formatTime } from '../utils/format'
 
 export interface ChartPoint {
@@ -107,10 +107,7 @@ function hhmm(ts: number) {
         <span>{{ hhmm(points[points.length - 1].minute * 60) }}</span>
       </div>
     </template>
-    <div v-else class="empty">
-      <Inbox :size="20" :stroke-width="1.6" />
-      <div>暂无数据：还没有流量，或还没到第一个分钟桶</div>
-    </div>
+    <EmptyState v-else title="这个时间范围内没有流量" description="还没有请求，或还没到第一个分钟桶" />
   </section>
 </template>
 
@@ -126,12 +123,6 @@ function hhmm(ts: number) {
   margin-top: var(--sp-2);
   color: var(--muted);
   font-size: var(--fs-2xs);
-}
-.empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-2);
 }
 @media (max-width: 900px) {
   .panel {

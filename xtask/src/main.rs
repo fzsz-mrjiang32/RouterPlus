@@ -8,10 +8,12 @@
 //! cargo xtask waivers check        豁免是否到期（C11.2）
 //! cargo xtask debt check           存量债只减不增（C11.4）
 //! cargo xtask openapi gen|check    后端 OpenAPI 与 frontend/openapi.json 保持一致（C5.4）
-//! cargo xtask check                以上四项一起跑（CI 的 2)/3) 道闸）
+//! cargo xtask discipline check     UI 文案/色值/静态状态/测试配套/前后端口径纪律门禁
+//! cargo xtask check                以上各项一起跑（CI 的 2)/3) 道闸）
 //! ```
 
 mod capabilities;
+mod discipline;
 mod debt;
 mod model;
 mod openapi;
@@ -49,6 +51,7 @@ fn main() -> ExitCode {
         ["debt", "check"] => one("debt check", debt::check(&repo)),
         ["openapi", "gen"] => openapi::generate(&repo),
         ["openapi", "check"] => one("openapi check", openapi::check(&repo)),
+        ["discipline", "check"] => one("discipline check", discipline::check(&repo)),
         ["check"] => {
             let mut ok = true;
             for (name, rep) in [
@@ -58,6 +61,7 @@ fn main() -> ExitCode {
                 ("waivers check", waivers::check(&repo)),
                 ("debt check", debt::check(&repo)),
                 ("openapi check", openapi::check(&repo)),
+                ("discipline check", discipline::check(&repo)),
             ] {
                 if !print(name, rep) {
                     ok = false;
@@ -71,7 +75,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask <capabilities check|model gen|model check|size check|waivers check|debt check|openapi gen|openapi check|check>"
+                "用法：cargo xtask <capabilities check|model gen|model check|size check|waivers check|debt check|openapi gen|openapi check|discipline check|check>"
             );
             return ExitCode::FAILURE;
         }

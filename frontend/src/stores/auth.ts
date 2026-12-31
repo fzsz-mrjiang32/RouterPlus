@@ -13,20 +13,25 @@ export const useAuthStore = defineStore('auth', () => {
    * 登录态完全由 HttpOnly cookie 决定。
    * 先打会话探测（永远 200）确认有没有会话，再决定要不要打 /me——
    * 否则每次未登录打开控制台，浏览器都会留一条红色 401（#27）。
+   *
+   * 返回值区分「明确未登录」(false)、「已登录」(true) 与「网络/服务失败」('error')：
+   * 只有拿到明确结论才置 ready，失败时下次导航会重试，不会把有会话的用户钉在登录页（#24）。
    */
-  async function fetchMe() {
+  async function fetchMe(): Promise<boolean | 'error'> {
     try {
       const probe = await api.sessionProbe()
-      if (!probe.authenticated) return false
+      if (!probe.authenticated) {
+        ready.value = true
+        return false
+      }
       const me = await api.me()
       username.value = me.username
       role.value = me.role
       avatar.value = me.avatar ?? ''
+      ready.value = true
       return true
     } catch {
-      return false
-    } finally {
-      ready.value = true
+      return 'error'
     }
   }
 

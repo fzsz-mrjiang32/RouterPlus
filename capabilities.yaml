@@ -91,6 +91,30 @@ capabilities:
     e2e: site_root_is_proxied_instead_of_redirected
     since: "neo-2.0.0-a1"
 
+  - id: site.host_conflict
+    title: 保存站点时拒绝重复 Host（409 并指名占用者）
+    status: implemented
+    surface: ["console:sites", "console:site-settings", "rest:/api/sites", "rest:/api/sites/{id}"]
+    plane: backend/src/admin/sites.rs:ensure_no_host_conflict
+    e2e: site_host_conflict_returns_409
+    since: "neo-2.0.0-a17"
+
+  - id: console.site_readiness
+    title: 站点就绪度（配置是否自洽 + 最近 24 小时访问记录）
+    status: implemented
+    surface: ["console:site-overview", "console:site-settings", "rest:/api/sites/{id}/readiness"]
+    plane: backend/src/admin/sites.rs:readiness
+    e2e: site_readiness_reports_gaps_and_samples
+    since: "neo-2.0.0-a17"
+
+  - id: console.site_settings
+    title: 站点设置（Host / 上游 / 缓存 / 启停）
+    status: implemented
+    surface: ["console:site-settings", "rest:/api/sites/{id}"]
+    plane: backend/src/admin/sites.rs:update
+    e2e: site_crud_and_proxy_pipeline
+    since: "neo-2.0.0-a17"
+
   - id: console.system_site
     title: 内置「系统控制台」站点（只读、不可删除）
     status: implemented
@@ -372,7 +396,7 @@ capabilities:
   - id: settings.kv
     title: 设置读写（未知键拒绝，非法值 422）
     status: implemented
-    surface: ["console:site-settings", "rest:/api/settings"]
+    surface: ["console:settings", "rest:/api/settings"]
     plane: backend/src/admin/system.rs:put_settings
     e2e: settings_and_cache_admin_flow
     since: "neo-2.0.0-a1"
@@ -380,7 +404,7 @@ capabilities:
   - id: settings.runtime
     title: 运行期参数热生效（采集上限 / 缓存容量 / 环回放行 / 登录限速）
     status: implemented
-    surface: ["rest:/api/settings", "console:site-settings"]
+    surface: ["rest:/api/settings", "console:settings"]
     plane: backend/src/state.rs:pub fn set_runtime
     e2e: settings_hot_reload
     since: "neo-2.0.0-a3"
@@ -389,7 +413,7 @@ capabilities:
   - id: console.path
     title: 控制台路径热改（库里的值优先）
     status: implemented
-    surface: ["console:site-settings", "data-plane:console.path"]
+    surface: ["console:settings", "data-plane:console.path"]
     plane: backend/src/admin/mod.rs:console_fallback
     e2e: console_path_is_configurable_and_system_site_is_immutable
     since: "neo-2.0.0-a1"
@@ -504,7 +528,7 @@ capabilities:
   - id: pages.runtime
     title: Pages（托管目录挂到域名：index / SPA 兜底 / 不列目录 / 只 GET-HEAD）
     status: implemented
-    surface: ["console:pages", "rest:/api/pages", "rest:/api/pages/{id}", "data-plane:pages"]
+    surface: ["console:pages", "console:site-pages", "rest:/api/pages", "rest:/api/pages/{id}", "data-plane:pages"]
     plane: backend/src/pages.rs:pub fn serve
     e2e: pages_serve_index_and_spa
     since: "neo-2.0.0-a15"
@@ -536,7 +560,7 @@ capabilities:
   - id: console.under_attack
     title: Under Attack（challenge / ratelimit 双模式 + 白名单）
     status: implemented
-    surface: ["console:site-settings", "rest:/api/settings", "data-plane:attack.gate"]
+    surface: ["console:settings", "rest:/api/settings", "data-plane:attack.gate"]
     plane: backend/src/attack.rs:pub fn gate
     e2e: under_attack_challenges_unknown_clients
     since: "neo-2.0.0-a5"

@@ -415,17 +415,38 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     let (body, req_body, req_body_captured) = capture_request_body(&st, &parts.headers, body).await;
     ctx.req_body = req_body;
     ctx.req_body_captured = req_body_captured;
-    let base = upstream_override.unwrap_or_else(|| site_base(&site));
+    // 8.5) 空上游短路（T04）：整站跳转 / 纯页面站点可以留空上游，
+    // 但不能拼出 `http://:80` 这种坏 URL——直接给一个说得清的 502。
+    let base = match upstream_override {
+        Some(target) => target,
+        None => {
+            if site.upstream_host.trim().is_empty() {
+                if let Some(rule) = &pending_rewrite {
+                    ctx.rule_trace = trace_with_rewrite(
+                        &mut trace,
+                        skipped_rewrite_notes(rule, "上游未配置，不回源"),
+                    );
+                }
+                tracing::debug!("站点 #{} 没有配置上游，请求 {} 短路为 502", site.id, path);
+                let resp = text_response(StatusCode::BAD_GATEWAY, "upstream_not_configured");
+                return finish(&st, &ctx, resp, Some(site.id), false, started, None).await;
+            }
+            site_base(&site)
+        }
+    };
     let upstream_url = join_upstream(&base, &eff_path, &query);
     let upstream_started = Instant::now();
+    // 入口 scheme：客户端怎么进来的就怎么说，与上游是 http 还是 https 无关（S-04）
+    let client_scheme = if secure { "https" } else { "http" };
     let mut resp = match forward(
         &st,
         &parts.method,
         &parts.headers,
         body,
         &upstream_url,
-        &host,
+        &requested_host,
         ip,
+        client_scheme,
     )
     .await
     {
@@ -499,40 +520,11 @@ async fn forward(
     url: &str,
     original_host: &str,
     client_ip: IpAddr,
+    client_scheme: &str,
 ) -> anyhow::Result<Response<Body>> {
     let uri: axum::http::Uri = url.parse()?;
     let mut builder = Request::builder().method(method.clone()).uri(uri);
-    // RFC 7230 6.1：Connection 里点名的头也是逐跳头，必须剥掉
-    let connection_named = connection_listed(headers);
-    let mut hdrs = HeaderMap::new();
-    for (k, v) in headers {
-        let name = k.as_str();
-        if HOP_BY_HOP.contains(&name)
-            || connection_named.iter().any(|n| n == name)
-            || name == "host"
-            || name == "content-length"
-        {
-            continue;
-        }
-        hdrs.append(k.clone(), v.clone());
-    }
-    if let Ok(v) = HeaderValue::from_str(original_host) {
-        hdrs.insert(HeaderName::from_static("x-forwarded-host"), v);
-    }
-    // 本进程是边缘入口：X-Forwarded-For 由自己写，客户端自带的一律丢弃，
-    // 否则上游信任该头时可以被任意伪造来源 IP。
-    if let Ok(v) = HeaderValue::from_str(&client_ip.to_string()) {
-        hdrs.insert(HeaderName::from_static("x-forwarded-for"), v);
-    }
-    hdrs.insert(
-        HeaderName::from_static("x-forwarded-proto"),
-        HeaderValue::from_static(if url.starts_with("https") {
-            "https"
-        } else {
-            "http"
-        }),
-    );
-    *builder.headers_mut().unwrap() = hdrs;
+    *builder.headers_mut().unwrap() = forward_headers(headers, original_host, client_ip, client_scheme);
     let req = builder.body(body)?;
     let resp = st.http.request(req).await?;
     let (parts, incoming) = resp.into_parts();
@@ -547,6 +539,77 @@ async fn forward(
         }
     }
     Ok(out.body(Body::new(incoming))?)
+}
+
+/// 组装发往上游的请求头（S-03 / S-04）：
+///
+/// - 逐跳头 + `Connection` 点名的头 + `Host` / `Content-Length` 一律剥掉；
+/// - **来源信息一律重写**：`X-Real-IP` / `X-Forwarded-For` / `Forwarded` 取真实客户端 IP，
+///   `X-Forwarded-Proto` 取**入口** scheme，`X-Forwarded-Host` 取完整 Host（含端口）。
+///   这几条不能只剥不写，也不能原样透传——上游信任它们时可以据此伪造来源 IP 或协议。
+fn forward_headers(
+    headers: &HeaderMap,
+    original_host: &str,
+    client_ip: IpAddr,
+    client_scheme: &str,
+) -> HeaderMap {
+    // RFC 7230 6.1：Connection 里点名的头也是逐跳头，必须剥掉
+    let connection_named = connection_listed(headers);
+    let mut hdrs = HeaderMap::new();
+    for (k, v) in headers {
+        let name = k.as_str();
+        if HOP_BY_HOP.contains(&name)
+            || connection_named.iter().any(|n| n == name)
+            || name == "host"
+            || name == "content-length"
+            || name == "x-forwarded-for"
+            || name == "x-real-ip"
+            || name == "x-forwarded-proto"
+            || name == "x-forwarded-host"
+            || name == "forwarded"
+        {
+            continue;
+        }
+        hdrs.append(k.clone(), v.clone());
+    }
+    // 上游按 Host 做虚拟主机路由，X-Forwarded-Host 带完整 Host（含端口，S-04）
+    if let Ok(v) = HeaderValue::from_str(original_host) {
+        hdrs.insert(HeaderName::from_static("x-forwarded-host"), v);
+    }
+    // 本进程是边缘入口：X-Real-IP / X-Forwarded-For 由自己写，客户端自带的一律丢弃，
+    // 否则上游信任该头时可以被任意伪造来源 IP。
+    if let Ok(v) = HeaderValue::from_str(&client_ip.to_string()) {
+        hdrs.insert(HeaderName::from_static("x-real-ip"), v.clone());
+        hdrs.insert(HeaderName::from_static("x-forwarded-for"), v);
+    }
+    // RFC 7239 的 Forwarded 同理：按同一个口径重写，而不是原样透传
+    if let Ok(v) = HeaderValue::from_str(&forwarded_value(client_ip, client_scheme)) {
+        hdrs.insert(HeaderName::from_static("forwarded"), v);
+    }
+    // 入口 scheme：客户端是明文进来就是 http，哪怕上游是 https（S-04）
+    hdrs.insert(
+        HeaderName::from_static("x-forwarded-proto"),
+        HeaderValue::from_static(if client_scheme.eq_ignore_ascii_case("https") {
+            "https"
+        } else {
+            "http"
+        }),
+    );
+    hdrs
+}
+
+/// RFC 7239 口径的 `Forwarded` 值：`for=<client_ip>;proto=<入口 scheme>`。
+/// IPv6 必须带方括号并加引号，否则上游按 `:` 切分会解析错。
+pub fn forwarded_value(client_ip: IpAddr, client_scheme: &str) -> String {
+    let proto = if client_scheme.eq_ignore_ascii_case("https") {
+        "https"
+    } else {
+        "http"
+    };
+    match client_ip {
+        IpAddr::V4(v4) => format!("for={v4};proto={proto}"),
+        IpAddr::V6(v6) => format!("for=\"[{v6}]\";proto={proto}"),
+    }
 }
 
 /// `Connection: keep-alive, X-Secret` → `["x-secret"]`（小写）。
@@ -1027,6 +1090,73 @@ mod tests {
             ("example.com".into(), 8080)
         );
         assert_eq!(split_host_port("[::1]:8443"), ("::1".into(), 8443));
+    }
+
+    #[test]
+    fn forwarded_proto_uses_client_scheme_not_upstream() {
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        let mut hdrs_in = HeaderMap::new();
+        hdrs_in.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        hdrs_in.insert("x-real-ip", HeaderValue::from_static("8.8.8.8"));
+        hdrs_in.insert("forwarded", HeaderValue::from_static("for=8.8.8.8"));
+        hdrs_in.insert("x-slack", HeaderValue::from_static("keep"));
+
+        // 入口是明文 http：哪怕这次回源打的是 https 上游，也要说 http（S-04）
+        let out = forward_headers(&hdrs_in, "demo.local:8080", ip, "http");
+        assert_eq!(out["x-forwarded-proto"], "http");
+        assert_eq!(out["x-real-ip"], "203.0.113.9");
+        assert_eq!(out["x-forwarded-for"], "203.0.113.9");
+        assert_eq!(out["forwarded"], "for=203.0.113.9;proto=http");
+        assert_eq!(out["x-forwarded-host"], "demo.local:8080", "带端口");
+        assert_eq!(out["x-slack"], "keep", "普通请求头照旧转发");
+
+        // 入口是 https 才说 https
+        let tls = forward_headers(&hdrs_in, "demo.local", ip, "https");
+        assert_eq!(tls["x-forwarded-proto"], "https");
+        assert!(String::from_utf8_lossy(tls["forwarded"].as_bytes()).contains("proto=https"));
+    }
+
+    /// 逐跳头、Connection 点名头与框架自管头必须从出向请求里消失，
+    /// 来源头一律按真实客户端重写，普通业务头照旧透传。
+    #[test]
+    fn forward_headers_strips_hop_by_hop_and_connection_named() {
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        let mut hdrs_in = HeaderMap::new();
+        hdrs_in.insert("connection", HeaderValue::from_static("x-secret, keep-alive"));
+        hdrs_in.insert("x-secret", HeaderValue::from_static("leak"));
+        hdrs_in.insert("keep-alive", HeaderValue::from_static("timeout=5"));
+        hdrs_in.insert("te", HeaderValue::from_static("trailers"));
+        hdrs_in.insert("host", HeaderValue::from_static("evil.local"));
+        hdrs_in.insert("content-length", HeaderValue::from_static("999"));
+        hdrs_in.insert("x-forwarded-for", HeaderValue::from_static("8.8.8.8"));
+        hdrs_in.insert("x-real-ip", HeaderValue::from_static("8.8.8.8"));
+        hdrs_in.insert("forwarded", HeaderValue::from_static("for=8.8.8.8"));
+        hdrs_in.insert("x-keep", HeaderValue::from_static("yes"));
+
+        let out = forward_headers(&hdrs_in, "real.local", ip, "http");
+        for key in [
+            "connection",
+            "x-secret",
+            "keep-alive",
+            "te",
+            "host",
+            "content-length",
+        ] {
+            assert!(!out.contains_key(key), "`{key}` 不应透传给上游");
+        }
+        assert_eq!(out["x-keep"], "yes");
+        assert_eq!(out["x-real-ip"], "203.0.113.9");
+        assert_eq!(out["x-forwarded-for"], "203.0.113.9");
+        assert_eq!(out["forwarded"], "for=203.0.113.9;proto=http");
+        assert_eq!(out["x-forwarded-host"], "real.local");
+    }
+
+    #[test]
+    fn forwarded_value_brackets_ipv6() {
+        let v6: IpAddr = "2001:db8::1".parse().unwrap();
+        assert_eq!(forwarded_value(v6, "http"), "for=\"[2001:db8::1]\";proto=http");
+        let v4: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(forwarded_value(v4, "https"), "for=203.0.113.9;proto=https");
     }
 
     #[test]

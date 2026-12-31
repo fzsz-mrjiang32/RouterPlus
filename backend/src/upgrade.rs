@@ -114,16 +114,38 @@ async fn tunnel_inner(
         }
     });
 
-    // 握手请求：保留 Connection/Upgrade 与 Sec-WebSocket-*，其余逐跳头剥掉
+    // 握手请求：保留 Connection/Upgrade 与 Sec-WebSocket-*，其余逐跳头剥掉。
+    // 来源信息与普通 HTTP 路径同一口径（S-03 / S-04）：客户端自带的
+    // X-Forwarded-* / X-Real-IP / Forwarded 一律丢弃，由本进程按真实客户端重写。
     let mut req = Request::builder()
         .method(parts.method.clone())
         .uri(path)
         .body(Body::empty())?;
+    // 入口 scheme 与完整 Host：客户端怎么进来的就怎么说，与上游 scheme 无关
+    let client_scheme = if parts.extensions.get::<crate::state::TlsInfo>().is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    let full_host = parts
+        .headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+        .or_else(|| parts.uri.authority().map(|a| a.to_string()))
+        .unwrap_or_default();
     {
         let h = req.headers_mut();
         for (k, v) in parts.headers.iter() {
             let name = k.as_str();
-            if name == "host" || (is_hop_by_hop(name) && !keep_for_upgrade(name)) {
+            if name == "host"
+                || name == "x-forwarded-for"
+                || name == "x-real-ip"
+                || name == "x-forwarded-proto"
+                || name == "x-forwarded-host"
+                || name == "forwarded"
+                || (is_hop_by_hop(name) && !keep_for_upgrade(name))
+            {
                 continue;
             }
             h.append(k.clone(), v.clone());
@@ -132,13 +154,19 @@ async fn tunnel_inner(
         if let Some(v) = parts.headers.get(header::HOST) {
             h.insert(header::HOST, v.clone());
         }
+        if let Ok(v) = HeaderValue::from_str(&full_host) {
+            h.insert(HeaderName::from_static("x-forwarded-host"), v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&ip.to_string()) {
+            h.insert(HeaderName::from_static("x-real-ip"), v.clone());
+            h.insert(HeaderName::from_static("x-forwarded-for"), v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&crate::proxy::forwarded_value(ip, client_scheme)) {
+            h.insert(HeaderName::from_static("forwarded"), v);
+        }
         h.insert(
             HeaderName::from_static("x-forwarded-proto"),
-            HeaderValue::from_static(if site.upstream_scheme == "https" {
-                "https"
-            } else {
-                "http"
-            }),
+            HeaderValue::from_static(client_scheme),
         );
     }
 
@@ -187,11 +215,7 @@ async fn tunnel_inner(
     let site_id = site.id;
     let session_id = session.id;
     // 入口地址与 TLS 版本：与普通请求保持同一口径（upgrade 也要能解释怎么进来的）
-    let scheme = if parts.extensions.get::<crate::state::TlsInfo>().is_some() {
-        "https"
-    } else {
-        "http"
-    };
+    let scheme = client_scheme;
     let tls_version = parts
         .extensions
         .get::<crate::state::TlsInfo>()

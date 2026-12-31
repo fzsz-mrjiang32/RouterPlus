@@ -5,6 +5,7 @@ import { NDropdown, useMessage } from 'naive-ui'
 import { ChevronDown, ChevronLeft, ChevronRight, MonitorSmartphone, Moon, Sun } from '@lucide/vue'
 import type { Site } from '../api'
 import { useAuthStore } from '../stores/auth'
+import { useUiStore } from '../stores/ui'
 import { useThemeStore } from '../stores/theme'
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const props = defineProps<{
 
 const router = useRouter()
 const auth = useAuthStore()
+const ui = useUiStore()
 const theme = useThemeStore()
 const message = useMessage()
 
@@ -78,6 +80,7 @@ async function onUser(key: string) {
     </div>
 
     <div class="top-actions">
+      <span v-if="!ui.canWrite" class="readonly-tag" title="只读账号不能修改">只读</span>
       <button class="ghost" type="button" :title="`主题：${theme.themeLabel}`" @click="theme.cycle()">
         <component :is="themeIcon" :size="16" />
         <span class="ghost-label">{{ theme.themeLabel }}</span>
@@ -113,23 +116,9 @@ async function onUser(key: string) {
   backdrop-filter: blur(10px);
 }
 
-.crumb {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-width: 0;
-  font-size: var(--fs-sm);
-}
-
-.mobile-scope {
-  display: none;
-}
-
-.crumb-root,
-.crumb-sep {
-  color: var(--muted);
-}
-
+.crumb { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; font-size: var(--fs-sm); }
+.mobile-scope { display: none; }
+.crumb-root, .crumb-sep { color: var(--muted); }
 .crumb-scope {
   max-width: 220px;
   overflow: hidden;
@@ -137,16 +126,15 @@ async function onUser(key: string) {
   white-space: nowrap;
   color: var(--ink-2);
 }
+.crumb-current { font-weight: 600; color: var(--ink); }
+.top-actions { display: flex; align-items: center; gap: var(--sp-2); }
 
-.crumb-current {
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+.readonly-tag {
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-2xs);
+  color: var(--muted);
 }
 
 .ghost {
@@ -164,12 +152,7 @@ async function onUser(key: string) {
   cursor: pointer;
   transition: color var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
-
-.ghost:hover {
-  color: var(--ink);
-  background: var(--hover);
-  border-color: var(--line-soft);
-}
+.ghost:hover { color: var(--ink); background: var(--hover); border-color: var(--line-soft); }
 
 .user {
   display: flex;
@@ -183,12 +166,7 @@ async function onUser(key: string) {
   cursor: pointer;
   transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-
-.user:hover {
-  background: var(--hover);
-  border-color: var(--line);
-}
-
+.user:hover { background: var(--hover); border-color: var(--line); }
 .avatar {
   object-fit: cover;
   display: grid;
@@ -201,46 +179,15 @@ async function onUser(key: string) {
   font-size: var(--fs-sm);
   font-weight: 700;
 }
-
-.user-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  line-height: 1.15;
-  padding-right: var(--sp-1);
-}
-
-.user-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.user-role {
-  font-size: var(--fs-2xs);
-  color: var(--muted);
-}
+.user-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; padding-right: var(--sp-1); }
+.user-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
+.user-role { font-size: var(--fs-2xs); color: var(--muted); }
 
 @media (max-width: 900px) {
-  .topbar {
-    height: 52px;
-    padding: 0 var(--sp-3);
-  }
-  /* 手机上顶栏只留当前页：站点上下文已经由底栏与页面内容表达 */
-  .topbar.in-scope .crumb {
-    display: none;
-  }
-  .crumb-root,
-  .crumb-scope,
-  .crumb-sep {
-    display: none;
-  }
-  .mobile-scope {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-1);
-    min-width: 0;
-  }
+  .topbar { height: 52px; padding: 0 var(--sp-3); }
+  .topbar.in-scope .crumb,
+  .crumb-root, .crumb-scope, .crumb-sep { display: none; }
+  .mobile-scope { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
   .icon-btn {
     display: grid;
     place-items: center;
@@ -269,22 +216,9 @@ async function onUser(key: string) {
     font-weight: 600;
     cursor: pointer;
   }
-  .scope-btn .scope-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ghost-label,
-  .user-text {
-    display: none;
-  }
-  .ghost {
-    padding: 0 var(--sp-2);
-  }
-  .user {
-    padding: 3px;
-    border-color: transparent;
-    background: transparent;
-  }
+  .scope-btn .scope-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ghost-label, .user-text { display: none; }
+  .ghost { padding: 0 var(--sp-2); }
+  .user { padding: 3px; border-color: transparent; background: transparent; }
 }
 </style>

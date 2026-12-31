@@ -322,6 +322,14 @@ static PERSISTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// 最多同时落库这么多个：超了就跳过这一次（内存缓存已经生效，只是这次不落盘）。
 pub const MAX_PERSISTING: usize = 4;
 
+// 编译期不变量：GeoIP 缓存 TTL、补询并发/超时与落库并发上限必须为正，
+// 且落库并发不能超过异步补询在途上限，否则写库任务可能反过来压住连接池。
+const _: () = assert!(
+    CACHE_TTL_SECS > 0 && MAX_INFLIGHT > 0 && MAX_PERSISTING > 0
+        && REMOTE_TIMEOUT.as_secs() > 0 && MAX_PERSISTING <= MAX_INFLIGHT,
+    "GeoIP 常量必须为正且落库并发不超过在途上限"
+);
+
 /// 异步把**本次新查到**的结果写回 `geo_cache`（失败只记日志，不影响数据面）。
 ///
 /// 只在 `lookup` 报告「新查到」时调用；缓存命中不再写库。

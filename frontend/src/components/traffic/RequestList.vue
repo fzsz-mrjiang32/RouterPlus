@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { NSpin } from 'naive-ui'
-import { formatBytes, formatTime } from '../../utils/format'
+import EmptyState from '../EmptyState.vue'
+import { formatTime } from '../../utils/format'
 import type { TrafficLog } from '../../api'
 
 defineProps<{ rows: TrafficLog[]; loading?: boolean }>()
 const emit = defineEmits<{ (e: 'select', row: TrafficLog): void }>()
+
+/** 只展示高分，不判断是否可疑：阈值在设置页运行时可配，这里不写死判定线 */
+const BOT_SCORE_DISPLAY_MIN = 80
 
 function statusClass(status: number) {
   if (status >= 500) return 'bad'
@@ -16,6 +20,7 @@ function statusClass(status: number) {
 function shortTime(ts: number) {
   return formatTime(ts).slice(11)
 }
+
 </script>
 
 <template>
@@ -43,13 +48,15 @@ function shortTime(ts: number) {
           <span class="num">{{ row.durationMs }} ms</span>
           <span v-if="row.country" class="chip">{{ row.country }}</span>
           <span v-if="row.asn" class="chip mono">AS{{ row.asn }}</span>
-          <span v-if="row.botScore >= 70" class="chip bad" title="爬虫评分">评分 {{ row.botScore }}</span>
-          <span v-if="row.cacheStatus === 'hit'" class="chip ok">HIT</span>
-          <span v-else-if="row.cacheStatus === 'miss'" class="chip">MISS</span>
+          <span v-if="row.botScore >= BOT_SCORE_DISPLAY_MIN" class="chip">评分 {{ row.botScore }}</span>
+          <span v-if="row.cacheStatus === 'hit'" class="chip ok">命中</span>
+          <span v-else-if="row.cacheStatus === 'miss'" class="chip">未命中</span>
+          <span v-else-if="row.cacheStatus === 'expired'" class="chip warn">缓存过期</span>
+          <span v-else class="cache-plain">不走缓存</span>
           <span v-if="row.blocked" class="chip bad">已拦截</span>
         </div>
       </button>
-      <div v-if="!rows.length && !loading" class="empty">这个时间范围内没有流量</div>
+      <EmptyState v-if="!rows.length && !loading" title="这个时间范围内没有流量" />
     </div>
   </n-spin>
 </template>
@@ -93,36 +100,18 @@ function shortTime(ts: number) {
 .req-method.get { color: var(--brand); }
 .req-method.post { color: var(--ok); }
 .req-method.delete { color: var(--bad); }
-.req-path {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-md);
-  color: var(--ink);
-}
+.req-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); color: var(--ink); }
 .req-status { font-weight: 700; font-variant-numeric: tabular-nums; }
 .req-status.ok { color: var(--ok); }
 .req-status.warn { color: var(--warn); }
 .req-status.bad { color: var(--bad); }
 .req-status.info { color: var(--brand); }
-.req-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding-left: 104px;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-.chip {
-  padding: 0 var(--sp-1);
-  border: 1px solid var(--line);
-  border-radius: var(--r-ctl-sm);
-  font-size: var(--fs-2xs);
-}
+.req-meta { display: flex; align-items: center; gap: var(--sp-2); padding-left: 104px; font-size: var(--fs-xs); color: var(--muted); }
+.chip { padding: 0 var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-ctl-sm); font-size: var(--fs-2xs); }
 .chip.ok { border-color: var(--ok-soft); background: var(--ok-soft); color: var(--ok); }
+.chip.warn { border-color: var(--warn-soft); background: var(--warn-soft); color: var(--warn); }
 .chip.bad { border-color: var(--bad-soft); background: var(--bad-soft); color: var(--bad); }
+.cache-plain { font-size: var(--fs-2xs); }
 @media (max-width: 900px) {
   .req-head { display: none; }
   .req-row { border-color: var(--line-soft); background: var(--field); }

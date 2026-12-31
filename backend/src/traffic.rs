@@ -241,10 +241,25 @@ async fn flush(pool: &SqlitePool, batch: &mut Vec<TrafficEvent>, sample_rate: &A
 }
 
 /// 便宜的伪随机：给采样用，避免在热路径引入全局 RNG 锁。
+///
+/// 两个乘数都远大于 1，必须用 `wrapping_mul`：`i` 是批次内下标（最大 199），
+/// 普通乘法在 debug 构建下从第 14 条起就会触发溢出 panic，写库任务一旦 panic
+/// 死亡，之后所有流量明细/聚合都不再落库（S-02）。
+const PRIME_TS: u64 = 6364136223846793005;
+const PRIME_IDX: u64 = 1442695040888963407;
+
+// 编译期不变量（S-02）：两个乘数必须保持 64 位量级。
+// 若有人试图「缩小常数」来消除 `i * PRIME_IDX` 的溢出，而不是改用 wrapping_mul，
+// 采样分布会塌成常量并在编译期被这里拦住。
+const _: () = assert!(
+    PRIME_TS > u32::MAX as u64 && PRIME_IDX > u32::MAX as u64,
+    "采样伪随机乘数必须保持 u64 量级"
+);
+
 fn pseudo_rand(i: usize, ts: i64) -> f64 {
     let mut x = (ts as u64)
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(i as u64 * 1442695040888963407);
+        .wrapping_mul(PRIME_TS)
+        .wrapping_add((i as u64).wrapping_mul(PRIME_IDX));
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51afd7ed558ccd);
     x ^= x >> 33;
@@ -270,8 +285,8 @@ pub fn spawn_maintenance(pool: SqlitePool) {
     });
 }
 
-/// 内存表的定期清理：登录限速条目 + Under Attack 令牌桶。
-/// 两者都是「按 IP / 账号」增长的 map，不清理会在扫描/攻击下一直涨。
+/// 内存表的定期清理：登录限速条目 + Under Attack 令牌桶 + 挑战 nonce。
+/// 这些都是「按 IP / 账号 / 请求」增长的 map，不清理会在扫描/攻击下一直涨。
 pub fn spawn_housekeeping(state: Arc<crate::state::AppState>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(600));
@@ -279,6 +294,7 @@ pub fn spawn_housekeeping(state: Arc<crate::state::AppState>) {
             ticker.tick().await;
             state.login_limiter.prune();
             state.buckets.prune();
+            state.challenges.prune();
         }
     });
 }
@@ -350,5 +366,35 @@ mod tests {
         let metrics = crate::metrics::Metrics::default();
         emit(&tx, &metrics, sample());
         assert_eq!(metrics.traffic_dropped.load(Ordering::Relaxed), 1);
+    }
+
+    /// S-02：批次内下标乘上大常数会溢出 u64；采样判定必须用 wrapping 乘法，
+    /// 否则 debug 构建下写库任务第一天就 panic 死亡。
+    #[test]
+    fn sample_rate_below_one_does_not_panic_on_large_batches() {
+        let ts = 1_735_200_000i64;
+        for i in 0..200usize {
+            let v = pseudo_rand(i, ts);
+            assert!(
+                (0.0..1.0).contains(&v),
+                "采样值必须落在 [0,1)，实际 {v}（i={i}）"
+            );
+        }
+        // 采样率 0.05 时，200 条批次应当有命中也有不命中（不是恒真/恒假）
+        let hits = (0..200usize)
+            .filter(|i| pseudo_rand(*i, ts) < 0.05)
+            .count();
+        assert!((1..200).contains(&hits), "采样分布异常，命中 {hits} 条");
+    }
+
+    /// 同一批次内不同下标要能取到不同的值，否则采样会变成「全批一起落库或一起丢」。
+    #[test]
+    fn pseudo_rand_varies_within_batch() {
+        let ts = 1_735_200_000i64;
+        let first = pseudo_rand(0, ts);
+        assert!(
+            (1..20usize).any(|i| (pseudo_rand(i, ts) - first).abs() > f64::EPSILON),
+            "批次不同下标取值必须不同"
+        );
     }
 }

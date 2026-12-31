@@ -203,10 +203,41 @@ pub struct SystemInfo {
     pub uptime_secs: i64,
 }
 
+/// 站点就绪度检查的一条（T04）：`key` 是稳定的机器可读键（前端按它排版），
+/// `status` 是 ok / warn / fail，`message` 是给人看的一句话。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadinessItem {
+    /// host_unique | upstream_valid | cert_present | tls_listen | page_ready | enabled
+    pub key: String,
+    /// ok | warn | fail
+    pub status: String,
+    pub message: String,
+}
+
+/// 最近访问情况：只有数据支持才说「有请求」，0 请求不等于不通。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadinessSample {
+    /// 最近一次请求的 Unix 秒；没有记录时为 null
+    pub last_request_at: Option<i64>,
+    /// 最近 24 小时的请求数
+    pub requests_24h: i64,
+    /// 最近 24 小时的 5xx 条数
+    pub status_5xx: i64,
+}
+
+/// 站点就绪度：配置是否自洽 + 最近有没有请求（`GET /api/sites/{id}/readiness`）。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Readiness {
+    pub items: Vec<ReadinessItem>,
+    pub sample: ReadinessSample,
+}
+
 fn default_true() -> bool {
     true
-}
-fn default_conditions() -> String {
+}fn default_conditions() -> String {
     "[]".into()
 }
 

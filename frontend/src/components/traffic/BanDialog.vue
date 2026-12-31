@@ -2,11 +2,13 @@
 import { reactive, ref, watch } from 'vue'
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NModal, NSelect, useMessage } from 'naive-ui'
 import { api } from '../../api'
+import { useUiStore } from '../../stores/ui'
 
 const props = defineProps<{ show: boolean; ip: string }>()
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'saved'): void }>()
 
 const message = useMessage()
+const ui = useUiStore()
 const saving = ref(false)
 const form = reactive({ method: 'status403', ttlSecs: 3600, reason: '' })
 
@@ -22,6 +24,7 @@ watch(
 )
 
 async function submit() {
+  if (!ui.canWrite) return
   if (!props.ip.trim()) {
     message.warning('缺少要封禁的 IP')
     return
@@ -61,8 +64,8 @@ async function submit() {
         <n-select
           v-model:value="form.method"
           :options="[
-            { label: 'status403（返回 403）', value: 'status403' },
-            { label: 'drop（直接断开）', value: 'drop' },
+            { label: '直接返回 403', value: 'status403' },
+            { label: '掐断连接', value: 'drop' },
           ]"
         />
       </n-form-item>

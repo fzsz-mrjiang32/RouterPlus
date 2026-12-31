@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 
+// 编译期不变量：上传上限为 0 会让所有上传失败，但 UI 仍显示上传入口（假成功反面的假失败）。
+const _: () = assert!(MAX_FILE_BYTES > 0, "单文件上传上限必须为正");
+
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {

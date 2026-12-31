@@ -32,6 +32,15 @@ export const sessionToken = {
   },
 }
 
+/** 401 时回到登录页，带上当前页面，登录后能回原处（§6 #5）。 */
+export function redirectToLogin(): void {
+  const hash = window.location.hash || '#/dashboard'
+  if (hash.startsWith('#/login')) return
+  sessionToken.clear()
+  const target = hash.startsWith('#') ? hash.slice(1) : hash
+  window.location.hash = `#/login?redirect=${encodeURIComponent(target)}`
+}
+
 /** 类型化 API 客户端：路径、参数、响应类型全部来自 OpenAPI 生成的 schema。 */
 export const client = createClient<paths>({ baseUrl: consoleBase })
 
@@ -42,8 +51,7 @@ client.use({
   },
   onResponse({ response }) {
     if (response.status === 401 && !window.location.hash.startsWith('#/login')) {
-      sessionToken.clear()
-      window.location.hash = '#/login'
+      redirectToLogin()
     }
     return response
   },

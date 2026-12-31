@@ -124,9 +124,9 @@ fn validate_site(input: &SiteInput) -> AppResult<()> {
     if input.name.trim().is_empty() {
         return Err(AppError::BadRequest("站点名称不能为空".into()));
     }
-    if input.upstream_host.trim().is_empty() {
-        return Err(AppError::BadRequest("上游主机不能为空".into()));
-    }
+    // 上游主机允许为空（T04）：整站跳转 / 只挂页面的站点不需要上游。
+    // 数据面对空上游短路返回 502 `upstream_not_configured`（见 proxy.rs），
+    // 不会拼出 `http://:80` 这种坏 URL。
     if !matches!(input.upstream_scheme.as_str(), "http" | "https") {
         return Err(AppError::BadRequest(
             "upstreamScheme 只能是 http 或 https".into(),
@@ -136,6 +136,53 @@ fn validate_site(input: &SiteInput) -> AppResult<()> {
         return Err(AppError::BadRequest("upstreamPort 超出范围".into()));
     }
     Ok(())
+}
+
+/// 站点上游是否自洽：`validate_site` 的保存期规则与 readiness 检查共用这一份。
+///
+/// 返回 `None` 表示能用；`Some(msg)` 是人能读的问题描述。空上游单独判——它合法，
+/// 但请求会拿到 502，readiness 会把它算成「注意」而不是「不通过」。
+pub fn upstream_problem(site: &Site) -> Option<String> {
+    if !matches!(site.upstream_scheme.as_str(), "http" | "https") {
+        return Some(format!(
+            "上游协议 `{}` 只能是 http 或 https",
+            site.upstream_scheme
+        ));
+    }
+    if !(1..=65535).contains(&site.upstream_port) {
+        return Some(format!("上游端口 {} 要在 1 到 65535 之间", site.upstream_port));
+    }
+    if site.upstream_host.trim().is_empty() {
+        return Some(
+            "上游主机为空：这个站点不回源，请求会得到 502 upstream_not_configured；要整站跳转请配一条 redirect 规则"
+                .into(),
+        );
+    }
+    None
+}
+
+/// readiness 的「最近访问情况」：最近一次请求时间 / 24 小时请求数 / 5xx 条数。
+/// 一条 SQL 出三个数，走 `traffic_logs` 的时间索引（`ts >= since_ts`）。
+pub async fn site_readiness_sample(
+    pool: &SqlitePool,
+    site_id: i64,
+    since_ts: i64,
+) -> AppResult<(Option<i64>, i64, i64)> {
+    let row = sqlx::query(
+        "SELECT MAX(ts) AS last_ts,
+                COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END), 0) AS errs
+         FROM traffic_logs WHERE site_id = ? AND ts >= ?",
+    )
+    .bind(site_id)
+    .bind(since_ts)
+    .fetch_one(pool)
+    .await?;
+    Ok((
+        row.get::<Option<i64>, _>("last_ts"),
+        row.get::<i64, _>("total"),
+        row.get::<i64, _>("errs"),
+    ))
 }
 
 // ── 规则 ──────────────────────────────────────────────────────
@@ -1334,4 +1381,55 @@ pub async fn touch_api_key(pool: &SqlitePool, id: i64) -> AppResult<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    /// T04：readiness 的 sample 必须只统计**本站点**且落在 24h 窗口内的请求，
+    /// 并如实反映 5xx 条数；没有记录时 last_ts 必须是 None 而不是 0。
+    #[tokio::test]
+    async fn site_readiness_sample_scopes_by_site_and_window() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        assert_eq!(
+            site_readiness_sample(&pool, 7, 1_000).await.unwrap(),
+            (None, 0, 0),
+            "空库时不能伪造最近请求时间"
+        );
+
+        for (ts, site_id, status) in [
+            (1_100i64, 7i64, 200i64),
+            (1_200, 7, 502),
+            (1_300, 8, 503), // 别的站点
+            (900, 7, 500),   // 窗口外
+        ] {
+            sqlx::query(
+                "INSERT INTO traffic_logs(ts, ip, method, host, path, status, site_id) VALUES(?, '127.0.0.1', 'GET', 'a.local', '/', ?, ?)",
+            )
+            .bind(ts)
+            .bind(status)
+            .bind(site_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(
+            site_readiness_sample(&pool, 7, 1_000).await.unwrap(),
+            (Some(1_200), 2, 1),
+            "只数本站点、窗口内，并统计 5xx"
+        );
+        assert_eq!(
+            site_readiness_sample(&pool, 8, 1_000).await.unwrap(),
+            (Some(1_300), 1, 1)
+        );
+    }
 }
