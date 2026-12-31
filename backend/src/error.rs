@@ -137,11 +137,7 @@ impl AppError {
                 None,
             ),
             AppError::Conflict(m) => (StatusCode::CONFLICT, "conflict", m.clone(), None, None),
-            AppError::HostConflict {
-                field,
-                message,
-                ..
-            } => (
+            AppError::HostConflict { field, message, .. } => (
                 StatusCode::CONFLICT,
                 "host_conflict",
                 message.clone(),

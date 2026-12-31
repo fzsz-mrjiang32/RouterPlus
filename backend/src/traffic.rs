@@ -250,9 +250,14 @@ const PRIME_IDX: u64 = 1442695040888963407;
 
 // 编译期不变量（S-02）：两个乘数必须保持 64 位量级。
 // 若有人试图「缩小常数」来消除 `i * PRIME_IDX` 的溢出，而不是改用 wrapping_mul，
-// 采样分布会塌成常量并在编译期被这里拦住。
+// 采样分布会塌成常量并在编译期被这里拦住。（拆成两条：合并成 `&&` 会触发 clippy 的
+// redundant_comparisons——PRIME_IDX 恒大于 u32::MAX 时左支永远为真。）
 const _: () = assert!(
-    PRIME_TS > u32::MAX as u64 && PRIME_IDX > u32::MAX as u64,
+    PRIME_TS > u32::MAX as u64,
+    "采样伪随机乘数必须保持 u64 量级"
+);
+const _: () = assert!(
+    PRIME_IDX > u32::MAX as u64,
     "采样伪随机乘数必须保持 u64 量级"
 );
 
@@ -381,9 +386,7 @@ mod tests {
             );
         }
         // 采样率 0.05 时，200 条批次应当有命中也有不命中（不是恒真/恒假）
-        let hits = (0..200usize)
-            .filter(|i| pseudo_rand(*i, ts) < 0.05)
-            .count();
+        let hits = (0..200usize).filter(|i| pseudo_rand(*i, ts) < 0.05).count();
         assert!((1..200).contains(&hits), "采样分布异常，命中 {hits} 条");
     }
 

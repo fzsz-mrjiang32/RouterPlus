@@ -99,14 +99,12 @@ async fn ensure_no_host_conflict(
             .iter()
             .map(|n| crate::state::normalize_host(n))
             .find(|want| {
-                all.iter()
-                    .find(|s| s.id == *id)
-                    .is_some_and(|owner| {
-                        owner
-                            .server_names
-                            .iter()
-                            .any(|x| &crate::state::normalize_host(x) == want)
-                    })
+                all.iter().find(|s| s.id == *id).is_some_and(|owner| {
+                    owner
+                        .server_names
+                        .iter()
+                        .any(|x| &crate::state::normalize_host(x) == want)
+                })
             })
             .unwrap_or_default();
         return Err(AppError::host_conflict(
@@ -248,7 +246,10 @@ pub async fn readiness(
     } else {
         let tail = match soonest {
             Some(exp) if exp <= store::now() => "（已经过期）".to_string(),
-            Some(exp) => format!("，最早一张 {} 天后过期", (exp - store::now()).max(0) / 86400),
+            Some(exp) => format!(
+                "，最早一张 {} 天后过期",
+                (exp - store::now()).max(0) / 86400
+            ),
             None => String::new(),
         };
         ReadinessItem {
@@ -268,9 +269,8 @@ pub async fn readiness(
         ReadinessItem {
             key: "tls_listen".into(),
             status: "warn".into(),
-            message:
-                "rp.toml 里的 tls_listen 是空的：这台机器没有监听 TLS 端口，证书签了也用不上"
-                    .into(),
+            message: "rp.toml 里的 tls_listen 是空的：这台机器没有监听 TLS 端口，证书签了也用不上"
+                .into(),
         }
     } else {
         ReadinessItem {
@@ -286,10 +286,9 @@ pub async fn readiness(
     let mut pages_scan = pages.clone();
     for page in &mut pages_scan {
         let hit = page.enabled
-            && site
-                .server_names
-                .iter()
-                .any(|h| crate::state::normalize_host(h) == crate::state::normalize_host(&page.domain));
+            && site.server_names.iter().any(|h| {
+                crate::state::normalize_host(h) == crate::state::normalize_host(&page.domain)
+            });
         if !hit {
             continue;
         }

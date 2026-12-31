@@ -177,9 +177,9 @@ impl ChallengeStore {
         let Ok(guard) = self.inner.lock() else {
             return false;
         };
-        guard.get(nonce).is_some_and(|t| {
-            t.ip == ip && now.duration_since(t.issued_at) < CHALLENGE_TTL
-        })
+        guard
+            .get(nonce)
+            .is_some_and(|t| t.ip == ip && now.duration_since(t.issued_at) < CHALLENGE_TTL)
     }
 
     /// 定时清理入口（后台任务每 10 分钟调用一次）。

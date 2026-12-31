@@ -325,8 +325,11 @@ pub const MAX_PERSISTING: usize = 4;
 // 编译期不变量：GeoIP 缓存 TTL、补询并发/超时与落库并发上限必须为正，
 // 且落库并发不能超过异步补询在途上限，否则写库任务可能反过来压住连接池。
 const _: () = assert!(
-    CACHE_TTL_SECS > 0 && MAX_INFLIGHT > 0 && MAX_PERSISTING > 0
-        && REMOTE_TIMEOUT.as_secs() > 0 && MAX_PERSISTING <= MAX_INFLIGHT,
+    CACHE_TTL_SECS > 0
+        && MAX_INFLIGHT > 0
+        && MAX_PERSISTING > 0
+        && REMOTE_TIMEOUT.as_secs() > 0
+        && MAX_PERSISTING <= MAX_INFLIGHT,
     "GeoIP 常量必须为正且落库并发不超过在途上限"
 );
 

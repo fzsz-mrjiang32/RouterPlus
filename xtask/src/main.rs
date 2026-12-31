@@ -13,8 +13,8 @@
 //! ```
 
 mod capabilities;
-mod discipline;
 mod debt;
+mod discipline;
 mod model;
 mod openapi;
 mod scan;

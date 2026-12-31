@@ -135,7 +135,8 @@ async fn validate(input: &AcmeInput, allow_private: bool) -> crate::error::AppRe
             "email 必须是合法的邮箱",
         ));
     }
-    if let Some(url) = (!input.directory_url.trim().is_empty()).then_some(input.directory_url.trim())
+    if let Some(url) =
+        (!input.directory_url.trim().is_empty()).then_some(input.directory_url.trim())
     {
         check_directory_url(url, allow_private)
             .await

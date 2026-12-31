@@ -26,7 +26,9 @@ const BANNED_UI_WORDS: &[&str] = &[
 ];
 
 /// 裸英文枚举/内部术语进入用户可见界面（证据层原始值与技术精度例外走白名单）。
-const BARE_ENUM_WORDS: &[&str] = &["block", "mock", "hit", "miss", "bypass", "WAF", "Upgrade", "ua~"];
+const BARE_ENUM_WORDS: &[&str] = &[
+    "block", "mock", "hit", "miss", "bypass", "WAF", "Upgrade", "ua~",
+];
 
 /// 静态假状态文案：必须有 `/health` 或会话探针绑定才允许出现。
 const STATUS_PHRASES: &[&str] = &["运行中", "服务正常", "状态正常", "服务在线"];
@@ -98,7 +100,12 @@ fn rel(repo_root: &Path, file: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn exempt(rule: &str, path: &str, allowlist: &[(String, String)], waived: &[(String, String)]) -> bool {
+fn exempt(
+    rule: &str,
+    path: &str,
+    allowlist: &[(String, String)],
+    waived: &[(String, String)],
+) -> bool {
     let hit = |list: &[(String, String)]| {
         list.iter().any(|(r, p)| {
             if r != rule && r != "*" {
@@ -197,7 +204,7 @@ pub fn visible_text(src: &str) -> Vec<(usize, String)> {
             let script_pos = lower.find("<script");
             let style_pos = lower.find("<style");
             let next = match (script_pos, style_pos) {
-                (Some(a), Some(b)) => Some((a.min(b), if a <= b { true } else { false })),
+                (Some(a), Some(b)) => Some((a.min(b), a <= b)),
                 (Some(a), None) => Some((a, true)),
                 (None, Some(b)) => Some((b, false)),
                 (None, None) => None,
@@ -259,7 +266,11 @@ fn collect_attrs(tag: &str, lineno: usize, out: &mut Vec<(usize, String)>) {
         let mut from = 0;
         while let Some(rel) = lower[from..].find(attr) {
             let start = from + rel + attr.len();
-            if let Some(quote) = tag[start..].chars().next().filter(|c| *c == '"' || *c == '\'') {
+            if let Some(quote) = tag[start..]
+                .chars()
+                .next()
+                .filter(|c| *c == '"' || *c == '\'')
+            {
                 if let Some(end) = tag[start + 1..].find(quote) {
                     text.push(' ');
                     text.push_str(&tag[start + 1..start + 1 + end]);
@@ -418,8 +429,9 @@ fn ui_words_and_enums(
             }
         }
     }
-    rep.rows
-        .push(format!("  D-UI-WORD / D-UI-ENUM：检查 {checked} 处可见文本"));
+    rep.rows.push(format!(
+        "  D-UI-WORD / D-UI-ENUM：检查 {checked} 处可见文本"
+    ));
 }
 
 fn vue_style_rules(
@@ -441,9 +453,7 @@ fn vue_style_rules(
                     truncate(&line)
                 ));
             }
-            if !exempt("D-UI-IMPORTANT", &path, allowlist, waived)
-                && line.contains("!important")
-            {
+            if !exempt("D-UI-IMPORTANT", &path, allowlist, waived) && line.contains("!important") {
                 rep.errors.push(format!(
                     "D-UI-IMPORTANT {path}:{lineno} 禁止 `!important`：{}",
                     truncate(&line)
@@ -451,8 +461,9 @@ fn vue_style_rules(
             }
         }
     }
-    rep.rows
-        .push(format!("  D-UI-COLOR / D-UI-IMPORTANT：检查 {checked} 行样式"));
+    rep.rows.push(format!(
+        "  D-UI-COLOR / D-UI-IMPORTANT：检查 {checked} 行样式"
+    ));
 }
 
 fn static_status(
@@ -529,9 +540,15 @@ fn test_companions(root: &Path, allowlist: &Exemptions, waived: &Exemptions, rep
             let lineno = idx + 1;
             let trimmed = line.trim();
             let is_comment = trimmed.starts_with("//") || trimmed.starts_with('*');
-            let skip = ["it.skip(", "test.skip(", "describe.skip(", "it.todo(", "test.todo("]
-                .iter()
-                .any(|s| trimmed.contains(s))
+            let skip = [
+                "it.skip(",
+                "test.skip(",
+                "describe.skip(",
+                "it.todo(",
+                "test.todo(",
+            ]
+            .iter()
+            .any(|s| trimmed.contains(s))
                 || trimmed == "#[ignore]";
             let commented_assert = is_comment
                 && (trimmed.contains("expect(")
@@ -568,7 +585,12 @@ fn consistency(root: &Path, allowlist: &Exemptions, waived: &Exemptions, rep: &m
             if let (Some(b), Some(f)) = (backend_val, frontend_val) {
                 checked += 1;
                 if b != f
-                    && !exempt("D-CONSISTENCY", "frontend/src/views/SettingsView.vue", allowlist, waived)
+                    && !exempt(
+                        "D-CONSISTENCY",
+                        "frontend/src/views/SettingsView.vue",
+                        allowlist,
+                        waived,
+                    )
                 {
                     rep.errors.push(format!(
                         "D-CONSISTENCY bot.rs:{rs_key}={b} 与 SettingsView.vue:{vue_key}={f} 不一致"
@@ -587,7 +609,12 @@ fn consistency(root: &Path, allowlist: &Exemptions, waived: &Exemptions, rep: &m
     ) {
         checked += 1;
         if b != f
-            && !exempt("D-CONSISTENCY", "frontend/src/views/FilesView.vue", allowlist, waived)
+            && !exempt(
+                "D-CONSISTENCY",
+                "frontend/src/views/FilesView.vue",
+                allowlist,
+                waived,
+            )
         {
             rep.errors.push(format!(
                 "D-CONSISTENCY files.rs:MAX_FILE_BYTES={b} 与 FilesView.vue 上传上限={f} 不一致"
@@ -603,14 +630,20 @@ fn consistency(root: &Path, allowlist: &Exemptions, waived: &Exemptions, rep: &m
     ) {
         checked += 1;
         if b != f
-            && !exempt("D-CONSISTENCY", "frontend/src/views/SettingsView.vue", allowlist, waived)
+            && !exempt(
+                "D-CONSISTENCY",
+                "frontend/src/views/SettingsView.vue",
+                allowlist,
+                waived,
+            )
         {
             rep.errors.push(format!(
                 "D-CONSISTENCY config.rs:MAX_BODY_BYTES={b} 与 SettingsView.vue 缓存上限={f} 不一致"
             ));
         }
     }
-    rep.rows.push(format!("  D-CONSISTENCY：核对 {checked} 组前后端常量"));
+    rep.rows
+        .push(format!("  D-CONSISTENCY：核对 {checked} 组前后端常量"));
 }
 
 // ── 纯函数辅助 ──────────────────────────────────────────────────────────
@@ -636,12 +669,8 @@ pub fn has_whole_word(text: &str, word: &str) -> bool {
         let before = hay[..start].chars().next_back();
         let after = hay[end..].chars().next();
         // 连字符连接的标识符（block-admin、ua~test）属于配置示例，不是界面枚举文案
-        let left_ok = before.is_none_or(|c| {
-            !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-')
-        });
-        let right_ok = after.is_none_or(|c| {
-            !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-')
-        });
+        let left_ok = before.is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'));
+        let right_ok = after.is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'));
         if left_ok && right_ok {
             return true;
         }
@@ -759,7 +788,8 @@ mod tests {
     #[test]
     fn static_status_needs_health_probe_binding() {
         let bad = "<div><span>运行中</span></div>";
-        let good = "<div v-if=\"healthOk\"><span>运行中</span></div>\n// healthOk 来自 /_console/health";
+        let good =
+            "<div v-if=\"healthOk\"><span>运行中</span></div>\n// healthOk 来自 /_console/health";
         assert!(visible_text(bad).iter().any(|(_, t)| t.contains("运行中")));
         assert!(visible_text(good).iter().any(|(_, t)| t.contains("运行中")));
         let bound = good.to_ascii_lowercase().contains("health") && good.contains("v-if");
@@ -779,7 +809,10 @@ mod tests {
     #[test]
     fn consistency_parsers_read_repo_constants() {
         assert_eq!(
-            const_expr_value("pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;", "MAX_FILE_BYTES"),
+            const_expr_value(
+                "pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;",
+                "MAX_FILE_BYTES"
+            ),
             Some(10 * 1024 * 1024)
         );
         assert_eq!(
@@ -801,6 +834,11 @@ mod tests {
         let list = vec![("D-UI-COLOR".into(), "frontend/src/views/*".into())];
         assert!(exempt("D-UI-COLOR", "frontend/src/views/A.vue", &list, &[]));
         assert!(!exempt("D-UI-WORD", "frontend/src/views/A.vue", &list, &[]));
-        assert!(!exempt("D-UI-COLOR", "frontend/src/layouts/A.vue", &list, &[]));
+        assert!(!exempt(
+            "D-UI-COLOR",
+            "frontend/src/layouts/A.vue",
+            &list,
+            &[]
+        ));
     }
 }

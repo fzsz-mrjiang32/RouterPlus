@@ -150,7 +150,10 @@ pub fn upstream_problem(site: &Site) -> Option<String> {
         ));
     }
     if !(1..=65535).contains(&site.upstream_port) {
-        return Some(format!("上游端口 {} 要在 1 到 65535 之间", site.upstream_port));
+        return Some(format!(
+            "上游端口 {} 要在 1 到 65535 之间",
+            site.upstream_port
+        ));
     }
     if site.upstream_host.trim().is_empty() {
         return Some(

@@ -695,10 +695,7 @@ async fn site_host_conflict_returns_409() {
         assert_eq!(err["error"]["conflict"]["id"], first_id);
         assert_eq!(err["error"]["conflict"]["name"], "demo");
         assert!(
-            err["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("demo"),
+            err["error"]["message"].as_str().unwrap().contains("demo"),
             "错误文案要指名占用者：{err}"
         );
     }
@@ -737,7 +734,11 @@ async fn site_host_conflict_returns_409() {
         .await
         .unwrap();
     let resp = client
-        .put(format!("{}/_console/api/sites/{}", h.base, other["id"].as_i64().unwrap()))
+        .put(format!(
+            "{}/_console/api/sites/{}",
+            h.base,
+            other["id"].as_i64().unwrap()
+        ))
         .bearer_auth(&token)
         .json(&json!({
             "name": "other",
@@ -849,14 +850,25 @@ async fn site_readiness_reports_gaps_and_samples() {
             .unwrap_or_else(|| panic!("readiness 缺少 {key}：{ready}"))
     };
     assert_eq!(item("host_unique")["status"], "ok");
-    assert_eq!(item("upstream_valid")["status"], "warn", "空上游合法但要提醒");
+    assert_eq!(
+        item("upstream_valid")["status"],
+        "warn",
+        "空上游合法但要提醒"
+    );
     assert_eq!(item("cert_present")["status"], "warn");
-    assert_eq!(item("tls_listen")["status"], "warn", "测试配置没有 tls_listen");
+    assert_eq!(
+        item("tls_listen")["status"],
+        "warn",
+        "测试配置没有 tls_listen"
+    );
     assert_eq!(item("page_ready")["status"], "ok");
     assert_eq!(item("enabled")["status"], "ok");
     assert_eq!(ready["sample"]["requests24h"], 0);
     assert_eq!(ready["sample"]["status5xx"], 0);
-    assert!(ready["sample"]["lastRequestAt"].is_null(), "没有访问记录时是 null");
+    assert!(
+        ready["sample"]["lastRequestAt"].is_null(),
+        "没有访问记录时是 null"
+    );
 
     // 打一个请求过去（站点空上游 → 502），sample 要能看到这条记录与 5xx
     let resp = client
@@ -880,7 +892,10 @@ async fn site_readiness_reports_gaps_and_samples() {
             .await
             .unwrap();
         if ready["sample"]["requests24h"].as_i64().unwrap() > 0 {
-            assert!(ready["sample"]["lastRequestAt"].is_number(), "要有最近请求时间");
+            assert!(
+                ready["sample"]["lastRequestAt"].is_number(),
+                "要有最近请求时间"
+            );
             assert_eq!(ready["sample"]["status5xx"].as_i64().unwrap(), 1);
             seen = true;
             break;
@@ -912,7 +927,10 @@ async fn site_readiness_reports_gaps_and_samples() {
         .iter()
         .find(|i| i["key"] == "cert_present")
         .unwrap();
-    assert_eq!(cert_item["status"], "ok", "有覆盖该 Host 的证书：{cert_item}");
+    assert_eq!(
+        cert_item["status"], "ok",
+        "有覆盖该 Host 的证书：{cert_item}"
+    );
 }
 
 /// T04：允许空上游（整站跳转 / 只挂页面的站点），但数据面必须给一个说得清的 502。
@@ -988,7 +1006,8 @@ async fn site_with_empty_upstream_returns_502() {
 
 /// 站点命中时 `/` 必须回源；只有没有站点接手时才跳控制台。
 #[tokio::test]
-async fn site_root_is_proxied_instead_of_redirected() {    let h = start_app().await;
+async fn site_root_is_proxied_instead_of_redirected() {
+    let h = start_app().await;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -4288,7 +4307,11 @@ async fn acme_issues_certificate_via_http01() {
 
     // S-15：账户私钥落盘权限必须是 0600，不能让同机其它用户读到
     let account = h.db_path.parent().unwrap().join("acme/account.json");
-    assert!(account.is_file(), "ACME 账户凭据应落盘：{}", account.display());
+    assert!(
+        account.is_file(),
+        "ACME 账户凭据应落盘：{}",
+        account.display()
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -6817,7 +6840,10 @@ async fn traffic_sampling_switches_landed_rows_and_writer_stays_alive() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert!(landed >= 60, "采样率 1.0 下 60 条请求应全部落库（实际 {landed}）");
+    assert!(
+        landed >= 60,
+        "采样率 1.0 下 60 条请求应全部落库（实际 {landed}）"
+    );
 
     // 2) 采样率 0.0：采样关闭，一条明细也不新增
     set_sample_rate(&client, &h.base, &token, 0.0).await;
@@ -7094,7 +7120,11 @@ async fn acme_requires_admin_and_hides_internal_errors() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 403, "certs:write 的 Key 不能发起签发（S-17）");
+    assert_eq!(
+        resp.status(),
+        403,
+        "certs:write 的 Key 不能发起签发（S-17）"
+    );
 
     let resp = client
         .post(format!("{}/_console/api/certs/acme", h.base))

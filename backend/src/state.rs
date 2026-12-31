@@ -504,10 +504,7 @@ mod tests {
             "更新自己不算冲突"
         );
         assert_eq!(
-            table.conflicts(
-                &["a.a.local".into(), "*.a.local".into(), "".into()],
-                None
-            ),
+            table.conflicts(&["a.a.local".into(), "*.a.local".into(), "".into()], None),
             vec![(3, "wild".into())],
             "精确与通配是合法组合，只有同名通配才冲突，空 Host 忽略"
         );

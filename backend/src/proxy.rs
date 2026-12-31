@@ -444,9 +444,11 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
         &parts.headers,
         body,
         &upstream_url,
-        &requested_host,
-        ip,
-        client_scheme,
+        ClientRef {
+            ip,
+            host: &requested_host,
+            scheme: client_scheme,
+        },
     )
     .await
     {
@@ -512,19 +514,26 @@ pub async fn handle(State(st): State<Arc<AppState>>, mut req: Request<Body>) -> 
     .await
 }
 
+/// 客户端侧事实（S-03 / S-04）：真实来源 IP、入口 Host（含端口）、入口 scheme。
+/// 转发头一律以这三个值为准重写，客户端自带的相关头不采信。
+#[derive(Clone, Copy, Debug)]
+pub struct ClientRef<'a> {
+    pub ip: IpAddr,
+    pub host: &'a str,
+    pub scheme: &'a str,
+}
+
 async fn forward(
     st: &Arc<AppState>,
     method: &Method,
     headers: &HeaderMap,
     body: Body,
     url: &str,
-    original_host: &str,
-    client_ip: IpAddr,
-    client_scheme: &str,
+    client: ClientRef<'_>,
 ) -> anyhow::Result<Response<Body>> {
     let uri: axum::http::Uri = url.parse()?;
     let mut builder = Request::builder().method(method.clone()).uri(uri);
-    *builder.headers_mut().unwrap() = forward_headers(headers, original_host, client_ip, client_scheme);
+    *builder.headers_mut().unwrap() = forward_headers(headers, client);
     let req = builder.body(body)?;
     let resp = st.http.request(req).await?;
     let (parts, incoming) = resp.into_parts();
@@ -547,12 +556,7 @@ async fn forward(
 /// - **来源信息一律重写**：`X-Real-IP` / `X-Forwarded-For` / `Forwarded` 取真实客户端 IP，
 ///   `X-Forwarded-Proto` 取**入口** scheme，`X-Forwarded-Host` 取完整 Host（含端口）。
 ///   这几条不能只剥不写，也不能原样透传——上游信任它们时可以据此伪造来源 IP 或协议。
-fn forward_headers(
-    headers: &HeaderMap,
-    original_host: &str,
-    client_ip: IpAddr,
-    client_scheme: &str,
-) -> HeaderMap {
+fn forward_headers(headers: &HeaderMap, client: ClientRef<'_>) -> HeaderMap {
     // RFC 7230 6.1：Connection 里点名的头也是逐跳头，必须剥掉
     let connection_named = connection_listed(headers);
     let mut hdrs = HeaderMap::new();
@@ -573,23 +577,23 @@ fn forward_headers(
         hdrs.append(k.clone(), v.clone());
     }
     // 上游按 Host 做虚拟主机路由，X-Forwarded-Host 带完整 Host（含端口，S-04）
-    if let Ok(v) = HeaderValue::from_str(original_host) {
+    if let Ok(v) = HeaderValue::from_str(client.host) {
         hdrs.insert(HeaderName::from_static("x-forwarded-host"), v);
     }
     // 本进程是边缘入口：X-Real-IP / X-Forwarded-For 由自己写，客户端自带的一律丢弃，
     // 否则上游信任该头时可以被任意伪造来源 IP。
-    if let Ok(v) = HeaderValue::from_str(&client_ip.to_string()) {
+    if let Ok(v) = HeaderValue::from_str(&client.ip.to_string()) {
         hdrs.insert(HeaderName::from_static("x-real-ip"), v.clone());
         hdrs.insert(HeaderName::from_static("x-forwarded-for"), v);
     }
     // RFC 7239 的 Forwarded 同理：按同一个口径重写，而不是原样透传
-    if let Ok(v) = HeaderValue::from_str(&forwarded_value(client_ip, client_scheme)) {
+    if let Ok(v) = HeaderValue::from_str(&forwarded_value(client.ip, client.scheme)) {
         hdrs.insert(HeaderName::from_static("forwarded"), v);
     }
     // 入口 scheme：客户端是明文进来就是 http，哪怕上游是 https（S-04）
     hdrs.insert(
         HeaderName::from_static("x-forwarded-proto"),
-        HeaderValue::from_static(if client_scheme.eq_ignore_ascii_case("https") {
+        HeaderValue::from_static(if client.scheme.eq_ignore_ascii_case("https") {
             "https"
         } else {
             "http"
@@ -1102,7 +1106,14 @@ mod tests {
         hdrs_in.insert("x-slack", HeaderValue::from_static("keep"));
 
         // 入口是明文 http：哪怕这次回源打的是 https 上游，也要说 http（S-04）
-        let out = forward_headers(&hdrs_in, "demo.local:8080", ip, "http");
+        let out = forward_headers(
+            &hdrs_in,
+            ClientRef {
+                ip,
+                host: "demo.local:8080",
+                scheme: "http",
+            },
+        );
         assert_eq!(out["x-forwarded-proto"], "http");
         assert_eq!(out["x-real-ip"], "203.0.113.9");
         assert_eq!(out["x-forwarded-for"], "203.0.113.9");
@@ -1111,7 +1122,14 @@ mod tests {
         assert_eq!(out["x-slack"], "keep", "普通请求头照旧转发");
 
         // 入口是 https 才说 https
-        let tls = forward_headers(&hdrs_in, "demo.local", ip, "https");
+        let tls = forward_headers(
+            &hdrs_in,
+            ClientRef {
+                ip,
+                host: "demo.local",
+                scheme: "https",
+            },
+        );
         assert_eq!(tls["x-forwarded-proto"], "https");
         assert!(String::from_utf8_lossy(tls["forwarded"].as_bytes()).contains("proto=https"));
     }
@@ -1122,7 +1140,10 @@ mod tests {
     fn forward_headers_strips_hop_by_hop_and_connection_named() {
         let ip: IpAddr = "203.0.113.9".parse().unwrap();
         let mut hdrs_in = HeaderMap::new();
-        hdrs_in.insert("connection", HeaderValue::from_static("x-secret, keep-alive"));
+        hdrs_in.insert(
+            "connection",
+            HeaderValue::from_static("x-secret, keep-alive"),
+        );
         hdrs_in.insert("x-secret", HeaderValue::from_static("leak"));
         hdrs_in.insert("keep-alive", HeaderValue::from_static("timeout=5"));
         hdrs_in.insert("te", HeaderValue::from_static("trailers"));
@@ -1133,7 +1154,14 @@ mod tests {
         hdrs_in.insert("forwarded", HeaderValue::from_static("for=8.8.8.8"));
         hdrs_in.insert("x-keep", HeaderValue::from_static("yes"));
 
-        let out = forward_headers(&hdrs_in, "real.local", ip, "http");
+        let out = forward_headers(
+            &hdrs_in,
+            ClientRef {
+                ip,
+                host: "real.local",
+                scheme: "http",
+            },
+        );
         for key in [
             "connection",
             "x-secret",
@@ -1154,7 +1182,10 @@ mod tests {
     #[test]
     fn forwarded_value_brackets_ipv6() {
         let v6: IpAddr = "2001:db8::1".parse().unwrap();
-        assert_eq!(forwarded_value(v6, "http"), "for=\"[2001:db8::1]\";proto=http");
+        assert_eq!(
+            forwarded_value(v6, "http"),
+            "for=\"[2001:db8::1]\";proto=http"
+        );
         let v4: IpAddr = "203.0.113.9".parse().unwrap();
         assert_eq!(forwarded_value(v4, "https"), "for=203.0.113.9;proto=https");
     }

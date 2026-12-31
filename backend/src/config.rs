@@ -313,8 +313,12 @@ const _: () = assert!(
     "单请求采集上限必须为正且不超过缓存体上限"
 );
 const _: () = assert!(
-    MAX_CACHE_ENTRIES > 0 && MAX_BODY_BYTES > 0 && MAX_LOGIN_ATTEMPTS > 0
-        && MAX_LOGIN_WINDOW > 0 && MAX_LOCK_SECS > 0 && MAX_BOT_SCORE == 100,
+    MAX_CACHE_ENTRIES > 0
+        && MAX_BODY_BYTES > 0
+        && MAX_LOGIN_ATTEMPTS > 0
+        && MAX_LOGIN_WINDOW > 0
+        && MAX_LOCK_SECS > 0
+        && MAX_BOT_SCORE == 100,
     "运行期上限必须为正，评分上限量纲必须是 0..=100"
 );
 
